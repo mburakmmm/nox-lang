@@ -200,6 +200,7 @@ class Ck:
     cls_consts_ty: Map2
     cls_consts_owner: Map2
     cls_consts_prom: Map2
+    cls_consts_val: Map2
     skip_vdecl: Map2
     # extern#decorators (@ffi.escape/@ffi.noescape/@ffi.callback/@ffi.errors/@capability.requires)
     ext_fns: Map2
@@ -209,6 +210,9 @@ class Ck:
     ext_cb_ty: Map2
     ext_cb_ud: Map2
     ext_err_raises: Map2
+    ext_err_ed: Map2
+    ext_err_helpers: Map2
+    ext_err_building: Map2
     ext_err_kind: Map2
     ext_err_thresh: Map2
     ext_err_errno: Map2
@@ -237,6 +241,71 @@ class Ck:
     cleanup_gens: Map2
     nested_async_cnt: int
     last_nested_cap_id: int
+    # 3.14: serileştirme köprüsü yapılandırma ve metadata çıkışları
+    cfg_backend: int
+    cfg_profile: int
+    cfg_mobile: int
+    cfg_wasm: bool
+    cfg_wasm_fs: bool
+    cfg_deny_caps: int
+    meta: list[int]
+    out_body_s: int
+    out_body_n: int
+    inst_fds: list[int]
+    inst_cds: list[int]
+    fn_used_val: Map2
+    cb_targets: Map2
+    defer_synth_id: list[int]
+    defer_synth_nm: list[str]
+    clos_key: list[str]
+    clos_cs: list[int]
+    clos_cn: list[int]
+    clos_names: list[str]
+    dec_fn: list[str]
+    dec_nm: list[str]
+    dec_ret: list[str]
+    dec_kind: list[int]
+    dec_own: list[str]
+    dec_hdl: list[int]
+    dec_as: list[int]
+    dec_an: list[int]
+    dec_atag: list[int]
+    dec_astr: list[str]
+    dec_aint: list[int]
+    dec_als: list[int]
+    dec_aln: list[int]
+    dec_alpool: list[str]
+    dec_ps: list[int]
+    dec_pn: list[int]
+    dec_pnm: list[str]
+    dec_pty: list[str]
+    ctor_cls: list[str]
+    ctor_ps: list[int]
+    ctor_pn: list[int]
+    ctor_pnm: list[str]
+    ctor_pty: list[str]
+    # 3.14 Faz B: apply_call_expansions yeniden yazım tabloları (düğüm kimliği anahtarlı)
+    rw_expr: Map2
+    rw_coerce: Map2
+    rw_infer: Map2
+    rw_call_args: Map2
+    rw_call_order: Map2
+    rw_for_it: Map2
+    rw_for_hoist: Map2
+    rw_stmt: Map2
+    rw_comp: Map2
+    rw_lambda: Map2
+    last_eval_order: str
+    last_synth_kind: int
+    last_for_it: int
+    defer_cnt: int
+    last_exp_args: int
+    last_inst_sym: int
+    last_coerce_kind: int
+    last_coerce_sym: int
+    last_coerce_val: int
+    for_hoist_cnt: int
+    last_for_it_type: int
 
     def __init__(self, tt: TT) -> None:
         self.tt = tt
@@ -325,6 +394,7 @@ class Ck:
         self.cls_consts_ty = Map2()
         self.cls_consts_owner = Map2()
         self.cls_consts_prom = Map2()
+        self.cls_consts_val = Map2()
         self.skip_vdecl = Map2()
         self.ext_fns = Map2()
         self.ffi_cb_cls = Map2()
@@ -333,6 +403,9 @@ class Ck:
         self.ext_cb_ty = Map2()
         self.ext_cb_ud = Map2()
         self.ext_err_raises = Map2()
+        self.ext_err_ed = Map2()
+        self.ext_err_helpers = Map2()
+        self.ext_err_building = Map2()
         self.ext_err_kind = Map2()
         self.ext_err_thresh = Map2()
         self.ext_err_errno = Map2()
@@ -360,6 +433,69 @@ class Ck:
         self.cleanup_gens = Map2()
         self.nested_async_cnt = 0
         self.last_nested_cap_id = -1
+        self.cfg_backend = 0
+        self.cfg_profile = 0
+        self.cfg_mobile = 0
+        self.cfg_wasm = False
+        self.cfg_wasm_fs = False
+        self.cfg_deny_caps = 0
+        self.meta = []
+        self.out_body_s = 0
+        self.out_body_n = 0
+        self.inst_fds = []
+        self.inst_cds = []
+        self.fn_used_val = Map2()
+        self.cb_targets = Map2()
+        self.defer_synth_id = []
+        self.defer_synth_nm = []
+        self.clos_key = []
+        self.clos_cs = []
+        self.clos_cn = []
+        self.clos_names = []
+        self.dec_fn = []
+        self.dec_nm = []
+        self.dec_ret = []
+        self.dec_kind = []
+        self.dec_own = []
+        self.dec_hdl = []
+        self.dec_as = []
+        self.dec_an = []
+        self.dec_atag = []
+        self.dec_astr = []
+        self.dec_aint = []
+        self.dec_als = []
+        self.dec_aln = []
+        self.dec_alpool = []
+        self.dec_ps = []
+        self.dec_pn = []
+        self.dec_pnm = []
+        self.dec_pty = []
+        self.ctor_cls = []
+        self.ctor_ps = []
+        self.ctor_pn = []
+        self.ctor_pnm = []
+        self.ctor_pty = []
+        self.rw_expr = Map2()
+        self.rw_coerce = Map2()
+        self.rw_infer = Map2()
+        self.rw_call_args = Map2()
+        self.rw_call_order = Map2()
+        self.rw_for_it = Map2()
+        self.rw_for_hoist = Map2()
+        self.rw_stmt = Map2()
+        self.rw_comp = Map2()
+        self.rw_lambda = Map2()
+        self.last_eval_order = ""
+        self.last_synth_kind = -1
+        self.last_for_it = -1
+        self.defer_cnt = 0
+        self.last_exp_args = -1
+        self.last_inst_sym = -1
+        self.last_coerce_kind = 0
+        self.last_coerce_sym = -1
+        self.last_coerce_val = -1
+        self.for_hoist_cnt = 0
+        self.last_for_it_type = -1
 
 # ---- Scope (Zig `Scope`) ----
 def sc_new(ck: Ck, parent: int, has_caps: bool) -> int:
@@ -534,6 +670,7 @@ class Fx:
     async_cap_s: Map2
     async_cap_n: Map2
     async_cap_pool: list[int]
+    clos_path: str
 
     def __init__(self, scope: int, ret: int, in_async: bool) -> None:
         self.awaited = -1
@@ -552,6 +689,20 @@ class Fx:
         self.async_cap_s = Map2()
         self.async_cap_n = Map2()
         self.async_cap_pool = []
+        self.clos_path = ""
+
+def ck_record_closure(ck: Ck, key: str, cap_id: int) -> None:
+    if cap_id < 0:
+        return
+    cs: int = len(ck.clos_names)
+    cn: int = 0
+    for i in range(len(ck.caps.k1)):
+        if ck.caps.k1[i] == cap_id and ck.caps.dead[i] == 0:
+            ck.clos_names.append(sym_to_str(ck, ck.caps.k2[i]))
+            cn = cn + 1
+    ck.clos_key.append(key)
+    ck.clos_cs.append(cs)
+    ck.clos_cn.append(cn)
 
 # `why`: kapsam dışı nedeninin kısa etiketi (işlev adı#sıra); `ck-diff check --why` histogram basar.
 def unsup(ck: Ck, why: str) -> CkUnsupported:
@@ -748,7 +899,7 @@ def type_expr_generic(ck: Ck, a: Ast, g: int) -> int:
         ts: list[int] = []
         for ti in range(n):
             ts.append(type_expr_to_type(ck, a, stmt_at(a, gargs, ti)))
-        return instantiate_tuple_class(ck, ts)
+        return instantiate_tuple_class(ck, a, ts)
     if sref_eq(a, gn, "ptr"):
         if n != 1:
             mp(ck, "'ptr' takes exactly one type argument")
@@ -994,6 +1145,7 @@ def resolve_spawn_attr_callee(ck: Ck, a: Ast, fx: Fx, c: int, at: int) -> None:
         psl: int = ast_stmt_list(a, pids)
         tsr: int = syn(a, thunk_str)
         fd: int = mk_FuncDef(a, pkx(tsr), pky(tsr), 0, 0, pkx(psl), pky(psl), ret_te, 0, pkx(bsl), pky(bsl), 1, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, ck.cur_line)
+        ck.inst_fds.append(fd)
         register_func(ck, a, fd)
         check_function_body(ck, a, fd)
     new_args: list[int] = [a.n[at + {{O:Attribute.obj}}]]
@@ -1114,18 +1266,28 @@ def check_generic_construct(ck: Ck, a: Ast, fx: Fx, g: int) -> int:
         gf_exp: list[int] = []
         for gfei in range(nt):
             gf_exp.append(type_expr_to_type(ck, a, stmt_at(a, targs, gfei)))
-        return instantiate_generic_func(ck, a, fx, gfd, gf_sym, args, gf_exp, True)
+        rt_gc: int = instantiate_generic_func(ck, a, fx, gfd, gf_sym, args, gf_exp, True)
+        # Zig: düğüm `generic_construct` kalır; codegen çağrıyı `resolved_class_name` hücresindeki somutlaştırılmış fonksiyon adından üretir.
+        msr_gf: int = ast_str_sym(ck, a, ck.last_inst_sym)
+        a.n[g + {{O:GenericConstruct.resolved_class_name}}] = pkx(msr_gf)
+        a.n[g + {{O:GenericConstruct.resolved_class_name}} + 1] = pky(msr_gf)
+        return rt_gc
     gcd: int = lookup_generic_class(ck, a, gn)
     if gcd >= 0:
         bound: list[int] = []
         for gi in range(nt):
             bound.append(type_expr_to_type(ck, a, stmt_at(a, targs, gi)))
         ct: int = instantiate_generic_class(ck, a, gcd, bound)
+        msr_gc: int = ast_str_sym(ck, a, ck.tt.xa[ct])
+        a.n[g + {{O:GenericConstruct.resolved_class_name}}] = pkx(msr_gc)
+        a.n[g + {{O:GenericConstruct.resolved_class_name}} + 1] = pky(msr_gc)
         ci: int = class_idx_of_type(ck, ct)
         isid: int = ck.cls_init[ci]
         if isid < 0:
             isid = ck.sig_empty
-        check_args_slice(ck, a, fx, args, isid, sym_of(ck, a, gn), True)
+        exp_gc: int = check_args_slice(ck, a, fx, args, isid, sym_of(ck, a, gn), True)
+        if exp_gc != args:
+            m2_put(ck.rw_call_args, 0, g, exp_gc)
         return ct
     if sref_eq(a, gn, "TaskLocal"):
         if nt != 1:
@@ -1260,7 +1422,9 @@ def check_tuple_lit(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> int:
             ts.append(exp_el)
         else:
             ts.append(et)
-    return instantiate_tuple_class(ck, ts)
+    tup_t: int = instantiate_tuple_class(ck, a, ts)
+    m2_put(ck.rw_expr, 0, e, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, sym_to_str(ck, ck.tt.xa[tup_t])), st, n, 0, 0, {{NONE}}, 0, 0, 0)))
+    return tup_t
 
 # `checkTernary`: `a if cond else b` (koşul bool, dallar aynı tipte ve desteklenen türde).
 def check_ternary(ck: Ck, a: Ast, fx: Fx, t: int, expected: int) -> int:
@@ -1299,7 +1463,11 @@ def check_comp_clauses(ck: Ck, a: Ast, fx: Fx, clauses: int, sv_sym: list[int], 
         ctag: int = a.n[cl]
         cpay: int = a.n[cl + 1]
         if ctag == {{T:CompClause.for_clause}}:
+            ck.last_for_it = -1
             elem_t: int = check_for_iterable(ck, a, fx, a.n[cpay + {{O:CompForClause.iterable}}])
+            if ck.last_for_it >= 0:
+                m2_put(ck.rw_for_it, 0, cpay, ck.last_for_it)
+                ck.last_for_it = -1
             vn: int = pk(a.n[cpay + {{O:CompForClause.var_name}}], a.n[cpay + {{O:CompForClause.var_name}} + 1])
             vsym: int = sym_of(ck, a, vn)
             sv_sym.append(vsym)
@@ -1332,7 +1500,9 @@ def check_list_comp(ck: Ck, a: Ast, fx: Fx, lc: int, elem_expected: int) -> int:
     restore_comp_scope(ck, fx, sv_sym, sv_prior)
     if elem_t == 4:
         fail2(ck, "TypeMismatch", "the comprehension element must produce a value")
-    return ty_list(ck.tt, elem_t)
+    res_t: int = ty_list(ck.tt, elem_t)
+    m2_put(ck.rw_comp, 0, lc, type_to_type_expr(ck, a, res_t))
+    return res_t
 
 def check_dict_comp(ck: Ck, a: Ast, fx: Fx, dc: int, val_expected: int) -> int:
     sv_sym: list[int] = []
@@ -1351,7 +1521,9 @@ def check_dict_comp(ck: Ck, a: Ast, fx: Fx, dc: int, val_expected: int) -> int:
         fail2(ck, "TypeMismatch", "the 'dict' key type can only be int/float/bool/str/bytes")
     if not dict_value_ok(ck, val_t):
         fail2(ck, "TypeMismatch", "the 'dict' value type can only be int/float/bool/str/bytes/class/list/dict")
-    return ty_dict(ck.tt, key_t, val_t)
+    res_t2: int = ty_dict(ck.tt, key_t, val_t)
+    m2_put(ck.rw_comp, 0, dc, type_to_type_expr(ck, a, res_t2))
+    return res_t2
 
 # `obj[lo:hi:step]` (list/str/bytes).
 def check_slice(ck: Ck, a: Ast, fx: Fx, sl: int) -> int:
@@ -1369,9 +1541,12 @@ def check_slice(ck: Ck, a: Ast, fx: Fx, sl: int) -> int:
         if bhi >= 0:
             if check_expr(ck, a, fx, bhi) != 0:
                 fail2(ck, "TypeMismatch", "slice bounds/step must be 'int'")
+        slo: int = a.n[sl + {{O:Slice.obj}}]
         lo_e: int = blo if blo >= 0 else mk_Expr_int_lit(a, 0)
         hi_e: int = bhi if bhi >= 0 else mk_Expr_int_lit(a, 9223372036854775807)
-        return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_slice", [a.n[sl + {{O:Slice.obj}}], lo_e, hi_e]))
+        srepl: int = mk_ident_call(a, "__nox_bytes_slice", [slo, lo_e, hi_e])
+        m2_put(ck.rw_expr, 0, sl, srepl)
+        return check_expr(ck, a, fx, srepl)
     if tt.tag[obj_t] != 5 and obj_t != 3:
         fail2(ck, "TypeMismatch", "slicing ('[a:b]') only works on list/str/bytes")
     lo: int = a.n[sl + {{O:Slice.lo}}]
@@ -1402,7 +1577,9 @@ def check_index(ck: Ck, a: Ast, fx: Fx, ip: int) -> int:
     tt: TT = ck.tt
     ie: int = a.n[ip + {{O:Index.index}}]
     if has_dunder(ck, obj_t, "__getitem__"):
-        return check_expr(ck, a, fx, mk_dunder_call(a, a.n[ip + {{O:Index.obj}}], "__getitem__", [ie]))
+        gre: int = mk_dunder_call(a, a.n[ip + {{O:Index.obj}}], "__getitem__", [ie])
+        m2_put(ck.rw_expr, 0, ip, gre)
+        return check_expr(ck, a, fx, gre)
     tci: int = class_idx_of_type(ck, obj_t)
     if is_tuple_cls(ck, tci):
         itag: int = a.n[ie]
@@ -1426,6 +1603,8 @@ def check_index(ck: Ck, a: Ast, fx: Fx, ip: int) -> int:
             mp_int(ck, tn)
             mp(ck, " elements)")
             raise mk_fail(ck, "TypeMismatch")
+        fsr_tup: int = syn(a, "f" + str(ki))
+        m2_put(ck.rw_expr, 0, ip, mk_Expr_attribute(a, mk_Attribute(a, a.n[ip + {{O:Index.obj}}], pkx(fsr_tup), pky(fsr_tup))))
         return ck.tup_e[ck.tup_s[tci] + ki]
     if tt.tag[obj_t] == 13:
         idx_t: int = check_expr(ck, a, fx, ie)
@@ -1443,7 +1622,9 @@ def check_index(ck: Ck, a: Ast, fx: Fx, ip: int) -> int:
         bit: int = check_expr(ck, a, fx, ie)
         if bit != 0:
             fail2(ck, "TypeMismatch", "a bytes index must be an int")
-        return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_index", [a.n[ip + {{O:Index.obj}}], ie]))
+        birepl: int = mk_ident_call(a, "__nox_bytes_index", [a.n[ip + {{O:Index.obj}}], ie])
+        m2_put(ck.rw_expr, 0, ip, birepl)
+        return check_expr(ck, a, fx, birepl)
     lt: int = check_expr(ck, a, fx, ie)
     if lt != 0:
         mp(ck, "a list index must be an int")
@@ -1478,6 +1659,7 @@ def check_identifier(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
             mp_sym(ck, sym)
             mp(ck, "' is an 'async def' function and cannot be used as a value")
             raise mk_fail(ck, "TypeMismatch")
+        m2_put(ck.fn_used_val, 0, sym, 1)
         fi: int = ck.fmap.vv[fe]
         ty_func_begin(ck.tt)
         st: int = ck.fps[fi]
@@ -1496,6 +1678,7 @@ def check_identifier(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
             mp_sym(ck, sym)
             mp(ck, "' is an 'async def' function and cannot be used as a value")
             raise mk_fail(ck, "TypeMismatch")
+        m2_put(ck.fn_used_val, 0, mn_sym, 1)
         ty_func_begin(ck.tt)
         st2: int = ck.fps[rfi]
         for i2 in range(ck.fpn[rfi]):
@@ -1511,9 +1694,13 @@ def check_unary(ck: Ck, a: Ast, fx: Fx, u: int) -> int:
     t: int = check_expr(ck, a, fx, opnd)
     tt: TT = ck.tt
     if op == {{E:UnaryOp.neg}} and has_dunder(ck, t, "__neg__"):
-        return check_expr(ck, a, fx, mk_dunder_call(a, opnd, "__neg__", []))
+        nre: int = mk_dunder_call(a, opnd, "__neg__", [])
+        m2_put(ck.rw_expr, 0, u, nre)
+        return check_expr(ck, a, fx, nre)
     if op == {{E:UnaryOp.invert}} and has_dunder(ck, t, "__invert__"):
-        return check_expr(ck, a, fx, mk_dunder_call(a, opnd, "__invert__", []))
+        ire: int = mk_dunder_call(a, opnd, "__invert__", [])
+        m2_put(ck.rw_expr, 0, u, ire)
+        return check_expr(ck, a, fx, ire)
     if op == {{E:UnaryOp.neg}}:
         if not is_numeric_t(ck, t):
             mp(ck, "unary '-' can only be applied to numeric types")
@@ -1574,9 +1761,14 @@ def try_operator_overload(ck: Ck, a: Ast, fx: Fx, b: int, left: int, right: int,
     if op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}:
         if not has_dunder(ck, r, "__contains__"):
             return -1
-        rt: int = check_expr(ck, a, fx, mk_dunder_call(a, right, "__contains__", [left]))
+        dc1: int = mk_dunder_call(a, right, "__contains__", [left])
+        rt: int = check_expr(ck, a, fx, dc1)
         if rt != 2:
             fail2(ck, "TypeMismatch", "'__contains__' must return bool")
+        if op == {{E:BinaryOp.not_in}}:
+            m2_put(ck.rw_expr, 0, b, mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, dc1)))
+        else:
+            m2_put(ck.rw_expr, 0, b, dc1)
         return 2
     lc: bool = dunder_class_ok(ck, l)
     rc: bool = dunder_class_ok(ck, r)
@@ -1586,10 +1778,14 @@ def try_operator_overload(ck: Ck, a: Ast, fx: Fx, b: int, left: int, right: int,
     if len(base) > 0:
         fwd: str = "__" + base + "__"
         if lc and has_dunder(ck, l, fwd):
-            return check_expr(ck, a, fx, mk_dunder_call(a, left, fwd, [right]))
+            dc3: int = mk_dunder_call(a, left, fwd, [right])
+            m2_put(ck.rw_expr, 0, b, dc3)
+            return check_expr(ck, a, fx, dc3)
         refl: str = "__r" + base + "__"
         if rc and has_dunder(ck, r, refl):
-            return check_expr(ck, a, fx, mk_dunder_call(a, right, refl, [left]))
+            dc4: int = mk_dunder_call(a, right, refl, [left])
+            m2_put(ck.rw_expr, 0, b, dc4)
+            return check_expr(ck, a, fx, dc4)
         return -1
     dname: str = ""
     if op == {{E:BinaryOp.eq}}:
@@ -1607,17 +1803,21 @@ def try_operator_overload(ck: Ck, a: Ast, fx: Fx, b: int, left: int, right: int,
     else:
         return -1
     if lc and has_dunder(ck, l, dname):
-        rt2: int = check_expr(ck, a, fx, mk_dunder_call(a, left, dname, [right]))
+        dc5: int = mk_dunder_call(a, left, dname, [right])
+        rt2: int = check_expr(ck, a, fx, dc5)
         if rt2 != 2:
             mp(ck, "'")
             mp(ck, dname)
             mp(ck, "' must return bool")
             raise mk_fail(ck, "TypeMismatch")
+        m2_put(ck.rw_expr, 0, b, dc5)
         return 2
     if op == {{E:BinaryOp.ne}} and lc and has_dunder(ck, l, "__eq__"):
-        rt3: int = check_expr(ck, a, fx, mk_dunder_call(a, left, "__eq__", [right]))
+        dc6: int = mk_dunder_call(a, left, "__eq__", [right])
+        rt3: int = check_expr(ck, a, fx, dc6)
         if rt3 != 2:
             fail2(ck, "TypeMismatch", "'__eq__' must return bool")
+        m2_put(ck.rw_expr, 0, b, mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, dc6)))
         return 2
     rname: str = ""
     if op == {{E:BinaryOp.lt}}:
@@ -1629,12 +1829,14 @@ def try_operator_overload(ck: Ck, a: Ast, fx: Fx, b: int, left: int, right: int,
     elif op == {{E:BinaryOp.ge}}:
         rname = "__le__"
     if len(rname) > 0 and rc and has_dunder(ck, r, rname):
-        rt4: int = check_expr(ck, a, fx, mk_dunder_call(a, right, rname, [left]))
+        dc7: int = mk_dunder_call(a, right, rname, [left])
+        rt4: int = check_expr(ck, a, fx, dc7)
         if rt4 != 2:
             mp(ck, "'")
             mp(ck, rname)
             mp(ck, "' must return bool")
             raise mk_fail(ck, "TypeMismatch")
+        m2_put(ck.rw_expr, 0, b, dc7)
         return 2
     return -1
 
@@ -1952,6 +2154,7 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
             li: int = tt.xa[l] if tt.tag[l] == 15 else l
             ri: int = tt.xa[r] if tt.tag[r] == 15 else r
             if li == ri:
+                m2_put(ck.rw_expr, 0, b, mk_Expr_binary(a, mk_Binary(a, op, a.n[b + {{O:Binary.left}}], a.n[b + {{O:Binary.right}}], a.n[b + {{O:Binary.is_form}}], a.n[b + {{O:Binary.fstring}}], 1, a.n[b + {{O:Binary.spread}}])))
                 return 2
         if l == r:
             return 2
@@ -1996,9 +2199,14 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
             return 2
         if tt.tag[r] == 18:
             if l == 0:
-                rt_b: int = check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_contains_byte", [a.n[b + {{O:Binary.right}}], a.n[b + {{O:Binary.left}}]]))
+                bc_in: int = mk_ident_call(a, "__nox_bytes_contains_byte", [a.n[b + {{O:Binary.right}}], a.n[b + {{O:Binary.left}}]])
+                rt_b: int = check_expr(ck, a, fx, bc_in)
                 if rt_b != 2:
                     fail2(ck, "TypeMismatch", "internal: __nox_bytes_contains_byte must return bool")
+                if op == {{E:BinaryOp.not_in}}:
+                    m2_put(ck.rw_expr, 0, b, mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, bc_in)))
+                else:
+                    m2_put(ck.rw_expr, 0, b, bc_in)
             elif tt.tag[l] != 18:
                 fail2(ck, "TypeMismatch", "only a bytes value or an int (0..255) can be searched for inside bytes with 'in'")
             return 2
@@ -2127,6 +2335,10 @@ def check_expr_expected(ck: Ck, a: Ast, fx: Fx, e: int, expected_in: int) -> int
                 if len(tstr_s) >= 11 and tstr_s[:11] == "__nox_Set__":
                     ci_s: int = class_idx(ck, tsym_s)
                     if ci_s >= 0 and ck.gcls_tn[ci_s] == 1:
+                        nsr_s: int = syn(a, "__nox_Set")
+                        msr_s: int = ast_str_sym(ck, a, tsym_s)
+                        tasl_s: int = ast_expr_list(a, [type_to_type_expr(ck, a, ck.gcls_te[ck.gcls_ts[ci_s]])])
+                        m2_put(ck.rw_expr, 0, ac, mk_Expr_generic_construct(a, mk_GenericConstruct(a, pkx(nsr_s), pky(nsr_s), pkx(tasl_s), pky(tasl_s), 0, 0, pkx(msr_s), pky(msr_s))))
                         return expected
             fail2(ck, "UnknownType", "the element type of set() cannot be inferred — declare the type as `s: set[int] = set()`")
         if a.n[acal] == {{T:Expr.identifier}} and sref_eq(a, pk(a.n[acal + 1], a.n[acal + 2]), "adopt"):
@@ -2163,14 +2375,14 @@ def check_expr_expected(ck: Ck, a: Ast, fx: Fx, e: int, expected_in: int) -> int
         if tt.tag[el] == 14:
             for i in range(n):
                 t: int = check_expr_expected(ck, a, fx, a.l[st + i], el)
-                if not assignable_or_coerce(ck, a, el, t):
+                if not assignable_or_coerce_slot(ck, a, el, t, a.l[st + i]):
                     mp(ck, "the list element does not match the expected function type")
                     raise mk_fail(ck, "TypeMismatch")
             return expected
         if tt.tag[el] == 6:
             for j0 in range(n):
                 t0: int = check_expr(ck, a, fx, a.l[st + j0])
-                if not assignable_or_coerce(ck, a, el, t0):
+                if not assignable_or_coerce_slot(ck, a, el, t0, a.l[st + j0]):
                     mp(ck, "the list element does not match the expected class type")
                     raise mk_fail(ck, "TypeMismatch")
             return expected
@@ -2272,9 +2484,13 @@ def check_print(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
                 raise mk_fail(ck, "TypeMismatch")
             pt: int = check_expr(ck, a, fx, arg)
             if ck.tt.tag[pt] == 18:
-                check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_repr", [arg]))
+                br_p: int = mk_ident_call(a, "__nox_bytes_repr", [arg])
+                check_expr(ck, a, fx, br_p)
+                m2_put(ck.rw_coerce, 0, arg, br_p)
             if has_dunder(ck, pt, "__str__"):
-                check_expr(ck, a, fx, mk_dunder_call(a, arg, "__str__", []))
+                st_p: int = mk_dunder_call(a, arg, "__str__", [])
+                check_expr(ck, a, fx, st_p)
+                m2_put(ck.rw_coerce, 0, arg, st_p)
     return 4
 
 # `len(x)`: str/list/dict/tuple (sınıf `__len__` kapsam dışı).
@@ -2285,15 +2501,21 @@ def check_len(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         raise mk_fail(ck, "ArgumentCountMismatch")
     t: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
     g: int = ck.tt.tag[t]
-    if is_tuple_cls(ck, class_idx_of_type(ck, t)):
+    tci_l: int = class_idx_of_type(ck, t)
+    if is_tuple_cls(ck, tci_l):
+        m2_put(ck.rw_expr, 0, c, mk_Expr_int_lit(a, ck.tup_n[tci_l]))
         return 0
     if has_dunder(ck, t, "__len__"):
-        rt_l: int = check_expr(ck, a, fx, mk_dunder_call(a, stmt_at(a, args, 0), "__len__", []))
+        lc_u: int = mk_dunder_call(a, stmt_at(a, args, 0), "__len__", [])
+        rt_l: int = check_expr(ck, a, fx, lc_u)
         if rt_l != 0:
             fail2(ck, "TypeMismatch", "'__len__' must return an int")
+        m2_put(ck.rw_expr, 0, c, lc_u)
         return 0
     if g == 18:
-        return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_len", [stmt_at(a, args, 0)]))
+        bc_l: int = mk_ident_call(a, "__nox_bytes_len", [stmt_at(a, args, 0)])
+        m2_put(ck.rw_expr, 0, c, bc_l)
+        return check_expr(ck, a, fx, bc_l)
     if t != 3 and g != 5 and g != 13:
         mp(ck, "'len' only works on str/list/dict/bytes/tuple (define `__len__` for classes)")
         raise mk_fail(ck, "TypeMismatch")
@@ -2540,7 +2762,9 @@ def check_bind_method(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
     if fe >= 0:
         return ck.cls_fields.vv[fe]
     if ck.props.live > 0 and find_property(ck, ci, asym) >= 0:
-        return check_expr(ck, a, fx, mk_dunder_call(a, stmt_at(a, args, 0), astr, []))
+        bm_pd: int = mk_dunder_call(a, stmt_at(a, args, 0), astr, [])
+        m2_put(ck.rw_expr, 0, c, bm_pd)
+        return check_expr(ck, a, fx, bm_pd)
     me: int = m2_get(ck.cls_meths, ci, asym)
     if me >= 0:
         msid: int = ck.cls_meths.vv[me]
@@ -2561,6 +2785,8 @@ def check_bind_method(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         if oe >= 0:
             own_sym = ck.cls_meth_owners.vv[oe]
         check_capability_call(ck, sym_lit(ck, sym_to_str(ck, own_sym) + "." + astr))
+        if is_flat_enum_class(ck, a, csym):
+            m2_put(ck.rw_expr, 0, c, mk_ident_call(a, "__nox_bind_method", [mk_flat_receiver(a, stmt_at(a, args, 0), sym_to_str(ck, csym)), stmt_at(a, args, 1)]))
         ty_func_begin(ck.tt)
         st: int = ck.fps[msid]
         for j in range(ck.fpn[msid]):
@@ -2615,23 +2841,31 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             mp(ck, "'repr' does not work on function/None values")
             raise mk_fail(ck, "TypeMismatch")
         if tt.tag[rt] == 18:
-            return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_repr", [stmt_at(a, args, 0)]))
+            br_c: int = mk_ident_call(a, "__nox_bytes_repr", [stmt_at(a, args, 0)])
+            m2_put(ck.rw_expr, 0, c, br_c)
+            return check_expr(ck, a, fx, br_c)
         return 3
     if sref_eq(a, cv, "bytes"):
         bsym: int = sym_of(ck, a, cv)
         if m2_get(ck.fmap, 0, bsym) < 0 and class_idx(ck, bsym) < 0:
             if n == 0:
+                m2_put(ck.rw_expr, 0, c, mk_Expr_bytes_lit(a, 0, 0))
                 return ty_mk(tt, 18, 0, 0)
             if n != 1:
                 fail2(ck, "ArgumentCountMismatch", "'bytes' takes 0 or 1 argument")
             a0_b: int = stmt_at(a, args, 0)
             at_b: int = check_expr(ck, a, fx, a0_b)
             if tt.tag[at_b] == 18:
+                m2_put(ck.rw_expr, 0, c, a0_b)
                 return at_b
             if tt.tag[at_b] == 5 and tt.xa[at_b] == 0:
-                return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_new_ints", [a0_b]))
+                bn_i: int = mk_ident_call(a, "__nox_bytes_new_ints", [a0_b])
+                m2_put(ck.rw_expr, 0, c, bn_i)
+                return check_expr(ck, a, fx, bn_i)
             if tt.tag[at_b] == 5 and tt.tag[tt.xa[at_b]] == 16:
-                return check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_new", [a0_b]))
+                bn_u: int = mk_ident_call(a, "__nox_bytes_new", [a0_b])
+                m2_put(ck.rw_expr, 0, c, bn_u)
+                return check_expr(ck, a, fx, bn_u)
             if at_b == 3:
                 fail2(ck, "TypeMismatch", "'bytes' cannot take a str: use s.encode()")
             fail2(ck, "TypeMismatch", "'bytes' takes a list[int]/list[u8] or a bytes value")
@@ -2641,9 +2875,11 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             argc_fail(ck, a, cv, "1 argument")
         st: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
         if has_dunder(ck, st, "__str__"):
-            rt_s: int = check_expr(ck, a, fx, mk_dunder_call(a, stmt_at(a, args, 0), "__str__", []))
+            sc_u: int = mk_dunder_call(a, stmt_at(a, args, 0), "__str__", [])
+            rt_s: int = check_expr(ck, a, fx, sc_u)
             if rt_s != 3:
                 fail2(ck, "TypeMismatch", "'__str__' must return a str")
+            m2_put(ck.rw_expr, 0, c, sc_u)
             return 3
         sg: int = tt.tag[st]
         if sg == 5 or sg == 13 or sg == 6:
@@ -3005,7 +3241,16 @@ def try_generic_enum_expected(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> 
     if cargs < 0:
         esl: int = list_put_slice(a, [])
         cargs = esl
-    return instantiate_generic_func(ck, a, fx, ck.gfn.vv[gfe], fn_sym, cargs, targs, True)
+    # Zig `tryGenericEnumExpected`: AÇIK tip argümanlı bir `generic_construct` (`Enum__Varyant[T...](args)`) kurulur, denetlenir ve ifadenin yerine yazılır.
+    te_ids: list[int] = []
+    for tei in range(len(targs)):
+        te_ids.append(type_to_type_expr(ck, a, targs[tei]))
+    tesl: int = list_put_slice(a, te_ids)
+    gnm: int = ast_str_sym(ck, a, fn_sym)
+    ge_node: int = mk_Expr_generic_construct(a, mk_GenericConstruct(a, pkx(gnm), pky(gnm), pkx(tesl), pky(tesl), pkx(cargs), pky(cargs), {{NONE}}, 0))
+    ret_ge: int = check_expr(ck, a, fx, ge_node)
+    m2_put(ck.rw_expr, 0, a.n[e + 1], ge_node)
+    return ret_ge
 
 def try_resolve_generic_enum_call(ck: Ck, a: Ast, fx: Fx, c: int) -> None:
     cal: int = a.n[c + {{O:Call.callee}}]
@@ -3036,6 +3281,7 @@ def ensure_static_inst(ck: Ck, a: Ast, owner_sym: int, recv_sym: int, msym: int,
     empty_bnd: Map2 = Map2()
     nb: int = subst_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), empty_bnd)
     conc: int = mk_FuncDef(a, pkx(msr), pky(msr), 0, 0, a.n[fd + {{O:FuncDef.params}}], a.n[fd + {{O:FuncDef.params}} + 1], a.n[fd + {{O:FuncDef.return_type}}], a.n[fd + {{O:FuncDef.ret_omitted}}], pkx(nb), pky(nb), a.n[fd + {{O:FuncDef.is_async}}], 0, 0, {{NONE}}, 0, 0, 0, 0, 0, a.n[fd + {{O:FuncDef.allow_await}}], a.n[fd + {{O:FuncDef.line}}])
+    ck.inst_fds.append(conc)
     register_func(ck, a, conc)
     if is_cls:
         m2_put(ck.cls_alias_by_fn, 0, msym_out, recv_sym)
@@ -3335,6 +3581,7 @@ def try_enum_intrinsic(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             mp_int(ck, n)
             mp(ck, " (use `_` to ignore a field)")
             raise mk_fail(ck, "ArgumentCountMismatch")
+        m2_put(ck.rw_expr, 0, c, mk_Expr_int_lit(a, 0))
         return 0
     if sref_eq(a, cv, "__nox_payload"):
         if nargs != 5 or a.n[stmt_at(a, cargs, 2)] != {{T:Expr.string_lit}} or a.n[stmt_at(a, cargs, 3)] != {{T:Expr.int_lit}} or a.n[stmt_at(a, cargs, 4)] != {{T:Expr.string_lit}}:
@@ -3372,7 +3619,9 @@ def try_enum_intrinsic(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             mp(ck, "'")
             raise mk_fail(ck, "UndefinedAttribute")
         slot_sr: int = syn(a, "_" + sref_str(a, vsr2) + "_" + sref_str(a, pk(a.n[fld + {{O:FieldDecl.name}}], a.n[fld + {{O:FieldDecl.name}} + 1])))
-        return check_expr(ck, a, fx, mk_Expr_attribute(a, mk_Attribute(a, stmt_at(a, cargs, 0), pkx(slot_sr), pky(slot_sr))))
+        attr_e2: int = mk_Expr_attribute(a, mk_Attribute(a, stmt_at(a, cargs, 0), pkx(slot_sr), pky(slot_sr)))
+        m2_put(ck.rw_expr, 0, c, attr_e2)
+        return check_expr(ck, a, fx, attr_e2)
     if nargs != 3 or a.n[stmt_at(a, cargs, 2)] != {{T:Expr.string_lit}}:
         return -1
     cd3: int = enum_def_of(ck, a, fx, stmt_at(a, cargs, 0), stmt_at(a, cargs, 1), "match")
@@ -3436,6 +3685,7 @@ def try_enum_intrinsic(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             mp(ck, partial[pi])
         mp(ck, " are only partly covered (a literal, nested pattern or guard can fail; add a plain case for them or a `case _:`)")
         raise mk_fail(ck, "TypeMismatch")
+    m2_put(ck.rw_expr, 0, c, mk_Expr_int_lit(a, 0))
     return 0
 
 def rn_expr(a: Ast, e: int, from_s: str, to_sr: int) -> None:
@@ -3693,7 +3943,13 @@ def check_call_inner(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         raise mk_fail(ck, "TypeMismatch")
     if gfi >= 0:
         check_capability_call(ck, sym)
-        return instantiate_generic_func(ck, a, fx, ck.gfn.vv[gfi], sym, sl_at(a, c, {{O:Call.args}}), [], False)
+        ck.last_exp_args = -1
+        rt_gf: int = instantiate_generic_func(ck, a, fx, ck.gfn.vv[gfi], sym, sl_at(a, c, {{O:Call.args}}), [], False)
+        a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, ck.last_inst_sym))
+        if ck.last_exp_args >= 0:
+            m2_put(ck.rw_call_args, 0, c, ck.last_exp_args)
+            ck.last_exp_args = -1
+        return rt_gf
     if fi < 0 and ci < 0:
         # `from X.Y import foo [as bar]` ile bağlanan çıplak çağrı (yerel tanım her zaman öncelikli)
         fie: int = m2_get(ck.fimp, 0, sym)
@@ -3709,8 +3965,11 @@ def check_call_inner(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         raise mk_fail(ck, "TypeMismatch")
     if fi >= 0:
         sid: int = ck.fmap.vv[fi]
-        if m2_get(ck.ext_err_kind, 0, sym) >= 0:
+        if m2_get(ck.ext_err_kind, 0, sym) >= 0 and m2_get(ck.ext_err_building, 0, sym) < 0:
             check_extern_errors_call(ck, a, sym)
+            hsym_e: int = ensure_errors_helper(ck, a, sym)
+            hsr_e: int = ast_str_sym(ck, a, hsym_e)
+            a.n[c + {{O:Call.callee}}] = mk_Expr_identifier(a, pkx(hsr_e), pky(hsr_e))
         if m2_get(ck.ext_cb_idx, 0, sym) >= 0:
             check_extern_callback_args(ck, a, fx, sid, c, sym)
         else:
@@ -3735,9 +3994,110 @@ def declare_var_checked(ck: Ck, fx: Fx, sym: int, ty: int) -> None:
         mp(ck, "' (use a different name)")
         raise mk_fail(ck, "TypeMismatch")
 
+def try_fuse_tuple_unpack(ck: Ck, a: Ast, fx: Fx, s: int, i: int, st: int) -> bool:
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    if a.n[kn] != {{T:StmtKind.var_decl}}:
+        return False
+    v: int = a.n[kn + 1]
+    vte: int = a.n[v + {{O:VarDecl.type_expr}}]
+    if not (a.n[vte] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[vte + 1], a.n[vte + 2]), "__infer")):
+        return False
+    nm: int = pk(a.n[v + {{O:VarDecl.name}}], a.n[v + {{O:VarDecl.name}} + 1])
+    n: int = parse_trailing_int_sref(a, nm)
+    if n < 2 or n > 8 or i + n >= pky(s):
+        return False
+    val_e: int = a.n[v + {{O:VarDecl.value}}]
+    vals: list[int] = []
+    is_divmod: bool = False
+    if a.n[val_e] == {{T:Expr.tuple_lit}}:
+        el_n: int = a.n[val_e + 2]
+        if el_n != n:
+            return False
+        el_st: int = a.n[val_e + 1]
+        for ei in range(n):
+            el: int = a.l[el_st + ei]
+            etg: int = a.n[el]
+            if etg == {{T:Expr.none_lit}} or etg == {{T:Expr.lambda}}:
+                return False
+            if etg == {{T:Expr.list_lit}} and a.n[el + 2] == 0:
+                return False
+            if etg == {{T:Expr.dict_lit}} and a.n[el + 2] == 0:
+                return False
+            vals.append(el)
+    elif a.n[val_e] == {{T:Expr.call}}:
+        vc: int = a.n[val_e + 1]
+        vcal: int = a.n[vc + {{O:Call.callee}}]
+        vargs: int = sl_at(a, vc, {{O:Call.args}})
+        if a.n[vcal] == {{T:Expr.identifier}} and sref_eq(a, pk(a.n[vcal + 1], a.n[vcal + 2]), "divmod") and pky(vargs) == 2 and n == 2 and m2_get(ck.fmap, 0, sym_lit(ck, "divmod")) < 0:
+            da0: int = stmt_at(a, vargs, 0)
+            da1: int = stmt_at(a, vargs, 1)
+            if a.n[da0] == {{T:Expr.kwarg}} or a.n[da1] == {{T:Expr.kwarg}}:
+                return False
+            vals.append(da0)
+            vals.append(da1)
+            is_divmod = True
+        else:
+            return False
+    else:
+        return False
+    for j in range(n):
+        ks: int = stmt_at(a, s, i + 1 + j)
+        kkn: int = a.n[ks + {{O:Stmt.kind}}]
+        ktg: int = a.n[kkn]
+        kval: int = -1
+        if ktg == {{T:StmtKind.var_decl}}:
+            kval = a.n[a.n[kkn + 1] + {{O:VarDecl.value}}]
+        elif ktg == {{T:StmtKind.assign}}:
+            kval = a.n[a.n[kkn + 1] + {{O:Assign.value}}]
+        else:
+            return False
+        if a.n[kval] != {{T:Expr.attribute}}:
+            return False
+        kat: int = a.n[kval + 1]
+        kobj: int = a.n[kat + {{O:Attribute.obj}}]
+        if a.n[kobj] != {{T:Expr.identifier}} or not sref_eq_ref(a, pk(a.n[kobj + 1], a.n[kobj + 2]), nm):
+            return False
+        if not sref_eq(a, pk(a.n[kat + {{O:Attribute.attr}}], a.n[kat + {{O:Attribute.attr}} + 1]), "f" + str(j)):
+            return False
+    ck.ext_cnt = ck.ext_cnt + 1
+    fid: int = ck.ext_cnt
+    line: int = a.n[st + {{O:Stmt.line}}]
+    span: int = a.n[st + {{O:Stmt.span}}]
+    tnms: list[int] = []
+    for ti in range(n):
+        tnms.append(syn(a, "__nox_tv_" + str(fid) + "_" + str(ti)))
+    inf_sr: int = syn(a, "__infer")
+    inf_te: int = mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr))
+    out_s: list[int] = []
+    for oi in range(n):
+        vd_o: int = mk_VarDecl(a, pkx(tnms[oi]), pky(tnms[oi]), inf_te, vals[oi], 0, -1, {{NONE}}, 0)
+        out_s.append(mk_Stmt(a, mk_StmtKind_var_decl(a, vd_o), line, span))
+    for ui in range(n):
+        ks2: int = stmt_at(a, s, i + 1 + ui)
+        kkn2: int = a.n[ks2 + {{O:Stmt.kind}}]
+        ktg2: int = a.n[kkn2]
+        kpay2: int = a.n[kkn2 + 1]
+        val2: int = mk_Expr_identifier(a, pkx(tnms[ui]), pky(tnms[ui]))
+        if is_divmod:
+            op2: int = {{E:BinaryOp.floordiv}} if ui == 0 else {{E:BinaryOp.mod}}
+            val2 = mk_Expr_binary(a, mk_Binary(a, op2, mk_Expr_identifier(a, pkx(tnms[0]), pky(tnms[0])), mk_Expr_identifier(a, pkx(tnms[1]), pky(tnms[1])), 0, 0, 0, 0))
+        nk2: int = -1
+        if ktg2 == {{T:StmtKind.var_decl}}:
+            nk2 = mk_StmtKind_var_decl(a, mk_VarDecl(a, a.n[kpay2 + {{O:VarDecl.name}}], a.n[kpay2 + {{O:VarDecl.name}} + 1], a.n[kpay2 + {{O:VarDecl.type_expr}}], val2, a.n[kpay2 + {{O:VarDecl.infer_assign}}], a.n[kpay2 + {{O:VarDecl.class_attr}}], a.n[kpay2 + {{O:VarDecl.unpack_origin}}], a.n[kpay2 + {{O:VarDecl.unpack_origin}} + 1]))
+        else:
+            nk2 = mk_StmtKind_assign(a, mk_Assign(a, a.n[kpay2 + {{O:Assign.target}}], val2, a.n[kpay2 + {{O:Assign.ann}}]))
+        out_s.append(mk_Stmt(a, nk2, a.n[ks2 + {{O:Stmt.line}}], a.n[ks2 + {{O:Stmt.span}}]))
+        a.n[kkn2] = {{T:StmtKind.pass_stmt}}
+    osl: int = list_put_slice(a, out_s)
+    a.n[st + {{O:Stmt.kind}}] = mk_StmtKind_if_stmt(a, mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(osl), pky(osl), 0, 0, {{NONE}}, 0, 0, -1, 0))
+    check_stmt(ck, a, fx, st)
+    return True
+
 def check_block(ck: Ck, a: Ast, fx: Fx, s: int) -> None:
     for i in range(pky(s)):
-        check_stmt(ck, a, fx, stmt_at(a, s, i))
+        st: int = stmt_at(a, s, i)
+        if not try_fuse_tuple_unpack(ck, a, fx, s, i, st):
+            check_stmt(ck, a, fx, st)
 
 def check_walrus_decl(ck: Ck, a: Ast, fx: Fx, pay: int, nm: int, sym: int) -> None:
     if fx.scope == ck.top_scope and fx.ret < 0:
@@ -3775,6 +4135,7 @@ def check_walrus_decl(ck: Ck, a: Ast, fx: Fx, pay: int, nm: int, sym: int) -> No
         mp(ck, "' does not produce a type (a call that returns None cannot be assigned)")
         raise mk_fail(ck, "TypeMismatch")
     declare_var_checked(ck, fx, sym, t)
+    m2_put(ck.rw_infer, 0, pay, type_to_type_expr(ck, a, t))
     if m2_get(fx.infer_lines, 0, sym) < 0:
         m2_put(fx.infer_lines, 0, sym, ck.cur_line)
 
@@ -3807,7 +4168,7 @@ def check_infer_var_decl(ck: Ck, a: Ast, fx: Fx, pay: int, nm: int, sym: int) ->
             da1: int = stmt_at(a, vargs, 1)
             if a.n[da0] != {{T:Expr.kwarg}} and a.n[da1] != {{T:Expr.kwarg}}:
                 dt: int = numeric_promote(ck, check_expr(ck, a, fx, da0), check_expr(ck, a, fx, da1))
-                t = instantiate_tuple_class(ck, [dt, dt])
+                t = instantiate_tuple_class(ck, a, [dt, dt])
     if t < 0:
         t = check_expr(ck, a, fx, val_e)
     if t == 4:
@@ -3833,6 +4194,7 @@ def check_infer_var_decl(ck: Ck, a: Ast, fx: Fx, pay: int, nm: int, sym: int) ->
     if ex >= 0 and ty_assignable(ck.tt, ex, t):
         declared = ex
     declare_var_checked(ck, fx, sym, declared)
+    m2_put(ck.rw_infer, 0, pay, type_to_type_expr(ck, a, declared))
 
 def is_synthetic_unpack_read(a: Ast, tag: int, pay: int) -> bool:
     val: int = -1
@@ -3883,7 +4245,7 @@ def mk_ident_node(a: Ast, s: str) -> int:
 def mk_attr_call_node(a: Ast, obj_e: int, attr_s: str, arg_list: int) -> int:
     asr: int = syn(a, attr_s)
     cal: int = mk_Expr_attribute(a, mk_Attribute(a, obj_e, pkx(asr), pky(asr)))
-    return mk_Expr_call(a, mk_Call(a, cal, pkx(arg_list), pky(arg_list), 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, cal, pkx(arg_list), pky(arg_list), 0, 0, {{NONE}}, 0, 0, 0))
 
 def try_check_element_grow_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
     if a.n[e] != {{T:Expr.call}}:
@@ -3915,9 +4277,10 @@ def try_check_element_grow_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
     s1: int = mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, tmp_name), sref_str(a, attr), sl_at(a, c, {{O:Call.args}}))), ck.cur_line, ck.cur_span)
     s2: int = mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, obj, mk_ident_node(a, tmp_name), {{NONE}})), ck.cur_line, ck.cur_span)
     tb: int = ast_stmt_list(a, [s0, s1, s2])
-    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(tb), pky(tb), 0, 0, 0, 0, 0, -1, 0)
+    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(tb), pky(tb), 0, 0, {{NONE}}, 0, 0, -1, 0)
     synth: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, ifp), ck.cur_line, ck.cur_span)
     check_stmt(ck, a, fx, synth)
+    ck.last_synth_kind = a.n[synth + {{O:Stmt.kind}}]
     return True
 
 def try_check_extend_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
@@ -3957,6 +4320,7 @@ def try_check_extend_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
     fp: int = mk_ForStmt(a, pkx(vsr), pky(vsr), iterable, pkx(fbody), pky(fbody), 0, 0, -1)
     synth: int = mk_Stmt(a, mk_StmtKind_for_stmt(a, fp), ck.cur_line, ck.cur_span)
     check_stmt(ck, a, fx, synth)
+    ck.last_synth_kind = a.n[synth + {{O:Stmt.kind}}]
     return True
 
 def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
@@ -3968,8 +4332,10 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
     ck.synth_follow = is_synthetic_unpack_read(a, tag, pay)
     if tag == {{T:StmtKind.expr_stmt}}:
         if try_check_element_grow_stmt(ck, a, fx, pay):
+            m2_put(ck.rw_stmt, 0, st, ck.last_synth_kind)
             return
         if try_check_extend_stmt(ck, a, fx, pay):
+            m2_put(ck.rw_stmt, 0, st, ck.last_synth_kind)
             return
         check_expr(ck, a, fx, pay)
         return
@@ -3985,7 +4351,7 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
             return
         declared: int = type_expr_to_type(ck, a, vte)
         value_t: int = check_expr_expected(ck, a, fx, a.n[pay + {{O:VarDecl.value}}], declared)
-        if not assignable_or_coerce(ck, a, declared, value_t):
+        if not assignable_or_coerce_slot(ck, a, declared, value_t, a.n[pay + {{O:VarDecl.value}}]):
             mp(ck, "type mismatch for '")
             mp_sref(ck, a, nm)
             mp(ck, "'")
@@ -3993,6 +4359,14 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
         declare_var_checked(ck, fx, sym_vd, declared)
         return
     if tag == {{T:StmtKind.assign}}:
+        tg_a: int = a.n[pay + {{O:Assign.target}}]
+        if a.n[tg_a] == {{T:Expr.identifier}} and a.n[pay + {{O:Assign.ann}}] < 0 and sref_eq(a, pk(a.n[tg_a + 1], a.n[tg_a + 2]), "_"):
+            usym: int = sym_lit(ck, "_")
+            if sc_lookup(ck, fx.scope, usym) < 0 and m2_get(ck.globs, 0, usym) < 0:
+                av_a: int = a.n[pay + {{O:Assign.value}}]
+                a.n[st + {{O:Stmt.kind}}] = mk_StmtKind_expr_stmt(a, av_a)
+                check_stmt(ck, a, fx, st)
+                return
         check_assign(ck, a, fx, pay)
         return
     if tag == {{T:StmtKind.if_stmt}}:
@@ -4050,7 +4424,7 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
             raise mk_fail(ck, "TypeMismatch")
         if pay >= 0:
             rt: int = check_expr_expected(ck, a, fx, pay, fx.ret)
-            if not assignable_or_coerce(ck, a, fx.ret, rt):
+            if not assignable_or_coerce_slot(ck, a, fx.ret, rt, pay):
                 mp(ck, "return type mismatch")
                 raise mk_fail(ck, "TypeMismatch")
         elif fx.ret != 4:
@@ -4062,17 +4436,38 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
         if is_af and not fx.in_async:
             fail2(ck, "TypeMismatch", "'async for' can only be used inside an 'async def' body or at the top level")
         if not is_af and try_fuse_enumerate_zip_for(ck, a, fx, pay):
+            m2_put(ck.rw_stmt, 0, st, ck.last_synth_kind)
             return
         it: int = a.n[pay + {{O:ForStmt.iterable}}]
         ck.lazy_for_iter = -1
+        ck.last_for_it = -1
+        ck.last_for_it_type = -1
         elem_t: int = check_for_iterable(ck, a, fx, it)
+        had_rewritten_it: bool = ck.last_for_it >= 0
+        eff_it: int = it
+        if had_rewritten_it:
+            eff_it = ck.last_for_it
+            m2_put(ck.rw_for_it, 0, pay, ck.last_for_it)
+            ck.last_for_it = -1
         if is_af and ck.lazy_for_iter < 0:
             fail2(ck, "TypeMismatch", "'async for' needs an async iterator (an 'AsyncIterator[T]' returned by an async generator)")
         if ck.lazy_for_iter >= 0:
             lzt: int = ck.lazy_for_iter
             ck.lazy_for_iter = -1
-            check_lazy_for(ck, a, fx, pay, lzt)
+            check_lazy_for(ck, a, fx, st, pay, lzt)
             return
+        is_rng_it: bool = False
+        if a.n[eff_it] == {{T:Expr.call}}:
+            ec_it: int = a.n[a.n[eff_it + 1] + {{O:Call.callee}}]
+            if a.n[ec_it] == {{T:Expr.identifier}} and sref_eq(a, pk(a.n[ec_it + 1], a.n[ec_it + 2]), "range"):
+                rsym_it: int = sym_lit(ck, "range")
+                if m2_get(ck.fmap, 0, rsym_it) < 0 and class_idx(ck, rsym_it) < 0:
+                    is_rng_it = True
+        is_local_list: bool = (not had_rewritten_it) and a.n[it] == {{T:Expr.identifier}} and sc_lookup_local(ck, fx.scope, sym_of(ck, a, pk(a.n[it + 1], a.n[it + 2]))) >= 0
+        if not is_rng_it and not is_local_list and ck.last_for_it_type >= 0:
+            ck.for_hoist_cnt = ck.for_hoist_cnt + 1
+            hsr_f: int = syn(a, "__nox_it_" + str(ck.for_hoist_cnt))
+            m2_put(ck.rw_for_hoist, 0, pay, mk_ForHoist(a, pkx(hsr_f), pky(hsr_f), type_to_type_expr(ck, a, ck.last_for_it_type)))
         vn: int = pk(a.n[pay + {{O:ForStmt.var_name}}], a.n[pay + {{O:ForStmt.var_name}} + 1])
         declare_var_checked(ck, fx, sym_of(ck, a, vn), elem_t)
         fx.loop = fx.loop + 1
@@ -4147,6 +4542,7 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
     if tag == {{T:StmtKind.with_stmt}}:
         if a.n[pay + {{O:WithStmt.is_async}}] != 0:
             check_async_with(ck, a, fx, pay)
+            m2_put(ck.rw_stmt, 0, st, ck.last_synth_kind)
             return
         check_with(ck, a, fx, pay)
         return
@@ -4181,10 +4577,13 @@ def check_nested_def(ck: Ck, a: Ast, fx: Fx, fd: int) -> int:
     ret: int = type_expr_to_type(ck, a, a.n[fd + {{O:FuncDef.return_type}}])
     in_async: bool = a.n[fd + {{O:FuncDef.allow_await}}] != 0 or a.n[fd + {{O:FuncDef.is_async}}] != 0
     ifx: Fx = Fx(inner, ret, in_async)
-    ifx.fn_path = fx.fn_path + "_" + sym_to_str(ck, sym_of(ck, a, pk(a.n[fd + {{O:FuncDef.name}}], a.n[fd + {{O:FuncDef.name}} + 1])))
+    nd_name: str = sym_to_str(ck, sym_of(ck, a, pk(a.n[fd + {{O:FuncDef.name}}], a.n[fd + {{O:FuncDef.name}} + 1])))
+    ifx.fn_path = fx.fn_path + "_" + nd_name
+    ifx.clos_path = fx.clos_path + "." + nd_name
     body: int = sl_at(a, fd, {{O:FuncDef.body}})
     check_block(ck, a, ifx, body)
     ck.last_nested_cap_id = cap_id
+    ck_record_closure(ck, ifx.clos_path, cap_id)
     if ret != 4 and not always_returns(a, body):
         mp(ck, "nested function '")
         mp_sref(ck, a, pk(a.n[fd + {{O:FuncDef.name}}], a.n[fd + {{O:FuncDef.name}} + 1]))
@@ -4220,7 +4619,10 @@ def check_lambda(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> int:
     for i in range(pky(lps)):
         sc_declare(ck, inner, sym_of(ck, a, pk(a.l[pkx(lps) + i * 2], a.l[pkx(lps) + i * 2 + 1])), tt.fp[tt.xa[expected] + i])
     ret: int = tt.xb[expected]
+    ck.lam_cnt = ck.lam_cnt + 1
+    lam_name: str = "__nox_lambda_" + str(ck.lam_cnt)
     ifx: Fx = Fx(inner, ret, False)
+    ifx.clos_path = fx.clos_path + "." + lam_name
     body: int = a.n[lam + {{O:Lambda.body}}]
     if ret == 4:
         if not try_check_extend_stmt(ck, a, ifx, body) and not try_check_element_grow_stmt(ck, a, ifx, body):
@@ -4245,6 +4647,19 @@ def check_lambda(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> int:
             mp_sym(ck, bsym)
             mp(ck, "' defined inside a loop/block — use the lambda inside a function, or define the variable at the top level")
             raise mk_fail(ck, "TypeMismatch")
+    lsr_l: int = syn(a, lam_name)
+    pids_l: list[int] = []
+    for li_p in range(pky(lps)):
+        lsr_p: int = pk(a.l[pkx(lps) + li_p * 2], a.l[pkx(lps) + li_p * 2 + 1])
+        pids_l.append(mk_Param(a, pkx(lsr_p), pky(lsr_p), 0, 0, 0, 0, type_to_type_expr(ck, a, tt.fp[tt.xa[expected] + li_p]), 0, {{NONE}}))
+    psl_l: int = list_put_slice(a, pids_l)
+    ret_te_l: int = type_to_type_expr(ck, a, ret)
+    bk_l: int = mk_StmtKind_expr_stmt(a, body) if ret == 4 else mk_StmtKind_return_stmt(a, body)
+    bsl_l: int = list_put_slice(a, [mk_Stmt(a, bk_l, ck.cur_line, ck.cur_span)])
+    fd_l: int = mk_FuncDef(a, pkx(lsr_l), pky(lsr_l), 0, 0, pkx(psl_l), pky(psl_l), ret_te_l, 0, pkx(bsl_l), pky(bsl_l), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, ck.cur_line)
+    m2_put(ck.rw_lambda, 0, lam, fd_l)
+    if fx.ret >= 0:
+        ck_record_closure(ck, fx.clos_path + "." + lam_name, ck.sc[inner])
     return expected
 
 # `checkDeferStmt`: çağrı, `None` dönen sentetik iç içe işlevin gövdesi olarak denetlenir (yakalamalar kapanış gibi).
@@ -4259,6 +4674,11 @@ def check_defer(ck: Ck, a: Ast, fx: Fx, d: int) -> None:
     ck.cur_span = -1
     if not try_check_extend_stmt(ck, a, ifx, ce) and not try_check_element_grow_stmt(ck, a, ifx, ce):
         check_expr(ck, a, ifx, ce)
+    ck.defer_cnt = ck.defer_cnt + 1
+    dname: str = "__defer$" + str(ck.defer_cnt)
+    ck.defer_synth_id.append(a.n[a.n[d] + {{O:Call.callee}}])
+    ck.defer_synth_nm.append(dname)
+    ck_record_closure(ck, fx.clos_path + "." + dname, ck.sc[inner])
 
 def scope_live_names(ck: Ck, scope: int) -> list[int]:
     out: list[int] = []
@@ -4472,9 +4892,10 @@ def try_fuse_enumerate_zip_for(ck: Ck, a: Ast, fx: Fx, f: int) -> bool:
     rng: int = mk_ident_call(a, "range", [mk_ident_node(a, n_name)])
     outer.append(mk_Stmt(a, mk_StmtKind_for_stmt(a, mk_ForStmt(a, pkx(ksr), pky(ksr), rng, pkx(ib), pky(ib), 0, 0, -1)), ck.cur_line, ck.cur_span))
     ob: int = ast_stmt_list(a, outer)
-    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(ob), pky(ob), 0, 0, 0, 0, 0, -1, 0)
+    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(ob), pky(ob), 0, 0, {{NONE}}, 0, 0, -1, 0)
     synth: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, ifp), ck.cur_line, ck.cur_span)
     check_stmt(ck, a, fx, synth)
+    ck.last_synth_kind = a.n[synth + {{O:Stmt.kind}}]
     return True
 
 def check_async_with(ck: Ck, a: Ast, fx: Fx, w: int) -> None:
@@ -4500,6 +4921,7 @@ def check_async_with(ck: Ck, a: Ast, fx: Fx, w: int) -> None:
     ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(ob), pky(ob), 0, 0, {{NONE}}, 0, 0, -1, 0)
     synth: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, ifp), ck.cur_line, ck.cur_span)
     check_stmt(ck, a, fx, synth)
+    ck.last_synth_kind = a.n[synth + {{O:Stmt.kind}}]
 
 def hoist_nested_async(ck: Ck, a: Ast, fx: Fx, st: int, fd: int) -> None:
     if pky(sl_at(a, fd, {{O:FuncDef.type_params}})) > 0:
@@ -4559,6 +4981,7 @@ def hoist_nested_async(ck: Ck, a: Ast, fx: Fx, st: int, fd: int) -> None:
     lsr: int = syn(a, lifted_str)
     cbody: int = subst_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), Map2())
     concrete: int = mk_FuncDef(a, pkx(lsr), pky(lsr), 0, 0, pkx(psl), pky(psl), a.n[fd + {{O:FuncDef.return_type}}], a.n[fd + {{O:FuncDef.ret_omitted}}], pkx(cbody), pky(cbody), 1, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, a.n[fd + {{O:FuncDef.allow_await}}], a.n[fd + {{O:FuncDef.line}}])
+    ck.inst_fds.append(concrete)
     register_func(ck, a, concrete)
     check_function_body(ck, a, concrete)
     lifted_sym: int = sym_lit(ck, lifted_str)
@@ -4592,7 +5015,7 @@ def is_fresh_cleanup_gen_call(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
         return m2_get(ck.cleanup_gens, 0, sym_lit(ck, key)) >= 0
     return False
 
-def check_lazy_for(ck: Ck, a: Ast, fx: Fx, f: int, it_t: int) -> None:
+def check_lazy_for(ck: Ck, a: Ast, fx: Fx, st: int, f: int, it_t: int) -> None:
     ck.ext_cnt = ck.ext_cnt + 1
     eid: int = ck.ext_cnt
     it_name: str = "__nox_lz_" + str(eid)
@@ -4621,9 +5044,10 @@ def check_lazy_for(ck: Ck, a: Ast, fx: Fx, f: int, it_t: int) -> None:
         loop_st = mk_Stmt(a, mk_StmtKind_try_stmt(a, mk_TryStmt(a, pkx(gs_sl), pky(gs_sl), 0, 0, pkx(fin_sl), pky(fin_sl), 0)), ck.cur_line, ck.cur_span)
     it_te: int = type_to_type_expr(ck, a, it_t)
     ob: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(itsr), pky(itsr), it_te, a.n[f + {{O:ForStmt.iterable}}], 0, 0, 0, 0)), ck.cur_line, ck.cur_span), loop_st])
-    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(ob), pky(ob), 0, 0, 0, 0, 0, -1, 0)
+    ifp: int = mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(ob), pky(ob), 0, 0, {{NONE}}, 0, 0, -1, 0)
     synth: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, ifp), ck.cur_line, ck.cur_span)
     check_stmt(ck, a, fx, synth)
+    m2_put(ck.rw_stmt, 0, st, a.n[synth + {{O:Stmt.kind}}])
 
 # `checkForIterable`: range(...) / list / str / dict / sınıf yineleyicisi. Dönüş: eleman tipi.
 def check_for_iterable(ck: Ck, a: Ast, fx: Fx, it: int) -> int:
@@ -4662,16 +5086,27 @@ def check_for_iterable(ck: Ck, a: Ast, fx: Fx, it: int) -> int:
                     ck.lazy_for_iter = t
                     return tt.xa[nxret]
     if has_dunder(ck, t, "__iter__"):
-        t = check_expr(ck, a, fx, mk_dunder_call(a, it, "__iter__", []))
+        it_c: int = mk_dunder_call(a, it, "__iter__", [])
+        ck.last_for_it = it_c
+        t = check_expr(ck, a, fx, it_c)
+    base_it: int = ck.last_for_it if ck.last_for_it >= 0 else it
     g: int = tt.tag[t]
     if g == 5:
+        ck.last_for_it_type = t
         return tt.xa[t]
     if t == 3:
+        ck.last_for_it = mk_ident_call(a, "__nox_str_chars", [base_it])
+        ck.last_for_it_type = ty_list(ck.tt, 3)
         return 3
     if g == 18:
-        check_expr(ck, a, fx, mk_ident_call(a, "__nox_bytes_ints", [it]))
+        bit: int = mk_ident_call(a, "__nox_bytes_ints", [base_it])
+        check_expr(ck, a, fx, bit)
+        ck.last_for_it = bit
+        ck.last_for_it_type = ty_list(ck.tt, 0)
         return 0
     if g == 13:
+        ck.last_for_it = mk_attr_call_node(a, base_it, "keys", pk(0, 0))
+        ck.last_for_it_type = ty_list(ck.tt, tt.xa[t])
         return tt.xa[t]
     mp(ck, "'for' cannot iterate over this expression (it must be a list/str/dict/range or a class with `__iter__`)")
     raise mk_fail(ck, "NotIterable")
@@ -4857,7 +5292,13 @@ def resolve_mangled_call(ck: Ck, a: Ast, fx: Fx, c: int, ms: int, nf_kind: int, 
     gfe: int = m2_get(ck.gfn, 0, ms)
     if gfe >= 0:
         check_capability_call(ck, ms)
-        return instantiate_generic_func(ck, a, fx, ck.gfn.vv[gfe], ms, sl_at(a, c, {{O:Call.args}}), [], False)
+        ck.last_exp_args = -1
+        rt_gf2: int = instantiate_generic_func(ck, a, fx, ck.gfn.vv[gfe], ms, sl_at(a, c, {{O:Call.args}}), [], False)
+        a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, ck.last_inst_sym))
+        if ck.last_exp_args >= 0:
+            m2_put(ck.rw_call_args, 0, c, ck.last_exp_args)
+            ck.last_exp_args = -1
+        return rt_gf2
     fe: int = m2_get(ck.fmap, 0, ms)
     if fe >= 0:
         if m2_get(ck.afn, 0, ms) >= 0:
@@ -4868,6 +5309,7 @@ def resolve_mangled_call(ck: Ck, a: Ast, fx: Fx, c: int, ms: int, nf_kind: int, 
         sid: int = ck.fmap.vv[fe]
         check_args_sig(ck, a, fx, c, sid, ms)
         check_capability_call(ck, ms)
+        a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, ms))
         return ck.fret[sid]
     ci: int = class_idx(ck, ms)
     if ci >= 0:
@@ -4875,6 +5317,7 @@ def resolve_mangled_call(ck: Ck, a: Ast, fx: Fx, c: int, ms: int, nf_kind: int, 
         if isid < 0:
             isid = ck.sig_empty
         check_args_sig(ck, a, fx, c, isid, ms)
+        a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, ms))
         return ty_class(ck.tt, ms)
     if nf_kind == 0:
         mp(ck, "'")
@@ -5287,7 +5730,7 @@ def mangle_name(ck: Ck, base: str, elems: list[int]) -> int:
     return sym_intern_list(tt, bs, 0, len(bs))
 
 # `instantiateTupleClass`: `tuple[T1, ..., Tn]` -> `tuple__T1_...` sentezlenmiş sınıfı (`f0..f{n-1}` alanları + `__init__`).
-def instantiate_tuple_class(ck: Ck, elems: list[int]) -> int:
+def instantiate_tuple_class(ck: Ck, a: Ast, elems: list[int]) -> int:
     sym: int = mangle_name(ck, "tuple", elems)
     if class_idx(ck, sym) >= 0:
         return ty_class(ck.tt, sym)
@@ -5315,6 +5758,27 @@ def instantiate_tuple_class(ck: Ck, elems: list[int]) -> int:
         pnms.append(fsym)
         ck.tup_e.append(et)
     ck.cls_init[ci] = new_sig(ck, ptys, pnms, 4)
+    msr_t: int = ast_str_sym(ck, a, sym)
+    self_sr: int = syn(a, "self")
+    ini_sr: int = syn(a, "__init__")
+    none_te: int = mk_TypeExpr_simple(a, pkx(syn(a, "None")), pky(syn(a, "None")))
+    t_fields: list[int] = []
+    t_params: list[int] = [mk_Param(a, pkx(self_sr), pky(self_sr), 0, 0, 0, 0, mk_TypeExpr_simple(a, pkx(msr_t), pky(msr_t)), 1, -1)]
+    t_body: list[int] = []
+    for ti in range(len(elems)):
+        fnm_t: int = syn(a, "f" + str(ti))
+        te_t: int = type_to_type_expr(ck, a, elems[ti])
+        t_fields.append(mk_FieldDecl(a, pkx(fnm_t), pky(fnm_t), te_t, 0))
+        t_params.append(mk_Param(a, pkx(fnm_t), pky(fnm_t), 0, 0, 0, 0, te_t, 0, -1))
+        asg_t: int = mk_Assign(a, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), pkx(fnm_t), pky(fnm_t))), mk_Expr_identifier(a, pkx(fnm_t), pky(fnm_t)), {{NONE}})
+        t_body.append(mk_Stmt(a, mk_StmtKind_assign(a, asg_t), 0, -1))
+    t_psl: int = list_put_slice(a, t_params)
+    t_bsl: int = list_put_slice(a, t_body)
+    t_msl: int = list_put_slice(a, [mk_FuncDef(a, pkx(ini_sr), pky(ini_sr), 0, 0, pkx(t_psl), pky(t_psl), none_te, 0, pkx(t_bsl), pky(t_bsl), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, 0)])
+    t_fsl: int = list_put_slice(a, t_fields)
+    t_cd: int = mk_ClassDef(a, pkx(msr_t), pky(msr_t), 0, 0, {{NONE}}, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, 0, 0, 0, pkx(t_msl), pky(t_msl), pkx(t_fsl), pky(t_fsl), 0, 0, 0, 0)
+    ck.cls_node[ci] = t_cd
+    ck.inst_cds.append(t_cd)
     return ty_class(ck.tt, sym)
 
 # ---- 3.6b: AST klonlama / tip ikamesi ve jenerik sınıflar (Zig `typeToTypeExpr` / `substitute*` / `instantiateGenericClass` / `resolveGenericBases`) ----
@@ -5853,6 +6317,7 @@ def instantiate_generic_class(ck: Ck, a: Ast, gcd: int, bound: list[int]) -> int
     m2_put(ck.cls_map, 0, mangled_sym, ci)
     cls_register(ck.tt, mangled_sym)
     ensure_class_sig(ck, a, ci)
+    ck.inst_cds.append(ccd)
     if gsym == sym_lit(ck, "nox_ffi_Callback") and len(bound) == 1 and ck.tt.tag[bound[0]] == 14:
         if m2_get(ck.cls_fields, ci, sym_lit(ck, "fn")) >= 0 and m2_get(ck.cls_fields, ci, sym_lit(ck, "box")) >= 0:
             m2_put(ck.ffi_cb_cls, 0, mangled_sym, bound[0])
@@ -6039,9 +6504,13 @@ def instantiate_generic_func(ck: Ck, a: Ast, fx: Fx, gfd: int, fn_sym: int, args
     for ki in range(na):
         if a.n[stmt_at(a, args, ki)] == {{T:Expr.kwarg}}:
             has_kw = True
+    my_exp_args: int = -1
+    my_eval_order: str = ""
     if has_kw or na < np or any_variadic(a, ps):
         args = expand_call_args(ck, a, ps, args, fn_sym)
         na = pky(args)
+        my_exp_args = args
+        my_eval_order = ck.last_eval_order
     if na != np:
         mp(ck, "'")
         mp_sym(ck, fn_sym)
@@ -6159,6 +6628,9 @@ def instantiate_generic_func(ck: Ck, a: Ast, fx: Fx, gfd: int, fn_sym: int, args
     if fe >= 0:
         csid: int = ck.fmap.vv[fe]
         check_lambda_args_against(ck, a, fx, csid, args)
+        ck.last_inst_sym = mangled_sym
+        ck.last_exp_args = my_exp_args
+        ck.last_eval_order = my_eval_order
         return ck.fret[csid]
     pids: list[int] = []
     for pi3 in range(np):
@@ -6169,10 +6641,14 @@ def instantiate_generic_func(ck: Ck, a: Ast, fx: Fx, gfd: int, fn_sym: int, args
     cbody: int = subst_stmts(ck, a, sl_at(a, gfd, {{O:FuncDef.body}}), bnd)
     msr: int = ast_str_sym(ck, a, mangled_sym)
     conc: int = mk_FuncDef(a, pkx(msr), pky(msr), 0, 0, pkx(psl), pky(psl), cret, a.n[gfd + {{O:FuncDef.ret_omitted}}], pkx(cbody), pky(cbody), a.n[gfd + {{O:FuncDef.is_async}}], 0, 0, {{NONE}}, 0, 0, 0, a.n[gfd + {{O:FuncDef.globals}}], a.n[gfd + {{O:FuncDef.globals}} + 1], a.n[gfd + {{O:FuncDef.allow_await}}], a.n[gfd + {{O:FuncDef.line}}])
+    ck.inst_fds.append(conc)
     register_func(ck, a, conc)
     check_function_body(ck, a, conc)
     sid: int = ck.fmap.vv[m2_get(ck.fmap, 0, mangled_sym)]
     check_lambda_args_against(ck, a, fx, sid, args)
+    ck.last_inst_sym = mangled_sym
+    ck.last_exp_args = my_exp_args
+    ck.last_eval_order = my_eval_order
     return ck.fret[sid]
 
 def extract_generic_methods(ck: Ck, a: Ast, body: int) -> None:
@@ -6229,6 +6705,14 @@ def extract_generic_methods(ck: Ck, a: Ast, body: int) -> None:
                 raise mk_fail(ck, "DuplicateDefinition")
             m2_put(ck.gmeth, csym, msym, m2)
             m2_put(ck.gm_names, 0, msym, 1)
+        kept_ms: list[int] = []
+        for k2 in range(pky(ms)):
+            m3: int = stmt_at(a, ms, k2)
+            if pky(sl_at(a, m3, {{O:FuncDef.type_params}})) == 0:
+                kept_ms.append(m3)
+        kms_sl: int = list_put_slice(a, kept_ms)
+        a.n[cd + {{O:ClassDef.methods}}] = pkx(kms_sl)
+        a.n[cd + {{O:ClassDef.methods}} + 1] = pky(kms_sl)
 
 def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     explicit: bool = a.n[callee] == {{T:Expr.index}}
@@ -6370,6 +6854,18 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
         finally:
             ck.cur_line = sv_cl
             ck.cur_span = sv_cs
+        def_cd: int = ck.cls_node[def_ci]
+        if def_cd >= 0:
+            old_ms: int = sl_at(a, def_cd, {{O:ClassDef.methods}})
+            new_ms: list[int] = []
+            for omi in range(pky(old_ms)):
+                new_ms.append(stmt_at(a, old_ms, omi))
+            new_ms.append(conc)
+            msl_gm: int = list_put_slice(a, new_ms)
+            a.n[def_cd + {{O:ClassDef.methods}}] = pkx(msl_gm)
+            a.n[def_cd + {{O:ClassDef.methods}} + 1] = pky(msl_gm)
+    msr_gm: int = ast_str_sym(ck, a, mangled_m)
+    a.n[c + {{O:Call.callee}}] = mk_Expr_attribute(a, mk_Attribute(a, obj, pkx(msr_gm), pky(msr_gm)))
     check_args_sig(ck, a, fx, c, sid, mangled_m)
     return ck.fret[sid]
 
@@ -6773,6 +7269,9 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
                 pe_b: int = m2_get(ck.cls_consts_prom, bi, ks_b)
                 if pe_b >= 0:
                     m2_put(ck.cls_consts_prom, idx, ks_b, ck.cls_consts_prom.vv[pe_b])
+                ve_b: int = m2_get(ck.cls_consts_val, bi, ks_b)
+                if ve_b >= 0:
+                    m2_put(ck.cls_consts_val, idx, ks_b, ck.cls_consts_val.vv[ve_b])
     mxs_sl: int = sl_at(a, cd, {{O:ClassDef.mixins}})
     for mxi in range(pky(mxs_sl)):
         mxsym: int = sym_of(ck, a, pk(a.l[pkx(mxs_sl) + mxi * 2], a.l[pkx(mxs_sl) + mxi * 2 + 1]))
@@ -6780,6 +7279,7 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
     saw_repr_c: bool = False
     saw_packed: bool = False
     c_decs: int = sl_at(a, cd, {{O:ClassDef.decorators}})
+    cls_decs: list[int] = []
     for cdi in range(pky(c_decs)):
         cdec: int = stmt_at(a, c_decs, cdi)
         cdn: int = pk(a.n[cdec + {{O:Decorator.name}}], a.n[cdec + {{O:Decorator.name}} + 1])
@@ -6803,6 +7303,7 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
             saw_packed = True
         else:
             parse_decorator_args(ck, a, cdec, csym)
+            cls_decs.append(cdec)
     lmode: int = 2 if saw_packed else (1 if saw_repr_c else 0)
     m2_put(ck.cls_layout, 0, idx, lmode)
     if has_base:
@@ -6895,6 +7396,18 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
         m2_put(ck.cls_consts_ty, idx, ksym, k_decl)
         m2_put(ck.cls_consts_owner, idx, ksym, kown)
         m2_put(ck.cls_consts_prom, idx, ksym, a.n[kd + {{O:ConstDecl.promoted}}])
+        kstored: int = kval
+        if kvt == {{T:Expr.int_lit}} and k_decl == 1:
+            kstored = mk_Expr_float_lit(a, int_to_f64_bits(a.n[kval + 1]))
+        elif kvt == {{T:Expr.unary}}:
+            kup_s: int = a.n[kval + 1]
+            kuo_s: int = a.n[kup_s + {{O:Unary.operand}}]
+            if a.n[kuo_s] == {{T:Expr.int_lit}}:
+                kiv: int = -a.n[kuo_s + 1]
+                kstored = mk_Expr_float_lit(a, int_to_f64_bits(kiv)) if k_decl == 1 else mk_Expr_int_lit(a, kiv)
+            elif a.n[kuo_s] == {{T:Expr.float_lit}}:
+                kstored = mk_Expr_float_lit(a, a.n[kuo_s + 1] ^ (-9223372036854775807 - 1))
+        m2_put(ck.cls_consts_val, idx, ksym, kstored)
     ck.cur_line = saved_line_k
     for j in range(pky(fs)):
         f: int = stmt_at(a, fs, j)
@@ -6916,6 +7429,9 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
         g: int = ck.tt.tag[ft]
         if ck.cls_synth[idx] == 0 and (g == 7 or g == 8 or g == 9 or g == 10 or g == 11):
             cls_set_nonarc(ck.tt, csym, 1)
+    has_own_init: bool = False
+    own_init_pnm: list[int] = []
+    own_init_pty: list[int] = []
     for k in range(pky(ms)):
         m2: int = stmt_at(a, ms, k)
         if pky(sl_at(a, m2, {{O:FuncDef.type_params}})) > 0:
@@ -6962,6 +7478,9 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
         ck.fdecl[sid] = pk(pkx(ps) + 1, pky(ps) - 1)
         if sref_eq(a, mname, "__init__"):
             ck.cls_init[idx] = sid
+            has_own_init = True
+            own_init_pnm = pnames
+            own_init_pty = tys
         else:
             msym: int = sym_of(ck, a, mname)
             ie: int = m2_get(ck.cls_meths, idx, msym)
@@ -6983,6 +7502,33 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
                     register_capability_decorator(ck, a, sym_lit(ck, mstr_q), sl_at(a, mdec, {{O:Decorator.args}}))
                 else:
                     parse_decorator_args(ck, a, mdec, sym_lit(ck, mstr_q))
+                    ck_record_dec(ck, a, sref_str(a, mname), mdec, pnames, tys, ret, 2, sym_to_str(ck, csym))
+    ctor_ps_idx: int = len(ck.ctor_pnm)
+    ctor_pn_val: int = 0
+    if has_own_init:
+        ctor_pn_val = len(own_init_pnm)
+        for ci_p in range(ctor_pn_val):
+            ck.ctor_pnm.append(sym_to_str(ck, own_init_pnm[ci_p]))
+            ck.ctor_pty.append(ty_str(ck, own_init_pty[ci_p]))
+    elif has_base:
+        bn_str: str = sym_to_str(ck, ck.cls_base[idx])
+        for bci in range(len(ck.ctor_cls)):
+            if ck.ctor_cls[bci] == bn_str:
+                bps: int = ck.ctor_ps[bci]
+                ctor_pn_val = ck.ctor_pn[bci]
+                for bpj in range(ctor_pn_val):
+                    ck.ctor_pnm.append(ck.ctor_pnm[bps + bpj])
+                    ck.ctor_pty.append(ck.ctor_pty[bps + bpj])
+                break
+    ck.ctor_cls.append(sym_to_str(ck, csym))
+    ck.ctor_ps.append(ctor_ps_idx)
+    ck.ctor_pn.append(ctor_pn_val)
+    for cd_i in range(len(cls_decs)):
+        cdec2: int = cls_decs[cd_i]
+        if has_own_init:
+            ck_record_dec(ck, a, sym_to_str(ck, csym), cdec2, own_init_pnm, own_init_pty, 4, 1, "")
+        else:
+            ck_record_dec(ck, a, sym_to_str(ck, csym), cdec2, [], [], 4, 1, "")
 
 # `funcSigEqlIgnoringSelf`: parametre tipleri (self hariç) ve dönüş tipi TypeId eşitliği (hash-consing ⇒ `types.eql`).
 def sig_eq_ignoring_self(ck: Ck, s1: int, s2: int) -> bool:
@@ -7118,6 +7664,7 @@ def check_method_body(ck: Ck, a: Ast, idx: int, m: int, is_init: bool) -> None:
     fx.self_cls = idx
     fx.is_init = is_init
     fx.fn_path = sym_to_str(ck, ck.cls_sym[idx]) + "_" + sym_to_str(ck, sym_of(ck, a, pk(a.n[m + {{O:FuncDef.name}}], a.n[m + {{O:FuncDef.name}} + 1])))
+    fx.clos_path = sym_to_str(ck, ck.cls_sym[idx]) + "." + sym_to_str(ck, sym_of(ck, a, pk(a.n[m + {{O:FuncDef.name}}], a.n[m + {{O:FuncDef.name}} + 1])))
     body: int = sl_at(a, m, {{O:FuncDef.body}})
     check_block(ck, a, fx, body)
     if ret != 4 and not always_returns(a, body):
@@ -7157,6 +7704,51 @@ def receiver_class_name(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
         return class_idx(ck, ck.fimp.vv[fe])
     return -1
 
+def int_to_f64_bits(v: int) -> int:
+    if v == 0:
+        return 0
+    neg: int = 0
+    u: int = v
+    if u < 0:
+        neg = 1
+        u = -u
+    ms: int = 0
+    t: int = u
+    while t > 1:
+        t = t >> 1
+        ms = ms + 1
+    mant: int = 0
+    if ms <= 52:
+        mant = (u << (52 - ms)) & 4503599627370495
+    else:
+        mant = (u >> (ms - 52)) & 4503599627370495
+    exp: int = 1023 + ms
+    bits: int = (exp << 52) | mant
+    if neg != 0:
+        bits = bits | (-9223372036854775807 - 1)
+    return bits
+
+def is_flat_enum_class(ck: Ck, a: Ast, csym: int) -> bool:
+    ci: int = class_idx(ck, csym)
+    if ci < 0:
+        return False
+    cd: int = ck.cls_node[ci]
+    if cd < 0:
+        return False
+    evs: int = sl_at(a, cd, {{O:ClassDef.enum_variants}})
+    nv: int = pky(evs)
+    if nv == 0:
+        return False
+    for i in range(nv):
+        ev: int = stmt_at(a, evs, i)
+        if pky(sl_at(a, ev, {{O:EnumVariant.fields}})) > 0:
+            return False
+    return True
+
+def mk_flat_receiver(a: Ast, obj: int, cls_name: str) -> int:
+    sr: int = syn(a, cls_name)
+    return mk_ident_call(a, "__nox_flat", [mk_Expr_string_lit(a, pkx(sr), pky(sr)), obj])
+
 def find_enum_variant(a: Ast, cd: int, attr: int) -> int:
     evs: int = sl_at(a, cd, {{O:ClassDef.enum_variants}})
     for i in range(pky(evs)):
@@ -7193,13 +7785,15 @@ def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
         astr_e: str = sref_str(a, attr)
         if len(astr_e) > 6 and astr_e[:6] == "__tag_":
             vsym_e: int = sym_lit(ck, astr_e[6:])
-            if find_enum_variant_sym(ck, a, gcd_e, vsym_e) < 0:
+            ev_e_tag: int = find_enum_variant_sym(ck, a, gcd_e, vsym_e)
+            if ev_e_tag < 0:
                 mp(ck, "enum '")
                 mp_sym(ck, gnm_e)
                 mp(ck, "' has no variant '")
                 mp_sym(ck, vsym_e)
                 mp(ck, "'")
                 raise mk_fail(ck, "UndefinedAttribute")
+            m2_put(ck.rw_expr, 0, at, mk_Expr_int_lit(a, a.n[ev_e_tag + {{O:EnumVariant.tag}}]))
             return 0
         ev_e: int = find_enum_variant(a, gcd_e, attr)
         if ev_e >= 0 and pky(sl_at(a, ev_e, {{O:EnumVariant.fields}})) == 0:
@@ -7224,21 +7818,34 @@ def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
             astr: str = sref_str(a, attr)
             if len(astr) > 6 and astr[:6] == "__tag_":
                 vsym: int = sym_lit(ck, astr[6:])
-                if find_enum_variant_sym(ck, a, rc_cd, vsym) < 0:
+                ev_c_tag: int = find_enum_variant_sym(ck, a, rc_cd, vsym)
+                if ev_c_tag < 0:
                     mp(ck, "enum '")
                     mp_sym(ck, ck.cls_sym[rc])
                     mp(ck, "' has no variant '")
                     mp_sym(ck, vsym)
                     mp(ck, "'")
                     raise mk_fail(ck, "UndefinedAttribute")
+                m2_put(ck.rw_expr, 0, at, mk_Expr_int_lit(a, a.n[ev_c_tag + {{O:EnumVariant.tag}}]))
+                return 0
             else:
                 ev: int = find_enum_variant(a, rc_cd, attr)
                 if ev >= 0 and pky(sl_at(a, ev, {{O:EnumVariant.fields}})) == 0:
                     cal: int = mk_Expr_attribute(a, mk_Attribute(a, obj, pkx(attr), pky(attr)))
                     esl: int = list_put_slice(a, [])
-                    return check_expr(ck, a, fx, mk_Expr_call(a, mk_Call(a, cal, pkx(esl), pky(esl), 0, 0, 0, 0, 0, 0)))
+                    ec0: int = mk_Expr_call(a, mk_Call(a, cal, pkx(esl), pky(esl), 0, 0, {{NONE}}, 0, 0, 0))
+                    m2_put(ck.rw_expr, 0, at, ec0)
+                    return check_expr(ck, a, fx, ec0)
         ce: int = m2_get(ck.cls_consts_ty, rc, asym)
         if ce >= 0:
+            kown_c: int = ck.cls_consts_owner.vv[m2_get(ck.cls_consts_owner, rc, asym)]
+            pe_c: int = m2_get(ck.cls_consts_prom, rc, asym)
+            if pe_c >= 0 and ck.cls_consts_prom.vv[pe_c] != 0:
+                m2_put(ck.rw_expr, 0, at, mk_ident_node(a, "__nox_cls_" + sym_to_str(ck, kown_c) + "_" + sref_str(a, attr)))
+            else:
+                ve_c: int = m2_get(ck.cls_consts_val, rc, asym)
+                if ve_c >= 0:
+                    m2_put(ck.rw_expr, 0, at, ck.cls_consts_val.vv[ve_c])
             return ck.cls_consts_ty.vv[ce]
     obj_t: int = check_expr(ck, a, fx, obj)
     require_not_optional_sref(ck, obj_t, a, attr)
@@ -7254,6 +7861,9 @@ def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
         raise mk_fail(ck, "UndefinedClass")
     fe: int = m2_get(ck.cls_fields, ci, asym)
     if fe >= 0:
+        if sref_eq(a, attr, "_tag") and is_flat_enum_class(ck, a, ck.cls_sym[ci]):
+            m2_put(ck.rw_expr, 0, at, mk_flat_receiver(a, obj, sym_to_str(ck, ck.cls_sym[ci])))
+            return ck.cls_fields.vv[fe]
         if fx.narrowed.live > 0:
             pks: str = path_key_str(ck, a, mk_Expr_attribute(a, at), 0)
             if len(pks) > 0:
@@ -7263,9 +7873,19 @@ def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
         return ck.cls_fields.vv[fe]
     ce2: int = m2_get(ck.cls_consts_ty, ci, asym)
     if ce2 >= 0:
+        kown2: int = ck.cls_consts_owner.vv[m2_get(ck.cls_consts_owner, ci, asym)]
+        pe2: int = m2_get(ck.cls_consts_prom, ci, asym)
+        if pe2 >= 0 and ck.cls_consts_prom.vv[pe2] != 0:
+            m2_put(ck.rw_expr, 0, at, mk_ident_node(a, "__nox_cls_" + sym_to_str(ck, kown2) + "_" + sref_str(a, attr)))
+        else:
+            ve2: int = m2_get(ck.cls_consts_val, ci, asym)
+            if ve2 >= 0:
+                m2_put(ck.rw_expr, 0, at, ck.cls_consts_val.vv[ve2])
         return ck.cls_consts_ty.vv[ce2]
     if ck.props.live > 0 and find_property(ck, ci, asym) >= 0:
-        return check_expr(ck, a, fx, mk_dunder_call(a, obj, sref_str(a, attr), []))
+        pg_c: int = mk_dunder_call(a, obj, sref_str(a, attr), [])
+        m2_put(ck.rw_expr, 0, at, pg_c)
+        return check_expr(ck, a, fx, pg_c)
     mp(ck, "class '")
     mp_sym(ck, ck.cls_sym[ci])
     mp(ck, "' has no field '")
@@ -7555,8 +8175,10 @@ def expand_call_args(ck: Ck, a: Ast, decl: int, args: int, nm_sym: int) -> int:
                 else:
                     acc = unp
             slots[kw_idx] = acc
+    ck.last_eval_order = ""
     ambiguous: bool = False
     last_eff: int = -1
+    slot_of: list[int] = []
     for i2 in range(na):
         ae2: int = stmt_at(a, args, i2)
         slot_idx: int = i2
@@ -7573,6 +8195,7 @@ def expand_call_args(ck: Ck, a: Ast, decl: int, args: int, nm_sym: int) -> int:
                 if sref_eq_ref(a, pk(a.n[p5 + {{O:Param.name}}], a.n[p5 + {{O:Param.name}} + 1]), kn2):
                     slot_idx = j5
             val = a.n[kw2 + {{O:Kwarg.value}}]
+        slot_of.append(slot_idx)
         if not expr_has_effects(a, val):
             continue
         if last_eff >= 0 and slot_idx < last_eff:
@@ -7588,6 +8211,18 @@ def expand_call_args(ck: Ck, a: Ast, decl: int, args: int, nm_sym: int) -> int:
         mp_sym(ck, nm_sym)
         mp(ck, "': keyword arguments with side effects in a 'spawn' call must be written in parameter order")
         raise mk_fail(ck, "ArgumentCountMismatch")
+    if ambiguous:
+        ord_s: str = ""
+        for oi in range(len(slot_of)):
+            ord_s = ord_s + chr(slot_of[oi])
+        for oj in range(n):
+            given_o: bool = False
+            for ok in range(len(slot_of)):
+                if slot_of[ok] == oj:
+                    given_o = True
+            if not given_o:
+                ord_s = ord_s + chr(oj)
+        ck.last_eval_order = ord_s
     out: list[int] = []
     for j6 in range(n):
         if slots[j6] >= 0:
@@ -7607,9 +8242,15 @@ def expand_call_args(ck: Ck, a: Ast, decl: int, args: int, nm_sym: int) -> int:
 
 # argüman denetimi (checkArgs/checkArgsDecl çekirdeği): imza kimliği `sid`, ileti adı `nm` (SymbolId)
 def check_args_sig(ck: Ck, a: Ast, fx: Fx, c: int, sid: int, nm: int) -> None:
-    check_args_slice(ck, a, fx, sl_at(a, c, {{O:Call.args}}), sid, nm, True)
+    args: int = sl_at(a, c, {{O:Call.args}})
+    exp: int = check_args_slice(ck, a, fx, args, sid, nm, True)
+    if exp != args:
+        m2_put(ck.rw_call_args, 0, c, exp)
+        if len(ck.last_eval_order) > 0:
+            osr: int = syn(a, ck.last_eval_order)
+            m2_put(ck.rw_call_order, 0, c, osr)
 
-def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_span: bool) -> None:
+def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_span: bool) -> int:
     n: int = pky(args)
     has_kw: bool = False
     for i in range(n):
@@ -7620,6 +8261,7 @@ def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_s
     st: int = ck.fps[sid]
     check_args_e: int = args
     span_ok: bool = use_span
+    my_eo_s: str = ""
     if has_kw or (decl >= 0 and (n < np or any_variadic(a, decl))):
         if decl < 0:
             mp(ck, "'")
@@ -7627,6 +8269,7 @@ def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_s
             mp(ck, "' does not support keyword arguments/default values")
             raise mk_fail(ck, "TypeMismatch")
         check_args_e = expand_call_args(ck, a, decl, args, nm)
+        my_eo_s = ck.last_eval_order
         n = pky(check_args_e)
         span_ok = False
     if np != n:
@@ -7642,7 +8285,7 @@ def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_s
         ae: int = stmt_at(a, check_args_e, i2)
         pt: int = ck.fpar[st + i2]
         at_: int = check_expr_expected(ck, a, fx, ae, pt)
-        if not assignable_or_coerce(ck, a, pt, at_):
+        if not assignable_or_coerce_slot(ck, a, pt, at_, ae):
             if span_ok:
                 sp: int = span_of(a, ae)
                 if sp >= 0:
@@ -7651,6 +8294,8 @@ def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_s
             mp_sym(ck, nm)
             mp(ck, "'")
             raise mk_fail(ck, "TypeMismatch")
+    ck.last_eval_order = my_eo_s
+    return check_args_e
 
 # func-tipli alan çağrısı: `checkArgs(ft.func.params, ...)`
 def check_args_func_type(ck: Ck, a: Ast, fx: Fx, c: int, ft: int, nm: int) -> None:
@@ -7671,7 +8316,7 @@ def check_args_func_type(ck: Ck, a: Ast, fx: Fx, c: int, ft: int, nm: int) -> No
         ae: int = stmt_at(a, args, i)
         pt: int = tt.fp[tt.xa[ft] + i]
         at_: int = check_expr_expected(ck, a, fx, ae, pt)
-        if not assignable_or_coerce(ck, a, pt, at_):
+        if not assignable_or_coerce_slot(ck, a, pt, at_, ae):
             sp: int = span_of(a, ae)
             if sp >= 0:
                 ck.cur_span = sp
@@ -7730,7 +8375,7 @@ def check_list_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int, obj_t
         if n != 1:
             fail2(ck, "ArgumentCountMismatch", "'append' takes exactly 1 argument")
         vt: int = check_expr_expected(ck, a, fx, stmt_at(a, args, 0), el)
-        if not assignable_or_coerce(ck, a, el, vt):
+        if not assignable_or_coerce_slot(ck, a, el, vt, stmt_at(a, args, 0)):
             fail2(ck, "TypeMismatch", "the argument of 'append' does not match the list's element type")
         return 4
     if sref_eq(a, attr, "sort"):
@@ -7750,7 +8395,9 @@ def check_list_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int, obj_t
             sargs: list[int] = [obj]
             for sj in range(n):
                 sargs.append(stmt_at(a, args, sj))
-            return check_expr(ck, a, fx, mk_ident_call(a, snm, sargs))
+            repl_sort: int = mk_ident_call(a, snm, sargs)
+            m2_put(ck.rw_expr, 0, c, repl_sort)
+            return check_expr(ck, a, fx, repl_sort)
         if el != 0 and el != 1 and el != 3:
             fail2(ck, "TypeMismatch", "'sort' can only be called on list[int]/list[float]/list[str]")
         return 4
@@ -7778,7 +8425,7 @@ def check_list_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int, obj_t
         if ix != 0:
             fail2(ck, "TypeMismatch", "the index of 'insert' must be an 'int'")
         iv: int = check_expr_expected(ck, a, fx, stmt_at(a, args, 1), el)
-        if not assignable_or_coerce(ck, a, el, iv):
+        if not assignable_or_coerce_slot(ck, a, el, iv, stmt_at(a, args, 1)):
             fail2(ck, "TypeMismatch", "the value of 'insert' does not match the list's element type")
         return 4
     if sref_eq(a, attr, "extend"):
@@ -7803,7 +8450,9 @@ def check_dict_method(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, obj_t: int) -> 
     if sref_eq(a, attr, "items"):
         if n != 0:
             fail2(ck, "ArgumentCountMismatch", "'items' takes no arguments")
-        return check_expr(ck, a, fx, mk_ident_call(a, "__nox_dict_items", [a.n[a.n[a.n[c + {{O:Call.callee}}] + 1] + {{O:Attribute.obj}}]]))
+        di_c: int = mk_ident_call(a, "__nox_dict_items", [a.n[a.n[a.n[c + {{O:Call.callee}}] + 1] + {{O:Attribute.obj}}]])
+        m2_put(ck.rw_expr, 0, c, di_c)
+        return check_expr(ck, a, fx, di_c)
     if sref_eq(a, attr, "contains"):
         if n != 1:
             fail2(ck, "ArgumentCountMismatch", "'contains' takes exactly 1 argument")
@@ -8021,7 +8670,9 @@ def check_bytes_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int) -> i
         mp(ck, " takes no arguments")
         raise mk_fail(ck, "ArgumentCountMismatch")
     fn: str = "__nox_bytes_decode" if is_dec else ("__nox_bytes_hex" if is_hex else "__nox_bytes_to_list")
-    return check_expr(ck, a, fx, mk_ident_call(a, fn, [obj]))
+    bm_c: int = mk_ident_call(a, fn, [obj])
+    m2_put(ck.rw_expr, 0, c, bm_c)
+    return check_expr(ck, a, fx, bm_c)
 
 # `str` metodları (Zig `checkStrMethod`): çekirdek imza tablosu; `__nox_str_<m>` prelude işlevine yönlendirme.
 def check_str_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int) -> int:
@@ -8044,7 +8695,9 @@ def check_str_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int) -> int
         pre_sr: int = ast_str_sym(ck, a, pre_sym)
         ce: int = mk_Expr_identifier(a, pkx(pre_sr), pky(pre_sr))
         nsl: int = list_put_slice(a, new_args)
-        return check_expr(ck, a, fx, mk_Expr_call(a, mk_Call(a, ce, pkx(nsl), pky(nsl), 0, 0, 0, 0, 0, 0)))
+        sm_c: int = mk_Expr_call(a, mk_Call(a, ce, pkx(nsl), pky(nsl), 0, 0, {{NONE}}, 0, 0, 0))
+        m2_put(ck.rw_expr, 0, c, sm_c)
+        return check_expr(ck, a, fx, sm_c)
     np: int = -1
     p0: int = 3
     p1: int = 3
@@ -8191,6 +8844,8 @@ def check_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     if me >= 0:
         sid: int = ck.cls_meths.vv[me]
         check_args_sig(ck, a, fx, c, sid, asym)
+        if is_flat_enum_class(ck, a, ck.cls_sym[ci]):
+            m2_put(ck.rw_expr, 0, at, mk_Expr_attribute(a, mk_Attribute(a, mk_flat_receiver(a, obj, sym_to_str(ck, ck.cls_sym[ci])), pkx(attr), pky(attr))))
         return ck.fret[sid]
     fe: int = m2_get(ck.cls_fields, ci, asym)
     if fe >= 0:
@@ -8239,13 +8894,14 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
                 raise mk_fail(ck, "TypeMismatch")
             kty: int = ck.cls_consts_ty.vv[ce]
             kvt: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], kty)
-            if not assignable_or_coerce(ck, a, kty, kvt):
+            if not assignable_or_coerce_slot(ck, a, kty, kvt, a.n[asg + {{O:Assign.value}}]):
                 mp(ck, "type mismatch for '")
                 mp_sym(ck, osym)
                 mp(ck, ".")
                 mp_sref(ck, a, attr)
                 mp(ck, "'")
                 raise mk_fail(ck, "TypeMismatch")
+            a.n[asg + {{O:Assign.target}}] = mk_ident_node(a, "__nox_cls_" + sym_to_str(ck, kown) + "_" + sref_str(a, attr))
             return
         mp(ck, "'")
         mp_sym(ck, osym)
@@ -8279,7 +8935,9 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
                 mp_sref(ck, a, attr)
                 mp(ck, ".setter')")
                 raise mk_fail(ck, "TypeMismatch")
-            check_expr(ck, a, fx, mk_dunder_call(a, obj, "__setprop_" + sref_str(a, attr), [a.n[asg + {{O:Assign.value}}]]))
+            setp: int = mk_dunder_call(a, obj, "__setprop_" + sref_str(a, attr), [a.n[asg + {{O:Assign.value}}]])
+            check_expr(ck, a, fx, setp)
+            m2_put(ck.rw_stmt, 0, asg, mk_StmtKind_expr_stmt(a, setp))
             return
     if ann >= 0:
         declared: int = type_expr_to_type(ck, a, ann)
@@ -8301,7 +8959,7 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
             mp(ck, ": T = ...'")
             raise mk_fail(ck, "UndefinedAttribute")
         vt: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], declared)
-        if not assignable_or_coerce(ck, a, declared, vt):
+        if not assignable_or_coerce_slot(ck, a, declared, vt, a.n[asg + {{O:Assign.value}}]):
             mp(ck, "type mismatch for '")
             mp_sym(ck, ck.cls_sym[ci])
             mp(ck, ".")
@@ -8315,7 +8973,7 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
         return
     value_t: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], existing)
     if existing >= 0:
-        if not assignable_or_coerce(ck, a, existing, value_t):
+        if not assignable_or_coerce_slot(ck, a, existing, value_t, a.n[asg + {{O:Assign.value}}]):
             mp(ck, "type mismatch for '")
             mp_sym(ck, ck.cls_sym[ci])
             mp(ck, ".")
@@ -8359,7 +9017,9 @@ def check_assign_index(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
     require_not_optional(ck, obj_t, "[]")
     tt: TT = ck.tt
     if has_dunder(ck, obj_t, "__setitem__"):
-        check_expr(ck, a, fx, mk_dunder_call(a, a.n[ip + {{O:Index.obj}}], "__setitem__", [a.n[ip + {{O:Index.index}}], a.n[asg + {{O:Assign.value}}]]))
+        seti: int = mk_dunder_call(a, a.n[ip + {{O:Index.obj}}], "__setitem__", [a.n[ip + {{O:Index.index}}], a.n[asg + {{O:Assign.value}}]])
+        check_expr(ck, a, fx, seti)
+        m2_put(ck.rw_stmt, 0, asg, mk_StmtKind_expr_stmt(a, seti))
         return
     if tt.tag[obj_t] == 5:
         kt: int = check_expr(ck, a, fx, a.n[ip + {{O:Index.index}}])
@@ -8368,7 +9028,7 @@ def check_assign_index(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
             raise mk_fail(ck, "TypeMismatch")
         el: int = tt.xa[obj_t]
         vt: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], el)
-        if not assignable_or_coerce(ck, a, el, vt):
+        if not assignable_or_coerce_slot(ck, a, el, vt, a.n[asg + {{O:Assign.value}}]):
             mp(ck, "type mismatch in indexed assignment: it does not match the list's element type")
             raise mk_fail(ck, "TypeMismatch")
         return
@@ -8381,7 +9041,7 @@ def check_assign_index(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
         raise mk_fail(ck, "TypeMismatch")
     dv: int = tt.xb[obj_t]
     vt2: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], dv)
-    if not assignable_or_coerce(ck, a, dv, vt2):
+    if not assignable_or_coerce_slot(ck, a, dv, vt2, a.n[asg + {{O:Assign.value}}]):
         mp(ck, "the dict value does not match the value type")
         raise mk_fail(ck, "TypeMismatch")
 
@@ -8419,7 +9079,7 @@ def check_assign(ck: Ck, a: Ast, fx: Fx, asg: int) -> None:
             raise mk_fail(ck, "UndefinedVariable")
         existing = ck.globs.vv[gi]
     value_t: int = check_expr_expected(ck, a, fx, a.n[asg + {{O:Assign.value}}], existing)
-    if not assignable_or_coerce(ck, a, existing, value_t):
+    if not assignable_or_coerce_slot(ck, a, existing, value_t, a.n[asg + {{O:Assign.value}}]):
         ile: int = m2_get(fx.infer_lines, 0, sym)
         if ile >= 0:
             mp(ck, "type mismatch for '")
@@ -8529,6 +9189,118 @@ def scalar_type_eql(ck: Ck, ta: int, tb: int) -> bool:
         return tt.xa[ta] == tt.xa[tb]
     return False
 
+def ensure_errors_helper(ck: Ck, a: Ast, sym: int) -> int:
+    he: int = m2_get(ck.ext_err_helpers, 0, sym)
+    if he >= 0:
+        return ck.ext_err_helpers.vv[he]
+    ed: int = ck.ext_err_ed.vv[m2_get(ck.ext_err_ed, 0, sym)]
+    hname: str = "__ffi_err_" + sym_to_str(ck, sym)
+    hsym: int = sym_lit(ck, hname)
+    hsr: int = syn(a, hname)
+    ps: int = sl_at(a, ed, {{O:ExternDef.params}})
+    pids: list[int] = []
+    cargs: list[int] = []
+    for pi in range(pky(ps)):
+        p: int = stmt_at(a, ps, pi)
+        pnm: int = pk(a.n[p + {{O:Param.name}}], a.n[p + {{O:Param.name}} + 1])
+        pids.append(mk_Param(a, pkx(pnm), pky(pnm), 0, 0, 0, 0, a.n[p + {{O:Param.type_expr}}], 0, {{NONE}}))
+        cargs.append(mk_Expr_identifier(a, pkx(pnm), pky(pnm)))
+    psl: int = list_put_slice(a, pids)
+    r_te: int = a.n[ed + {{O:ExternDef.return_type}}]
+    ret_t: int = type_expr_to_type(ck, a, r_te)
+    is_ptr: bool = (ret_t == 5 or ck.tt.tag[ret_t] == 17)
+    kind: int = ck.ext_err_kind.vv[m2_get(ck.ext_err_kind, 0, sym)]
+    val: int = ck.ext_err_thresh.vv[m2_get(ck.ext_err_thresh, 0, sym)]
+    errno_on: bool = ck.ext_err_errno.vv[m2_get(ck.ext_err_errno, 0, sym)] != 0
+    raises_sym: int = ck.ext_err_raises.vv[m2_get(ck.ext_err_raises, 0, sym)]
+    msge: int = m2_get(ck.ext_err_msg, 0, sym)
+    msg_sym: int = ck.ext_err_msg.vv[msge] if msge >= 0 else -1
+    ln: int = 1
+    rsr: int = syn(a, "__r")
+    bsr: int = syn(a, "__bad")
+    esr: int = syn(a, "__e")
+    msr: int = syn(a, "__m")
+    bool_sr: int = syn(a, "bool")
+    str_sr: int = syn(a, "str")
+    bool_te: int = mk_TypeExpr_simple(a, pkx(bool_sr), pky(bool_sr))
+    str_te: int = mk_TypeExpr_simple(a, pkx(str_sr), pky(str_sr))
+    stmts: list[int] = []
+    # __r: <ret> = <name>(p0, ...)
+    r_call: int = mk_ident_call(a, sym_to_str(ck, sym), cargs)
+    ln = 2
+    stmts.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(rsr), pky(rsr), r_te, r_call, 0, -1, {{NONE}}, 0)), ln, -1))
+    # __bad: bool = ...
+    ln = 3
+    if kind == 0:
+        bad_e: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, mk_Expr_identifier(a, pkx(rsr), pky(rsr)), mk_Expr_int_lit(a, val), 0, 0, 0, 0))
+        stmts.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(bsr), pky(bsr), bool_te, bad_e, 0, -1, {{NONE}}, 0)), ln, -1))
+    elif kind == 1:
+        bad_e2: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_Expr_identifier(a, pkx(rsr), pky(rsr)), mk_Expr_int_lit(a, val), 0, 0, 0, 0))
+        stmts.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(bsr), pky(bsr), bool_te, bad_e2, 0, -1, {{NONE}}, 0)), ln, -1))
+    elif is_ptr:
+        stmts.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(bsr), pky(bsr), bool_te, mk_Expr_bool_lit(a, 0), 0, -1, {{NONE}}, 0)), ln, -1))
+        ln = 4
+        pti_c: int = mk_ident_call(a, "ptr_to_int", [mk_Expr_identifier(a, pkx(rsr), pky(rsr))])
+        ll_eq: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.eq}}, pti_c, mk_Expr_int_lit(a, 0), 0, 0, 0, 0))
+        ln = 5
+        ll_asg: int = mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_identifier(a, pkx(bsr), pky(bsr)), ll_eq, {{NONE}})), ln, -1)
+        ll_sl: int = ast_stmt_list(a, [ll_asg])
+        stmts.append(mk_Stmt(a, mk_StmtKind_lowlevel_stmt(a, mk_LowLevelStmt(a, pkx(ll_sl), pky(ll_sl))), 4, -1))
+    else:
+        bad_e3: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.eq}}, mk_Expr_identifier(a, pkx(rsr), pky(rsr)), mk_Expr_int_lit(a, 0), 0, 0, 0, 0))
+        stmts.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(bsr), pky(bsr), bool_te, bad_e3, 0, -1, {{NONE}}, 0)), ln, -1))
+    # if __bad:
+    ln = ln + 1
+    if_ln: int = ln
+    then_b: list[int] = []
+    if errno_on:
+        ln = ln + 1
+        nsr: int = syn(a, "nox")
+        fsr: int = syn(a, "ffi")
+        etsr: int = syn(a, "errno_text")
+        nf_at: int = mk_Expr_attribute(a, mk_Attribute(a, mk_Expr_identifier(a, pkx(nsr), pky(nsr)), pkx(fsr), pky(fsr)))
+        nfe_at: int = mk_Expr_attribute(a, mk_Attribute(a, nf_at, pkx(etsr), pky(etsr)))
+        esl_z: int = ast_expr_list(a, [])
+        ec_e: int = mk_Expr_call(a, mk_Call(a, nfe_at, pkx(esl_z), pky(esl_z), 0, 0, {{NONE}}, 0, 0, 0))
+        then_b.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(esr), pky(esr), str_te, ec_e, 0, -1, {{NONE}}, 0)), ln, -1))
+    ln = ln + 1
+    code_e: int = mk_Expr_int_lit(a, 0) if is_ptr else (mk_Expr_identifier(a, pkx(rsr), pky(rsr)) if ret_t == 0 else mk_ident_call(a, "int", [mk_Expr_identifier(a, pkx(rsr), pky(rsr))]))
+    pref_sr: int = syn(a, sym_to_str(ck, sym) + " failed (code ")
+    suf_sr: int = syn(a, ")")
+    m_lhs: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_Expr_string_lit(a, pkx(pref_sr), pky(pref_sr)), mk_ident_call(a, "str", [code_e]), 0, 0, 0, 0))
+    m_init: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, m_lhs, mk_Expr_string_lit(a, pkx(suf_sr), pky(suf_sr)), 0, 0, 0, 0))
+    then_b.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(msr), pky(msr), str_te, m_init, 0, -1, {{NONE}}, 0)), ln, -1))
+    col_sr: int = syn(a, ": ")
+    if msg_sym >= 0:
+        ln = ln + 1
+        code_e2: int = mk_Expr_int_lit(a, 0) if is_ptr else (mk_Expr_identifier(a, pkx(rsr), pky(rsr)) if ret_t == 0 else mk_ident_call(a, "int", [mk_Expr_identifier(a, pkx(rsr), pky(rsr))]))
+        m_add1: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_Expr_identifier(a, pkx(msr), pky(msr)), mk_Expr_string_lit(a, pkx(col_sr), pky(col_sr)), 0, 0, 0, 0))
+        m_add2: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, m_add1, mk_ident_call(a, sym_to_str(ck, msg_sym), [code_e2]), 0, 0, 0, 0))
+        then_b.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_identifier(a, pkx(msr), pky(msr)), m_add2, {{NONE}})), ln, -1))
+    if errno_on:
+        ln = ln + 1
+        m_add3: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_Expr_identifier(a, pkx(msr), pky(msr)), mk_Expr_string_lit(a, pkx(col_sr), pky(col_sr)), 0, 0, 0, 0))
+        m_add4: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, m_add3, mk_Expr_identifier(a, pkx(esr), pky(esr)), 0, 0, 0, 0))
+        then_b.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_identifier(a, pkx(msr), pky(msr)), m_add4, {{NONE}})), ln, -1))
+    ln = ln + 1
+    raise_c: int = mk_ident_call(a, sym_to_str(ck, raises_sym), [mk_Expr_identifier(a, pkx(msr), pky(msr))])
+    then_b.append(mk_Stmt(a, mk_StmtKind_raise_stmt(a, raise_c), ln, -1))
+    then_sl: int = ast_stmt_list(a, then_b)
+    stmts.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, mk_Expr_identifier(a, pkx(bsr), pky(bsr)), pkx(then_sl), pky(then_sl), 0, 0, {{NONE}}, 0, 0, -1, 0)), if_ln, -1))
+    ln = ln + 1
+    stmts.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_identifier(a, pkx(rsr), pky(rsr))), ln, -1))
+    bsl: int = ast_stmt_list(a, stmts)
+    fd_e: int = mk_FuncDef(a, pkx(hsr), pky(hsr), 0, 0, pkx(psl), pky(psl), r_te, 0, pkx(bsl), pky(bsl), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, 1)
+    m2_put(ck.ext_err_helpers, 0, sym, hsym)
+    m2_put(ck.ext_err_building, 0, sym, 1)
+    register_func(ck, a, fd_e)
+    ck.inst_fds.append(fd_e)
+    try:
+        check_function_body(ck, a, fd_e)
+    finally:
+        m2_remove(ck.ext_err_building, 0, sym)
+    return hsym
+
 def check_extern_errors_call(ck: Ck, a: Ast, sym: int) -> None:
     if m2_get(ck.ext_err_checked, 0, sym) >= 0:
         return
@@ -8581,7 +9353,7 @@ def check_extern_errors_call(ck: Ck, a: Ast, sym: int) -> None:
             mp(ck, "' must have signature (int) -> str")
             raise mk_fail(ck, "TypeMismatch")
 
-def check_callback_target_arg(ck: Ck, a: Ast, fx: Fx, ae: int, cb_ty: int, ud_pos: int, ext_sym: int) -> None:
+def check_callback_target_arg(ck: Ck, a: Ast, fx: Fx, ae: int, cb_ty: int, ud_pos: int, ext_sym: int, slot_idx: int) -> None:
     if a.n[ae] == {{T:Expr.none_lit}}:
         return
     tt: TT = ck.tt
@@ -8626,6 +9398,10 @@ def check_callback_target_arg(ck: Ck, a: Ast, fx: Fx, ae: int, cb_ty: int, ud_po
                     mp_sym(ck, ext_sym)
                     mp(ck, "': the Callback handle: the return type does not match the callback signature")
                     raise mk_fail(ck, "TypeMismatch")
+                bsr_cb: int = syn(a, "box")
+                box_e: int = mk_Expr_attribute(a, mk_Attribute(a, ae, pkx(bsr_cb), pky(bsr_cb)))
+                a.l[slot_idx] = box_e
+                check_expr(ck, a, fx, box_e)
                 return
     if a.n[ae] != {{T:Expr.identifier}}:
         mp(ck, "'")
@@ -8698,6 +9474,7 @@ def check_callback_target_arg(ck: Ck, a: Ast, fx: Fx, ae: int, cb_ty: int, ud_po
         mp_sym(ck, tsym)
         mp(ck, "' does not match the callback signature")
         raise mk_fail(ck, "TypeMismatch")
+    m2_put(ck.cb_targets, 0, tsym, 1)
 
 def check_extern_callback_args(ck: Ck, a: Ast, fx: Fx, sid: int, c: int, ext_sym: int) -> None:
     cargs: int = sl_at(a, c, {{O:Call.args}})
@@ -8726,11 +9503,11 @@ def check_extern_callback_args(ck: Ck, a: Ast, fx: Fx, sid: int, c: int, ext_sym
         ae: int = stmt_at(a, cargs, ai)
         ai = ai + 1
         if pi == cb_idx:
-            check_callback_target_arg(ck, a, fx, ae, cb_ty, ud_pos, ext_sym)
+            check_callback_target_arg(ck, a, fx, ae, cb_ty, ud_pos, ext_sym, pkx(cargs) + ai - 1)
             continue
         pt: int = ck.fpar[ck.fps[sid] + pi]
         at: int = check_expr_expected(ck, a, fx, ae, pt)
-        if not assignable_or_coerce(ck, a, pt, at):
+        if not assignable_or_coerce_slot(ck, a, pt, at, ae):
             mp(ck, "type mismatch for argument '")
             mp_sym(ck, ext_sym)
             mp(ck, "'")
@@ -8853,6 +9630,7 @@ def register_extern_errors(ck: Ck, a: Ast, sym: int, nm: int, dec: int, ed: int,
     m2_put(ck.ext_err_errno, 0, sym, errno_on)
     m2_put(ck.ext_err_msg, 0, sym, msg_sym)
     m2_put(ck.ext_err_node, 0, sym, ck.cur_line)
+    m2_put(ck.ext_err_ed, 0, sym, ed)
 
 def register_extern_callback(ck: Ck, a: Ast, sym: int, nm: int, ed: int, tys: list[int]) -> None:
     ps: int = sl_at(a, ed, {{O:ExternDef.params}})
@@ -9253,8 +10031,81 @@ def register_capability_decorator(ck: Ck, a: Ast, fn_sym: int, dargs: int) -> No
         mask = mask | (1 << cid)
     m2_put(ck.cap_fns, 0, fn_sym, mask)
 
+def ty_str(ck: Ck, ty: int) -> str:
+    sv: int = len(ck.mb)
+    mp_type(ck, ty)
+    out: str = ""
+    for i in range(sv, len(ck.mb)):
+        out = out + chr(ck.mb[i])
+    while len(ck.mb) > sv:
+        _ = ck.mb.pop()
+    return out
+
+def ck_record_dec(ck: Ck, a: Ast, fn_name: str, dec: int, pnames: list[int], ptys: list[int], ret_t: int, kind: int, owner: str) -> None:
+    dnm: int = pk(a.n[dec + {{O:Decorator.name}}], a.n[dec + {{O:Decorator.name}} + 1])
+    dargs: int = sl_at(a, dec, {{O:Decorator.args}})
+    ck.dec_fn.append(fn_name)
+    ck.dec_nm.append(sref_str(a, dnm))
+    ck.dec_ret.append(ty_str(ck, ret_t) if ret_t >= 0 else "")
+    ck.dec_kind.append(kind)
+    ck.dec_own.append(owner)
+    is_hdl: int = 0
+    if kind == 0 and len(ptys) == 1 and ty_str(ck, ptys[0]) == "nox_http_HttpRequest" and ret_t >= 0 and ty_str(ck, ret_t) == "nox_http_HttpResponse":
+        is_hdl = 1
+        m2_put(ck.fn_used_val, 0, sym_lit(ck, fn_name), 1)
+    ck.dec_hdl.append(is_hdl)
+    ck.dec_as.append(len(ck.dec_atag))
+    ck.dec_an.append(pky(dargs))
+    for ai in range(pky(dargs)):
+        ae: int = stmt_at(a, dargs, ai)
+        atg: int = a.n[ae]
+        if atg == {{T:Expr.string_lit}}:
+            ck.dec_atag.append(0)
+            ck.dec_astr.append(sref_str(a, pk(a.n[ae + 1], a.n[ae + 2])))
+            ck.dec_aint.append(0)
+            ck.dec_als.append(0)
+            ck.dec_aln.append(0)
+        elif atg == {{T:Expr.int_lit}}:
+            ck.dec_atag.append(1)
+            ck.dec_astr.append("")
+            ck.dec_aint.append(a.n[ae + 1])
+            ck.dec_als.append(0)
+            ck.dec_aln.append(0)
+        elif atg == {{T:Expr.bool_lit}}:
+            ck.dec_atag.append(2)
+            ck.dec_astr.append("")
+            ck.dec_aint.append(1 if a.n[ae + 1] != 0 else 0)
+            ck.dec_als.append(0)
+            ck.dec_aln.append(0)
+        else:
+            ck.dec_atag.append(3)
+            ck.dec_astr.append("")
+            ck.dec_aint.append(0)
+            ck.dec_als.append(len(ck.dec_alpool))
+            items: int = sl_at(a, ae, 1)
+            ck.dec_aln.append(pky(items))
+            for ki in range(pky(items)):
+                ie: int = stmt_at(a, items, ki)
+                ck.dec_alpool.append(sref_str(a, pk(a.n[ie + 1], a.n[ie + 2])))
+    ck.dec_ps.append(len(ck.dec_pnm))
+    ck.dec_pn.append(len(pnames))
+    for pi in range(len(pnames)):
+        ck.dec_pnm.append(sym_to_str(ck, pnames[pi]))
+        ck.dec_pty.append(ty_str(ck, ptys[pi]))
+
 def register_decorators(ck: Ck, a: Ast, fd: int, fn_sym: int) -> None:
     decs: int = sl_at(a, fd, {{O:FuncDef.decorators}})
+    fi_d: int = m2_get(ck.fmap, 0, fn_sym)
+    pnames_d: list[int] = []
+    ptys_d: list[int] = []
+    ret_d: int = 4
+    if fi_d >= 0:
+        sid_d: int = ck.fmap.vv[fi_d]
+        ret_d = ck.fret[sid_d]
+        st_d: int = ck.fps[sid_d]
+        for pi_d in range(ck.fpn[sid_d]):
+            pnames_d.append(ck.fpnm[st_d + pi_d])
+            ptys_d.append(ck.fpar[st_d + pi_d])
     for i in range(pky(decs)):
         dec: int = a.l[pkx(decs) + i]
         parse_decorator_args(ck, a, dec, fn_sym)
@@ -9270,6 +10121,8 @@ def register_decorators(ck: Ck, a: Ast, fd: int, fn_sym: int) -> None:
                     mp(ck, ")")
                     raise mk_fail(ck, "TypeMismatch")
             register_capability_decorator(ck, a, fn_sym, dargs)
+        else:
+            ck_record_dec(ck, a, sym_to_str(ck, fn_sym), dec, pnames_d, ptys_d, ret_d, 0, "")
 
 def check_capability_call(ck: Ck, fn_sym: int) -> None:
     ce: int = m2_get(ck.cap_fns, 0, fn_sym)
@@ -9837,13 +10690,12 @@ def scan_mutates_graph_func(ck: Ck, a: Ast, mg: MutGraph, fname_sym: int, ps: in
         if is_shared_type(ck, pt):
             sh_sym.append(sym_of(ck, a, pk(a.n[p + {{O:Param.name}}], a.n[p + {{O:Param.name}} + 1])))
             sh_ty.append(pt)
-    if len(sh_sym) == 0:
+    if len(sh_sym) == 0 or not ck.has_any_spawn:
         return
     scan_mutates_graph_stmts(ck, a, mg, fname_sym, ps, fbody, sh_sym, sh_ty)
 
 def compute_mutates_graph(ck: Ck, a: Ast, body: int) -> None:
-    if not ck.has_any_spawn:
-        return
+    # Zig `computeMutatesGraph` koşulsuzdur: param tipi çözümü (jenerik örnekleme yan etkisi dahil) spawn olmasa da yapılır; yalnız gövde taraması spawn'a bağlı.
     mg: MutGraph = MutGraph()
     for i in range(pky(body)):
         st: int = stmt_at(a, body, i)
@@ -10818,6 +11670,7 @@ def check_function_body(ck: Ck, a: Ast, fd: int) -> None:
     ret: int = type_expr_to_type(ck, a, a.n[fd + {{O:FuncDef.return_type}}])
     fx: Fx = Fx(scope, ret, a.n[fd + {{O:FuncDef.is_async}}] != 0)
     fx.fn_path = sym_to_str(ck, fd_sym)
+    fx.clos_path = fx.fn_path
     cae: int = m2_get(ck.cls_alias_by_fn, 0, fd_sym)
     if cae >= 0:
         fx.cls_alias = ck.cls_alias_by_fn.vv[cae]
@@ -10946,6 +11799,7 @@ def class_attr_promote_run(ck: Ck, a: Ast, body: int) -> None:
                 vsym3: int = sym_of(ck, a, pk(a.n[vd3 + {{O:VarDecl.name}}], a.n[vd3 + {{O:VarDecl.name}} + 1]))
                 if m2_get(assigned, 0, vsym3) < 0:
                     m2_put(ck.skip_vdecl, 0, st3, 1)
+                    a.n[kn3] = {{T:StmtKind.pass_stmt}}
 
 # `collectModuleGlobals`: üst-düzey `var_decl`ların bildirilen tipleri (+ değişmez tamsayı sabitleri). `__infer` bildirimleri terfi etmez.
 def collect_module_globals(ck: Ck, a: Ast, body: int) -> None:
@@ -11646,10 +12500,10 @@ def gd_idx0(a: Ast, cell: str) -> int:
 
 def gd_call1(a: Ast, name: str, arg: int) -> int:
     asl: int = ast_expr_list(a, [arg])
-    return mk_Expr_call(a, mk_Call(a, mk_ident_node(a, name), pkx(asl), pky(asl), 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, mk_ident_node(a, name), pkx(asl), pky(asl), 0, 0, {{NONE}}, 0, 0, 0))
 
 def gd_call0(a: Ast, name: str) -> int:
-    return mk_Expr_call(a, mk_Call(a, mk_ident_node(a, name), 0, 0, 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, mk_ident_node(a, name), 0, 0, 0, 0, {{NONE}}, 0, 0, 0))
 
 def gd_bin(a: Ast, op: int, l: int, r: int) -> int:
     return mk_Expr_binary(a, mk_Binary(a, op, l, r, 0, 0, 0, 0))
@@ -11729,6 +12583,8 @@ def gd_zero_for(a: Ast, te: int) -> int:
 
 def gd_typed_cell(g: GdPass, a: Ast, name: str, t: int) -> tuple[str, int]:
     if a.n[t] == {{T:TypeExpr.func_type}}:
+        # Zig `typedCell` rekürsiyondan ÖNCE `newName(name)` çağırır (uid tüketilir, ad atılır): adlar hash sırasını etkiler.
+        gd_new_name(g, name)
         fbsr: int = syn(a, "__nox_FnBox")
         asl: int = ast_expr_list(a, [t])
         return gd_typed_cell(g, a, name, mk_TypeExpr_generic(a, mk_Generic(a, pkx(fbsr), pky(fbsr), pkx(asl), pky(asl))))
@@ -12823,10 +13679,10 @@ def gd_lower(g: GdPass, ck: Ck, a: Ast, fd: int, line: int) -> None:
                 ex_sr4: int = syn(a, "Exception")
                 out_b.append(gd_stmt(g, a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(thsr), pky(thsr), gd_list_of(a, mk_TypeExpr_optional(a, mk_TypeExpr_simple(a, pkx(ex_sr4), pky(ex_sr4)))), mk_Expr_list_lit(a, 0, 0), 0, 0, 0, 0))))
             ga_sl: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step"), mk_ident_node(a, cl_n), mk_ident_node(a, th_n), mk_ident_node(a, "__nox_send")])
-            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gens_from_step"), pkx(ga_sl), pky(ga_sl), 0, 0, 0, 0, 0, 0)))))
+            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gens_from_step"), pkx(ga_sl), pky(ga_sl), 0, 0, {{NONE}}, 0, 0, 0)))))
         elif len(g.closing) > 0:
             ga_sl2: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step"), mk_ident_node(a, g.closing), mk_ident_node(a, g.thrown_cell)])
-            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gen_from_step_closable"), pkx(ga_sl2), pky(ga_sl2), 0, 0, 0, 0, 0, 0)))))
+            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gen_from_step_closable"), pkx(ga_sl2), pky(ga_sl2), 0, 0, {{NONE}}, 0, 0, 0)))))
         else:
             out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, gd_call1(a, "__nox_gen_from_step", mk_ident_node(a, "__nox_step")))))
         fbsl: int = ast_stmt_list(a, out_b)
@@ -12979,13 +13835,13 @@ def mk_dunder_call(a: Ast, obj: int, mname: str, extra_args: list[int]) -> int:
     msr: int = syn(a, mname)
     cal: int = mk_Expr_attribute(a, mk_Attribute(a, obj, pkx(msr), pky(msr)))
     asl: int = list_put_slice(a, extra_args)
-    return mk_Expr_call(a, mk_Call(a, cal, pkx(asl), pky(asl), 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, cal, pkx(asl), pky(asl), 0, 0, {{NONE}}, 0, 0, 0))
 
 def mk_ident_call(a: Ast, fname: str, args: list[int]) -> int:
     fsr: int = syn(a, fname)
     cal: int = mk_Expr_identifier(a, pkx(fsr), pky(fsr))
     asl: int = list_put_slice(a, args)
-    return mk_Expr_call(a, mk_Call(a, cal, pkx(asl), pky(asl), 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, cal, pkx(asl), pky(asl), 0, 0, {{NONE}}, 0, 0, 0))
 
 def short_circuit_any_all(ck: Ck, a: Ast, fx: Fx, c: int, is_any: bool) -> int:
     args: int = sl_at(a, c, {{O:Call.args}})
@@ -13070,6 +13926,7 @@ def short_circuit_any_all(ck: Ck, a: Ast, fx: Fx, c: int, is_any: bool) -> int:
     a.l.append(a.n[fc + {{O:CompForClause.var_name}} + 1])
     src_args.append(mk_Expr_lambda(a, mk_Lambda(a, lps_st, 1, body)))
     repl: int = mk_ident_call(a, callee_name, src_args)
+    m2_put(ck.rw_expr, 0, c, repl)
     return check_expr(ck, a, fx, repl)
 
 def rename_callee_str(a: Ast, callee: int, new_name: str) -> None:
@@ -13115,9 +13972,29 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
             fb_asl: int = ast_expr_list(a, [type_to_type_expr(ck, a, inner_t)])
             fb_te: int = mk_TypeExpr_generic(a, mk_Generic(a, pkx(fbt_sr), pky(fbt_sr), pkx(fb_asl), pky(fb_asl)))
             box_t: int = type_expr_to_type(ck, a, fb_te)
+            c_lsl1: int = ast_expr_list(a, [mk_Expr_none_lit(a)])
+            m2_put(ck.rw_expr, 0, c, mk_Expr_list_lit(a, pkx(c_lsl1), pky(c_lsl1)))
             return ty_list(ck.tt, ty_optional(ck.tt, box_t))
-        if itg == 0 or itg == 16 or itg == 1 or itg == 2 or itg == 3 or itg == 5 or itg == 13:
+        z_co: int = -1
+        if itg == 0 or itg == 16:
+            z_co = mk_Expr_int_lit(a, 0)
+        elif itg == 1:
+            z_co = mk_Expr_float_lit(a, 0)
+        elif itg == 2:
+            z_co = mk_Expr_bool_lit(a, 0)
+        elif itg == 3:
+            es_co: int = syn(a, "")
+            z_co = mk_Expr_string_lit(a, pkx(es_co), pky(es_co))
+        elif itg == 5:
+            z_co = mk_Expr_list_lit(a, 0, 0)
+        elif itg == 13:
+            z_co = mk_Expr_dict_lit(a, 0, 0)
+        if z_co >= 0:
+            c_lsl2: int = ast_expr_list(a, [z_co])
+            m2_put(ck.rw_expr, 0, c, mk_Expr_list_lit(a, pkx(c_lsl2), pky(c_lsl2)))
             return ty_list(ck.tt, inner_t)
+        c_lsl3: int = ast_expr_list(a, [mk_Expr_none_lit(a)])
+        m2_put(ck.rw_expr, 0, c, mk_Expr_list_lit(a, pkx(c_lsl3), pky(c_lsl3)))
         return ty_list(ck.tt, ty_optional(ck.tt, inner_t))
     if sref_eq(a, cv, "__nox_get") and n == 1:
         ct_get: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
@@ -13129,7 +14006,7 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
         if ck.tt.tag[elem_get] == 15:
             unw_sr: int = syn(a, "__nox_unwrap")
             unw_asl: int = ast_expr_list(a, [zero_ix])
-            unw: int = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(unw_sr), pky(unw_sr)), pkx(unw_asl), pky(unw_asl), 0, 0, 0, 0, 0, 0))
+            unw: int = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(unw_sr), pky(unw_sr)), pkx(unw_asl), pky(unw_asl), 0, 0, {{NONE}}, 0, 0, 0))
             repl_get = unw
             unw_t: int = ck.tt.xa[elem_get]
             if ck.tt.tag[unw_t] == 6:
@@ -13137,6 +14014,7 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
                 if len(unw_s) >= 13 and unw_s[:13] == "__nox_FnBox__":
                     fsr_g: int = syn(a, "f")
                     repl_get = mk_Expr_attribute(a, mk_Attribute(a, unw, pkx(fsr_g), pky(fsr_g)))
+        m2_put(ck.rw_expr, 0, c, repl_get)
         return check_expr(ck, a, fx, repl_get)
     if sref_eq(a, cv, "__nox_for_iter") and n == 1:
         a0_fi: int = stmt_at(a, args, 0)
@@ -13147,10 +14025,11 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
         else:
             lsr_fi: int = syn(a, "list")
             lasl_fi: int = ast_expr_list(a, [a0_fi])
-            lcall_fi: int = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(lsr_fi), pky(lsr_fi)), pkx(lasl_fi), pky(lasl_fi), 0, 0, 0, 0, 0, 0))
+            lcall_fi: int = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(lsr_fi), pky(lsr_fi)), pkx(lasl_fi), pky(lasl_fi), 0, 0, {{NONE}}, 0, 0, 0))
             gsr_fi: int = syn(a, "__nox_gen_from_list")
             gasl_fi: int = ast_expr_list(a, [lcall_fi])
-            repl_fi = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(gsr_fi), pky(gsr_fi)), pkx(gasl_fi), pky(gasl_fi), 0, 0, 0, 0, 0, 0))
+            repl_fi = mk_Expr_call(a, mk_Call(a, mk_Expr_identifier(a, pkx(gsr_fi), pky(gsr_fi)), pkx(gasl_fi), pky(gasl_fi), 0, 0, {{NONE}}, 0, 0, 0))
+        m2_put(ck.rw_expr, 0, c, repl_fi)
         return check_expr(ck, a, fx, repl_fi)
     if class_idx(ck, sym) >= 0 or (m2_get(ck.fmap, 0, sym) >= 0 and not is_prelude_name(a, cv)):
         return -1
@@ -13187,7 +14066,8 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
         if has_new:
             ncal: int = mk_Expr_identifier(a, pkx(cv), pky(cv))
             nasl: int = list_put_slice(a, new_args)
-            nrepl: int = mk_Expr_call(a, mk_Call(a, ncal, pkx(nasl), pky(nasl), 0, 0, 0, 0, 0, 0))
+            nrepl: int = mk_Expr_call(a, mk_Call(a, ncal, pkx(nasl), pky(nasl), 0, 0, {{NONE}}, 0, 0, 0))
+            m2_put(ck.rw_expr, 0, c, nrepl)
             return check_expr(ck, a, fx, nrepl)
     if sref_eq(a, cv, "next") and (n == 1 or n == 2) and positional == n and m2_get(ck.fmap, 0, sym) < 0 and sc_lookup(ck, fx.scope, sym) < 0 and m2_get(ck.globs, 0, sym) < 0:
         sv_c2: int = len(ck.mb)
@@ -13207,6 +14087,7 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
                 n_repl = mk_dunder_call(a, stmt_at(a, args, 0), "__nox_next_raise__", [])
             else:
                 n_repl = mk_dunder_call(a, stmt_at(a, args, 0), "__nox_next_or__", [stmt_at(a, args, 1)])
+            m2_put(ck.rw_expr, 0, c, n_repl)
             return check_expr(ck, a, fx, n_repl)
     if sref_eq(a, cv, "list") and n == 1 and positional == 1 and m2_get(ck.gfn, 0, sym) < 0:
         arg0: int = stmt_at(a, args, 0)
@@ -13223,32 +14104,56 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
             fcl: int = mk_CompClause_for_clause(a, mk_CompForClause(a, pkx(vsr), pky(vsr), arg0))
             csl: int = list_put_slice(a, [fcl])
             lcrepl: int = mk_Expr_list_comp(a, mk_ListComp(a, velem, pkx(csl), pky(csl), {{NONE}}, 0))
+            m2_put(ck.rw_expr, 0, c, lcrepl)
             return check_expr(ck, a, fx, lcrepl)
         at_l: int = check_expr(ck, a, fx, arg0)
         if ck.tt.tag[at_l] == 5:
-            return check_expr(ck, a, fx, mk_dunder_call(a, arg0, "copy", []))
+            lc_cp: int = mk_dunder_call(a, arg0, "copy", [])
+            m2_put(ck.rw_expr, 0, c, lc_cp)
+            return check_expr(ck, a, fx, lc_cp)
         if ck.tt.tag[at_l] == 13:
-            return check_expr(ck, a, fx, mk_dunder_call(a, arg0, "keys", []))
+            lc_ky: int = mk_dunder_call(a, arg0, "keys", [])
+            m2_put(ck.rw_expr, 0, c, lc_ky)
+            return check_expr(ck, a, fx, lc_ky)
         if at_l == 3:
-            return check_expr(ck, a, fx, mk_ident_call(a, "__nox_str_chars", [arg0]))
+            lc_ch: int = mk_ident_call(a, "__nox_str_chars", [arg0])
+            m2_put(ck.rw_expr, 0, c, lc_ch)
+            return check_expr(ck, a, fx, lc_ch)
         fail2(ck, "TypeMismatch", "'list' only works on list/str/dict/range")
     if sref_eq(a, cv, "set") and n == 1 and positional == 1:
         l_call: int = mk_ident_call(a, "list", [stmt_at(a, args, 0)])
-        return check_expr(ck, a, fx, mk_ident_call(a, "__nox_set_from_list", [l_call]))
+        sc_set: int = mk_ident_call(a, "__nox_set_from_list", [l_call])
+        m2_put(ck.rw_expr, 0, c, sc_set)
+        return check_expr(ck, a, fx, sc_set)
     if sref_eq(a, cv, "bool") and n == 1 and positional == 1:
         b_arg: int = stmt_at(a, args, 0)
         at_b: int = check_expr(ck, a, fx, b_arg)
         bg: int = ck.tt.tag[at_b]
-        if at_b == 2 or at_b == 0 or at_b == 1 or at_b == 3 or bg == 5 or bg == 13:
+        if at_b == 2:
+            m2_put(ck.rw_expr, 0, c, b_arg)
+            return 2
+        if at_b == 0:
+            m2_put(ck.rw_expr, 0, c, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, b_arg, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)))
+            return 2
+        if at_b == 1:
+            m2_put(ck.rw_expr, 0, c, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, b_arg, mk_Expr_float_lit(a, 0), 0, 0, 0, 0)))
+            return 2
+        if at_b == 3 or bg == 5 or bg == 13:
+            m2_put(ck.rw_expr, 0, c, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, mk_ident_call(a, "len", [b_arg]), mk_Expr_int_lit(a, 0), 0, 0, 0, 0)))
             return 2
         if bg == 6:
             if has_dunder(ck, at_b, "__bool__"):
-                check_expr(ck, a, fx, mk_dunder_call(a, b_arg, "__bool__", []))
+                bre1: int = mk_dunder_call(a, b_arg, "__bool__", [])
+                m2_put(ck.rw_expr, 0, c, bre1)
+                check_expr(ck, a, fx, bre1)
                 return 2
             if has_dunder(ck, at_b, "__len__"):
                 lc_b: int = mk_dunder_call(a, b_arg, "__len__", [])
-                check_expr(ck, a, fx, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, lc_b, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)))
+                bre2: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.ne}}, lc_b, mk_Expr_int_lit(a, 0), 0, 0, 0, 0))
+                m2_put(ck.rw_expr, 0, c, bre2)
+                check_expr(ck, a, fx, bre2)
                 return 2
+            m2_put(ck.rw_expr, 0, c, mk_Expr_bool_lit(a, 1))
             return 2
         fail2(ck, "TypeMismatch", "'bool' only works on bool/int/float/str/list/dict/class")
     if (sref_eq(a, cv, "max") or sref_eq(a, cv, "min")) and positional == 1:
@@ -13338,10 +14243,14 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
             return -1
         if at_f == 2 or ck.tt.tag[at_f] == 6:
             if empty_spec or (ck.tt.tag[at_f] == 6 and has_dunder(ck, at_f, "__str__")):
-                return check_expr(ck, a, fx, mk_ident_call(a, "str", [f_a0]))
+                repl_f1: int = mk_ident_call(a, "str", [f_a0])
+                m2_put(ck.rw_expr, 0, c, repl_f1)
+                return check_expr(ck, a, fx, repl_f1)
             if at_f == 2:
                 tern: int = mk_Expr_ternary(a, mk_Ternary(a, f_a0, mk_Expr_int_lit(a, 1), mk_Expr_int_lit(a, 0)))
-                return check_expr(ck, a, fx, mk_ident_call(a, "__nox_format_int", [tern, f_a1]))
+                repl_f2: int = mk_ident_call(a, "__nox_format_int", [tern, f_a1])
+                m2_put(ck.rw_expr, 0, c, repl_f2)
+                return check_expr(ck, a, fx, repl_f2)
             fail2(ck, "TypeMismatch", "'format' for class values requires `__str__` and an empty spec")
         fail2(ck, "TypeMismatch", "'format' only works for int/float/str/bool (and classes that have `__str__`)")
     if sref_eq(a, cv, "round") and n == 2:
@@ -13574,6 +14483,7 @@ def register_synthetic_class(ck: Ck, a: Ast, csym: int, cd: int) -> None:
         ci: int = len(ck.cls_sym)
         ck.cls_sym.append(csym)
         ck.cls_node.append(cd)
+        ck.inst_cds.append(cd)
         ck.cls_init.append(-1)
         ck.cls_base.append(-1)
         ck.cls_regd.append(0)
@@ -13627,7 +14537,7 @@ def ensure_protocol_base(ck: Ck, a: Ast, proto_sym: int) -> int:
                 p2: int = stmt_at(a, mps, j2)
                 cargs.append(mk_Expr_identifier(a, a.n[p2 + {{O:Param.name}}], a.n[p2 + {{O:Param.name}} + 1]))
             casl: int = list_put_slice(a, cargs)
-            cal: int = mk_Expr_call(a, mk_Call(a, mk_Expr_attribute(a, mk_Attribute(a, s_ref, pkx(mn), pky(mn))), pkx(casl), pky(casl), 0, 0, 0, 0, 0, 0))
+            cal: int = mk_Expr_call(a, mk_Call(a, mk_Expr_attribute(a, mk_Attribute(a, s_ref, pkx(mn), pky(mn))), pkx(casl), pky(casl), 0, 0, {{NONE}}, 0, 0, 0))
             ret_none: bool = a.n[mret] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[mret + 1], a.n[mret + 2]), "None")
             if ret_none:
                 st_id = mk_Stmt(a, mk_StmtKind_expr_stmt(a, cal), ck.cur_line, ck.cur_span)
@@ -13636,7 +14546,7 @@ def ensure_protocol_base(ck: Ck, a: Ast, proto_sym: int) -> int:
         bsl: int = list_put_slice(a, [st_id])
         mids.append(mk_FuncDef(a, pkx(mn), pky(mn), 0, 0, pkx(psl), pky(psl), mret, 0, pkx(bsl), pky(bsl), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, ck.cur_line))
     msl: int = list_put_slice(a, mids)
-    cd: int = mk_ClassDef(a, pkx(bsr), pky(bsr), 0, 0, {{NONE}}, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, 0, 0, 0, pkx(msl), pky(msl), 0, 0, 0, 0, 0, 0)
+    cd: int = mk_ClassDef(a, pkx(bsr), pky(bsr), 0, 0, {{NONE}}, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, 0, 0, 0, pkx(msl), pky(msl), 0, 0, {{NONE}}, 0, 0, 0)
     register_synthetic_class(ck, a, bsym, cd)
     m2_put(ck.proto_bases, 0, bsym, proto_sym)
     return ty_class(ck.tt, bsym)
@@ -13683,7 +14593,7 @@ def ensure_protocol_box(ck: Ck, a: Ast, proto_sym: int, cls_sym: int) -> int:
         mret: int = a.n[m + {{O:FuncDef.return_type}}]
         in_ref: int = mk_Expr_attribute(a, mk_Attribute(a, mk_Expr_identifier(a, pkx(ssr), pky(ssr)), pkx(insr), pky(insr)))
         casl: int = list_put_slice(a, cargs)
-        cal: int = mk_Expr_call(a, mk_Call(a, mk_Expr_attribute(a, mk_Attribute(a, in_ref, pkx(mn), pky(mn))), pkx(casl), pky(casl), 0, 0, 0, 0, 0, 0))
+        cal: int = mk_Expr_call(a, mk_Call(a, mk_Expr_attribute(a, mk_Attribute(a, in_ref, pkx(mn), pky(mn))), pkx(casl), pky(casl), 0, 0, {{NONE}}, 0, 0, 0))
         ret_none: bool = a.n[mret] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[mret + 1], a.n[mret + 2]), "None")
         st_id: int = -1
         if ret_none:
@@ -13698,6 +14608,7 @@ def ensure_protocol_box(ck: Ck, a: Ast, proto_sym: int, cls_sym: int) -> int:
     return box_sym
 
 def assignable_or_coerce(ck: Ck, a: Ast, declared: int, value: int) -> bool:
+    ck.last_coerce_kind = 0
     if ty_assignable(ck.tt, declared, value):
         return True
     target: int = declared
@@ -13709,6 +14620,9 @@ def assignable_or_coerce(ck: Ck, a: Ast, declared: int, value: int) -> bool:
         if len(tstr) >= 13 and tstr[:13] == "__nox_FnBox__":
             ci_f: int = class_idx(ck, tsym)
             if ci_f >= 0 and ck.gcls_tn[ci_f] == 1 and ck.gcls_te[ck.gcls_ts[ci_f]] == value:
+                ck.last_coerce_kind = 1
+                ck.last_coerce_sym = tsym
+                ck.last_coerce_val = value
                 return True
     if ck.tt.tag[target] != 6 or ck.tt.tag[value] != 6:
         return False
@@ -13718,7 +14632,26 @@ def assignable_or_coerce(ck: Ck, a: Ast, declared: int, value: int) -> bool:
     psym: int = ck.proto_bases.vv[pe]
     if not class_satisfies_protocol(ck, ck.tt.xa[value], psym):
         return False
-    ensure_protocol_box(ck, a, psym, ck.tt.xa[value])
+    box_s: int = ensure_protocol_box(ck, a, psym, ck.tt.xa[value])
+    ck.last_coerce_kind = 2
+    ck.last_coerce_sym = box_s
+    return True
+
+def assignable_or_coerce_slot(ck: Ck, a: Ast, declared: int, value: int, slot: int) -> bool:
+    if not assignable_or_coerce(ck, a, declared, value):
+        return False
+    if slot >= 0 and ck.last_coerce_kind != 0:
+        if ck.last_coerce_kind == 1:
+            te_v: int = type_to_type_expr(ck, a, ck.last_coerce_val)
+            tsl_v: int = list_put_slice(a, [te_v])
+            asl_v: int = list_put_slice(a, [slot])
+            fns: int = syn(a, "__nox_FnBox")
+            res_s: int = ast_str_sym(ck, a, ck.last_coerce_sym)
+            gc_id: int = mk_GenericConstruct(a, pkx(fns), pky(fns), pkx(tsl_v), pky(tsl_v), pkx(asl_v), pky(asl_v), pkx(res_s), pky(res_s))
+            m2_put(ck.rw_coerce, 0, slot, mk_Expr_generic_construct(a, gc_id))
+        else:
+            m2_put(ck.rw_coerce, 0, slot, mk_ident_call(a, sym_to_str(ck, ck.last_coerce_sym), [slot]))
+        ck.last_coerce_kind = 0
     return True
 
 def ta_subst_te(ck: Ck, a: Ast, te: int, ta_map: Map2, memo: Map2, stack: list[int], mal_map: Map2, mal_segs: list[int]) -> int:
@@ -14274,7 +15207,7 @@ def mx_walk_expr(ck: Ck, a: Ast, e: int, scan_mixins: list[int], scan_base: int,
                     if not from_mixin and scan_base >= 0 and osym == scan_base:
                         ssr: int = syn(a, "super")
                         sc_cal: int = mk_Expr_identifier(a, pkx(ssr), pky(ssr))
-                        sc_e: int = mk_Expr_call(a, mk_Call(a, sc_cal, 0, 0, 0, 0, 0, 0, 0, 0))
+                        sc_e: int = mk_Expr_call(a, mk_Call(a, sc_cal, 0, 0, 0, 0, {{NONE}}, 0, 0, 0))
                         a.n[at + {{O:Attribute.obj}}] = sc_e
                         a.n[c + {{O:Call.args}}] = pkx(args) + 1
                         a.n[c + {{O:Call.args}} + 1] = pky(args) - 1
@@ -14670,9 +15603,12 @@ def drv_mk_qual_call(a: Ast, segs: list[str], args: list[int]) -> int:
         asr: int = syn(a, segs[i])
         cur = mk_Expr_attribute(a, mk_Attribute(a, cur, pkx(asr), pky(asr)))
     al: int = ast_expr_list(a, args)
-    return mk_Expr_call(a, mk_Call(a, cur, pkx(al), pky(al), 0, 0, 0, 0, 0, 0))
+    return mk_Expr_call(a, mk_Call(a, cur, pkx(al), pky(al), 0, 0, {{NONE}}, 0, 0, 0))
 
 def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, line: int) -> None:
+    # Zig `genWrite`: `p.next()` HER çağrının başında (basit tipler dahil) alınır; adlar (`__e<id>` ...) kimliğe bağlıdır.
+    ck.ext_cnt = ck.ext_cnt + 1
+    drv_id: int = ck.ext_cnt
     tag: int = a.n[te]
     if tag == {{T:TypeExpr.simple}}:
         nsr: int = pk(a.n[te + 1], a.n[te + 2])
@@ -14709,8 +15645,7 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
         gn: int = pk(a.n[gp + {{O:Generic.name}}], a.n[gp + {{O:Generic.name}} + 1])
         gargs: int = sl_at(a, gp, {{O:Generic.args}})
         if sref_eq(a, gn, "list") and pky(gargs) == 1:
-            ck.ext_cnt = ck.ext_cnt + 1
-            evn: str = "__e" + str(ck.ext_cnt)
+            evn: str = "__e" + str(drv_id)
             evsr: int = syn(a, evn)
             out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_array", pk(0, 0))), line, -1))
             fstmts: list[int] = []
@@ -14722,8 +15657,7 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
         if sref_eq(a, gn, "dict") and pky(gargs) == 2:
             a0: int = stmt_at(a, gargs, 0)
             if a.n[a0] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[a0 + 1], a.n[a0 + 2]), "str"):
-                ck.ext_cnt = ck.ext_cnt + 1
-                id_s: str = str(ck.ext_cnt)
+                id_s: str = str(drv_id)
                 knm: str = "__k" + id_s
                 vnm: str = "__v" + id_s
                 tnm: str = "__nox_tup_d_" + id_s + "_2"
@@ -14751,8 +15685,7 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
         mp(ck, "[...] (supported: int, float, bool, str, list[T], dict[str, T], T | None, and classes with @derive(\"json\"))")
         raise mk_fail(ck, "TypeMismatch")
     if tag == {{T:TypeExpr.optional}}:
-        ck.ext_cnt = ck.ext_cnt + 1
-        onm: str = "__o" + str(ck.ext_cnt)
+        onm: str = "__o" + str(drv_id)
         osr: int = syn(a, onm)
         out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(osr), pky(osr), te, e, 0, 0, 0, 0)), line, -1))
         cond: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.eq}}, mk_ident_node(a, onm), mk_Expr_none_lit(a), 0, 0, 0, 0))
@@ -14766,6 +15699,8 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
     fail2(ck, "TypeMismatch", "@derive(\"json\"): unsupported field type")
 
 def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, wants: Map2, line: int) -> None:
+    ck.ext_cnt = ck.ext_cnt + 1
+    drv_id: int = ck.ext_cnt
     tsr: int = syn(a, target)
     tag: int = a.n[te]
     if tag == {{T:TypeExpr.simple}}:
@@ -14807,8 +15742,7 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
         gp: int = a.n[te + 1]
         gn: int = pk(a.n[gp + {{O:Generic.name}}], a.n[gp + {{O:Generic.name}} + 1])
         gargs: int = sl_at(a, gp, {{O:Generic.args}})
-        ck.ext_cnt = ck.ext_cnt + 1
-        id_s: str = str(ck.ext_cnt)
+        id_s: str = str(drv_id)
         if sref_eq(a, gn, "list") and pky(gargs) == 1:
             lvn: str = "__lv" + id_s
             inm: str = "__i" + id_s
@@ -14855,8 +15789,7 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
         mp(ck, "[...]")
         raise mk_fail(ck, "TypeMismatch")
     if tag == {{T:TypeExpr.optional}}:
-        ck.ext_cnt = ck.ext_cnt + 1
-        id_o: str = str(ck.ext_cnt)
+        id_o: str = str(drv_id)
         ovn: str = "__ov" + id_o
         xnm3: str = "__x" + id_o
         ovsr: int = syn(a, ovn)
@@ -14867,7 +15800,7 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
         drv_gen_read(ck, a, tstmts, xnm3, mk_ident_node(a, ovn), a.n[te + 1], wants, line)
         tstmts.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, target), mk_ident_node(a, xnm3), {{NONE}})), line, -1))
         tb3: int = ast_stmt_list(a, tstmts)
-        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, icond, pkx(tb3), pky(tb3), 0, 0, 0, 0, 0, -1, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, icond, pkx(tb3), pky(tb3), 0, 0, {{NONE}}, 0, 0, -1, 0)), line, -1))
         return
     ck.cur_line = line
     fail2(ck, "TypeMismatch", "@derive(\"json\"): unsupported field type")
@@ -15000,7 +15933,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             for bi in range(own_start):
                 bfd: int = fields[bi]
                 sargs.append(mk_Expr_identifier(a, a.n[bfd + {{O:FieldDecl.name}}], a.n[bfd + {{O:FieldDecl.name}} + 1]))
-            sup_cal: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "super"), 0, 0, 0, 0, 0, 0, 0, 0))
+            sup_cal: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "super"), 0, 0, 0, 0, {{NONE}}, 0, 0, 0))
             ibody.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, sup_cal, "__init__", ast_expr_list(a, sargs))), line, -1))
         for oi in range(own_start, len(fields)):
             ofd: int = fields[oi]
@@ -15040,7 +15973,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             of2: int = mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "o"), fn0, fn1))
             lt_e: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, sf2, of2, 0, 0, 0, 0))
             tb_l: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_return_stmt(a, lt_e), line, -1)])
-            lt_body.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, ne_c, pkx(tb_l), pky(tb_l), 0, 0, 0, 0, 0, -1, 0)), line, -1))
+            lt_body.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, ne_c, pkx(tb_l), pky(tb_l), 0, 0, {{NONE}}, 0, 0, -1, 0)), line, -1))
         lt_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_bool_lit(a, 0)), line, -1))
         gen_m.append(drv_mk_method(a, "__lt__", [self_p, op_p], bool_te, lt_body, False, line))
         le_ret: int = mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, "o"), mk_ident_node(a, "self"), 0, 0, 0, 0))))
@@ -15060,7 +15993,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
         for fd5 in fields:
             cargs.append(mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), a.n[fd5 + {{O:FieldDecl.name}}], a.n[fd5 + {{O:FieldDecl.name}} + 1])))
         cal_c: int = ast_expr_list(a, cargs)
-        cret: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_c), pky(cal_c), 0, 0, 0, 0, 0, 0))
+        cret: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_c), pky(cal_c), 0, 0, {{NONE}}, 0, 0, 0))
         gen_m.append(drv_mk_method(a, "copy", [self_p], cls_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, cret), line, -1)], False, line))
     if (w & 8) != 0:
         for jm in ["to_json", "write_json", "from_json", "from_json_value"]:
@@ -15109,7 +16042,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             drv_gen_read(ck, a, fjv_body, tgt, drv_mk_qual_call(a, ["nox", "json", gname], [mk_ident_node(a, "v"), fn_lit]), ft7, wants, line)
             ctor_args.append(mk_ident_node(a, tgt))
         cal_fjv: int = ast_expr_list(a, ctor_args)
-        fjv_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_fjv), pky(cal_fjv), 0, 0, 0, 0, 0, 0))), line, -1))
+        fjv_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_fjv), pky(cal_fjv), 0, 0, {{NONE}}, 0, 0, 0))), line, -1))
         gen_m.append(drv_mk_method(a, "from_json_value", [v_p], cls_te, fjv_body, True, line))
         ssr2: int = syn(a, "s")
         s_p: int = mk_Param(a, pkx(ssr2), pky(ssr2), 0, 0, 0, 0, str_te, 0, {{NONE}})
@@ -15313,7 +16246,7 @@ def icf_fix_expr(ck: Ck, a: Ast, e: int, gmap: Map2, vmap: Map2) -> None:
             return
         cal: int = mk_Expr_index(a, mk_Index(a, mk_Expr_identifier(a, pkx(gn), pky(gn)), idx_e))
         a.n[e] = {{T:Expr.call}}
-        a.n[e + 1] = mk_Call(a, cal, pkx(gargs), pky(gargs), 0, 0, 0, 0, 0, 0)
+        a.n[e + 1] = mk_Call(a, cal, pkx(gargs), pky(gargs), 0, 0, {{NONE}}, 0, 0, 0)
         return
     if tag == {{T:Expr.unary}}:
         icf_fix_expr(ck, a, a.n[a.n[e + 1] + {{O:Unary.operand}}], gmap, vmap)
@@ -15464,7 +16397,7 @@ def bmf_fix_expr(ck: Ck, a: Ast, e: int, val_pos: bool, mnames: Map2, evnames: M
                 cal: int = mk_ident_node(a, "__nox_bind_method")
                 al: int = ast_expr_list(a, [obj, mk_Expr_string_lit(a, pkx(asr), pky(asr))])
                 a.n[e] = {{T:Expr.call}}
-                a.n[e + 1] = mk_Call(a, cal, pkx(al), pky(al), 0, 0, 0, 0, 0, 0)
+                a.n[e + 1] = mk_Call(a, cal, pkx(al), pky(al), 0, 0, {{NONE}}, 0, 0, 0)
         return
     if tag == {{T:Expr.call}}:
         cp: int = a.n[e + 1]
@@ -15617,6 +16550,362 @@ def bound_method_fixup_run(ck: Ck, a: Ast, body: int) -> None:
         return
     bmf_fix_stmts(ck, a, body, mnames, evnames)
 
+def cea_refs_key(a: Ast, r: int, key_id: int) -> bool:
+    rtg: int = a.n[r]
+    if rtg == {{T:Expr.attribute}}:
+        return a.n[a.n[r + 1] + {{O:Attribute.obj}}] == key_id
+    if rtg == {{T:Expr.call}}:
+        cal: int = a.n[a.n[r + 1] + {{O:Call.callee}}]
+        if a.n[cal] == {{T:Expr.attribute}}:
+            return a.n[a.n[cal + 1] + {{O:Attribute.obj}}] == key_id
+    return False
+
+def cea_expr_slice(ck: Ck, a: Ast, sl: int, pending: list[int], in_func: int) -> None:
+    for i in range(pky(sl)):
+        cea_expr_at(ck, a, True, pkx(sl) + i, pending, in_func)
+
+def cea_clauses(ck: Ck, a: Ast, cls: int, pending: list[int], in_func: int) -> None:
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            fc: int = a.n[cl + 1]
+            ri: int = m2_get(ck.rw_for_it, 0, fc)
+            if ri >= 0:
+                a.n[fc + {{O:CompForClause.iterable}}] = ck.rw_for_it.vv[ri]
+            cea_expr_at(ck, a, False, fc + {{O:CompForClause.iterable}}, pending, in_func)
+        else:
+            cea_expr_at(ck, a, False, cl + 1, pending, in_func)
+
+def cea_expr_at(ck: Ck, a: Ast, is_l: bool, idx: int, pending: list[int], in_func: int) -> None:
+    e: int = a.l[idx] if is_l else a.n[idx]
+    if ck.rw_coerce.live > 0:
+        ce: int = m2_get(ck.rw_coerce, 0, e)
+        if ce >= 0:
+            e = ck.rw_coerce.vv[ce]
+            ck.rw_coerce.dead[ce] = 1
+            if is_l:
+                a.l[idx] = e
+            else:
+                a.n[idx] = e
+    tg: int = a.n[e]
+    if tg == {{T:Expr.unary}}:
+        u: int = a.n[e + 1]
+        re: int = m2_get(ck.rw_expr, 0, u)
+        if re >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_at(ck, a, False, u + {{O:Unary.operand}}, pending, in_func)
+        return
+    if tg == {{T:Expr.kwarg}}:
+        cea_expr_at(ck, a, False, a.n[e + 1] + {{O:Kwarg.value}}, pending, in_func)
+        return
+    if tg == {{T:Expr.ternary}}:
+        t: int = a.n[e + 1]
+        cea_expr_at(ck, a, False, t + {{O:Ternary.cond}}, pending, in_func)
+        cea_expr_at(ck, a, False, t + {{O:Ternary.then_expr}}, pending, in_func)
+        cea_expr_at(ck, a, False, t + {{O:Ternary.else_expr}}, pending, in_func)
+        return
+    if tg == {{T:Expr.binary}}:
+        b: int = a.n[e + 1]
+        re2: int = m2_get(ck.rw_expr, 0, b)
+        if re2 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re2]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re2]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_at(ck, a, False, b + {{O:Binary.left}}, pending, in_func)
+        cea_expr_at(ck, a, False, b + {{O:Binary.right}}, pending, in_func)
+        return
+    if tg == {{T:Expr.call}}:
+        c: int = a.n[e + 1]
+        re3: int = m2_get(ck.rw_expr, 0, c)
+        if re3 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re3]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re3]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        ca: int = m2_get(ck.rw_call_args, 0, c)
+        if ca >= 0:
+            csl: int = ck.rw_call_args.vv[ca]
+            a.n[c + {{O:Call.args}}] = pkx(csl)
+            a.n[c + {{O:Call.args}} + 1] = pky(csl)
+        co: int = m2_get(ck.rw_call_order, 0, c)
+        if co >= 0:
+            osr: int = ck.rw_call_order.vv[co]
+            a.n[c + {{O:Call.eval_order}}] = pkx(osr)
+            a.n[c + {{O:Call.eval_order}} + 1] = pky(osr)
+        cea_expr_at(ck, a, False, c + {{O:Call.callee}}, pending, in_func)
+        cea_expr_slice(ck, a, sl_at(a, c, {{O:Call.args}}), pending, in_func)
+        return
+    if tg == {{T:Expr.attribute}}:
+        at: int = a.n[e + 1]
+        re4: int = m2_get(ck.rw_expr, 0, at)
+        if re4 >= 0:
+            nv: int = ck.rw_expr.vv[re4]
+            if is_l:
+                a.l[idx] = nv
+            else:
+                a.n[idx] = nv
+            ck.rw_expr.dead[re4] = 1
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_at(ck, a, False, at + {{O:Attribute.obj}}, pending, in_func)
+        return
+    if tg == {{T:Expr.list_comp}}:
+        lc: int = a.n[e + 1]
+        cea_expr_at(ck, a, False, lc + {{O:ListComp.elem}}, pending, in_func)
+        cea_clauses(ck, a, sl_at(a, lc, {{O:ListComp.clauses}}), pending, in_func)
+        rc: int = m2_get(ck.rw_comp, 0, lc)
+        if rc >= 0:
+            a.n[lc + {{O:ListComp.result_type}}] = ck.rw_comp.vv[rc]
+        return
+    if tg == {{T:Expr.dict_comp}}:
+        dc: int = a.n[e + 1]
+        cea_expr_at(ck, a, False, dc + {{O:DictComp.key}}, pending, in_func)
+        cea_expr_at(ck, a, False, dc + {{O:DictComp.value}}, pending, in_func)
+        cea_clauses(ck, a, sl_at(a, dc, {{O:DictComp.clauses}}), pending, in_func)
+        rc2: int = m2_get(ck.rw_comp, 0, dc)
+        if rc2 >= 0:
+            a.n[dc + {{O:DictComp.result_type}}] = ck.rw_comp.vv[rc2]
+        return
+    if tg == {{T:Expr.lambda}}:
+        lam: int = a.n[e + 1]
+        rl: int = m2_get(ck.rw_lambda, 0, lam)
+        if rl < 0:
+            cea_expr_at(ck, a, False, lam + {{O:Lambda.body}}, pending, in_func)
+            return
+        fd: int = ck.rw_lambda.vv[rl]
+        lam_pending: list[int] = []
+        cea_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), lam_pending, in_func + 1)
+        if len(lam_pending) > 0:
+            old_lb: int = sl_at(a, fd, {{O:FuncDef.body}})
+            new_lb: list[int] = []
+            for lpi in range(len(lam_pending)):
+                new_lb.append(lam_pending[lpi])
+            for lbi in range(pky(old_lb)):
+                new_lb.append(stmt_at(a, old_lb, lbi))
+            lbsl: int = list_put_slice(a, new_lb)
+            a.n[fd + {{O:FuncDef.body}}] = pkx(lbsl)
+            a.n[fd + {{O:FuncDef.body}} + 1] = pky(lbsl)
+        fnm: str = sref_str(a, pk(a.n[fd + {{O:FuncDef.name}}], a.n[fd + {{O:FuncDef.name}} + 1]))
+        if in_func == 0:
+            ck.inst_fds.append(fd)
+            m2_put(ck.fn_used_val, 0, sym_lit(ck, fnm), 1)
+            old_pref: str = "." + fnm + "."
+            for ci in range(len(ck.clos_key)):
+                ks: str = ck.clos_key[ci]
+                if len(ks) >= len(old_pref) and ks[:len(old_pref)] == old_pref:
+                    ck.clos_key[ci] = ks[1:]
+        else:
+            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), a.n[fd + {{O:FuncDef.line}}], -1))
+        id_e: int = mk_ident_node(a, fnm)
+        if is_l:
+            a.l[idx] = id_e
+        else:
+            a.n[idx] = id_e
+        return
+    if tg == {{T:Expr.slice}}:
+        sl: int = a.n[e + 1]
+        re5: int = m2_get(ck.rw_expr, 0, sl)
+        if re5 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re5]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re5]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_at(ck, a, False, sl + {{O:Slice.obj}}, pending, in_func)
+        if a.n[sl + {{O:Slice.lo}}] >= 0:
+            cea_expr_at(ck, a, False, sl + {{O:Slice.lo}}, pending, in_func)
+        if a.n[sl + {{O:Slice.hi}}] >= 0:
+            cea_expr_at(ck, a, False, sl + {{O:Slice.hi}}, pending, in_func)
+        if a.n[sl + {{O:Slice.step}}] >= 0:
+            cea_expr_at(ck, a, False, sl + {{O:Slice.step}}, pending, in_func)
+        return
+    if tg == {{T:Expr.index}}:
+        ix: int = a.n[e + 1]
+        re6: int = m2_get(ck.rw_expr, 0, ix)
+        if re6 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re6]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re6]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_at(ck, a, False, ix + {{O:Index.obj}}, pending, in_func)
+        cea_expr_at(ck, a, False, ix + {{O:Index.index}}, pending, in_func)
+        return
+    if tg == {{T:Expr.list_lit}}:
+        cea_expr_slice(ck, a, sl_at(a, e, 1), pending, in_func)
+        return
+    if tg == {{T:Expr.tuple_lit}}:
+        re7: int = m2_get(ck.rw_expr, 0, e)
+        if re7 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re7]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re7]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        cea_expr_slice(ck, a, sl_at(a, e, 1), pending, in_func)
+        return
+    if tg == {{T:Expr.dict_lit}}:
+        dp: int = sl_at(a, e, 1)
+        for i2 in range(pky(dp)):
+            p: int = a.l[pkx(dp) + i2]
+            cea_expr_at(ck, a, False, p + {{O:DictPair.key}}, pending, in_func)
+            cea_expr_at(ck, a, False, p + {{O:DictPair.value}}, pending, in_func)
+        return
+    if tg == {{T:Expr.await_expr}} or tg == {{T:Expr.spawn_expr}}:
+        cea_expr_at(ck, a, False, e + 1, pending, in_func)
+        return
+    if tg == {{T:Expr.generic_construct}}:
+        gc: int = a.n[e + 1]
+        re8: int = m2_get(ck.rw_expr, 0, gc)
+        if re8 >= 0:
+            if is_l:
+                a.l[idx] = ck.rw_expr.vv[re8]
+            else:
+                a.n[idx] = ck.rw_expr.vv[re8]
+            cea_expr_at(ck, a, is_l, idx, pending, in_func)
+            return
+        ca2: int = m2_get(ck.rw_call_args, 0, gc)
+        if ca2 >= 0:
+            csl2: int = ck.rw_call_args.vv[ca2]
+            a.n[gc + {{O:GenericConstruct.args}}] = pkx(csl2)
+            a.n[gc + {{O:GenericConstruct.args}} + 1] = pky(csl2)
+        cea_expr_slice(ck, a, sl_at(a, gc, {{O:GenericConstruct.args}}), pending, in_func)
+
+def cea_stmts(ck: Ck, a: Ast, body: int, pending: list[int], in_func: int) -> None:
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        pmark: int = len(pending)
+        rs: int = m2_get(ck.rw_stmt, 0, st)
+        if rs >= 0:
+            a.n[st + {{O:Stmt.kind}}] = ck.rw_stmt.vv[rs]
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        ktg: int = a.n[kn]
+        if ktg == {{T:StmtKind.expr_stmt}}:
+            cea_expr_at(ck, a, False, kn + 1, pending, in_func)
+        elif ktg == {{T:StmtKind.var_decl}}:
+            vd: int = a.n[kn + 1]
+            ri: int = m2_get(ck.rw_infer, 0, vd)
+            if ri >= 0:
+                a.n[vd + {{O:VarDecl.type_expr}}] = ck.rw_infer.vv[ri]
+            cea_expr_at(ck, a, False, vd + {{O:VarDecl.value}}, pending, in_func)
+        elif ktg == {{T:StmtKind.assign}}:
+            asg: int = a.n[kn + 1]
+            rs2: int = m2_get(ck.rw_stmt, 0, asg)
+            if rs2 >= 0:
+                a.n[st + {{O:Stmt.kind}}] = ck.rw_stmt.vv[rs2]
+                kn2: int = a.n[st + {{O:Stmt.kind}}]
+                cea_expr_at(ck, a, False, kn2 + 1, pending, in_func)
+            else:
+                cea_expr_at(ck, a, False, asg + {{O:Assign.target}}, pending, in_func)
+                cea_expr_at(ck, a, False, asg + {{O:Assign.value}}, pending, in_func)
+        elif ktg == {{T:StmtKind.if_stmt}}:
+            ifs: int = a.n[kn + 1]
+            cea_expr_at(ck, a, False, ifs + {{O:IfStmt.cond}}, pending, in_func)
+            cea_stmts(ck, a, sl_at(a, ifs, {{O:IfStmt.then_body}}), pending, in_func)
+            ecs: int = sl_at(a, ifs, {{O:IfStmt.elif_clauses}})
+            for ei in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, ei)
+                cea_expr_at(ck, a, False, ec + {{O:ElifClause.cond}}, pending, in_func)
+                cea_stmts(ck, a, sl_at(a, ec, {{O:ElifClause.body}}), pending, in_func)
+            eb: int = sl_at(a, ifs, {{O:IfStmt.else_body}})
+            if pkx(eb) != {{NONE}}:
+                cea_stmts(ck, a, eb, pending, in_func)
+        elif ktg == {{T:StmtKind.while_stmt}}:
+            ws: int = a.n[kn + 1]
+            cea_expr_at(ck, a, False, ws + {{O:WhileStmt.cond}}, pending, in_func)
+            cea_stmts(ck, a, sl_at(a, ws, {{O:WhileStmt.body}}), pending, in_func)
+        elif ktg == {{T:StmtKind.for_stmt}}:
+            fs: int = a.n[kn + 1]
+            rfi: int = m2_get(ck.rw_for_it, 0, fs)
+            if rfi >= 0:
+                a.n[fs + {{O:ForStmt.iterable}}] = ck.rw_for_it.vv[rfi]
+            rfh: int = m2_get(ck.rw_for_hoist, 0, fs)
+            if rfh >= 0:
+                a.n[fs + {{O:ForStmt.hoist}}] = ck.rw_for_hoist.vv[rfh]
+            cea_expr_at(ck, a, False, fs + {{O:ForStmt.iterable}}, pending, in_func)
+            cea_stmts(ck, a, sl_at(a, fs, {{O:ForStmt.body}}), pending, in_func)
+        elif ktg == {{T:StmtKind.func_def}}:
+            fd: int = a.n[kn + 1]
+            cea_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), pending, in_func + 1)
+        elif ktg == {{T:StmtKind.class_def}}:
+            cd: int = a.n[kn + 1]
+            ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+            for mi in range(pky(ms)):
+                m: int = stmt_at(a, ms, mi)
+                cea_stmts(ck, a, sl_at(a, m, {{O:FuncDef.body}}), pending, in_func + 1)
+        elif ktg == {{T:StmtKind.return_stmt}}:
+            if a.n[kn + 1] >= 0:
+                cea_expr_at(ck, a, False, kn + 1, pending, in_func)
+        elif ktg == {{T:StmtKind.raise_stmt}} or ktg == {{T:StmtKind.del_stmt}}:
+            cea_expr_at(ck, a, False, kn + 1, pending, in_func)
+        elif ktg == {{T:StmtKind.try_stmt}}:
+            ts: int = a.n[kn + 1]
+            cea_stmts(ck, a, sl_at(a, ts, {{O:TryStmt.try_body}}), pending, in_func)
+            exs: int = sl_at(a, ts, {{O:TryStmt.except_clauses}})
+            for xi in range(pky(exs)):
+                xc: int = stmt_at(a, exs, xi)
+                cea_stmts(ck, a, sl_at(a, xc, {{O:ExceptClause.body}}), pending, in_func)
+            fb: int = sl_at(a, ts, {{O:TryStmt.finally_body}})
+            if pkx(fb) != {{NONE}}:
+                cea_stmts(ck, a, fb, pending, in_func)
+        elif ktg == {{T:StmtKind.lowlevel_stmt}}:
+            cea_stmts(ck, a, sl_at(a, a.n[kn + 1], 0), pending, in_func)
+        elif ktg == {{T:StmtKind.with_stmt}}:
+            wth: int = a.n[kn + 1]
+            cea_expr_at(ck, a, False, wth + {{O:WithStmt.ctx_expr}}, pending, in_func)
+            cea_stmts(ck, a, sl_at(a, wth, {{O:WithStmt.body}}), pending, in_func)
+        elif ktg == {{T:StmtKind.defer_stmt}}:
+            ds: int = a.n[a.n[kn + 1]]
+            ca3: int = m2_get(ck.rw_call_args, 0, ds)
+            if ca3 >= 0:
+                csl3: int = ck.rw_call_args.vv[ca3]
+                a.n[ds + {{O:Call.args}}] = pkx(csl3)
+                a.n[ds + {{O:Call.args}} + 1] = pky(csl3)
+            co3: int = m2_get(ck.rw_call_order, 0, ds)
+            if co3 >= 0:
+                osr3: int = ck.rw_call_order.vv[co3]
+                a.n[ds + {{O:Call.eval_order}}] = pkx(osr3)
+                a.n[ds + {{O:Call.eval_order}} + 1] = pky(osr3)
+            cea_expr_at(ck, a, False, ds + {{O:Call.callee}}, pending, in_func)
+            cea_expr_slice(ck, a, sl_at(a, ds, {{O:Call.args}}), pending, in_func)
+        if len(pending) > pmark:
+            inner: list[int] = []
+            for pi in range(pmark, len(pending)):
+                inner.append(pending[pi])
+            inner.append(mk_Stmt(a, kn, a.n[st + {{O:Stmt.line}}], a.n[st + {{O:Stmt.span}}]))
+            while len(pending) > pmark:
+                _ = pending.pop()
+            isl: int = list_put_slice(a, inner)
+            a.n[st + {{O:Stmt.kind}}] = mk_StmtKind_if_stmt(a, mk_IfStmt(a, mk_Expr_bool_lit(a, 1), pkx(isl), pky(isl), 0, 0, {{NONE}}, 0, 0, -1, 0))
+
+def apply_call_expansions_run(ck: Ck, a: Ast, body: int) -> None:
+    if ck.rw_expr.live == 0 and ck.rw_coerce.live == 0 and ck.rw_infer.live == 0 and ck.rw_call_args.live == 0 and ck.rw_call_order.live == 0 and ck.rw_for_it.live == 0 and ck.rw_for_hoist.live == 0 and ck.rw_stmt.live == 0 and ck.rw_comp.live == 0 and ck.rw_lambda.live == 0:
+        return
+    pending: list[int] = []
+    cea_stmts(ck, a, body, pending, 0)
+    for fi in range(len(ck.inst_fds)):
+        fd: int = ck.inst_fds[fi]
+        cea_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), pending, 1)
+    for ci in range(len(ck.inst_cds)):
+        cd: int = ck.inst_cds[ci]
+        ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+        for mi in range(pky(ms)):
+            m: int = stmt_at(a, ms, mi)
+            cea_stmts(ck, a, sl_at(a, m, {{O:FuncDef.body}}), pending, 1)
+
 # `Checker.checkModule` (skaler dilim). Dönüş: 0 = kabul, 1 = tanılama/hata (ayrıntı `nox_ck_diag_*`/`o_*`), 2 = kapsam dışı.
 def check_module(ck: Ck, a: Ast, body: int) -> int:
     ck.cur_line = 0
@@ -15687,7 +16976,8 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
                 if m2_get(ck.gcls, 0, csym_b) < 0:
                     ensure_class_checked(ck, a, class_idx(ck, csym_b))
             else:
-                check_stmt(ck, a, top, st3)
+                if not try_fuse_tuple_unpack(ck, a, top, body, k, st3):
+                    check_stmt(ck, a, top, st3)
         except CkUnsupported:
             return 2
         except CkErr:
@@ -15706,6 +16996,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         for m in range(ck.dlen[0]):
             ck.o_msg.append(ck.dbytes[ck.doff[0] + m])
         return 1
+    apply_call_expansions_run(ck, a, body)
     return 0
 
 # ---- Zig <-> Nox test köprüsü (noxc-nightly `ck-diff`) ----
@@ -15883,3 +17174,194 @@ def nox_ck_diag_int(i: int, field: int) -> int:
     if field == 0:
         return CG.dline[i]
     return CG.dspan[i * 6 + field - 1]
+
+# ---- 3.14: Serileştirme köprüsü (tiplenmiş AST + metadata ihracı) ----
+def ck_meta_str(ck: Ck, a: Ast, s: str) -> None:
+    sr: int = syn(a, s)
+    ck.meta.append(pkx(sr))
+    ck.meta.append(pky(sr))
+
+def ck_meta_map2_keys(ck: Ck, a: Ast, m: Map2) -> None:
+    cnt: int = 0
+    for i in range(len(m.k1)):
+        if m.dead[i] == 0:
+            cnt = cnt + 1
+    ck.meta.append(cnt)
+    for i2 in range(len(m.k1)):
+        if m.dead[i2] == 0:
+            ck_meta_str(ck, a, sym_to_str(ck, m.k2[i2]))
+
+def ck_export_meta(ck: Ck, a: Ast, body_sl: int, exp_sl: int) -> None:
+    ck.meta = []
+    # 0. MAGIC (0x31400001) + body/exports başlıkları
+    ck.meta.append(826277889)
+    ck.meta.append(pkx(body_sl))
+    ck.meta.append(pky(body_sl))
+    ck.meta.append(pkx(exp_sl))
+    ck.meta.append(pky(exp_sl))
+    # 1. instantiations (FuncDef düğüm kimlikleri)
+    ck.meta.append(len(ck.inst_fds))
+    for i1 in range(len(ck.inst_fds)):
+        ck.meta.append(ck.inst_fds[i1])
+    # 2. generic_names (gfn)
+    ck_meta_map2_keys(ck, a, ck.gfn)
+    # 3. class_instantiations (ClassDef düğüm kimlikleri)
+    ck.meta.append(len(ck.inst_cds))
+    for i3 in range(len(ck.inst_cds)):
+        ck.meta.append(ck.inst_cds[i3])
+    # 4. generic_class_names (gcls)
+    ck_meta_map2_keys(ck, a, ck.gcls)
+    # 5. closure_infos
+    ck.meta.append(len(ck.clos_key))
+    for i5 in range(len(ck.clos_key)):
+        ck_meta_str(ck, a, ck.clos_key[i5])
+        cn: int = ck.clos_cn[i5]
+        cs: int = ck.clos_cs[i5]
+        ck.meta.append(cn)
+        for j5 in range(cn):
+            ck_meta_str(ck, a, ck.clos_names[cs + j5])
+    # 6. defer_synthetic_names (node_id -> name)
+    ck.meta.append(len(ck.defer_synth_id))
+    for i6 in range(len(ck.defer_synth_id)):
+        ck.meta.append(ck.defer_synth_id[i6])
+        ck_meta_str(ck, a, ck.defer_synth_nm[i6])
+    # 7. from_imports
+    fcnt: int = 0
+    for i7 in range(len(ck.fimp.k1)):
+        if ck.fimp.dead[i7] == 0:
+            fcnt = fcnt + 1
+    ck.meta.append(fcnt)
+    for j7 in range(len(ck.fimp.k1)):
+        if ck.fimp.dead[j7] == 0:
+            ck_meta_str(ck, a, sym_to_str(ck, ck.fimp.k2[j7]))
+            ck_meta_str(ck, a, sym_to_str(ck, ck.fimp.vv[j7]))
+    # 8. functions_used_as_value
+    ck_meta_map2_keys(ck, a, ck.fn_used_val)
+    # 9. module_aliases
+    acnt: int = 0
+    for i9 in range(len(ck.alias.k1)):
+        if ck.alias.dead[i9] == 0:
+            acnt = acnt + 1
+    ck.meta.append(acnt)
+    for j9 in range(len(ck.alias.k1)):
+        if ck.alias.dead[j9] == 0:
+            ck_meta_str(ck, a, sym_to_str(ck, ck.alias.k2[j9]))
+            off9: int = ck.alias.vv[j9]
+            scnt9: int = ck.alp[off9]
+            ck.meta.append(scnt9)
+            for k9 in range(scnt9):
+                ck_meta_str(ck, a, sym_to_str(ck, ck.alp[off9 + 1 + k9]))
+    # 10. decorated_functions
+    ck.meta.append(len(ck.dec_fn))
+    for i10 in range(len(ck.dec_fn)):
+        ck_meta_str(ck, a, ck.dec_fn[i10])
+        ck_meta_str(ck, a, ck.dec_nm[i10])
+        ck_meta_str(ck, a, ck.dec_ret[i10])
+        ck.meta.append(ck.dec_kind[i10])
+        ck_meta_str(ck, a, ck.dec_own[i10])
+        ck.meta.append(ck.dec_hdl[i10])
+        an10: int = ck.dec_an[i10]
+        as10: int = ck.dec_as[i10]
+        ck.meta.append(an10)
+        for j10 in range(an10):
+            ai10: int = as10 + j10
+            tag10: int = ck.dec_atag[ai10]
+            ck.meta.append(tag10)
+            if tag10 == 0:
+                ck_meta_str(ck, a, ck.dec_astr[ai10])
+            elif tag10 == 1 or tag10 == 2:
+                ck.meta.append(ck.dec_aint[ai10])
+            else:
+                ln10: int = ck.dec_aln[ai10]
+                ls10: int = ck.dec_als[ai10]
+                ck.meta.append(ln10)
+                for l10 in range(ln10):
+                    ck_meta_str(ck, a, ck.dec_alpool[ls10 + l10])
+        pn10: int = ck.dec_pn[i10]
+        ps10: int = ck.dec_ps[i10]
+        ck.meta.append(pn10)
+        for p10 in range(pn10):
+            ck_meta_str(ck, a, ck.dec_pnm[ps10 + p10])
+            ck_meta_str(ck, a, ck.dec_pty[ps10 + p10])
+    # 11. callback_targets
+    ck_meta_map2_keys(ck, a, ck.cb_targets)
+    # 12. resolved_bases
+    bcnt: int = 0
+    for i12 in range(len(ck.cls_sym)):
+        if ck.cls_base[i12] >= 0:
+            bcnt = bcnt + 1
+    ck.meta.append(bcnt)
+    for j12 in range(len(ck.cls_sym)):
+        if ck.cls_base[j12] >= 0:
+            ck_meta_str(ck, a, sym_to_str(ck, ck.cls_sym[j12]))
+            ck_meta_str(ck, a, sym_to_str(ck, ck.cls_base[j12]))
+    # 13. class_ctors
+    ck.meta.append(len(ck.ctor_cls))
+    for i13 in range(len(ck.ctor_cls)):
+        ck_meta_str(ck, a, ck.ctor_cls[i13])
+        pn13: int = ck.ctor_pn[i13]
+        ps13: int = ck.ctor_ps[i13]
+        ck.meta.append(pn13)
+        for p13 in range(pn13):
+            ck_meta_str(ck, a, ck.ctor_pnm[ps13 + p13])
+            ck_meta_str(ck, a, ck.ctor_pty[ps13 + p13])
+
+def nox_ck_set_config(backend: int, profile: int, mobile: int, wasm: int, wasm_fs: int, deny: int) -> int:
+    CG.cfg_backend = backend
+    CG.cfg_profile = profile
+    CG.cfg_mobile = mobile
+    CG.cfg_wasm = wasm != 0
+    CG.cfg_wasm_fs = wasm_fs != 0
+    CG.cfg_deny_caps = deny
+    return 0
+
+def nox_ck_check_loaded_bridge(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
+    global CG
+    b_val: int = CG.cfg_backend
+    p_val: int = CG.cfg_profile
+    m_val: int = CG.cfg_mobile
+    w_val: bool = CG.cfg_wasm
+    wf_val: bool = CG.cfg_wasm_fs
+    d_val: int = CG.cfg_deny_caps
+    CG = Ck(ty_global())
+    CG.cfg_backend = b_val
+    CG.cfg_profile = p_val
+    CG.cfg_mobile = m_val
+    CG.cfg_wasm = w_val
+    CG.cfg_wasm_fs = wf_val
+    CG.cfg_deny_caps = d_val
+    try:
+        a: Ast = loaded_ast()
+        body_sl: int = pk(body_start, body_len)
+        st: int = check_module(CG, a, body_sl)
+        if st == 0:
+            ck_export_meta(CG, a, body_sl, pk(exp_start, exp_len))
+        return st
+    except Exception:
+        return -1
+
+def ck_ast_vec(which: int) -> list[int]:
+    a: Ast = loaded_ast()
+    if which == 0:
+        return a.n
+    if which == 1:
+        return a.l
+    if which == 2:
+        return a.sb
+    if which == 3:
+        return a.sp_ids
+    if which == 4:
+        return a.sp_vals
+    return CG.meta
+
+def nox_ck_ast_len(which: int) -> int:
+    return len(ck_ast_vec(which))
+
+def nox_ck_ast_ptr(which: int) -> int:
+    xs: list[int] = ck_ast_vec(which)
+    if len(xs) == 0:
+        return 0
+    p: int = 0
+    lowlevel:
+        p = ptr_to_int(ptr_of(xs))
+    return p

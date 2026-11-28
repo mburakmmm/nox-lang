@@ -45,7 +45,36 @@ Döngü (her dilim):
 - `qrun` bildirimi hep "exit 0" der; gerçek sonuç `cikis=` satırı.
 - Zig'in test-fast'i `error: '...' failed` satırları basar; `failed command:` satırları tek başına hata değildir (stderr basan testler).
 
-## 4. DURUM (2026-11-28, v2.2.108 sonrası)
+## 4. DURUM (2026-11-28, v2.2.109 — Aşama 3.14 TAMAMLANDI; Claude devraldı)
+
+- **v2.2.109 (spec §3.542):** köprü + `noxc-nightly --checker zig|nox`. `ck-diff ir` QBE ve LLVM `661/661` bayt-bayt (`diff_ir=0 nox_err=0 zig_err=6`), `build` tanı çıktısı `355/355` özdeş, `checkm` `1014` OK, `ck_regress` 24 kip + depo (`files=1828 unsupported=2`) yeşil, `test-fast` yeşil. Aşağıdaki "Aşama 3.14 — çalışma ağacında" bölümü tarihseldir (7 diff ve temizlik maddelerinin tamamı kapandı).
+- **Açık (sonraki iş):** `--deny-capability` köprüye taşınmadı (`--checker nox` ile reddedilir); `@derive("json")` + `from_json` hiç çağrılmayınca `__static_X_from_json` yayım sırası farkı (korpusta yok, Zig önce/Nox sonra); Aşama 4 (Nox codegen) kullanıcı kararı.
+
+### Aşama 3.14 — çalışma ağacı notu (Gemini, tarihsel)
+
+- **Kullanıcı kararı (Aşama 3.14):** Geçici bellek-içi ikili serileştirme köprüsü (`ast_flat`/`ast_unflat` + `CG.meta`, `MAGIC = 0x31400001`). Zig `checker` yedekte/varsayılan kalır; normal `noxc` etkilenmez; `compiler/codegen_qbe/*`, `compiler/frontend.zig`, `runtime/*`, `include/nox_host.h`, `selfhost/types.nox` değiştirilmez.
+- **QBE `ck-diff ir` durumu (`667` dosya `tests/golden/codegen_cases/*.nox`):** **`654/661` bayt-bayt eşleşti**, **`diff_ir=7`**, **`nox_err=0`**, `zig_err=6` (`6` `zig_err` beklenen negatif `rejected_*.nox` testleri: `rejected_global_init_reads_later_global.nox`, `rejected_lowlevel_closure_capture.nox`, `rejected_lowlevel_detach_reassign.nox`, `rejected_lowlevel_escape.nox`, `rejected_lowlevel_identifier_reassign.nox`, `rejected_lowlevel_raise.nox`).
+- **Kalan 7 QBE `diff_ir` dosyası ve teşhisler:**
+  1. **4 enum dosyası (kök neden teşhis edildi):** `enum_generic_option_result.nox` (`$divide` L6578), `enum_flat_edge.nox` (L3923), `enum_match_nested_exhaustive.nox` (`$main` L5387), `enum_match_nested_guards.nox` (`$main` L6258).
+     - *Teşhis:* Minimal üreteç (`return Option.Some(a)`) Zig'de `call $Option__Some__int(...)`, Nox'ta ise gövdenin inline edildiğini gösterdi. `compiler/codegen_qbe/inlining.zig` (`collectInlineSitesExpr`, L853–877) yalnızca callee'si `.identifier` olan `.call` düğümlerini inline eder, `.generic_construct`'ı inline etmez. `checker.zig:9130-9131` (`tryGenericEnumExpected`) `.generic_construct` bırakırken `selfhost/typecheck.nox.in` (`try_generic_enum_expected` ~L3247 ve `check_generic_construct` ~L1270) `mk_Expr_call(..., mk_ident_node(...))` üretiyor (`checker.zig:9131` ve `call_expand_apply.zig` hizalaması yapılmalı).
+  2. **`cycle_gc_parallel_tree.nox`** (L2841: `zig: export function $__nox_Gen__T___init__` vs `nox: export function l $nox_trace_dispatch`): Kullanıcı sınıfı `class T:` ile `stdlib/core.nox`'taki `class __nox_Gen[T]:` çakışması; Zig `__nox_Gen__T` üretmiş, Nox üretmemiş.
+  3. **`dataclass_derive.nox`** (`$Rec_write_json` L5468: `zig: %t24 =l loadl %t13` vs `nox: %t24 =l loadl %t11`): Tekil geçici/yuva sırası farkı (`derive_run` `write_json`).
+  4. **`generators_function_locals.nox`** (`$Gen_run` L3079: `zig: %t132 =l loadl %t6` vs `nox: %t132 =l loadl %t7`): Tekil geçici/yuva sırası farkı (`Gen_run` içindeki `mul = lambda a: a + 1000` / capture sırası veya `rw_coerce`).
+- **Çalışma ağacı durumu ve temizlenecek geçici artıklar:**
+  - *Kapsam içi değiştirilenler:* `compiler/main.zig`, `compiler/selfhost_glue.zig`, `selfhost/typecheck.nox.in`, `selfhost/typecheck.nox`.
+  - *Kapsam içi yeni (untracked):* `compiler/parser/ast_unflat.zig`, `compiler/selfhost_ck_bridge.zig`.
+  - *Dokunulmayacak (başka oturum / kapsam dışı):* `.gitignore`, `CLAUDE.md`, `.agents/`, `.claude/agents/`, `project/framework-limitasyonlari-2026-11/`, `scripts/__pycache__/`.
+  - *Temizlenecek geçici debug/artık kodlar (commit öncesi zorunlu):*
+    - `selfhost/typecheck.nox.in`: `print("TGE", ...)` (~L3220), `print("TGE2", ...)` (~L3246), `if c == 29987: print("CEA29987", ...)` (~L16622) → kaldırıp `python3 scripts/gen_selfhost_parser.py && zig build nightly` çalıştır.
+    - `compiler/main.zig`: geçici `NOX_CKDIFF_DUMP` bloğu (~L1099–1102).
+    - `tests/golden/codegen_cases/` altındaki 5 untracked derlenmiş ikili (`default_keyword_args_arc_temporaries`, `enum_generic_option_result`, `generators_tuple_assign_loop`, `protocol_heterogeneous_list`, `wasm_instance_api`) ve `/tmp/ck_*`.
+- **Kalan Aşama 3.14 adımları (sırayla):**
+  1. Debug `print`'lerini/artıkları temizle + kalan `7` QBE `diff_ir` dosyasını çöz (`diff_ir=0 nox_err=0`).
+  2. LLVM taraması (`ck-diff ir --backend llvm --summary --list`, 4 paralel parça) → `diff_ir=0 nox_err=0`.
+  3. `--checker zig|nox` (yalnız `noxc-nightly`, varsayılan `zig`) bağlantısını `compiler/main.zig` (`cmdBuild`/`cmdRun`) içine ekle; `ast_unflat.zig` birim testlerini `zig build test`'e dahil et; `noxc-nightly --checker nox run ...` ve normal `zig build` duman testini doğrula.
+  4. Tam doğrulama + `v2.2.109` yayını: `ast-unflat-test` (`667/667`), QBE+LLVM `ck-diff ir --summary`, `sh scripts/ck_regress.sh`, `sh scripts/test-fast.sh`, `bash scripts/bump_version.sh patch` (`2.2.109`), `sh scripts/precheck.sh`, `sh scripts/graphify_refresh.sh --wait`, belgeler (`CHANGELOG.md`, `nox-teknik-spesifikasyon.md` `### 3.542`, `project/noxc-nightly-selfhost-plani-2026-11.md` 3.14 `[x]`), temizlik + açık yollarla commit + `v2.2.109` tag + push.
+
+### Önceki (v2.2.108 sonrası)
 
 - **Son sürüm:** `v2.2.108` — `selfhost/typecheck.nox.in` (üretilen `selfhost/typecheck.nox`: **15.887 satır**) **Aşama 3 kapanış paketi (`3.14 [K]` hariç):** tembel `Map2` (`mask = 0` + tembel 16-yuvalı tahsis), `GdPass` 5 `mk_Assign(..., {{NONE}})` düzeltmesi, `check_nested_def` `cap_id` koruması ve `ifx.fn_path` uzatması, `check_expr_expected` `set()` 0-arg `__nox_Set__` çıkarımı ve `check_stmt` iç içe `import`/`from ... import` (`stmt_kind#15` → `0`).
 - **Doğrulama:** `ck_edge/a3_close/*.nox` (`8` dosya, `unsupported=0 accepted=3 rejected=5 diagnostics=4`), `ck_mutants_a3_close.py` (`6/6 yakalandı, 0 yaşayan`), `ck_regress.sh` `24` kip × `1500` + depo yeşil (`0` uyuşmazlık).

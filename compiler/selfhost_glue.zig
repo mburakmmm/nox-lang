@@ -91,6 +91,10 @@ extern fn typecheck_nox_ck_out_buffer(rt: ?*anyopaque) i64;
 extern fn typecheck_nox_ck_diag_n(rt: ?*anyopaque) i64;
 extern fn typecheck_nox_ck_diag_int(rt: ?*anyopaque, i: i64, field: i64) i64;
 extern fn typecheck_nox_ck_bench(rt: ?*anyopaque, seed: i64, ns: i64, nn: i64, m: i64) i64;
+extern fn typecheck_nox_ck_set_config(rt: ?*anyopaque, backend: i64, profile: i64, mobile: i64, wasm: i64, wasm_fs: i64, deny: i64) i64;
+extern fn typecheck_nox_ck_check_loaded_bridge(rt: ?*anyopaque, body_start: i64, body_len: i64, exp_start: i64, exp_len: i64) i64;
+extern fn typecheck_nox_ck_ast_len(rt: ?*anyopaque, which: i64) i64;
+extern fn typecheck_nox_ck_ast_ptr(rt: ?*anyopaque, which: i64) i64;
 
 /// Aşama 3.2+: Nox tip denetleyicisinin (`selfhost/typecheck.nox`) Zig tarafı sarmalayıcısı. Ad = SymbolId (`TypeApi.sym`), tip = TypeId; yokluk = -1.
 /// Boş bir dilimin `ptr`ı Debug derlemelerinde `0xAAAA…` olabilir ve `i64`e sığmaz (`@intCast` paniği; fuzz boş dosya üretince nightly CI'ı kırdı). Boş girdide adres 0 geçilir (Nox tarafı `n == 0` iken okumaz).
@@ -183,6 +187,19 @@ pub const CheckApi = struct {
     /// `ck-bench` Nox tarafı iş yükü (sağlama toplamı Zig `benchZig` ile aynı olmalı).
     pub fn bench(self: CheckApi, seed: i64, ns: i64, nn: i64, m: i64) i64 {
         return typecheck_nox_ck_bench(self.rt, seed, ns, nn, m);
+    }
+    pub fn setConfig(self: CheckApi, backend: i64, profile: i64, mobile: i64, wasm: bool, wasm_fs: bool, deny: i64) void {
+        _ = typecheck_nox_ck_set_config(self.rt, backend, profile, mobile, @intFromBool(wasm), @intFromBool(wasm_fs), deny);
+    }
+    pub fn checkLoadedBridge(self: CheckApi, body_start: i64, body_len: i64, exp_start: i64, exp_len: i64) i64 {
+        return typecheck_nox_ck_check_loaded_bridge(self.rt, body_start, body_len, exp_start, exp_len);
+    }
+    /// which: 0=N, 1=L, 2=sb, 3=sp_ids, 4=sp_vals, 5=meta
+    pub fn astVec(self: CheckApi, which: i64) []const i64 {
+        const n: usize = @intCast(typecheck_nox_ck_ast_len(self.rt, which));
+        if (n == 0) return &.{};
+        const p: [*]const i64 = @ptrFromInt(@as(usize, @intCast(typecheck_nox_ck_ast_ptr(self.rt, which))));
+        return p[0..n];
     }
 };
 

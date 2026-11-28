@@ -97,6 +97,8 @@ fn detectLiveProgress(io: std.Io, environ_map: *const std.process.Environ.Map) b
 var g_deny_capabilities: []const u8 = "";
 /// `--frontend zig|nox` (noxc-nightly Aşama 0.4): hangi ön yüz bileşeninin kullanılacağı. Normal `noxc`te yalnızca `zig`; nightly'de `nox` bileşen hazır oldukça (şimdilik hiçbiri) o bileşeni seçer.
 var g_frontend_nox: bool = build_options.nightly;
+/// `--checker zig|nox` (noxc-nightly Aşama 3.14): `build`/`run` tip denetimini Zig `checker` (varsayılan) ya da Nox denetleyicisi (`selfhost/typecheck.nox` + `selfhost_ck_bridge.zig`) ile yapar; codegen her iki durumda da Zig'dir. Normal `noxc`te yalnızca `zig`.
+var g_checker_nox: bool = false;
 /// noxc-nightly: işlem boyunca yaşayan Nox çalışma zamanı (`nightlyMain` büyük yığınlı iş parçacığında kurar); normal `noxc`te `null`.
 var g_nightly_rt: ?*anyopaque = null;
 
@@ -388,6 +390,33 @@ fn realMain(init: std.process.Init) !void {
                 }
                 continue;
             }
+            // `--checker zig|nox` / `--checker=zig|nox` (noxc-nightly Aşama 3.14): global; alt komut ayrıştırıcıları görmez.
+            var checker_val: ?[]const u8 = null;
+            if (std.mem.eql(u8, arg, "--checker")) {
+                if (r + 1 >= all_args.items.len) {
+                    printErr("--checker expects 'zig' or 'nox'\n", .{});
+                    std.process.exit(1);
+                }
+                r += 1;
+                checker_val = all_args.items[r];
+            } else if (std.mem.startsWith(u8, arg, "--checker=")) {
+                checker_val = arg["--checker=".len..];
+            }
+            if (checker_val) |cv| {
+                if (std.mem.eql(u8, cv, "zig")) {
+                    g_checker_nox = false;
+                } else if (std.mem.eql(u8, cv, "nox")) {
+                    if (comptime !build_options.nightly) {
+                        printErr("--checker nox: this noxc has no Nox type checker (build the nightly with 'zig build nightly' and run noxc-nightly)\n", .{});
+                        std.process.exit(1);
+                    }
+                    g_checker_nox = true;
+                } else {
+                    printErr("--checker expects 'zig' or 'nox' (got '{s}')\n", .{cv});
+                    std.process.exit(1);
+                }
+                continue;
+            }
             // v2.0.148: `--vfs-dir <dizin>` / `--vfs-dir=<dizin>` — `noxc run --target wasm32-freestanding` için kalıcı sanal dosya sistemi (spec §3.350).
             if (std.mem.eql(u8, arg, "--vfs-dir")) {
                 if (r + 1 >= all_args.items.len) {
@@ -470,7 +499,7 @@ fn realMain(init: std.process.Init) !void {
     if (init.environ_map.get("NOX_INDEX_URL")) |v| registry_policy.index_url = try a.dupe(u8, v);
     if (init.environ_map.get("NOX_PUBLISH_API_BASE")) |v| registry_policy.publish_api_base = try a.dupe(u8, v);
 
-    const Subcommand = enum { sbom, sign, build, run, test_cmd, fmt, fetch, update, search, add, delete, publish, login, logout, whoami, init, check, expand, explain, bindgen, version, help, upgrade, install, uninstall, list_installed, refresh, cache, selfhost_info, lex_bench, ast_roundtrip, parse_nox, parse_bench, fmt_bench, selfhost_contract, types_diff, types_bench, ck_diff, tokens_cmd, ast_cmd, legacy };
+    const Subcommand = enum { sbom, sign, build, run, test_cmd, fmt, fetch, update, search, add, delete, publish, login, logout, whoami, init, check, expand, explain, bindgen, version, help, upgrade, install, uninstall, list_installed, refresh, cache, selfhost_info, lex_bench, ast_roundtrip, ast_unflat_test, parse_nox, parse_bench, fmt_bench, selfhost_contract, types_diff, types_bench, ck_diff, tokens_cmd, ast_cmd, legacy };
     const sub: Subcommand = blk: {
         // Bulundu (kullanıcı geri bildirimi): çıplak `noxc` ÖNCEDEN `.legacy`ye
         // düşüp `cmdBuild`i argümansız çağırıyordu — tek satırlık bir
@@ -500,6 +529,7 @@ fn realMain(init: std.process.Init) !void {
         if (build_options.nightly and std.mem.eql(u8, first, "selfhost-info")) break :blk .selfhost_info;
         if (build_options.nightly and std.mem.eql(u8, first, "lex-bench")) break :blk .lex_bench;
         if (build_options.nightly and std.mem.eql(u8, first, "ast-roundtrip")) break :blk .ast_roundtrip;
+        if (build_options.nightly and std.mem.eql(u8, first, "ast-unflat-test")) break :blk .ast_unflat_test;
         if (build_options.nightly and std.mem.eql(u8, first, "parse-nox")) break :blk .parse_nox;
         if (build_options.nightly and std.mem.eql(u8, first, "parse-bench")) break :blk .parse_bench;
         if (build_options.nightly and std.mem.eql(u8, first, "fmt-bench")) break :blk .fmt_bench;
@@ -575,6 +605,7 @@ fn realMain(init: std.process.Init) !void {
         .selfhost_info => try cmdSelfhostInfo(io, a, rest),
         .lex_bench => try cmdLexBench(io, a, rest),
         .ast_roundtrip => try cmdAstRoundtrip(gpa, io, a, rest),
+        .ast_unflat_test => try cmdAstUnflatTest(gpa, io, rest),
         .parse_nox => try cmdParseNox(gpa, io, a, rest),
         .parse_bench => try cmdParseBench(io, a, rest),
         .fmt_bench => try cmdFmtBench(io, a, rest),
@@ -746,6 +777,50 @@ fn cmdAstRoundtrip(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, res
     var stdout_buf: [1 << 16]u8 = undefined;
     var sw = std.Io.File.stdout().writer(io, &stdout_buf);
     try sw.interface.writeAll(out);
+    try sw.interface.flush();
+}
+
+/// `noxc-nightly ast-unflat-test <dosya...>` (Aşama 3.14): Zig `ast_flat.encodeModule` -> `ast_unflat.decodeModule` -> `ast_dump.dumpModule` bayt-bayt eşitlik testi.
+fn cmdAstUnflatTest(gpa: std.mem.Allocator, io: std.Io, rest: []const []const u8) !void {
+    if (comptime !build_options.nightly) unreachable;
+    const flat_mod = @import("parser/ast_flat.zig");
+    const unflat_mod = @import("parser/ast_unflat.zig");
+    if (rest.len == 0) {
+        printErr("usage: noxc-nightly ast-unflat-test <file.nox...>\n", .{});
+        std.process.exit(1);
+    }
+    var ok_cnt: usize = 0;
+    var skip_cnt: usize = 0;
+    for (rest) |path| {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        const source = std.Io.Dir.cwd().readFileAlloc(io, path, aa, .limited(64 * 1024 * 1024)) catch {
+            skip_cnt += 1;
+            continue;
+        };
+        const module = parseUserSource(aa, source, path) catch {
+            skip_cnt += 1;
+            continue;
+        };
+        const flat = try flat_mod.encodeModule(aa, module, source);
+        var expr_spans: std.AutoHashMapUnmanaged(usize, @import("span.zig").Span) = .empty;
+        var defer_in: std.AutoHashMapUnmanaged(i64, []const u8) = .empty;
+        var defer_out: std.AutoHashMapUnmanaged(usize, []const u8) = .empty;
+        const dec_res = try unflat_mod.decodeModule(aa, flat.n.items, flat.l.items, flat.sb.items, flat.sp.items, source, flat.body_start, flat.body_len, flat.exp_start, flat.exp_len, &expr_spans, &defer_in, &defer_out);
+        var w1: std.Io.Writer.Allocating = .init(aa);
+        try ast_dump.dumpModule(&w1.writer, module);
+        var w2: std.Io.Writer.Allocating = .init(aa);
+        try ast_dump.dumpModule(&w2.writer, dec_res.module);
+        if (!std.mem.eql(u8, w1.written(), w2.written())) {
+            printErr("ast-unflat-test: MISMATCH in {s}\n", .{path});
+            std.process.exit(1);
+        }
+        ok_cnt += 1;
+    }
+    var stdout_buf: [256]u8 = undefined;
+    var sw = std.Io.File.stdout().writer(io, &stdout_buf);
+    try sw.interface.print("ast-unflat-test: OK files={d} skipped={d}\n", .{ ok_cnt, skip_cnt });
     try sw.interface.flush();
 }
 
@@ -960,6 +1035,129 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
     } else if (std.mem.eql(u8, rest[0], "assign")) {
         const res = cd.runAssign(gpa, io, nrt.*, rest[1..]) catch std.process.exit(1);
         try sw.interface.print("ck-diff: OK assign files={d} skipped={d} names={d} assigned={d}\n", .{ res.files, res.skipped, res.names, res.assigned });
+    } else if (std.mem.eql(u8, rest[0], "ir")) {
+        const bridge = @import("selfhost_ck_bridge.zig");
+        const flat_mod = @import("parser/ast_flat.zig");
+        var backend: codegen.Backend = .qbe;
+        var summary = false;
+        var list = false;
+        var limit: usize = std.math.maxInt(usize);
+        var files_start: usize = 1;
+        while (files_start < rest.len) {
+            const arg = rest[files_start];
+            if (std.mem.eql(u8, arg, "--summary")) {
+                summary = true;
+                files_start += 1;
+            } else if (std.mem.eql(u8, arg, "--list")) {
+                list = true;
+                files_start += 1;
+            } else if (std.mem.eql(u8, arg, "--backend") and files_start + 1 < rest.len) {
+                backend = if (std.mem.eql(u8, rest[files_start + 1], "llvm")) .llvm else .qbe;
+                files_start += 2;
+            } else if (std.mem.eql(u8, arg, "--limit") and files_start + 1 < rest.len) {
+                limit = std.fmt.parseInt(usize, rest[files_start + 1], 10) catch std.math.maxInt(usize);
+                files_start += 2;
+            } else break;
+        }
+        var total: usize = 0;
+        var matched: usize = 0;
+        var diff_ir: usize = 0;
+        var nox_err: usize = 0;
+        var zig_err: usize = 0;
+        var skipped: usize = 0;
+        for (rest[files_start..]) |path| {
+            if (total >= limit) break;
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            const aa = arena.allocator();
+            const source = std.Io.Dir.cwd().readFileAlloc(io, path, aa, .limited(1024 * 1024)) catch {
+                skipped += 1;
+                continue;
+            };
+            const user_mod = parseUserSource(aa, source, path) catch {
+                skipped += 1;
+                continue;
+            };
+            const zmod = resolveImportsForBuild(io, aa, user_mod, path, nox_home, resource_dirs, fetch_policy) catch {
+                skipped += 1;
+                continue;
+            };
+            const flat = try flat_mod.encodeModule(aa, zmod, source);
+            total += 1;
+            const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted };
+            var z_an = frontend.analyze(aa, zmod, cfg, .{}) catch {
+                zig_err += 1;
+                if (list) try sw.interface.print("ZIG_ERR {s}\n", .{path});
+                if (!summary) {
+                    printErr("ck-diff ir: {s}: Zig analyze error\n", .{path});
+                    std.process.exit(1);
+                }
+                continue;
+            };
+            const zig_ir = frontend.emit(aa, zmod, &z_an, cfg, .{}, .{}) catch {
+                zig_err += 1;
+                if (list) try sw.interface.print("ZIG_ERR {s}\n", .{path});
+                if (!summary) {
+                    printErr("ck-diff ir: {s}: Zig emit error\n", .{path});
+                    std.process.exit(1);
+                }
+                continue;
+            };
+            const nox_out = bridge.analyzeNox(aa, nrt.*, flat, source, cfg, .{}) catch |err| {
+                nox_err += 1;
+                if (list) try sw.interface.print("NOX_ANALYZE_ERR {s}: {s}\n", .{ path, @errorName(err) });
+                if (!summary) {
+                    printErr("ck-diff ir: {s}: Nox bridge analyze error: {s}\n", .{ path, @errorName(err) });
+                    std.process.exit(1);
+                }
+                continue;
+            };
+            const nox_ir = frontend.emit(aa, nox_out.module, &nox_out.analysis, cfg, .{}, .{}) catch |err| {
+                nox_err += 1;
+                if (list) try sw.interface.print("NOX_EMIT_ERR {s}: {s}\n", .{ path, @errorName(err) });
+                if (!summary) {
+                    printErr("ck-diff ir: {s}: Nox bridge emit error: {s}\n", .{ path, @errorName(err) });
+                    std.process.exit(1);
+                }
+                continue;
+            };
+            if (std.mem.eql(u8, zig_ir, nox_ir)) {
+                matched += 1;
+            } else {
+                diff_ir += 1;
+                if (!summary or list) {
+                    var li: usize = 1;
+                    var zit = std.mem.splitScalar(u8, zig_ir, '\n');
+                    var nit = std.mem.splitScalar(u8, nox_ir, '\n');
+                    while (true) : (li += 1) {
+                        const zl = zit.next();
+                        const nl = nit.next();
+                        if (zl == null and nl == null) break;
+                        if (zl == null or nl == null or !std.mem.eql(u8, zl.?, nl.?)) {
+                            if (list) {
+                                try sw.interface.print("DIFF {s}: line {d} | zig: {s} | nox: {s}\n", .{ path, li, zl orelse "<EOF>", nl orelse "<EOF>" });
+                            } else {
+                                var fn_hdr: []const u8 = "<top>";
+                                var zi2 = std.mem.splitScalar(u8, zig_ir, '\n');
+                                var li2: usize = 1;
+                                while (zi2.next()) |line2| : (li2 += 1) {
+                                    if (li2 > li) break;
+                                    if (std.mem.startsWith(u8, line2, "export function") or std.mem.startsWith(u8, line2, "function")) fn_hdr = line2;
+                                }
+                                printErr("ck-diff ir: {s}: line {d} mismatch (in {s})\n  zig: {s}\n  nox: {s}\n", .{ path, li, fn_hdr, zl orelse "<EOF>", nl orelse "<EOF>" });
+                            }
+                            break;
+                        }
+                    }
+                    if (!summary) std.process.exit(1);
+                }
+            }
+        }
+        try sw.interface.print("ck-diff: ir backend={s} total={d} matched={d} diff_ir={d} nox_err={d} zig_err={d} skipped={d}\n", .{ @tagName(backend), total, matched, diff_ir, nox_err, zig_err, skipped });
+        if (diff_ir > 0 or nox_err > 0) {
+            try sw.interface.flush();
+            if (!summary) std.process.exit(1);
+        }
     } else {
         printErr("ck-diff: bilinmeyen alt komut {s}\n", .{rest[0]});
         std.process.exit(1);
@@ -4926,6 +5124,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     defer gpa.free(source);
 
     var user_module = try parseUserSource(a, source, path_arg);
+    // `user_module`ün ayrıştırıldığı metin (`--checker nox` köprüsü span'leri buna göre çözer).
+    var module_src: []const u8 = source;
     // UR-008: `--host-abi` + konteyner/Optional imzalı `@export` işlevleri için Nox adaptörleri kaynağın SONUNA eklenip yeniden ayrıştırılır (satır numaraları değişmez; bkz. host_adapt.zig).
     if (g_host_abi) {
         var host_src: []const u8 = source;
@@ -4952,6 +5152,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 user_module = try parseUserSource(a, host_src, path_arg);
             },
         }
+        module_src = host_src;
     }
 
     // Faz O §P.6: proje kökü (`nox.json`) BULUNAMAZSA `resolveImports`in
@@ -4960,7 +5161,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     // `resolveImportsForBuild`'in belge notu). Her iki yol da (Faz Q.3)
     // `resource_dirs.stdlib_dir`i (CWD-göreli `"stdlib"` DEĞİL, `noxc`nin
     // KENDİ çözülmüş kaynak dizinini) kullanır.
-    const module = try resolveImportsForBuild(io, a, user_module, path_arg, nox_home, resource_dirs, fetch_policy);
+    var module = try resolveImportsForBuild(io, a, user_module, path_arg, nox_home, resource_dirs, fetch_policy);
+    _ = &module; // yalnız nightly `--checker nox` yolunda yeniden atanır
 
     // DENEYSEL (bkz. plan dosyası "`noxc build --release` için deneysel
     // bir LLVM backend'i"): `--release` `.ll`/`clang -O2` yoluna, bayraksız
@@ -4977,7 +5179,31 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     // iletmek için gereklidir (bkz. checker.zig, "Faz 10: generics" notu).
     // Tip denetimi + codegen meta verisi + IR metni `compiler/frontend.zig`dedir (CLI ve tarayıcıdaki WASM derleyici aynı kodu paylaşır, spec §3.353).
     const fe_cfg: frontend.Config = .{ .backend = backend, .profile = profile, .hosted_info = hosted_info, .deny_capabilities = g_deny_capabilities };
-    var analysis = frontend.analyze(a, module, fe_cfg, .{}) catch |e| switch (e) {
+    var analysis: frontend.Analysis = undefined;
+    var analyzed = false;
+    if (comptime build_options.nightly) {
+        if (g_checker_nox) {
+            // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
+            if (g_deny_capabilities.len != 0) {
+                printErr("--checker nox does not support --deny-capability yet (use --checker zig)\n", .{});
+                return error.BuildFailed;
+            }
+            const bridge = @import("selfhost_ck_bridge.zig");
+            const glue = @import("selfhost_glue.zig");
+            const flat = try @import("parser/ast_flat.zig").encodeModule(a, module, module_src);
+            const nrt: glue.Runtime = @as(*glue.Runtime, @ptrCast(@alignCast(g_nightly_rt.?))).*;
+            if (bridge.analyzeNox(a, nrt, flat, module_src, fe_cfg, .{})) |out| {
+                module = out.module;
+                analysis = out.analysis;
+                analyzed = true;
+            } else |e| switch (e) {
+                error.BuildFailed => return error.BuildFailed,
+                error.Unsupported => printErr("note: --checker nox: this program uses a construct the Nox checker does not cover yet; falling back to the Zig checker\n", .{}),
+                else => return e,
+            }
+        }
+    }
+    if (!analyzed) analysis = frontend.analyze(a, module, fe_cfg, .{}) catch |e| switch (e) {
         error.BuildFailed => return error.BuildFailed,
         else => return e,
     };

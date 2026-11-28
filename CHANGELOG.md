@@ -11,6 +11,21 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.109] - 2026-11-28
+
+### Değiştirilenler / Eklenenler
+- **Selfhost Aşama 3.14 — tiplenmiş AST köprüsü (Nox tip denetleyicisi → Zig codegen; yalnız `noxc-nightly`):**
+  - **Köprü:** `compiler/parser/ast_unflat.zig` (düz-dizi AST → `ast.Module` çözücü; `ast_flat.zig`'in tersi) + `compiler/selfhost_ck_bridge.zig` (`analyzeNox`: Nox denetleyicisinin yeniden yazdığı AST + `CG.meta` meta verisi — örneklemeler, sınıf örneklemeleri, jenerik adlar, değer olarak kullanılan işlevler, geri çağrı hedefleri, çözülmüş tabanlar, kapanış bilgileri, yapıcı imzaları; `MAGIC = 0x31400001` — `frontend.Analysis`a çevrilir). `selfhost_glue.zig`: `setConfig`, `checkLoadedBridge`, `astVec`.
+  - **`noxc-nightly --checker zig|nox` (varsayılan `zig`):** `build`/`run` tip denetimini Nox denetleyicisiyle yapar, codegen Zig'dir. Kapsam dışı yapı → açık notla Zig denetleyicisine düşülür; `--deny-capability` ile `nox` şimdilik reddedilir. Tanı çıktısı `frontend.analyze` ile aynı (fırlatılan hata → yalnız birincil; aksi halde tüm tanı listesi). Normal `noxc` etkilenmez (`--checker nox` açık hatayla reddedilir).
+  - **`noxc-nightly ck-diff ir [--backend qbe|llvm] [--summary] [--list]`:** Zig denetleyici → codegen IR'ı ile Nox denetleyici → köprü → aynı codegen IR'ını bayt-bayt karşılaştırır. `noxc-nightly ast-unflat-test <dosya...>`: `encodeModule` → `decodeModule` → `ast_dump` eşitliği.
+  - **IR paritesi düzeltmeleri (`selfhost/typecheck.nox.in`):** jenerik işlev/jenerik enum kurucusu `generic_construct` olarak kalır ve `resolved_class_name` doldurulur (Zig `tryGenericEnumExpected`/`checkGenericConstruct` gibi; önceki `call(ident)` yeniden yazımı inliner'ı tetikliyordu); `compute_mutates_graph` parametre tiplerini `spawn` olmasa da çözer (Zig'deki örnekleme yan etkisi: `class T` + `__nox_Gen[T]` → `__nox_Gen__T`); `drv_gen_write`/`drv_gen_read` her çağrıda sayaç tüketir (Zig `p.next()`); `gd_typed_cell` `func_type` yerelinde bir `gd_new_name` tüketir (Zig `typedCell`).
+  - `compiler/lib.zig`: `ast_flat`/`ast_unflat` dışa aktarılır (gidiş-dönüş birim testi `zig build test`e girer).
+- **Doğrulama:**
+  - `ck-diff ir` (`tests/golden/codegen_cases`, 667 dosya): QBE **`matched=661 diff_ir=0 nox_err=0 zig_err=6`**, LLVM **`matched=661 diff_ir=0 nox_err=0 zig_err=6`** (`zig_err` = 6 beklenen `rejected_*.nox`).
+  - `--checker zig` ↔ `--checker nox` `build` stderr + çıkış kodu: `typecheck_cases` (347) + `rejected_*` (6) + 2 elle örnek = **355/355 özdeş**; `run` çıktısı özdeş (`enum_generic_option_result`, `dataclass_derive`, `generators_function_locals`).
+  - `ck-diff checkm` (`typecheck_cases` + `codegen_cases`): `files=1014 unsupported=0`, 0 uyuşmazlık. `scripts/ck_regress.sh` 24 kip × 1500 + depo (`files=1828 unsupported=2 accepted=658 rejected=1168 diagnostics=2312 skipped_parse=56`) yeşil. `scripts/test-fast.sh` yeşil.
+  - Perf/bellek (`ReleaseFast`, 87 stdlib dosyası; koşulsuz `compute_mutates_graph` sonrası): `ck-diff checkm` **`0.16s` / `32,2 MiB` RSS** (`noxc check` `1.06s` / `14,5 MiB`); `NOX_RC_STATS=1` (5 stdlib): `alloc=56788 free=56788` (0 sızıntı).
+
 ## [2.2.108] - 2026-11-28
 
 ### Değiştirilenler / Eklenenler
