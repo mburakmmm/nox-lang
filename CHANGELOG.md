@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.110] - 2026-11-28
+
+### Değiştirilenler / Eklenenler
+- **`noxc-nightly --checker nox` + `--deny-capability` (selfhost Aşama 3.14 devamı):** v2.2.109'da reddedilen birleşim artık Nox denetleyicisinde Zig ile birebir çalışır.
+  - **Köprü (`compiler/selfhost_ck_bridge.zig`):** liste Zig `Checker.denyCapabilities` ile ayrıştırılır (takma adlar `fs/net/shm/dynamic/random`, boşluk/boş öğe, bilinmeyen ad → `frontend.analyze` ile aynı ileti) ve maske (`Capability` enum bit sırası) `nox_ck_set_config`e geçirilir.
+  - **Nox denetleyicisi (`selfhost/typecheck.nox.in`):** `cap_label`/`cap_denied`/`cap_granted` (Zig `label`/`isDenied`/`grantsCapability`, hosted); `module_caps_ord` = Zig `MODULE_CAPABILITIES`in yetenek isteyen 33 girdisi (sıralı; betikle Zig tablosuyla eşitliği doğrulandı) → `check_module_caps` reddedilen/sağlanmayan ilk yetenek; `@capability.requires` artık sıralı paket saklar (Zig dilim sırası: ilk reddedilen bildirilir) → `check_capability_call` deny ve hosted iletileri; **eksik olan metot çağrısı kapıları eklendi** (`obj.m()` ve `super().m()`, Zig `checkMethodCapabilityCall`; miras alınan metotta tanımlayan sınıf anahtarı) — önceden yalnız bağlı metot değerinde vardı.
+  - **Kapsam koruması (`compiler/main.zig`):** Nox denetleyicisi yalnız masaüstü hosted yapılandırmasını taşır; freestanding/mobil/wasm hedeflerinde `--checker nox` açık notla Zig denetleyicisine düşer (önceden bu hedeflerin modül/yetenek kuralları sessizce uygulanmıyordu).
+- **Doğrulama:** `scripts/ck_deny_diff.sh` (yeni; `ck_regress.sh`in sonuna eklendi): `tests/fixtures/ck_deny/*.nox` (13 dosya: modül içe aktarma, çok yetenekli modül sırası, `nox.arch`, çağrı/metot/miras/`super()`/bağlı metot, çok yetenekli kullanıcı dekoratörü) × 22 `--deny-capability` değeri = **286/286 hücre özdeş**; elle mutasyon: gözlemlenebilir 5/5 yakalandı (1 eşdeğer belgeli) (stderr + çıkış kodu).
+
 ## [2.2.109] - 2026-11-28
 
 ### Değiştirilenler / Eklenenler

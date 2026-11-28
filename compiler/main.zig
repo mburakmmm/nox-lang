@@ -5182,12 +5182,13 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     var analysis: frontend.Analysis = undefined;
     var analyzed = false;
     if (comptime build_options.nightly) {
-        if (g_checker_nox) {
-            // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
-            if (g_deny_capabilities.len != 0) {
-                printErr("--checker nox does not support --deny-capability yet (use --checker zig)\n", .{});
-                return error.BuildFailed;
-            }
+        // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
+        // Nox denetleyicisi yalnız masaüstü hosted yapılandırmasını taşır (freestanding/mobil/wasm yetenek ve modül kuralları henüz yok) → o hedeflerde Zig.
+        const hosted_desktop = fe_cfg.profile == .hosted and frontend.mobileMaskOf(fe_cfg.hosted_info) == .none and
+            !(if (fe_cfg.hosted_info) |ht| ht.wasm else false);
+        if (g_checker_nox and !hosted_desktop) {
+            printErr("note: --checker nox: only the hosted desktop configuration is ported to the Nox checker so far (no freestanding/mobile/wasm rules); using the Zig checker\n", .{});
+        } else if (g_checker_nox) {
             const bridge = @import("selfhost_ck_bridge.zig");
             const glue = @import("selfhost_glue.zig");
             const flat = try @import("parser/ast_flat.zig").encodeModule(a, module, module_src);

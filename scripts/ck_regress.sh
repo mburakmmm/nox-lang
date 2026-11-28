@@ -40,4 +40,12 @@ done
 out=$(git ls-files '*.nox' | grep -v '^selfhost/' | xargs "$BIN" ck-diff check 2>&1)
 st=$?
 check_out "repo" "$st" "$out"
+# v2.2.110: `--checker zig|nox` `--deny-capability` matrisi (`ck-diff check` deny maskesiyle çalışmaz; bu yol yalnız köprüde sınanır).
+if out=$(sh scripts/ck_deny_diff.sh "$BIN" 2>&1); then
+  echo "deny: $(printf '%s\n' "$out" | tail -n 1)"
+else
+  echo "deny: FARK"
+  printf '%s\n' "$out" | head -n 12
+  rc=1
+fi
 exit $rc

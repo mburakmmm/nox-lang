@@ -5173,14 +5173,52 @@ def subst_alias(ck: Ck, segs: list[int]) -> list[int]:
         out.append(segs[j + 1])
     return out
 
-# Zig `checkModuleCapabilitiesAllowed` (varsayılan yapılandırma: hosted profil, wasm/mobil/`--deny-capability` yok): yalnız `nox.arch` (`arch_x86_64` yeteneği, yalnız freestanding sağlar) reddedilir.
+# Zig `MODULE_CAPABILITIES` (yalnız yetenek isteyen girdiler; boş listeli ve sınıflandırılmamış modüller hosted profilde serbesttir). Dönüş: `cap_ord_push` paketi (Zig dilim sırası).
+def module_caps_ord(name: str) -> int:
+    if name == "arch":
+        return 9
+    if name == "atomic" or name == "thread":
+        return 5
+    if name == "fs" or name == "glob" or name == "wasm" or name == "tempfile" or name == "sqlite" or name == "timezone":
+        return 1
+    if name == "grpc" or name == "grpc_server" or name == "http" or name == "mysql" or name == "postgres" or name == "dns" or name == "safehttp" or name == "redis" or name == "redis_cluster" or name == "smtp" or name == "udp" or name == "tls" or name == "websocket":
+        return 2
+    if name == "log":
+        return 3
+    if name == "math":
+        return 8
+    if name == "native" or name == "plugin" or name == "pcre2":
+        return 10
+    if name == "process" or name == "signal" or name == "terminal":
+        return 6
+    if name == "sharedmem":
+        return 7
+    if name == "transfer":
+        return 2 | (1 << 4)
+    if name == "web":
+        return 2 | (3 << 4)
+    return 0
+
+# Zig `checkModuleCapabilitiesAllowed`, hosted profil (wasm/mobil/freestanding yapılandırması `--checker nox` köprüsünde Zig denetleyicisine bırakılır): `--deny-capability` ile reddedilen ya da hosted'ın sağlamadığı (`arch_x86_64`) ilk yetenek.
 def check_module_caps(ck: Ck, segs: list[int]) -> None:
     if len(segs) < 2 or segs[0] != sym_lit(ck, "nox"):
         return
-    if segs[1] == sym_lit(ck, "arch"):
+    ordv: int = module_caps_ord(sym_to_str(ck, segs[1]))
+    while ordv != 0:
+        cid: int = (ordv & 15) - 1
+        ordv = ordv >> 4
+        if cap_granted(ck, cid):
+            continue
         mp(ck, "module 'nox.")
         mp_sym(ck, segs[1])
-        mp(ck, "' cannot be used in the 'hosted' profile (required capability: 'arch_x86_64' — this profile does not provide it; it is only available in 'freestanding')")
+        if cap_denied(ck, cid):
+            mp(ck, "' cannot be used: the capability '")
+            mp(ck, cap_label(cid))
+            mp(ck, "' is denied (--deny-capability)")
+            raise mk_fail(ck, "CapabilityNotGranted")
+        mp(ck, "' cannot be used in the 'hosted' profile (required capability: '")
+        mp(ck, cap_label(cid))
+        mp(ck, "' — this profile does not provide it; it is only available in 'freestanding')")
         raise mk_fail(ck, "HostedModuleForbidden")
 
 # Zig `collectImports` (Geçiş 0): `imported_modules`, `module_aliases`, `from_imports`, `from_imports_orig_name`.
@@ -8759,6 +8797,14 @@ def check_str_method(ck: Ck, a: Ast, fx: Fx, c: int, obj: int, attr: int) -> int
             raise mk_fail(ck, "TypeMismatch")
     return ret
 
+# Zig `checkMethodCapabilityCall`: anahtar `"<tanımlayan sınıf>.<metod>"` (miras alınan metotta `method_owners`daki taban; yoksa alıcı sınıfı).
+def check_method_cap(ck: Ck, ci: int, cls_sym: int, msym: int) -> None:
+    own_sym: int = cls_sym
+    oe: int = m2_get(ck.cls_meth_owners, ci, msym)
+    if oe >= 0:
+        own_sym = ck.cls_meth_owners.vv[oe]
+    check_capability_call(ck, sym_lit(ck, sym_to_str(ck, own_sym) + "." + sym_to_str(ck, msym)))
+
 # `super().metod(...)` / `super().__init__(...)` (Zig `checkCall` `.attribute` kolu, `isSuperCallExpr`)
 def check_super_call(ck: Ck, a: Ast, fx: Fx, c: int, attr: int) -> int:
     if fx.self_cls < 0:
@@ -8781,6 +8827,7 @@ def check_super_call(ck: Ck, a: Ast, fx: Fx, c: int, attr: int) -> int:
     if me >= 0:
         sid: int = ck.cls_meths.vv[me]
         check_args_sig(ck, a, fx, c, sid, asym)
+        check_method_cap(ck, bi, bsym, asym)
         return ck.fret[sid]
     mp(ck, "base class '")
     mp_sym(ck, bsym)
@@ -8844,6 +8891,7 @@ def check_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     if me >= 0:
         sid: int = ck.cls_meths.vv[me]
         check_args_sig(ck, a, fx, c, sid, asym)
+        check_method_cap(ck, ci, ck.cls_sym[ci], asym)
         if is_flat_enum_class(ck, a, ck.cls_sym[ci]):
             m2_put(ck.rw_expr, 0, at, mk_Expr_attribute(a, mk_Attribute(a, mk_flat_receiver(a, obj, sym_to_str(ck, ck.cls_sym[ci])), pkx(attr), pky(attr))))
         return ck.fret[sid]
@@ -9980,6 +10028,49 @@ def cap_from_name(a: Ast, v: int) -> int:
         return 9
     return -1
 
+# Zig `Capability.label` (kimlikler `Capability` enum sırası; `cap_from_name` ile aynı).
+def cap_label(cid: int) -> str:
+    if cid == 0:
+        return "filesystem"
+    if cid == 1:
+        return "network"
+    if cid == 2:
+        return "clock"
+    if cid == 3:
+        return "entropy"
+    if cid == 4:
+        return "threads"
+    if cid == 5:
+        return "process"
+    if cid == 6:
+        return "shared_memory"
+    if cid == 7:
+        return "libc_math"
+    if cid == 8:
+        return "arch_x86_64"
+    return "dynamic_code"
+
+# Zig `isDenied` (`--deny-capability` maskesi, köprü `nox_ck_set_config` ile verir).
+def cap_denied(ck: Ck, cid: int) -> bool:
+    return ((ck.cfg_deny_caps >> cid) & 1) == 1
+
+# Zig `grantsCapability`, hosted profil (mobil/wasm/freestanding yapılandırması `--checker nox` köprüsünde Zig denetleyicisine bırakılır): reddedilmemiş ve `arch_x86_64` dışı.
+def cap_granted(ck: Ck, cid: int) -> bool:
+    return not cap_denied(ck, cid) and cid != 8
+
+# Yetenek listesi sıralı paketlenir: her öğe 4 bitte `cid + 1` (Zig dilimi sırasıyla gezilir; ilk reddedilen bildirilir). Yinelenen öğeler atlanır (ilk geçiş belirleyicidir).
+def cap_ord_push(ordv: int, n: int, cid: int) -> int:
+    for i in range(n):
+        if ((ordv >> (4 * i)) & 15) == cid + 1:
+            return ordv
+    return ordv | ((cid + 1) << (4 * n))
+
+def cap_ord_len(ordv: int) -> int:
+    n: int = 0
+    while ((ordv >> (4 * n)) & 15) != 0:
+        n += 1
+    return n
+
 def parse_decorator_args(ck: Ck, a: Ast, dec: int, target_sym: int) -> None:
     dnm: int = pk(a.n[dec + {{O:Decorator.name}}], a.n[dec + {{O:Decorator.name}} + 1])
     dargs: int = sl_at(a, dec, {{O:Decorator.args}})
@@ -10016,7 +10107,7 @@ def register_capability_decorator(ck: Ck, a: Ast, fn_sym: int, dargs: int) -> No
         mp_sym(ck, fn_sym)
         mp(ck, ")")
         raise mk_fail(ck, "TypeMismatch")
-    mask: int = 0
+    ordv: int = 0
     for i in range(pky(dargs)):
         ae: int = stmt_at(a, dargs, i)
         sv: int = pk(a.n[ae + 1], a.n[ae + 2])
@@ -10028,8 +10119,8 @@ def register_capability_decorator(ck: Ck, a: Ast, fn_sym: int, dargs: int) -> No
             mp_sym(ck, fn_sym)
             mp(ck, ")")
             raise mk_fail(ck, "TypeMismatch")
-        mask = mask | (1 << cid)
-    m2_put(ck.cap_fns, 0, fn_sym, mask)
+        ordv = cap_ord_push(ordv, cap_ord_len(ordv), cid)
+    m2_put(ck.cap_fns, 0, fn_sym, ordv)
 
 def ty_str(ck: Ck, ty: int) -> str:
     sv: int = len(ck.mb)
@@ -10128,11 +10219,22 @@ def check_capability_call(ck: Ck, fn_sym: int) -> None:
     ce: int = m2_get(ck.cap_fns, 0, fn_sym)
     if ce < 0:
         return
-    mask: int = ck.cap_fns.vv[ce]
-    if (mask & (1 << 8)) != 0:
+    ordv: int = ck.cap_fns.vv[ce]
+    while ordv != 0:
+        cid: int = (ordv & 15) - 1
+        ordv = ordv >> 4
+        if cap_granted(ck, cid):
+            continue
         mp(ck, "the call to '")
         mp_sym(ck, fn_sym)
-        mp(ck, "' was rejected in the 'hosted' profile (required capability: 'arch_x86_64' — this profile does not provide it)")
+        if cap_denied(ck, cid):
+            mp(ck, "' was rejected: the capability '")
+            mp(ck, cap_label(cid))
+            mp(ck, "' is denied (--deny-capability)")
+        else:
+            mp(ck, "' was rejected in the 'hosted' profile (required capability: '")
+            mp(ck, cap_label(cid))
+            mp(ck, "' — this profile does not provide it)")
         raise mk_fail(ck, "CapabilityNotGranted")
 
 def register_func(ck: Ck, a: Ast, fd: int) -> None:

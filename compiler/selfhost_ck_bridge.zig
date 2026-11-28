@@ -71,7 +71,13 @@ pub fn analyzeNox(
     const mob_val: i64 = @intFromEnum(frontend.mobileMaskOf(cfg.hosted_info));
     const wasm_val = if (cfg.hosted_info) |ht| ht.wasm else false;
     const wasm_fs_val = if (cfg.hosted_info) |ht| ht.wasm_freestanding else false;
-    api.setConfig(b_val, p_val, mob_val, wasm_val, wasm_fs_val, 0);
+    // `--deny-capability`: Zig `Checker.denyCapabilities` ile aynı ayrıştırma ve hata iletisi (`frontend.analyze`); bit = `Capability` enum sırası (Nox `cap_from_name`).
+    var deny_parse = checker.Checker.init(a);
+    deny_parse.denyCapabilities(cfg.deny_capabilities) catch {
+        sink.print("unknown capability in --deny-capability / NOX_DENY_CAPABILITY: '{s}' (valid: filesystem|fs, network|net, clock, entropy|random, threads, process, shared_memory|shm, libc_math, dynamic_code|dynamic)\n", .{cfg.deny_capabilities});
+        return error.BuildFailed;
+    };
+    api.setConfig(b_val, p_val, mob_val, wasm_val, wasm_fs_val, @intCast(deny_parse.denied_capabilities));
 
     const status = api.checkLoadedBridge(flat.body_start, flat.body_len, flat.exp_start, flat.exp_len);
     if (status == 1) {
