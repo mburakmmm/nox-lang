@@ -443,6 +443,109 @@ test "ucdan uca: paketin kendi ic import'u KENDI adiyla cozulur (tuketici FARKLI
     try std.testing.expectEqualStrings("merhaba realpkg'den\n", run_result.stdout);
 }
 
+// v2.2.114 (Chronos NXL-007, noxPY UR-016.1): tüketici paketi kendi adından FARKLI bir takma adla eklediğinde paket içi `realpkg.x` ile tüketicinin
+// `aliasa.x`i AYNI dosyayı iki modül kimliğiyle yüklüyordu (`DuplicateDefinition: protocol already defined: Clock`). Kimlik paketin kendi adına
+// kanonikleştirilir: protokol, jenerik sınıf, nitelikli tip/çağrı ve aynı pakete iki takma adla (kendi adı dahil) erişim birlikte çalışmalı.
+test "ucdan uca: farkli takma adla eklenen paket kendi adiyla ic import yapsa da modul tek kimlikle yuklenir" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var pkg = std.testing.tmpDir(.{});
+    defer pkg.cleanup();
+    try pkg.dir.writeFile(io, .{ .sub_path = "nox.json", .data = "{\"name\":\"realpkg\",\"entry\":\"main.nox\"}" });
+    try pkg.dir.writeFile(io, .{
+        .sub_path = "clock.nox",
+        .data =
+        \\protocol Clock:
+        \\    def now(self: Clock) -> int:
+        \\        pass
+        \\
+        \\class Box[T]:
+        \\    def __init__(self, v: T) -> None:
+        \\        self.v = v
+        \\
+        \\class Fixed:
+        \\    def __init__(self, t: int) -> None:
+        \\        self.t = t
+        \\
+        \\    def now(self) -> int:
+        \\        return self.t
+        \\
+        ,
+    });
+    try pkg.dir.writeFile(io, .{
+        .sub_path = "engine.nox",
+        .data =
+        \\import realpkg.clock
+        \\from realpkg.clock import Clock
+        \\
+        \\def read(c: Clock) -> int:
+        \\    return c.now()
+        \\
+        \\def boxed(n: int) -> realpkg.clock.Box[int]:
+        \\    return realpkg.clock.Box[int](n)
+        \\
+        ,
+    });
+    try pkg.dir.writeFile(io, .{ .sub_path = "main.nox", .data = "print(0)\n" });
+    var pkg_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const pkg_path = try absPath(io, pkg.dir, &pkg_buf);
+    try initFixtureRepo(io, std.testing.allocator, pkg_path);
+
+    var proj = std.testing.tmpDir(.{});
+    defer proj.cleanup();
+    var proj_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const proj_path = try absPath(io, proj.dir, &proj_buf);
+    const manifest_json = try std.fmt.allocPrint(a,
+        \\{{"name":"proj","entry":"main.nox","requires":[{{"alias":"aliasa","repo":"{s}","ref":"main"}},{{"alias":"realpkg","repo":"{s}","ref":"main"}}]}}
+    , .{ pkg_path, pkg_path });
+    try proj.dir.writeFile(io, .{ .sub_path = "nox.json", .data = manifest_json });
+    try proj.dir.writeFile(io, .{
+        .sub_path = "main.nox",
+        .data =
+        \\import aliasa.clock
+        \\import aliasa.engine
+        \\from aliasa.clock import Clock, Fixed
+        \\from realpkg.engine import read
+        \\
+        \\c: Clock = Fixed(7)
+        \\f: aliasa.clock.Fixed = aliasa.clock.Fixed(5)
+        \\b: aliasa.clock.Box[int] = aliasa.engine.boxed(3)
+        \\print(read(c), aliasa.engine.read(f), b.v)
+        \\
+        ,
+    });
+
+    var home = std.testing.tmpDir(.{});
+    defer home.cleanup();
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home_path = try absPath(io, home.dir, &home_buf);
+    var env_map = try std.testing.environ.createMap(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put("NOX_HOME", home_path);
+
+    const main_path = try std.fmt.allocPrint(a, "{s}/main.nox", .{proj_path});
+    const bin_path = try builtBin(a, proj_path);
+    for ([_][]const u8{ "llvm", "qbe" }) |backend| {
+        const build_result = try std.process.run(std.testing.allocator, io, .{
+            .argv = &.{ noxcPath(), "build", "--backend", backend, main_path },
+            .environ_map = &env_map,
+        });
+        defer std.testing.allocator.free(build_result.stdout);
+        defer std.testing.allocator.free(build_result.stderr);
+        if (build_result.term != .exited or build_result.term.exited != 0) {
+            std.debug.print("build ({s}) basarisiz, stderr: {s}\n", .{ backend, build_result.stderr });
+        }
+        try std.testing.expect(build_result.term == .exited and build_result.term.exited == 0);
+        const run_result = try std.process.run(std.testing.allocator, io, .{ .argv = &.{bin_path} });
+        defer std.testing.allocator.free(run_result.stdout);
+        defer std.testing.allocator.free(run_result.stderr);
+        try std.testing.expectEqualStrings("7 5 3\n", run_result.stdout);
+    }
+}
+
 fn addFixtureCommit(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8, file_name: []const u8, contents: []const u8) !void {
     // `std.Io.Dir.openAbsolute` bu Zig sürümünde YOK — `project.zig`nin
     // `saveLockfile`i GİBİ, `Dir.cwd()`e MUTLAK bir `sub_path` geçmek

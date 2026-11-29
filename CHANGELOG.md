@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.114] - 2026-11-29
+
+### Düzeltilenler
+- **`nox.redis` bağlantı kopunca çökme (ember NX-008):** `Client.reconnect()` önce yeni bağlantıyı açar, sonra eskisini kapatır (önceden kapalı tutamaç yeniden kullanılıp SIGSEGV veriyordu); `close()` tutamacı sıfırlar, kapatılmış istemcide komut `RedisError` (bağlantı) döner. `scripts/redis_probe.py` yeni "down" fazı: sunucu öldürülür, istemci hata alır, sunucu geri gelince `reconnect` ile devam eder (`tests/golden/redis_down_program.*`).
+- **Farklı takma adla eklenen paket iki ayrı modül sayılıyordu (chronos NXL-007, noxpy UR-016.1):** yükleyici bağımlılığı `nox.json` adına göre kanonik kimliğe bağlar, takma ad sentetik `import N as alias` olur; iki adla kullanılan protokol/jenerik sınıf artık aynı tiptir (`tests/cli/package_resolution_test.zig`). Çakışan ad (`nox`, başka bir takma ad kökü, proje adı) tanı verir.
+- **Protokol parametreli `async def`in `spawn`ı (ember NX-007):** jenerik/protokol parametreli async işlev `spawn` ile (yerel ya da `from` içe aktarılmış) somutlaştırılır; doğrudan çağrısı artık açık bir tanı verir (`'f' is an 'async def' function and can only be started with 'spawn'`).
+- **`elif` zincirinde Optional daraltma (pulse NOX-TYPE-004):** `if x is None: ... elif x.f ...` dalında önceki koşulların yanlış tarafı uygulanır (tip denetleyici + QBE/LLVM kod üretimi); daraltma `else`e de geçer, ama sonraki dallara/sonrasına sızmaz.
+- **Selfhost köprüsü çok modüllü IR açıkları** (nox-packages ekosistem taraması, 905 dosya × QBE/LLVM): nitelikli jenerik çağrı (`m.Box[int](...)`), tuple sınıfı kurucusu, jenerik metot ekleme sırası, `subst_expr` yaprak paylaşımı (iki örnekte protokol kutulaması yanlış derleniyordu), `from` içe aktarılmış async işlevin `spawn` hedefi, şablon atlama, `@derive` ad sayacı (Zig'de ayrı sayaç). Son tarama: iki backend'de `900/905` bayt-bayt, `nox_err=0` (kalan 3 dosyayı Zig de reddediyor + 2 düzeltildi).
+
+### Eklenenler
+- `noxc-nightly ck-diff ir --dump-dir D`: farklı dosyaların iki IR'ını `D/<ad>.zig.ir` / `.nox.ir` olarak yazar.
+- `tests/fixtures/ck_multimod/` (yerel modüllü IR paritesi) + `ck_close` ek dosyaları; `ck_regress.sh` işleri `multimod checkm`, `multimod ir qbe/llvm`.
+- 2 codegen golden (`optional_narrowing_elif`, `spawn_protocol_param_async`), 2 typecheck golden (`err_elif_narrowing_no_leak`, `err_async_generic_direct_call`).
+
 ## [2.2.113] - 2026-11-29
 
 ### Değiştirilenler / Eklenenler

@@ -160,7 +160,8 @@ fn resolveImportsImpl(
     }
     var vars_reg: VarRegistry = .empty;
     var aliased: std.StringHashMapUnmanaged(void) = .empty;
-    try loadImportsRecursive(a, env, user_module.body, &loaded, &vars_reg, &aliased, &extra, &module_exports, alias_roots, stdlib_root, project_root, own_name, own_name, if (own_name != null) project_root else null);
+    var pkg_canon: PkgCanon = .empty;
+    try loadImportsRecursive(a, env, user_module.body, &loaded, &vars_reg, &aliased, &extra, &module_exports, alias_roots, stdlib_root, project_root, own_name, own_name, if (own_name != null) project_root else null, &pkg_canon);
 
     const combined = try a.alloc(ast.Stmt, extra.items.len + user_module.body.len);
     @memcpy(combined[0..extra.items.len], extra.items);
@@ -260,10 +261,39 @@ fn extractExportList(a: std.mem.Allocator, s: ast.Stmt, segments: []const []cons
 /// Modül-düzeyi değişken kayıt defteri (dogfood D2.3): anahtar `"mod.yolu\x00AD"`, değer değişkenin (yeniden adlandırılmış) tip ifadesi. `from M import VAR` için yerel takma değişken üretiminde kullanılır.
 const VarRegistry = std.StringHashMapUnmanaged(ast.TypeExpr);
 
+/// v2.2.114 (Chronos NXL-007, noxPY UR-016.1): bağımlılık takma adı -> kanonik paket adı (bağımlılığın `nox.json` `name`i; "" = kanonikleştirme yok).
+const PkgCanon = std.StringHashMapUnmanaged([]const u8);
+
+/// Tüketicinin `alias` takma adıyla eklediği bağımlılık kendini `nox.json` `name`iyle (N ≠ alias) içe aktarıyorsa aynı dosya iki modül kimliğiyle
+/// (`alias.x` ve `N.x`) yüklenir ve tanımlar iki kez görünür (`DuplicateDefinition`). Bu durumda kimlik N'ye kanonikleştirilir. Çakışmada (N başka bir köke
+/// giden bir takma ad, projenin kendi adı ya da `nox`) eski davranış korunur.
+fn canonicalPackageName(
+    a: std.mem.Allocator,
+    env: LoadEnv,
+    roots: *const std.StringHashMapUnmanaged([]const u8),
+    alias: []const u8,
+    project_name: ?[]const u8,
+    cache: *PkgCanon,
+) LoadError!?[]const u8 {
+    if (cache.get(alias)) |c| return if (c.len == 0) null else c;
+    const n: []const u8 = blk: {
+        if (comptime builtin.os.tag == .freestanding) break :blk "";
+        const root = roots.get(alias) orelse break :blk "";
+        const m = project.loadManifest(a, env.io, root) catch break :blk "";
+        const name = m.name;
+        if (name.len == 0 or std.mem.eql(u8, name, alias) or std.mem.eql(u8, name, "nox")) break :blk "";
+        if (roots.get(name)) |other| if (!std.mem.eql(u8, other, root)) break :blk "";
+        if (project_name) |pn| if (std.mem.eql(u8, pn, name)) break :blk "";
+        break :blk name;
+    };
+    try cache.put(a, alias, n);
+    return if (n.len == 0) null else n;
+}
+
 fn loadImportsRecursive(
     a: std.mem.Allocator,
     env: LoadEnv,
-    stmts: []const ast.Stmt,
+    stmts: []ast.Stmt,
     loaded: *std.StringHashMapUnmanaged(void),
     vars_reg: *VarRegistry,
     aliased: *std.StringHashMapUnmanaged(void),
@@ -275,17 +305,46 @@ fn loadImportsRecursive(
     project_name: ?[]const u8,
     current_own_name: ?[]const u8,
     current_own_root: ?[]const u8,
+    pkg_canon: *PkgCanon,
 ) LoadError!void {
-    for (stmts) |stmt| {
+    for (stmts) |*stmt_ptr| {
         // Faz U.3: `from X.Y import foo` DA `import X.Y`İLE AYNI dosya
         // çözümlemesini tetikler — YALNIZCA `segments` (modül YOLU) İLGİLİDİR,
         // `.from_import_stmt`in `names`i (YEREL takma adlar) checker'ın
         // ilgisidir, bu dosyanın DEĞİL.
-        const segments: []const []const u8 = switch (stmt.kind) {
+        var segments: []const []const u8 = switch (stmt_ptr.kind) {
             .import_stmt => |imp| imp.segments,
             .from_import_stmt => |fi| fi.segments,
             else => continue,
         };
+        // v2.2.114 (NXL-007): bağımlılık takma adı kanonik paket adına çevrilir (deyim yerinde yeniden yazılır; tüketicideki `alias.x.Y` nitelikli
+        // kullanımları sentetik `import N as alias` takma adıyla aynı kimliğe çözülür). Dosya yine takma adın kökünden okunur.
+        var forced_root: ?[]const u8 = null;
+        if (alias_roots) |roots| {
+            if (segments.len > 1 and !std.mem.eql(u8, segments[0], "nox") and !(current_own_name != null and std.mem.eql(u8, segments[0], current_own_name.?))) {
+                if (try canonicalPackageName(a, env, roots, segments[0], project_name, pkg_canon)) |canon| {
+                    const alias_name = segments[0];
+                    forced_root = roots.get(alias_name).?;
+                    const ns = try a.alloc([]const u8, segments.len);
+                    ns[0] = canon;
+                    @memcpy(ns[1..], segments[1..]);
+                    switch (stmt_ptr.kind) {
+                        .import_stmt => |*imp| imp.segments = ns,
+                        .from_import_stmt => |*fi| fi.segments = ns,
+                        else => {},
+                    }
+                    segments = ns;
+                    const key = try std.fmt.allocPrint(a, "\x01pkg-alias\x00{s}", .{alias_name});
+                    if (!loaded.contains(key)) {
+                        try loaded.put(a, key, {});
+                        const alias_segs = try a.alloc([]const u8, 1);
+                        alias_segs[0] = canon;
+                        try out.append(a, .{ .kind = .{ .import_stmt = .{ .segments = alias_segs, .alias = alias_name } }, .line = stmt_ptr.line, .span = stmt_ptr.span });
+                    }
+                }
+            }
+        }
+        const stmt = stmt_ptr.*;
 
         const joined_dot = try joinWith(a, segments, '.');
         if (loaded.contains(joined_dot)) {
@@ -306,6 +365,11 @@ fn loadImportsRecursive(
         const is_nox_stdlib = segments.len == 0 or std.mem.eql(u8, segments[0], "nox");
         var pkg_root: ?[]const u8 = null;
         const file_path = blk: {
+            if (forced_root) |root| {
+                pkg_root = root;
+                const rest = try joinWith(a, segments[1..], '/');
+                break :blk try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rest });
+            }
             // Faz NN.3: BU paketin KENDİ İÇİNDEYKEN (`current_own_name`
             // set VE `segments[0]` ONA eşitse), tüketicinin `alias_roots`ına
             // HİÇ BAKMADAN doğrudan `current_own_root` kullanılır — bir
@@ -379,7 +443,7 @@ fn loadImportsRecursive(
         // ÖNCE bu stdlib modülünün KENDİ import'larını özyinelemeli çöz
         // (transitif — bir stdlib modülü başka bir stdlib modülünü import
         // edebilir).
-        try loadImportsRecursive(a, env, stdlib_module.body, loaded, vars_reg, aliased, out, exports, alias_roots, stdlib_root, project_root, project_name, next_own_name, next_own_root);
+        try loadImportsRecursive(a, env, stdlib_module.body, loaded, vars_reg, aliased, out, exports, alias_roots, stdlib_root, project_root, project_name, next_own_name, next_own_root, pkg_canon);
 
         // Bu modülün KENDİ üst-düzey `func_def`/`class_def` adlarını topla.
         var rename_map: std.StringHashMapUnmanaged([]const u8) = .empty;

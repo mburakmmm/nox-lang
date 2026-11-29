@@ -153,13 +153,17 @@ class Client:
     def is_ok(self: Client) -> bool:
         return nox_redis_status_raw(self.handle) != 0
 
+    # Bağlantıyı kapatır. Tekrar çağırmak güvenlidir; kapalı istemcide komut `RedisError(kind="connection")` verir, `reconnect()` yeniden açar.
     def close(self: Client) -> None:
         nox_redis_close_raw(self.handle)
+        self.handle = _null_handle()
 
-    # Bağlantıyı kapatıp aynı ayarlarla (AUTH/SELECT dahil) yeniden kurar. Betik önbelleği (sha'lar) sunucuya özgüdür: temizlenir.
+    # Aynı ayarlarla (AUTH/SELECT dahil) YENİ bağlantı kurar; başarılı olursa eskisini kapatır. Betik önbelleği (sha'lar) sunucuya özgüdür: temizlenir.
+    # Kurulamazsa `RedisError(kind="connection")` fırlatır ve istemci önceki bağlantısıyla kalır (v2.2.114: önceden eski bağlantı önce kapatıldığından
+    # başarısız denemeden sonra serbest bırakılmış tutamaç kalıyor, ikinci `reconnect`/`close` süreci çökertiyordu).
     def reconnect(self: Client) -> None:
-        nox_redis_close_raw(self.handle)
         h: ptr = _open(self.host, self.port, self.tls, self.username, self.password, self.db, self.ca_file, self.cert_file, self.key_file)
+        nox_redis_close_raw(self.handle)
         self.handle = h
         self.scripts = {}
         nox_redis_set_read_timeout_raw(h, self.read_timeout_ms)
@@ -324,6 +328,11 @@ def _evalsha_args(sha: str, keys: list[str], args: list[str]) -> list[str]:
     for a in args:
         out.append(a)
     return out
+
+# Kapalı istemcinin tutamacı (boş işaretçi; `nox_redis_*_raw` shim'leri boşa karşı güvenlidir).
+def _null_handle() -> ptr:
+    lowlevel:
+        return ptr_from_int(0)
 
 def _checked(h: ptr, host: str, port: int) -> ptr:
     if nox_redis_is_null_raw(h) != 0:

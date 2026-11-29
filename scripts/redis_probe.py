@@ -67,6 +67,46 @@ try:
                 print(f"[timeout {backend}] beklenmeyen sonuç (çıkış {r.returncode})\n--- stdout\n{r.stdout}\n--- stderr\n{r.stderr}\n--- beklenen\n{te}")
                 sys.exit(1)
 
+        # Sunucu düşünce reconnect/close (Ember NX-008, v2.2.114): başarısız reconnect sonrası ikinci deneme ve close tekrarı çökmemeli; sunucu dönünce reconnect çalışmalı.
+        dt = open(os.path.join(ROOT, "tests/golden/redis_down_program.nox.in")).read()
+        de = open(os.path.join(ROOT, "tests/golden/redis_down_program.expected")).read()
+        for backend in ("llvm", "qbe"):
+            dport = free_port()
+            dproc = start(dport, tmp)
+            marker = os.path.join(tmp, "down_" + backend)
+            dpath = os.path.join(tmp, "down_program_" + backend + ".nox")
+            dbin = os.path.join(tmp, "down_program_" + backend)
+            open(dpath, "w").write(dt.replace("@PORT@", str(dport)).replace("@MARKER@", marker))
+            b = subprocess.run([noxc, "build", "--backend", backend, dpath, "-o", dbin], capture_output=True, text=True, timeout=300)
+            if b.returncode != 0:
+                dproc.kill()
+                print(f"[down {backend}] derleme başarısız\n{b.stdout}{b.stderr}")
+                sys.exit(1)
+            prog = subprocess.Popen([dbin], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+            def wait_file(path):
+                for _ in range(600):
+                    if os.path.exists(path) or prog.poll() is not None:
+                        return
+                    time.sleep(0.05)
+
+            wait_file(marker + ".ready")
+            dproc.kill()
+            dproc.wait()
+            open(marker + ".down", "w").write("1")
+            wait_file(marker + ".failed")
+            dproc = start(dport, tmp)
+            open(marker + ".up", "w").write("1")
+            try:
+                out, err = prog.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                prog.kill()
+                out, err = prog.communicate()
+            dproc.kill()
+            if prog.returncode != 0 or out != de:
+                print(f"[down {backend}] beklenmeyen sonuç (çıkış {prog.returncode})\n--- stdout\n{out}\n--- stderr\n{err}\n--- beklenen\n{de}")
+                sys.exit(1)
+
     # --- TLS: özel CA (ca_file) ile güvenilir bağlantı ve güvenilmeyen kendinden imzalı sertifikanın reddi (v2.1.39). redis-server TLS'siz derlenmişse ya da openssl yoksa atlanır. ---
     if shutil.which("openssl"):
         with tempfile.TemporaryDirectory() as tdir:

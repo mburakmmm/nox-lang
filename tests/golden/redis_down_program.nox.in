@@ -1,0 +1,35 @@
+import nox.fs
+import nox.time
+import nox.redis
+from nox.redis import Client, RedisError
+
+# Ember NX-008 (v2.2.114): sunucu düştükten sonra başarısız `reconnect` istemciyi bozmamalı; ikinci deneme, `close` tekrarı ve kapalı istemcide komut çökmemeli.
+# `scripts/redis_probe.py` sunucuyu `.ready` sonrası durdurur ve `.down` yazar; `.failed` sonrası aynı portta yeniden başlatır ve `.up` yazar.
+marker: str = "@MARKER@"
+c: Client = nox.redis.connect("127.0.0.1", @PORT@)
+print(c.ping())
+nox.fs.write_string_atomic(marker + ".ready", "1")
+while not nox.fs.exists(marker + ".down"):
+    nox.time.sleep_ms(5)
+for attempt in range(2):
+    try:
+        c.reconnect()
+        print("reconnected while down")
+    except RedisError as e:
+        print("reconnect", attempt, e.kind)
+nox.fs.write_string_atomic(marker + ".failed", "1")
+while not nox.fs.exists(marker + ".up"):
+    nox.time.sleep_ms(5)
+c.reconnect()
+print(c.ping())
+c.close()
+c.close()
+print(c.is_ok())
+try:
+    c.ping()
+except RedisError as e:
+    print("closed", e.kind)
+c.reconnect()
+print(c.ping())
+c.close()
+print("done")

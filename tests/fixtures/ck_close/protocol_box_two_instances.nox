@@ -1,0 +1,30 @@
+# v2.2.114: protokol parametreli işlevin iki örneği (make__Once, make__Twice) aynı şablon yaprağını paylaşıyordu; protokol kutulaması örnekler arasında çakışıyordu.
+protocol Trig:
+    def next(self) -> int:
+        pass
+
+class Once:
+    def __init__(self, t: int) -> None:
+        self.t = t
+
+    def next(self) -> int:
+        return self.t
+
+class Twice:
+    def __init__(self, t: int) -> None:
+        self.t = t
+
+    def next(self) -> int:
+        return self.t * 2
+
+class Job:
+    def __init__(self, name: str, trig: Trig) -> None:
+        self.name = name
+        self.trig = trig
+
+def make(name: str, trig: Trig) -> Job:
+    return Job(name, trig)
+
+j: Job = make("a", Once(5))
+k: Job = make("b", Twice(5))
+print(j.trig.next(), k.trig.next())

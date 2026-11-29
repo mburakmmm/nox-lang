@@ -1,0 +1,84 @@
+# v2.2.114: `@derive` adları Zig`de ayrı sayaçtan (`derive.Pass.counter`); Nox ortak `ext_cnt` kullanınca `__nox_el_N` adı kayıyor, yerel haritası sırası (erken return bırakma sırası) değişiyordu.
+import nox.json
+@dataclass
+@derive("json")
+class P0:
+    a: int
+    b: str
+    c: list[int]
+
+class Err(Exception):
+    pass
+
+def key_of(xs: list[int]) -> str:
+    return str(len(xs))
+
+def same(a: list[int], b: list[int]) -> bool:
+    return len(a) == len(b)
+
+def parts(rows: list[list[int]], partition_by: list[str] | None) -> list[list[int]]:
+    num_rows: int = len(rows)
+    if num_rows == 0:
+        empty_res: list[list[int]] = []
+        return empty_res
+    if partition_by is None or len(partition_by) == 0:
+        single_part: list[int] = []
+        i: int = 0
+        while i < num_rows:
+            single_part.append(i)
+            i = i + 1
+        res: list[list[int]] = []
+        res.append(single_part)
+        return res
+    part_col_indices: list[int] = []
+    p_scan: int = 0
+    while p_scan < len(partition_by):
+        idx: int = len(partition_by[p_scan])
+        if idx < 0:
+            raise Err("x" + partition_by[p_scan])
+        part_col_indices.append(idx)
+        p_scan = p_scan + 1
+    partition_keys: list[list[int]] = []
+    partitions: list[list[int]] = []
+    hash_to_part_idx: dict[str, list[int]] = {}
+    r_idx: int = 0
+    while r_idx < num_rows:
+        row: list[int] = rows[r_idx]
+        k_cells: list[int] = []
+        c_i: int = 0
+        while c_i < len(part_col_indices):
+            k_cells.append(row[0])
+            c_i = c_i + 1
+        h_key: str = key_of(k_cells)
+        found_idx: int = -1
+        if h_key in hash_to_part_idx:
+            candidates: list[int] = hash_to_part_idx[h_key]
+            cand_i: int = 0
+            while cand_i < len(candidates):
+                cand_idx: int = candidates[cand_i]
+                if same(partition_keys[cand_idx], k_cells):
+                    found_idx = cand_idx
+                    cand_i = len(candidates)
+                else:
+                    cand_i = cand_i + 1
+        if found_idx >= 0:
+            partitions[found_idx].append(r_idx)
+        else:
+            new_idx: int = len(partitions)
+            partition_keys.append(k_cells)
+            new_part: list[int] = []
+            new_part.append(r_idx)
+            partitions.append(new_part)
+            if h_key in hash_to_part_idx:
+                c_list: list[int] = hash_to_part_idx[h_key]
+                c_list.append(new_idx)
+                hash_to_part_idx[h_key] = c_list
+            else:
+                initial_list: list[int] = []
+                initial_list.append(new_idx)
+                hash_to_part_idx[h_key] = initial_list
+        r_idx = r_idx + 1
+    return partitions
+
+print(len(parts([[1], [2]], ["a"])))
+

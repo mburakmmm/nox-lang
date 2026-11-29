@@ -680,6 +680,8 @@ pub const Checker = struct {
     call_orders: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     last_eval_order: ?[]const u8 = null,
     in_spawn_operand: bool = false,
+    /// v2.2.114: bir sonraki `instantiateGenericWith` çağrısı `spawn`ın hedefidir (async jenerik yalnız o zaman örneklenebilir); ilk okumada sıfırlanır.
+    spawn_generic_target: bool = false,
     /// v1.168.0: somutlaştırılmış generic sınıf adı → tip argümanları (`set()` boş kurucusu beklenen tipten eleman tipini bulur).
     class_type_args: std.StringHashMapUnmanaged([]const Type) = .{},
     /// v2.1.101 (TODO 3.4 F2): `nox.ffi.Callback[F]`in somutlaştırılmış sınıf adları — bir `@ffi.callback` parametresine closure/lambda geçirmenin
@@ -6373,15 +6375,25 @@ pub const Checker = struct {
                 // kapsamıdır.
                 // v1.156.0: daraltma `and`/`or`/`not` bileşik koşullarına genişletildi (`collectNarrows`): THEN dalında `A and B`nin her
                 // `x != None` yaprağı, ELSE dalında `A or B`nin her `x == None` yaprağı daraltılır. `elif` dalları HÂLÂ daraltılmaz.
+                // v2.2.114 (Pulse NOX-TYPE-004): `elif` artık daraltılır — koşulu ve gövdesi önceki tüm koşulların YANLIŞ tarafıyla, gövdesi ayrıca
+                // kendi koşulunun DOĞRU tarafıyla; `else` tüm koşulların yanlış tarafıyla (önceden yalnızca ilk koşulunkiyle). Codegen aynısını yapar.
                 var then_n: NarrowList = .{};
                 var else_n: NarrowList = .{};
                 self.collectNarrows(ctx, f.cond, true, &then_n);
                 self.collectNarrows(ctx, f.cond, false, &else_n);
                 try self.checkNarrowedBlock(ctx, &then_n, f.then_body);
                 for (f.elif_clauses) |ec| {
+                    const prior = else_n;
+                    const prior_saved = try self.applyNarrows(ctx, &prior);
+                    defer self.restoreNarrows(ctx, &prior, prior_saved);
                     const ect = try self.checkExpr(ctx, ec.cond);
                     if (ect != .boolean) return self.fail(error.TypeMismatch, "the 'elif' condition must be a bool", .{});
-                    for (ec.body) |*s| try self.checkStmt(ctx, s);
+                    var ec_then: NarrowList = .{};
+                    var ec_else: NarrowList = .{};
+                    self.collectNarrows(ctx, ec.cond, true, &ec_then);
+                    self.collectNarrows(ctx, ec.cond, false, &ec_else);
+                    try self.checkNarrowedBlock(ctx, &ec_then, ec.body);
+                    for (ec_else.items[0..ec_else.len]) |n| else_n.add(n);
                 }
                 if (f.else_body) |eb| try self.checkNarrowedBlock(ctx, &else_n, eb);
             },
@@ -7727,6 +7739,22 @@ pub const Checker = struct {
                 }
                 const call = real.*;
                 const fn_name = call.callee.identifier;
+                // v2.2.114 (Ember NX-007): protokol parametreli (örtük jenerik) ya da açık `[T]`li `async def` `functions`ta değil `generic_functions`tadır:
+                // normal çağrıdaki gibi argümanlardan örneklenir; örnekleme `is_async`i korur ve callee'yi somut ada çevirir.
+                if (!self.functions.contains(fn_name)) {
+                    const gname: ?[]const u8 = if (self.generic_functions.contains(fn_name)) fn_name else if (self.from_imports.get(fn_name)) |m| (if (self.generic_functions.contains(m)) m else null) else null;
+                    if (gname) |g| {
+                        const gfd = self.generic_functions.get(g).?;
+                        if (!gfd.is_async) return self.fail(error.TypeMismatch, "'spawn' can only start 'async def' functions: '{s}' is not async", .{fn_name});
+                        self.in_spawn_operand = true;
+                        defer self.in_spawn_operand = false;
+                        self.spawn_generic_target = true;
+                        const gret = try self.instantiateGeneric(ctx, gfd, call);
+                        const gboxed = try self.allocator.create(Type);
+                        gboxed.* = gret;
+                        break :blk .{ .task = gboxed };
+                    }
+                }
                 if (!self.async_functions.contains(fn_name)) {
                     return self.fail(error.TypeMismatch, "'spawn' can only start 'async def' functions: '{s}' is not async", .{fn_name});
                 }
@@ -12401,6 +12429,12 @@ pub const Checker = struct {
 
     /// `explicit`: `f[int, str](...)` ile verilen tip argümanları (sırayla `gfd.type_params`a bağlanır); `null` ise yalnızca argümanlardan çıkarım yapılır.
     fn instantiateGenericWith(self: *Checker, ctx: *FnCtx, gfd: ast.FuncDef, c0: ast.Call, explicit: ?[]const Type) TypeError!Type {
+        const via_spawn = self.spawn_generic_target;
+        self.spawn_generic_target = false;
+        // v2.2.114: async jenerik de jenerik olmayan `async def` gibi yalnız `spawn` ile başlatılır (önceden doğrudan çağrı senkron çalışıyordu).
+        if (gfd.is_async and !via_spawn) {
+            return self.fail(error.TypeMismatch, "'{s}' is an 'async def' function and can only be started with 'spawn'", .{gfd.name});
+        }
         // v1.147.0: keyword/eksik (varsayılanlı) argümanlar ÖNCE şablonun parametrelerine göre genişletilir
         // (tip çıkarımı tam konumsal listeyi bekler).
         var c = c0;
@@ -12499,6 +12533,8 @@ pub const Checker = struct {
             .params = params,
             .return_type = try self.substituteTypeExpr(gfd.return_type, &bindings),
             .body = try self.substituteStmts(gfd.body, &bindings),
+            // v2.2.114: jenerik `async def` örneği de async kalır (önceden sessizce senkron işleve dönüşüyordu).
+            .is_async = gfd.is_async,
         };
 
         // Önce imzayı kaydet (olası özyinelemeli çağrılar aynı somutlaştırmayı

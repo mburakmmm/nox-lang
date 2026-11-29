@@ -848,8 +848,21 @@ pub fn genIf(self: *Codegen, f: ast.IfStmt, ret_qtype: QbeType) CodegenError!voi
     }
     try self.qbeJmp(end_label);
 
+    // v2.2.114 (Pulse NOX-TYPE-004): checker'ın aynası — `elif` koşulu/gövdesi önceki koşulların yanlış tarafıyla, gövde ayrıca kendi koşulunun doğru
+    // tarafıyla, `else` tüm koşulların yanlış tarafıyla daraltılır.
+    var prior_n: NameList = .{};
+    self.collectNarrowedBoxed(f.cond, false, &prior_n);
     for (f.elif_clauses, 0..) |ec, i| {
         try self.qbeLabel(next_label);
+        const prior = prior_n;
+        var prior_was: [8]bool = .{false} ** 8;
+        for (prior.slice(), 0..) |n, pi| {
+            prior_was[pi] = self.narrowed_unbox.contains(n);
+            try self.narrowed_unbox.put(self.allocator, n, {});
+        }
+        defer for (prior.slice(), 0..) |n, pi| if (!prior_was[pi]) {
+            _ = self.narrowed_unbox.remove(n);
+        };
         // `ec.cond` if/elif zincirinin BU NOKTAYA ULAŞAN HER yolunda
         // KOŞULSUZ değerlendirilir — bu YÜZDEN önbelleğe katkısı
         // ANLIK-GÖRÜNTÜLENMEZ (bkz. `Codegen.mod_cache`nin belge notu,
@@ -867,19 +880,20 @@ pub fn genIf(self: *Codegen, f: ast.IfStmt, ret_qtype: QbeType) CodegenError!voi
         try self.qbeLabel(body_label);
         {
             const mc_snap = try self.snapshotModCache();
-            try self.genStmts(ec.body, ret_qtype);
+            var ec_then: NameList = .{};
+            self.collectNarrowedBoxed(ec.cond, true, &ec_then);
+            try genNarrowedStmts(self, ec_then.slice(), ec.body, ret_qtype);
             self.restoreModCache(mc_snap);
         }
         try self.qbeJmp(end_label);
         next_label = following;
+        self.collectNarrowedBoxed(ec.cond, false, &prior_n);
     }
 
     if (f.else_body) |eb| {
         try self.qbeLabel(next_label);
         const mc_snap = try self.snapshotModCache();
-        var else_n: NameList = .{};
-        self.collectNarrowedBoxed(f.cond, false, &else_n);
-        try genNarrowedStmts(self, else_n.slice(), eb, ret_qtype);
+        try genNarrowedStmts(self, prior_n.slice(), eb, ret_qtype);
         self.restoreModCache(mc_snap);
         try self.qbeJmp(end_label);
     }

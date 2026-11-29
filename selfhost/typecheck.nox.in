@@ -186,6 +186,8 @@ class Ck:
     # imza özellikleri: varsayılan/variadik/kw_only/pos_only (`FuncSig.decl`, `in_spawn_operand`)
     fdecl: list[int]
     in_spawn_op: bool
+    # Zig `spawn_generic_target` (v2.2.114): bir sonraki `instantiate_generic_func` `spawn` hedefidir; ilk okumada sıfırlanır
+    spawn_gen_target: bool
     # spawn paylaşım/mutasyon analizi + fonksiyon dekoratör yetenekleri
     strict_spawn_shared: bool
     has_any_spawn: bool
@@ -237,6 +239,8 @@ class Ck:
     cls_layout: Map2
     cls_meth_owners: Map2
     ext_cnt: int
+    # Zig `derive.Pass.counter`: `@derive` adları (`__e<id>`/`__o<id>`) kendi sayacından; `ext_cnt`i (`__nox_el_N` ...) kaydırmaz.
+    drv_cnt: int
     lazy_for_iter: int
     cleanup_gens: Map2
     nested_async_cnt: int
@@ -390,6 +394,7 @@ class Ck:
         self.lam_cnt = 0
         self.fdecl = []
         self.in_spawn_op = False
+        self.spawn_gen_target = False
         self.strict_spawn_shared = False
         self.has_any_spawn = False
         self.spawn_targets = Map2()
@@ -437,6 +442,7 @@ class Ck:
         self.cls_layout = Map2()
         self.cls_meth_owners = Map2()
         self.ext_cnt = 0
+        self.drv_cnt = 0
         self.lazy_for_iter = -1
         self.cleanup_gens = Map2()
         self.nested_async_cnt = 0
@@ -1220,6 +1226,38 @@ def check_spawn(ck: Ck, a: Ast, fx: Fx, opd: int) -> int:
         sfe: int = m2_get(ck.fimp, 0, sym)
         if sfe >= 0 and m2_get(ck.fmap, 0, ck.fimp.vv[sfe]) >= 0:
             sym = ck.fimp.vv[sfe]
+            # Zig: `real.callee.* = .{ .identifier = m }` — codegen yalnız somut (mangled) adı tanır (v2.2.114: önceden yeniden yazılmıyordu, köprüden
+            # geçen `from m import f` + `spawn f(...)` codegen'de "desteklenmiyor" ile düşüyordu)
+            a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, sym))
+    # v2.2.114 (Zig, Ember NX-007): protokol parametreli/açık `[T]`li `async def` jeneriktir — argümanlardan örneklenir, callee somut ada çevrilir
+    if m2_get(ck.fmap, 0, sym) < 0:
+        gsym: int = -1
+        if m2_get(ck.gfn, 0, sym) >= 0:
+            gsym = sym
+        else:
+            gfe: int = m2_get(ck.fimp, 0, sym)
+            if gfe >= 0 and m2_get(ck.gfn, 0, ck.fimp.vv[gfe]) >= 0:
+                gsym = ck.fimp.vv[gfe]
+        if gsym >= 0:
+            gfd_s: int = ck.gfn.vv[m2_get(ck.gfn, 0, gsym)]
+            if a.n[gfd_s + {{O:FuncDef.is_async}}] == 0:
+                mp(ck, "'spawn' can only start 'async def' functions: '")
+                mp_sym(ck, sym)
+                mp(ck, "' is not async")
+                raise mk_fail(ck, "TypeMismatch")
+            ck.in_spawn_op = True
+            ck.spawn_gen_target = True
+            ck.last_exp_args = -1
+            rt_sg: int = -1
+            try:
+                rt_sg = instantiate_generic_func(ck, a, fx, gfd_s, gsym, sl_at(a, c, {{O:Call.args}}), [], False)
+            finally:
+                ck.in_spawn_op = False
+            a.n[c + {{O:Call.callee}}] = mk_ident_node(a, sym_to_str(ck, ck.last_inst_sym))
+            if ck.last_exp_args >= 0:
+                m2_put(ck.rw_call_args, 0, c, ck.last_exp_args)
+                ck.last_exp_args = -1
+            return ty_mk(ck.tt, 7, rt_sg, 0)
     if m2_get(ck.afn, 0, sym) < 0:
         mp(ck, "'spawn' can only start 'async def' functions: '")
         mp_sym(ck, sym)
@@ -3154,43 +3192,22 @@ def try_qual_generic_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     te: int = index_expr_to_type_expr(ck, a, a.n[ix + {{O:Index.index}}])
     if te < 0:
         return -1
-    t: int = type_expr_to_type(ck, a, te)
-    bnd: list[int] = [t]
-    if gfe >= 0:
-        gfd: int = ck.gfn.vv[gfe]
-        gf_tps: int = sl_at(a, gfd, {{O:FuncDef.type_params}})
-        gf_ntp: int = pky(gf_tps)
-        if gf_ntp != 1:
-            mp(ck, "'")
-            mp_sym(ck, mangled)
-            mp(ck, "' takes ")
-            mp_int(ck, gf_ntp)
-            mp(ck, " type argument(s), 1 given")
-            raise mk_fail(ck, "ArgumentCountMismatch")
-        cargs: int = sl_at(a, c, {{O:Call.args}})
-        gf_ps: int = sl_at(a, gfd, {{O:FuncDef.params}})
-        gf_needs_exp: bool = pky(cargs) < pky(gf_ps)
-        for ci2 in range(pky(cargs)):
-            if a.n[stmt_at(a, cargs, ci2)] == {{T:Expr.kwarg}}:
-                gf_needs_exp = True
-        if not gf_needs_exp:
-            for pi2 in range(pky(gf_ps)):
-                if a.n[stmt_at(a, gf_ps, pi2) + {{O:Param.variadic}}] != 0 or a.n[stmt_at(a, gf_ps, pi2) + {{O:Param.var_kw}}] != 0:
-                    gf_needs_exp = True
-        if gf_needs_exp:
-            mp(ck, "a call with explicit type arguments ('")
-            mp_sym(ck, mangled)
-            mp(ck, "[...]') must pass every argument positionally (no defaults, keywords or *args)")
-            raise mk_fail(ck, "ArgumentCountMismatch")
-        return instantiate_generic_func(ck, a, fx, gfd, mangled, cargs, bnd, True)
-    ct: int = instantiate_generic_class(ck, a, ck.gcls.vv[ge], bnd)
-    msym: int = ck.tt.xa[ct]
-    ci: int = class_idx(ck, msym)
-    isid: int = ck.cls_init[ci]
-    if isid < 0:
-        isid = ck.sig_empty
-    check_args_slice(ck, a, fx, sl_at(a, c, {{O:Call.args}}), isid, mangled, False)
-    return ct
+    # Zig `tryResolveQualifiedGenericCall` (v2.2.114): `m.Box[int](...)` / `m.f[int](...)` mangled adlı `generic_construct`a yeniden yazılır
+    # (`rewriteExprTo`: önce yerine geçen düğüm denetlenir, sonra kaydedilir). Önceden yalnız tip hesaplanıyor, AST yeniden yazılmıyordu: köprüden
+    # geçen programda codegen `m` adını çözemiyordu (`--checker nox`, yerel modüllü program).
+    tesl_q: int = list_put_slice(a, [te])
+    # Zig `allocator.dupe(ast.Expr, c.args)`: argümanlar sığ kopyalanır; span haritası ifade adresine bağlı olduğundan kopyaların span'ı yoktur
+    # (argüman tip uyuşmazlığı deyim span'ıyla raporlanır). Alt düğümler paylaşılır (Zig'de de işaretçiler ortak).
+    oargs_q: int = sl_at(a, c, {{O:Call.args}})
+    nargs_q: list[int] = []
+    for qi in range(pky(oargs_q)):
+        nargs_q.append(clone_leaf_expr(a, stmt_at(a, oargs_q, qi)))
+    cargs_q: int = ast_expr_list(a, nargs_q)
+    gnm_q: int = ast_str_sym(ck, a, mangled)
+    gc_q: int = mk_Expr_generic_construct(a, mk_GenericConstruct(a, pkx(gnm_q), pky(gnm_q), pkx(tesl_q), pky(tesl_q), pkx(cargs_q), pky(cargs_q), {{NONE}}, 0))
+    rt_q: int = check_expr(ck, a, fx, gc_q)
+    m2_put(ck.rw_expr, 0, c, gc_q)
+    return rt_q
 
 def generic_enum_name(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
     if ck.gcls.live == 0:
@@ -4415,13 +4432,37 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
         finally:
             restore_narrows(fx, tk, tsav)
         ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+        # v2.2.114 (Zig, Pulse NOX-TYPE-004): `elif` koşulu/gövdesi önceki koşulların yanlış tarafıyla, gövde ayrıca kendi koşulunun doğru tarafıyla; `else` tüm koşulların yanlış tarafıyla
         for j in range(pky(ecs)):
             ec: int = stmt_at(a, ecs, j)
-            ect: int = check_expr(ck, a, fx, a.n[ec + {{O:ElifClause.cond}}])
-            if ect != 2:
-                mp(ck, "the 'elif' condition must be a bool")
-                raise mk_fail(ck, "TypeMismatch")
-            check_block(ck, a, fx, sl_at(a, ec, {{O:ElifClause.body}}))
+            pk_l: list[int] = []
+            pt_l: list[int] = []
+            for pi in range(len(ek)):
+                pk_l.append(ek[pi])
+                pt_l.append(et_n[pi])
+            psav: list[int] = apply_narrows(fx, pk_l, pt_l)
+            try:
+                ect: int = check_expr(ck, a, fx, a.n[ec + {{O:ElifClause.cond}}])
+                if ect != 2:
+                    mp(ck, "the 'elif' condition must be a bool")
+                    raise mk_fail(ck, "TypeMismatch")
+                ec_tk: list[int] = []
+                ec_tt: list[int] = []
+                ec_ek: list[int] = []
+                ec_et: list[int] = []
+                collect_narrows(ck, a, fx, a.n[ec + {{O:ElifClause.cond}}], True, ec_tk, ec_tt)
+                collect_narrows(ck, a, fx, a.n[ec + {{O:ElifClause.cond}}], False, ec_ek, ec_et)
+                ecsav: list[int] = apply_narrows(fx, ec_tk, ec_tt)
+                try:
+                    check_block(ck, a, fx, sl_at(a, ec, {{O:ElifClause.body}}))
+                finally:
+                    restore_narrows(fx, ec_tk, ecsav)
+                for qi in range(len(ec_ek)):
+                    if not (ec_ek[qi] in ek) and len(ek) < 8:
+                        ek.append(ec_ek[qi])
+                        et_n.append(ec_et[qi])
+            finally:
+                restore_narrows(fx, pk_l, psav)
         if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
             esav: list[int] = apply_narrows(fx, ek, et_n)
             try:
@@ -6008,6 +6049,13 @@ def instantiate_tuple_class(ck: Ck, a: Ast, elems: list[int]) -> int:
         pnms.append(fsym)
         ck.tup_e.append(et)
     ck.cls_init[ci] = new_sig(ck, ptys, pnms, 4)
+    # Zig `instantiateTupleClass` `registerClassSignatures(concrete)` çağırır: sentezlenen tuple sınıfı da `class_ctors`a (nox.reflect sınıf tablosu) girer (v2.2.114)
+    ck.ctor_ps.append(len(ck.ctor_pnm))
+    for ci_t in range(len(elems)):
+        ck.ctor_pnm.append("f" + str(ci_t))
+        ck.ctor_pty.append(ty_str(ck, elems[ci_t]))
+    ck.ctor_cls.append(sym_to_str(ck, sym))
+    ck.ctor_pn.append(len(elems))
     msr_t: int = ast_str_sym(ck, a, sym)
     self_sr: int = syn(a, "self")
     ini_sr: int = syn(a, "__init__")
@@ -6219,10 +6267,23 @@ def subst_type_arg_expr(ck: Ck, a: Ast, e: int, bnd: Map2) -> int:
         return mk_Expr_index(a, mk_Index(a, a.n[ix + {{O:Index.obj}}], subst_type_arg_expr(ck, a, a.n[ix + {{O:Index.index}}], bnd)))
     return e
 
+# Yaprak ifade düğümünün kopyası (v2.2.114): Zig `substituteExpr` her örnekte yeni dilim/kutu ayırır, yani her örneğin ifade yuvası ayrı bir adrestir.
+# Nox'ta paylaşılan yaprak kimliği, yuva anahtarlı yeniden yazmaların (`rw_coerce` protokol kutulaması vb.) örnekler arasında çakışmasına yol açıyordu.
+def clone_leaf_expr(a: Ast, e: int) -> int:
+    tag: int = a.n[e]
+    id: int = len(a.n)
+    a.n.append(tag)
+    if tag == {{T:Expr.none_lit}}:
+        return id
+    a.n.append(a.n[e + 1])
+    if tag == {{T:Expr.string_lit}} or tag == {{T:Expr.bytes_lit}} or tag == {{T:Expr.identifier}} or tag == {{T:Expr.list_lit}} or tag == {{T:Expr.dict_lit}} or tag == {{T:Expr.tuple_lit}}:
+        a.n.append(a.n[e + 2])
+    return id
+
 def subst_expr(ck: Ck, a: Ast, e: int, bnd: Map2) -> int:
     tag: int = a.n[e]
     if tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}} or tag == {{T:Expr.string_lit}} or tag == {{T:Expr.bytes_lit}} or tag == {{T:Expr.none_lit}} or tag == {{T:Expr.identifier}}:
-        return e
+        return clone_leaf_expr(a, e)
     if tag == {{T:Expr.unary}}:
         u: int = a.n[e + 1]
         return mk_Expr_unary(a, mk_Unary(a, a.n[u + {{O:Unary.op}}], subst_expr(ck, a, a.n[u + {{O:Unary.operand}}], bnd)))
@@ -6746,6 +6807,14 @@ def lookup_generic_func(ck: Ck, a: Ast, gn: int) -> int:
     return -1
 
 def instantiate_generic_func(ck: Ck, a: Ast, fx: Fx, gfd: int, fn_sym: int, args: int, explicit: list[int], has_exp: bool) -> int:
+    via_spawn: bool = ck.spawn_gen_target
+    ck.spawn_gen_target = False
+    # Zig `instantiateGenericWith` (v2.2.114): async jenerik de yalnız `spawn` ile başlatılır
+    if a.n[gfd + {{O:FuncDef.is_async}}] != 0 and not via_spawn:
+        mp(ck, "'")
+        mp_sref(ck, a, pk(a.n[gfd + {{O:FuncDef.name}}], a.n[gfd + {{O:FuncDef.name}} + 1]))
+        mp(ck, "' is an 'async def' function and can only be started with 'spawn'")
+        raise mk_fail(ck, "TypeMismatch")
     na: int = pky(args)
     ps: int = sl_at(a, gfd, {{O:FuncDef.params}})
     np: int = pky(ps)
@@ -7094,13 +7163,7 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
         for sci in range(len(ck.cls_sym)):
             if is_subclass(ck.tt, ck.cls_sym[sci], def_sym):
                 m2_put(ck.cls_meths, sci, mangled_m, sid)
-        sv_cl: int = ck.cur_line
-        sv_cs: int = ck.cur_span
-        try:
-            check_method_body(ck, a, def_ci, conc, False)
-        finally:
-            ck.cur_line = sv_cl
-            ck.cur_span = sv_cs
+        # Zig sırası (v2.2.114): somut metot ÖNCE sınıfın AST'sine eklenir, SONRA gövdesi denetlenir (gövdede örneklenen jenerik metotlar ondan sonra gelir)
         def_cd: int = ck.cls_node[def_ci]
         if def_cd >= 0:
             old_ms: int = sl_at(a, def_cd, {{O:ClassDef.methods}})
@@ -7111,6 +7174,13 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
             msl_gm: int = list_put_slice(a, new_ms)
             a.n[def_cd + {{O:ClassDef.methods}}] = pkx(msl_gm)
             a.n[def_cd + {{O:ClassDef.methods}} + 1] = pky(msl_gm)
+        sv_cl: int = ck.cur_line
+        sv_cs: int = ck.cur_span
+        try:
+            check_method_body(ck, a, def_ci, conc, False)
+        finally:
+            ck.cur_line = sv_cl
+            ck.cur_span = sv_cs
     msr_gm: int = ast_str_sym(ck, a, mangled_m)
     a.n[c + {{O:Call.callee}}] = mk_Expr_attribute(a, mk_Attribute(a, obj, pkx(msr_gm), pky(msr_gm)))
     check_args_sig(ck, a, fx, c, sid, mangled_m)
@@ -15951,8 +16021,8 @@ def drv_mk_qual_call(a: Ast, segs: list[str], args: list[int]) -> int:
 
 def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, line: int) -> None:
     # Zig `genWrite`: `p.next()` HER çağrının başında (basit tipler dahil) alınır; adlar (`__e<id>` ...) kimliğe bağlıdır.
-    ck.ext_cnt = ck.ext_cnt + 1
-    drv_id: int = ck.ext_cnt
+    ck.drv_cnt = ck.drv_cnt + 1
+    drv_id: int = ck.drv_cnt
     tag: int = a.n[te]
     if tag == {{T:TypeExpr.simple}}:
         nsr: int = pk(a.n[te + 1], a.n[te + 2])
@@ -16043,8 +16113,8 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
     fail2(ck, "TypeMismatch", "@derive(\"json\"): unsupported field type")
 
 def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, wants: Map2, line: int) -> None:
-    ck.ext_cnt = ck.ext_cnt + 1
-    drv_id: int = ck.ext_cnt
+    ck.drv_cnt = ck.drv_cnt + 1
+    drv_id: int = ck.drv_cnt
     tsr: int = syn(a, target)
     tag: int = a.n[te]
     if tag == {{T:TypeExpr.simple}}:
@@ -16405,6 +16475,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
     a.n[cd + {{O:ClassDef.methods}} + 1] = pky(msl_out)
 
 def derive_run(ck: Ck, a: Ast, body: int) -> None:
+    ck.drv_cnt = 0
     json_imp: bool = False
     c_map: Map2 = Map2()
     wants: Map2 = Map2()
@@ -17183,9 +17254,15 @@ def cea_stmts(ck: Ck, a: Ast, body: int, pending: list[int], in_func: int) -> No
             cea_stmts(ck, a, sl_at(a, fs, {{O:ForStmt.body}}), pending, in_func)
         elif ktg == {{T:StmtKind.func_def}}:
             fd: int = a.n[kn + 1]
+            # v2.2.114: jenerik şablon gövdesi atlanır — `subst_stmts` yaprak düğümleri örnekle paylaşır; şablonda tüketilen (`dead`) bir yeniden yazma
+            # örneğe ulaşmıyordu (protokol kutulaması kayboluyordu). Şablonlar codegen'e gitmez; Zig'de anahtarlar işaretçi olduğundan çakışma yoktur.
+            if in_func == 0 and m2_get(ck.gfn, 0, sym_of(ck, a, pk(a.n[fd + {{O:FuncDef.name}}], a.n[fd + {{O:FuncDef.name}} + 1]))) >= 0:
+                continue
             cea_stmts(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), pending, in_func + 1)
         elif ktg == {{T:StmtKind.class_def}}:
             cd: int = a.n[kn + 1]
+            if in_func == 0 and m2_get(ck.gcls, 0, sym_of(ck, a, pk(a.n[cd + {{O:ClassDef.name}}], a.n[cd + {{O:ClassDef.name}} + 1]))) >= 0:
+                continue
             ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
             for mi in range(pky(ms)):
                 m: int = stmt_at(a, ms, mi)

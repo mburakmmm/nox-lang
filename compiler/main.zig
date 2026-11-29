@@ -1063,10 +1063,15 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
         var summary = false;
         var list = false;
         var limit: usize = std.math.maxInt(usize);
+        // v2.2.114: `--dump-dir D`: fark olan her dosya için `D/<ad>.zig.ir` ve `D/<ad>.nox.ir` yazılır (tam IR ile hata ayıklama).
+        var dump_dir: ?[]const u8 = null;
         var files_start: usize = 1;
         while (files_start < rest.len) {
             const arg = rest[files_start];
-            if (std.mem.eql(u8, arg, "--summary")) {
+            if (std.mem.eql(u8, arg, "--dump-dir") and files_start + 1 < rest.len) {
+                dump_dir = rest[files_start + 1];
+                files_start += 2;
+            } else if (std.mem.eql(u8, arg, "--summary")) {
                 summary = true;
                 files_start += 1;
             } else if (std.mem.eql(u8, arg, "--list")) {
@@ -1146,6 +1151,13 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
                 matched += 1;
             } else {
                 diff_ir += 1;
+                if (dump_dir) |dd| {
+                    const base = std.fs.path.basename(path);
+                    const zp = try std.fmt.allocPrint(aa, "{s}/{s}.zig.ir", .{ dd, base });
+                    const np = try std.fmt.allocPrint(aa, "{s}/{s}.nox.ir", .{ dd, base });
+                    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = zp, .data = zig_ir }) catch {};
+                    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = np, .data = nox_ir }) catch {};
+                }
                 if (!summary or list) {
                     var li: usize = 1;
                     var zit = std.mem.splitScalar(u8, zig_ir, '\n');

@@ -81,6 +81,10 @@ add_job "exports checkm" "$BIN ck-diff checkm tests/fixtures/ck_exports/[oe]*.no
 add_job "close checkm" "$BIN ck-diff checkm tests/fixtures/ck_close/*.nox"
 add_job "close ir qbe" "$BIN ck-diff ir --summary tests/fixtures/ck_close/*.nox 2>/dev/null"
 add_job "close ir llvm" "$BIN ck-diff ir --backend llvm --summary tests/fixtures/ck_close/*.nox 2>/dev/null"
+# v2.2.114: yerel modüllü programlarda köprü IR paritesi (önceden IR karşılaştırması yalnız tek dosyalı korpustaydı; `m.Box[int](...)` açığı burada görüldü).
+add_job "multimod checkm" "$BIN ck-diff checkm tests/fixtures/ck_multimod/[me]_*.nox"
+add_job "multimod ir qbe" "$BIN ck-diff ir --summary tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox 2>/dev/null"
+add_job "multimod ir llvm" "$BIN ck-diff ir --backend llvm --summary tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox 2>/dev/null"
 # v2.2.111: hedef yapılandırması matrisi (freestanding/mobil/wasm/backend). `check` korpusu hızlıdır;
 # modül yükleyen `checkm` yalnız tests/fixtures/ck_target'ta (tam korpus checkm ~15 dk/yapılandırma: elle).
 TGT_FILES=$(ls tests/golden/typecheck_cases/*.nox tests/golden/codegen_cases/*.nox tests/fixtures/ck_deny/*.nox tests/fixtures/ck_target/*.nox | tr '\n' ' ')

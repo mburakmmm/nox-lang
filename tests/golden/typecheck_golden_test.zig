@@ -2753,3 +2753,17 @@ test "golden(typecheck): v2.2.113 — 'from m import JenerikSınıf' değer olar
         @embedFile("typecheck_cases/err_from_import_generic_class_as_value.expected"),
     );
 }
+
+test "golden(typecheck): v2.2.114 — elif daraltması yalnız önceki koşulların YANLIŞ tarafından gelir (if x is not None ... elif: x daraltılmaz)" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_elif_narrowing_no_leak.nox"),
+        @embedFile("typecheck_cases/err_elif_narrowing_no_leak.expected"),
+    );
+}
+
+test "golden(typecheck): v2.2.114 — async jenerik (protokol parametreli) işlev de yalnız spawn ile başlatılır" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_async_generic_direct_call.nox"),
+        @embedFile("typecheck_cases/err_async_generic_direct_call.expected"),
+    );
+}

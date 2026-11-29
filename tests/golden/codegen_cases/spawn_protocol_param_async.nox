@@ -1,0 +1,24 @@
+# v2.2.114 (Ember NX-007): protokol parametreli (örtük jenerik) ve açık [T]li async def spawn ile örneklenir; örnek async kalır.
+protocol Source:
+    def read(self) -> int:
+        pass
+
+class A:
+    def read(self) -> int:
+        return 1
+
+class B:
+    def read(self) -> int:
+        return 2
+
+async def consume(source: Source, k: int) -> int:
+    return source.read() * k
+
+async def ident[T](x: T) -> T:
+    return x
+
+t1: Task[int] = spawn consume(A(), 10)
+t2: Task[int] = spawn consume(B(), 10)
+t3: Task[str] = spawn ident("s")
+t4: Task[int] = spawn ident(4)
+print(await t1, await t2, await t3, await t4)

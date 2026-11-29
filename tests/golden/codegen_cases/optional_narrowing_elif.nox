@@ -1,0 +1,32 @@
+# v2.2.114 (Pulse NOX-TYPE-004): `elif` dalları önceki koşulların yanlış tarafıyla + kendi koşulunun doğru tarafıyla daraltılır; `else` tüm koşulların yanlış tarafıyla.
+def consume(s: str) -> int:
+    return len(s)
+
+def f(value: str | None, flag: bool) -> int:
+    if flag:
+        return 0
+    elif value is not None:
+        return consume(value)
+    return 1
+
+def g(a: int | None, b: int | None) -> int:
+    if a is None:
+        return -1
+    elif b is None:
+        return a
+    elif a > b:
+        return a - b
+    else:
+        return a + b
+
+def h(a: int | None, k: int) -> int:
+    if k == 0:
+        return 0
+    elif a is None:
+        return 1
+    else:
+        return a * 2
+
+print(f("ab", False), f(None, False), f("x", True))
+print(g(None, 1), g(5, None), g(5, 2), g(2, 5))
+print(h(None, 0), h(None, 1), h(4, 1))
