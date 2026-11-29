@@ -249,8 +249,7 @@ fn addHostedRuntimeChain(
         .target = os_target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{
-        },
+        .imports = &.{},
     });
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/lib.zig"),
@@ -440,8 +439,7 @@ fn addMobileRuntimeChain(
         .optimize = optimize,
         .pic = true, // v2.1.39: Android API 29'da Zig yerel ELF TLS üretir; -shared bağlamada PIC gerekir (API<29'da emulated TLS buna gerek bırakmıyordu).
         .link_libc = true,
-        .imports = &.{
-        },
+        .imports = &.{},
     });
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/lib.zig"),
@@ -771,7 +769,7 @@ pub fn build(b: *std.Build) void {
     nightly_stage0.step.dependOn(&nightly_mkdir.step);
     nightly_stage0.step.dependOn(b.getInstallStep()); // stage0 noxc + stdlib + noxrt.o kurulu olmalı
     noxc_nightly_mod.addObjectFile(.{ .cwd_relative = nightly_obj_path });
-    noxc_nightly_mod.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ b.install_prefix, "lib", "noxrt.o" }) });
+    // v2.2.115: çalışma zamanı nesnesi aşağıda (`noxrt_nightly`, `noxrt_mod` tanımından sonra) bağlanır.
     const noxc_nightly = b.addExecutable(.{ .name = "noxc-nightly", .root_module = noxc_nightly_mod });
     noxc_nightly.step.dependOn(&nightly_stage0.step);
     const install_nightly = b.addInstallArtifact(noxc_nightly, .{});
@@ -903,8 +901,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = !is_freestanding,
-        .imports = &.{
-        },
+        .imports = &.{},
     });
 
     // Faz 9.0 F6: `-Dsanitize-thread` çalışma zamanını (fiber geçişleri `__tsan_*` ile açıklanmış) ThreadSanitizer ile derler; `NOX_SANITIZE_THREAD=1 noxc build --backend llvm` ile birlikte kullanılır (scripts/tsan_check.sh).
@@ -1000,6 +997,43 @@ pub fn build(b: *std.Build) void {
     noxrt.link_data_sections = split_sections;
     noxrt.step.dependOn(&compile_swap_asm.step);
     const install_noxrt = b.addInstallFile(noxrt.getEmittedBin(), "lib/noxrt.o");
+
+    // v2.2.115: noxc-nightly'nin gömülü çalışma zamanı ayrı derlenir: aynı kaynak, yalnızca `DebugAllocator` yığın izi derinliği varsayılan 0
+    // (`-Dnightly-trace-frames=N`). Debug'da her tahsis/serbest bırakmada yakalanan iz, Zig 0.16'nın DWARF unwind önbelleğinde (global arena) hiç
+    // bırakılmadan birikiyordu: `ck-diff checkm` 200 dosyada 3,2 GB / 126 sn (0 ile 33 MB / 3,9 sn). `.safety = true` (sızıntı/UAF/çift serbest
+    // bırakma denetimi) aynen açıktır; yalnız raporlarda tahsis yığın izi yoktur. Kurulu `lib/noxrt.o` (kullanıcı programları) etkilenmez.
+    const nightly_tuning = b.addOptions();
+    nightly_tuning.addOption(u8, "trace_frames", b.option(u8, "nightly-trace-frames", "noxc-nightly çalışma zamanının DebugAllocator yığın izi derinliği (varsayılan 0)") orelse 0);
+    const diag_sink_nightly_mod = b.createModule(.{
+        .root_source_file = b.path("runtime/errors/diag_sink.zig"),
+        .imports = &.{.{ .name = "test_tuning", .module = nightly_tuning.createModule() }},
+        .target = target,
+        .optimize = optimize,
+    });
+    const noxrt_nightly_mod = b.createModule(.{
+        .strip = if (optimize == .Debug or keep_symbols or target.result.os.tag == .windows) null else true,
+        .root_source_file = b.path("runtime/lib.zig"),
+        .target = target,
+        .optimize = optimize,
+        .pic = if (target.result.os.tag == .windows) null else true,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "wasm_bridge", .module = wasm_bridge_mod },
+            .{ .name = "abi_layout", .module = abi_layout_mod },
+            .{ .name = "diag_sink", .module = diag_sink_nightly_mod },
+        },
+    });
+    if (is_freestanding) {
+        noxc_nightly_mod.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ b.install_prefix, "lib", "noxrt.o" }) });
+    } else {
+        addLibdeflate(b, noxrt_nightly_mod, target.result.cpu.arch, target.result.os.tag);
+        if (target.result.os.tag != .windows) noxrt_nightly_mod.addObjectFile(b.path(swap_asm_o_path));
+        const noxrt_nightly = b.addObject(.{ .name = "noxrt-nightly", .root_module = noxrt_nightly_mod });
+        noxrt_nightly.link_function_sections = split_sections;
+        noxrt_nightly.link_data_sections = split_sections;
+        noxrt_nightly.step.dependOn(&compile_swap_asm.step);
+        noxc_nightly_mod.addObject(noxrt_nightly);
+    }
     // v2.1.172: yerel hedefin C kütüphane arşivi (`zig-out/lib/noxclibs.a`); `noxrt.o`ya gömülmez, programın IR'ı `nxc_` sembollerine başvurursa bağlanır.
     switch (target.result.os.tag) {
         .macos, .linux, .windows => if (!is_freestanding and !target.result.abi.isAndroid()) addClibsArchive(b, target.result.cpu.arch, target.result.os.tag, target.result.abi, "noxclibs"),

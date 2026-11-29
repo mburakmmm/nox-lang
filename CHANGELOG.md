@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.115] - 2026-11-29
+
+### Düzeltilenler
+- **`noxc-nightly` uzun koşularda GB'larca bellek (ck-diff, ekosistem taraması):** kök neden Nox ya da runtime sızıntısı değildi. Debug `DebugAllocator` her tahsis/serbest bırakmada yığın izi yakalıyor, Zig 0.16'nın DWARF unwind önbelleği bunu global bir arenada hiç bırakmadan biriktiriyordu (Nox canlı ARC blok sayısı sabit, ReleaseFast'te bellek sabit, runtime yeniden başlatma etkisiz — lldb ile `debug.Dwarf.Unwind.VirtualMachine` tahsisleri). Nightly artık kendi çalışma zamanı nesnesiyle bağlanır: aynı kaynak, iz derinliği varsayılan 0 (`-Dnightly-trace-frames=N`); `.safety = true` denetimleri aynen açık, kurulu `lib/noxrt.o` (kullanıcı programları) değişmedi. 200 dosyada: `checkm` 3,2 GB / 127 sn → 32 MB / 3,6 sn, `ir` 3,5 GB / 145 sn → 65 MB / 7,4 sn. Tam `ck_regress.sh` (N=1500, kapsam aynı) ~16 dk → **31 sn**.
+
 ## [2.2.114] - 2026-11-29
 
 ### Düzeltilenler
