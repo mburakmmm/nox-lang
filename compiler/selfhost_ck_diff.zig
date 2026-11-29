@@ -316,9 +316,79 @@ pub fn benchZig(a: std.mem.Allocator, names: []const []const u8, seed: u64, ns: 
 pub const CheckResult = struct { files: usize, skipped_parse: usize, unsupported: usize, accepted: usize, rejected: usize, diags: usize };
 
 /// `why` != null ise kapsam dışı nedenleri (etiket → dosya sayısı) buna toplanır.
+/// `ck-diff check|checkm` hedef yapılandırması (v2.2.111): iki denetleyici de AYNI ayarla koşar (Zig `Checker` alanları ↔ Nox `nox_ck_set_config`).
+/// Bayraklar alt komuttan hemen sonra: `--backend qbe|llvm`, `--profile hosted|freestanding`, `--mobile ios|android`, `--wasm`, `--wasm-freestanding`, `--deny <liste>`.
+pub const TargetCfg = struct {
+    backend: types.Backend = .qbe,
+    profile: types.Profile = .hosted,
+    mobile: checker.MobileMask = .none,
+    wasm: bool = false,
+    wasm_fs: bool = false,
+    deny: u16 = 0,
+
+    pub fn apply(self: TargetCfg, api: glue.CheckApi) void {
+        api.setConfig(@intFromEnum(self.backend), @intFromEnum(self.profile), @intFromEnum(self.mobile), self.wasm, self.wasm_fs, self.deny);
+    }
+};
+
+/// `args[i..]` başındaki yapılandırma bayraklarını tüketir; `i` ilk tüketilmeyen argümanı gösterir. Bilinmeyen değer → hata iletisi + `error.BadTargetCfg`.
+pub fn parseTargetCfg(a: std.mem.Allocator, args: []const []const u8, i: *usize) !TargetCfg {
+    var cfg: TargetCfg = .{};
+    while (i.* < args.len) {
+        const arg = args[i.*];
+        const has_val = i.* + 1 < args.len;
+        if (std.mem.eql(u8, arg, "--wasm")) {
+            cfg.wasm = true;
+            i.* += 1;
+        } else if (std.mem.eql(u8, arg, "--wasm-freestanding")) {
+            cfg.wasm = true;
+            cfg.wasm_fs = true;
+            i.* += 1;
+        } else if (has_val and std.mem.eql(u8, arg, "--backend")) {
+            cfg.backend = std.meta.stringToEnum(types.Backend, args[i.* + 1]) orelse return badCfg(arg, args[i.* + 1]);
+            i.* += 2;
+        } else if (has_val and std.mem.eql(u8, arg, "--profile")) {
+            cfg.profile = std.meta.stringToEnum(types.Profile, args[i.* + 1]) orelse return badCfg(arg, args[i.* + 1]);
+            i.* += 2;
+        } else if (has_val and std.mem.eql(u8, arg, "--mobile")) {
+            cfg.mobile = std.meta.stringToEnum(checker.MobileMask, args[i.* + 1]) orelse return badCfg(arg, args[i.* + 1]);
+            i.* += 2;
+        } else if (has_val and std.mem.eql(u8, arg, "--deny")) {
+            var tmp = checker.Checker.init(a);
+            tmp.denyCapabilities(args[i.* + 1]) catch return badCfg(arg, args[i.* + 1]);
+            cfg.deny = tmp.denied_capabilities;
+            i.* += 2;
+        } else break;
+    }
+    return cfg;
+}
+
+fn badCfg(flag: []const u8, val: []const u8) error{BadTargetCfg} {
+    std.debug.print("ck-diff: geçersiz {s} değeri: '{s}'\n", .{ flag, val });
+    return error.BadTargetCfg;
+}
+
+/// `checker.check` ile aynı sonuç biçimi, `cfg` hedef yapılandırmasıyla.
+fn checkWithCfg(a: std.mem.Allocator, module: @import("parser/ast.zig").Module, cfg: TargetCfg) checker.CheckOutcome {
+    var ck = checker.Checker.init(a);
+    ck.backend = cfg.backend;
+    ck.profile = cfg.profile;
+    ck.mobile_mask = cfg.mobile;
+    ck.wasm_target = cfg.wasm;
+    ck.wasm_freestanding = cfg.wasm_fs;
+    ck.denied_capabilities = cfg.deny;
+    ck.checkModule(module) catch |e| {
+        return .{ .err = .{ .code = e, .message = ck.diagnostic orelse "(no message)", .all = ck.diagnostics.items } };
+    };
+    if (ck.diagnostics.items.len > 0) {
+        const first = ck.diagnostics.items[0];
+        return .{ .err = .{ .code = first.code, .message = first.message, .all = ck.diagnostics.items } };
+    }
+    return .ok;
+}
 
 /// Nox durumu (`status`) ile GERÇEK Zig `checker.check` sonucunu karşılaştırır (tek dosya/modül). `status`: 0 kabul, 1 tanılama, 2 kapsam dışı.
-fn compareStatus(gpa: std.mem.Allocator, a: std.mem.Allocator, api: glue.CheckApi, module: @import("parser/ast.zig").Module, status: i64, path: []const u8, res: *CheckResult, why: ?*std.StringHashMapUnmanaged(usize)) !void {
+fn compareStatus(gpa: std.mem.Allocator, a: std.mem.Allocator, api: glue.CheckApi, module: @import("parser/ast.zig").Module, status: i64, path: []const u8, res: *CheckResult, why: ?*std.StringHashMapUnmanaged(usize), cfg: TargetCfg) !void {
     if (status == 2) {
         res.unsupported += 1;
         if (why) |w| {
@@ -329,7 +399,7 @@ fn compareStatus(gpa: std.mem.Allocator, a: std.mem.Allocator, api: glue.CheckAp
         }
         return;
     }
-    const outcome = checker.check(a, module);
+    const outcome = checkWithCfg(a, module, cfg);
     switch (outcome) {
         .ok => {
             if (status != 0) {
@@ -367,9 +437,9 @@ fn compareStatus(gpa: std.mem.Allocator, a: std.mem.Allocator, api: glue.CheckAp
                     api.diagInt(ii, 4) == sp.start_col and api.diagInt(ii, 5) == sp.end_line and api.diagInt(ii, 6) == sp.end_col;
                 if (!same) {
                     std.debug.print("ck-diff: {s}: tanılama {d} farkı\n  zig: {s} satır {d}: {s} span {d}-{d} {d}:{d}-{d}:{d}\n  nox: {s} satır {d}: {s} span {d}-{d} {d}:{d}-{d}:{d}\n", .{
-                        path,                  i,                  @errorName(d.code),    d.line,                 d.message,              sp.start_byte,          sp.end_byte,            sp.start_line,          sp.start_col,
-                        sp.end_line,           sp.end_col,         dc,                    api.diagInt(ii, 0),     dm,                     api.diagInt(ii, 1),     api.diagInt(ii, 2),     api.diagInt(ii, 3),
-                        api.diagInt(ii, 4),    api.diagInt(ii, 5), api.diagInt(ii, 6),
+                        path,               i,                  @errorName(d.code), d.line,             d.message, sp.start_byte,      sp.end_byte,        sp.start_line,      sp.start_col,
+                        sp.end_line,        sp.end_col,         dc,                 api.diagInt(ii, 0), dm,        api.diagInt(ii, 1), api.diagInt(ii, 2), api.diagInt(ii, 3), api.diagInt(ii, 4),
+                        api.diagInt(ii, 5), api.diagInt(ii, 6),
                     });
                     return error.Mismatch;
                 }
@@ -380,17 +450,18 @@ fn compareStatus(gpa: std.mem.Allocator, a: std.mem.Allocator, api: glue.CheckAp
 }
 
 /// `ck-diff checkm`: Zig modül yükleyicisinin (import çözümü + prelude) ürettiği BİRLEŞİK modülü düz-dizi AST olarak Nox'a yükler; Nox denetleyicisi ile GERÇEK `checker.check` karşılaştırılır.
-pub fn checkLoaded(gpa: std.mem.Allocator, a: std.mem.Allocator, nrt: glue.Runtime, module: @import("parser/ast.zig").Module, flat: @import("parser/ast_flat.zig").Flat, src: []const u8, path: []const u8, res: *CheckResult, why: ?*std.StringHashMapUnmanaged(usize)) !void {
+pub fn checkLoaded(gpa: std.mem.Allocator, a: std.mem.Allocator, nrt: glue.Runtime, module: @import("parser/ast.zig").Module, flat: @import("parser/ast_flat.zig").Flat, src: []const u8, path: []const u8, res: *CheckResult, why: ?*std.StringHashMapUnmanaged(usize), cfg: TargetCfg) !void {
     const api = nrt.check();
     res.files += 1;
     _ = nrt.types().reset();
     nrt.loadAst(flat, src);
+    cfg.apply(api);
     const status = api.checkLoaded(flat.body_start, flat.body_len);
     if (status < 0) {
         std.debug.print("ck-diff: {s}: Nox iç hata (beklenmeyen istisna)\n", .{path});
         return error.Mismatch;
     }
-    try compareStatus(gpa, a, api, module, status, path, res, why);
+    try compareStatus(gpa, a, api, module, status, path, res, why, cfg);
 }
 
 /// `ck-diff check`: her dosyayı iki ayrıştırıcıyla okur; Nox denetleyicisi KAPSAM İÇİ dediği (durum 0/1) programlarda GERÇEK `checker.check` ile sonuç (kabul/ret), hata kodu adı, ileti ve
@@ -433,8 +504,9 @@ pub fn runWhyDeep(gpa: std.mem.Allocator, io: std.Io, nrt: glue.Runtime, paths: 
     return res;
 }
 
-pub fn runCheck(gpa: std.mem.Allocator, io: std.Io, nrt: glue.Runtime, paths: []const []const u8, verbose: bool, why: ?*std.StringHashMapUnmanaged(usize)) !CheckResult {
+pub fn runCheck(gpa: std.mem.Allocator, io: std.Io, nrt: glue.Runtime, paths: []const []const u8, verbose: bool, why: ?*std.StringHashMapUnmanaged(usize), cfg: TargetCfg) !CheckResult {
     const api = nrt.check();
+    cfg.apply(api);
     var res: CheckResult = .{ .files = 0, .skipped_parse = 0, .unsupported = 0, .accepted = 0, .rejected = 0, .diags = 0 };
     for (paths) |path| {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -468,7 +540,7 @@ pub fn runCheck(gpa: std.mem.Allocator, io: std.Io, nrt: glue.Runtime, paths: []
             std.debug.print("ck-diff: {s}: Nox iç hata (beklenmeyen istisna)\n", .{path});
             return error.Mismatch;
         }
-        try compareStatus(gpa, a, api, module, status, path, &res, why);
+        try compareStatus(gpa, a, api, module, status, path, &res, why, cfg);
         if (verbose) std.debug.print("ck-diff: {s}: eşit\n", .{path});
     }
     return res;

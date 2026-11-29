@@ -967,15 +967,19 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
         return;
     } else if (std.mem.eql(u8, rest[0], "check")) {
         // `--why-deep`: yalnızca Nox (Zig karşılaştırması YOK); import satırları boşaltılır → import kapısının ARKASINDAki gerçek kapsam dışı nedenler sayılır.
-        const want_deep = rest.len > 1 and std.mem.eql(u8, rest[1], "--why-deep");
-        const want_why = want_deep or (rest.len > 1 and std.mem.eql(u8, rest[1], "--why"));
+        // Hedef yapılandırma bayrakları (`--profile`/`--mobile`/`--wasm`/`--backend`/`--deny`, bkz. `cd.TargetCfg`) alt komuttan hemen sonra gelir.
+        var ci: usize = 1;
         var why_arena = std.heap.ArenaAllocator.init(gpa);
         defer why_arena.deinit();
+        const tcfg = cd.parseTargetCfg(why_arena.allocator(), rest, &ci) catch std.process.exit(1);
+        const want_deep = rest.len > ci and std.mem.eql(u8, rest[ci], "--why-deep");
+        const want_why = want_deep or (rest.len > ci and std.mem.eql(u8, rest[ci], "--why"));
+        if (want_why) ci += 1;
         var why: std.StringHashMapUnmanaged(usize) = .{};
         const res = (if (want_deep)
-            cd.runWhyDeep(why_arena.allocator(), io, nrt.*, rest[2..], &why)
+            cd.runWhyDeep(why_arena.allocator(), io, nrt.*, rest[ci..], &why)
         else
-            cd.runCheck(why_arena.allocator(), io, nrt.*, rest[if (want_why) 2 else 1..], false, if (want_why) &why else null)) catch std.process.exit(1);
+            cd.runCheck(why_arena.allocator(), io, nrt.*, rest[ci..], false, if (want_why) &why else null, tcfg)) catch std.process.exit(1);
         try sw.interface.print("ck-diff: OK check files={d} unsupported={d} accepted={d} rejected={d} diagnostics={d} skipped_parse={d}\n", .{ res.files, res.unsupported, res.accepted, res.rejected, res.diags, res.skipped_parse });
         if (want_why) {
             const Item = struct { k: []const u8, n: usize };
@@ -991,12 +995,19 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
         }
     } else if (std.mem.eql(u8, rest[0], "checkm")) {
         // ck-diff checkm [--why] <dosya...>: `noxc check` ile AYNI yükleme (import çözümü + prelude) → birleşik modül → Nox ↔ Zig farksalı.
-        const want_why = rest.len > 1 and std.mem.eql(u8, rest[1], "--why");
+        var ci: usize = 1;
         var why_arena = std.heap.ArenaAllocator.init(gpa);
         defer why_arena.deinit();
+        const tcfg = cd.parseTargetCfg(why_arena.allocator(), rest, &ci) catch std.process.exit(1);
+        const want_why = rest.len > ci and std.mem.eql(u8, rest[ci], "--why");
+        if (want_why) ci += 1;
+        // `--keep-going`: uyuşmazlıkta durmaz; her farkı basar, sonunda `mismatch=N` ve N>0 ise çıkış 1 (yapılandırma taramaları için).
+        const keep_going = rest.len > ci and std.mem.eql(u8, rest[ci], "--keep-going");
+        if (keep_going) ci += 1;
+        var mismatches: usize = 0;
         var why: std.StringHashMapUnmanaged(usize) = .{};
         var res: cd.CheckResult = .{ .files = 0, .skipped_parse = 0, .unsupported = 0, .accepted = 0, .rejected = 0, .diags = 0 };
-        for (rest[if (want_why) 2 else 1..]) |path| {
+        for (rest[ci..]) |path| {
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
             const aa = arena.allocator();
@@ -1016,9 +1027,19 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
                 res.skipped_parse += 1;
                 continue;
             };
-            cd.checkLoaded(why_arena.allocator(), aa, nrt.*, module, flat, source, path, &res, if (want_why) &why else null) catch std.process.exit(1);
+            cd.checkLoaded(why_arena.allocator(), aa, nrt.*, module, flat, source, path, &res, if (want_why) &why else null, tcfg) catch |e| {
+                if (!keep_going or e != error.Mismatch) std.process.exit(1);
+                mismatches += 1;
+            };
         }
         _ = a;
+        if (keep_going) {
+            try sw.interface.print("ck-diff: checkm mismatch={d}\n", .{mismatches});
+            if (mismatches > 0) {
+                try sw.interface.flush();
+                std.process.exit(1);
+            }
+        }
         try sw.interface.print("ck-diff: OK checkm files={d} unsupported={d} accepted={d} rejected={d} diagnostics={d} skipped={d}\n", .{ res.files, res.unsupported, res.accepted, res.rejected, res.diags, res.skipped_parse });
         if (want_why) {
             const Item = struct { k: []const u8, n: usize };
@@ -5183,12 +5204,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     var analyzed = false;
     if (comptime build_options.nightly) {
         // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
-        // Nox denetleyicisi yalnız masaüstü hosted yapılandırmasını taşır (freestanding/mobil/wasm yetenek ve modül kuralları henüz yok) → o hedeflerde Zig.
-        const hosted_desktop = fe_cfg.profile == .hosted and frontend.mobileMaskOf(fe_cfg.hosted_info) == .none and
-            !(if (fe_cfg.hosted_info) |ht| ht.wasm else false);
-        if (g_checker_nox and !hosted_desktop) {
-            printErr("note: --checker nox: only the hosted desktop configuration is ported to the Nox checker so far (no freestanding/mobile/wasm rules); using the Zig checker\n", .{});
-        } else if (g_checker_nox) {
+        // v2.2.111: freestanding/mobil/wasm/backend kuralları Nox denetleyicisinde (köprü `setConfig` ile hedefi geçirir).
+        if (g_checker_nox) {
             const bridge = @import("selfhost_ck_bridge.zig");
             const glue = @import("selfhost_glue.zig");
             const flat = try @import("parser/ast_flat.zig").encodeModule(a, module, module_src);

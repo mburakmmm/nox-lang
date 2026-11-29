@@ -48,4 +48,16 @@ else
   printf '%s\n' "$out" | head -n 12
   rc=1
 fi
+# v2.2.111: hedef yapılandırması matrisi (freestanding/mobil/wasm/backend). `check` korpusu hızlıdır;
+# modül yükleyen `checkm` yalnız tests/fixtures/ck_target'ta (tam korpus checkm ~15 dk/yapılandırma: elle).
+TGT_FILES=$(ls tests/golden/typecheck_cases/*.nox tests/golden/codegen_cases/*.nox tests/fixtures/ck_deny/*.nox tests/fixtures/ck_target/*.nox)
+for cfg in "--profile freestanding" "--backend llvm --profile freestanding" "--mobile ios" "--mobile android" "--wasm" "--wasm-freestanding" "--backend llvm" "--backend llvm --mobile ios --deny net"; do
+  tag="target[$cfg]"
+  out=$("$BIN" ck-diff check $cfg $TGT_FILES 2>&1)
+  st=$?
+  check_out "$tag check" "$st" "$out"
+  out=$("$BIN" ck-diff checkm $cfg tests/fixtures/ck_target/*.nox 2>&1)
+  st=$?
+  check_out "$tag checkm" "$st" "$out"
+done
 exit $rc

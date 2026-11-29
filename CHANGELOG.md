@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.111] - 2026-11-29
+
+### Değiştirilenler / Eklenenler
+- **Nox denetleyicisinde hedef kuralları (selfhost Aşama 3.14 devamı):** freestanding, mobil (ios/android), wasm (wasi/freestanding) ve backend'e bağlı kurallar `selfhost/typecheck.nox.in`e taşındı; `noxc-nightly --checker nox` artık tüm hedeflerde Nox denetleyicisini kullanır (v2.2.110'daki hosted-dışı Zig'e düşüş kaldırıldı).
+  - **Modül:** wasm/mobil/freestanding'de bulunmayan modül listeleri (gerekçeli iletiler), sınıflandırılmamış modül reddi (freestanding/mobil), profil ve mobil yetenek maskesi (`process`, `shared_memory`, `dynamic_code`).
+  - **Çağrı:** mobilde `nox_zstd_compress` ve `nox.http.serve*_tls` reddi; `@capability.requires` profil/mobil iletileri; wasm'da `wasm_call` reddi.
+  - **Eşzamanlılık:** Zig `sharesRuntime` karşılığı; QBE + freestanding'de `async def` parametresi ve iş parçacığı aktarım tiplerinde `list`/sınıf/`dict` reddi.
+  - **`ck-diff check|checkm`:** `--backend/--profile/--mobile/--wasm/--wasm-freestanding/--deny` hedef bayrakları; `checkm --keep-going`.
+- **Doğrulama:** 1114 dosyalık korpus `checkm` ile 9 hedef yapılandırmasında fark 0 (önce 15–200); `tests/fixtures/ck_target/` (14 dosya) ve `ck_regress.sh` hedef matrisi (8 yapılandırma); `build --checker zig|nox` çıktıları wasm/ios/android/freestanding'de özdeş; elle mutasyon 5/5 yakalandı.
+
 ## [2.2.110] - 2026-11-28
 
 ### Değiştirilenler / Eklenenler

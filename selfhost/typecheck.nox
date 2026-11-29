@@ -1229,8 +1229,7 @@ def check_generic_construct(ck: Ck, a: Ast, fx: Fx, g: int) -> int:
         if nt != 1:
             fail2(ck, "UnknownType", "'ThreadChannel' takes exactly one type argument")
         telem: int = type_expr_to_type(ck, a, stmt_at(a, targs, 0))
-        tg: int = tt.tag[telem]
-        if tg == 9 or tg == 14 or tg == 15:
+        if not is_thread_transfer_safe_type(ck, telem):
             fail2(ck, "TypeMismatch", "the 'ThreadChannel' element type can only be int/float/bool/str/None/ptr (and additionally task/channel/list/class/dict on hosted targets)")
         if n != 1:
             fail2(ck, "ArgumentCountMismatch", "the 'ThreadChannel' constructor takes exactly 1 argument (capacity: int)")
@@ -2621,6 +2620,8 @@ def check_ptr_builtin(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
     n: int = pky(args)
     tt: TT = ck.tt
     if sref_eq(a, cv, "wasm_call"):
+        if ck.cfg_wasm:
+            fail2(ck, "CapabilityNotGranted", "the builtin 'wasm_call' cannot be used on the wasm32-wasi target (the WASM foreign bridge is not part of the wasm runtime)")
         return check_wasm_call(ck, a, fx, c)
     if sref_eq(a, cv, "ffi_box"):
         if n != 1:
@@ -5201,11 +5202,68 @@ def module_caps_ord(name: str) -> int:
         return 2 | (3 << 4)
     return 0
 
-# Zig `checkModuleCapabilitiesAllowed`, hosted profil (wasm/mobil/freestanding yapılandırması `--checker nox` köprüsünde Zig denetleyicisine bırakılır): `--deny-capability` ile reddedilen ya da hosted'ın sağlamadığı (`arch_x86_64`) ilk yetenek.
+# Zig `MODULE_CAPABILITIES` adları (84; yetenek listesi boş olanlar dahil): listede olmayan modül "henüz sınıflandırılmamış"tır.
+def module_classified(name: str) -> bool:
+    for nm in ["arch", "argparse", "atomic", "base64", "bigint", "decimal", "fraction", "bits", "binary", "buffer", "bytes", "collections", "console", "crypto", "csv", "db", "fs", "fnmatch", "glob", "grpc", "grpc_server", "gzip", "host", "http", "json", "jwt", "log", "math", "mathx", "mem", "mysql", "native", "orm", "os", "path", "plugin", "postgres", "process", "signal", "tar", "wasm", "tempfile", "zstd", "lz4", "xxhash", "yyjson", "brotli", "pcre2", "zip", "zlib", "terminal", "random", "property", "protobuf", "reflect", "regex", "dns", "safehttp", "redis", "redis_cluster", "router", "sharedmem", "smtp", "sqlite", "strings", "template", "test", "testmod", "thread", "time", "timezone", "udp", "tasks", "tls", "toml", "transfer", "unicode", "url", "uuid", "ip", "validate", "web", "websocket", "yaml"]:
+        if nm == name:
+            return True
+    return False
+
+# Zig `WASM_UNAVAILABLE_MODULES` gerekçesi ("" = listede değil).
+def wasm_unavailable_why(name: str) -> str:
+    if name == "sharedmem":
+        return "WASI has no shared memory"
+    if name == "native" or name == "plugin":
+        return "WASI has no dynamic loading"
+    if name == "wasm":
+        return "the embedded WebAssembly engine is not part of the wasm runtime"
+    if name == "ffi":
+        return "C callbacks need native code, which a wasm module does not link"
+    return ""
+
+# Zig `MOBILE_UNAVAILABLE_MODULES` / `FREESTANDING_UNAVAILABLE_MODULES` gerekçeleri.
+def mobile_unavailable_why(name: str) -> str:
+    if name == "lz4" or name == "xxhash" or name == "yyjson" or name == "brotli":
+        return "the embedded C libraries are not linked on mobile targets"
+    return ""
+
+def freestanding_unavailable_why(name: str) -> str:
+    if name == "unicode":
+        return "Unicode normalisation is not part of the freestanding runtime"
+    return ""
+
+def fail_module_why(ck: Ck, seg: int, mid: str, why: str, code: str) -> None:
+    mp(ck, "module 'nox.")
+    mp_sym(ck, seg)
+    mp(ck, mid)
+    mp(ck, why)
+    mp(ck, ")")
+    raise mk_fail(ck, code)
+
+# Zig `checkModuleCapabilitiesAllowed`: wasm/mobil/freestanding'de bulunmayan modüller, sınıflandırılmamış modül (freestanding/mobilde güvenli varsayılan: ret), sonra tablo sırasıyla ilk sağlanmayan yetenek.
 def check_module_caps(ck: Ck, segs: list[int]) -> None:
     if len(segs) < 2 or segs[0] != sym_lit(ck, "nox"):
         return
-    ordv: int = module_caps_ord(sym_to_str(ck, segs[1]))
+    name: str = sym_to_str(ck, segs[1])
+    if ck.cfg_wasm:
+        w_why: str = wasm_unavailable_why(name)
+        if w_why != "":
+            fail_module_why(ck, segs[1], "' cannot be used on the wasm32-wasi target (", w_why, "CapabilityNotGranted")
+    if ck.cfg_mobile != 0:
+        m_why: str = mobile_unavailable_why(name)
+        if m_why != "":
+            fail_module_why(ck, segs[1], "' cannot be used on a mobile target (", m_why, "CapabilityNotGranted")
+    if ck.cfg_profile == 1:
+        f_why: str = freestanding_unavailable_why(name)
+        if f_why != "":
+            fail_module_why(ck, segs[1], "' cannot be used in the 'freestanding' profile (", f_why, "FreestandingModuleForbidden")
+    if not module_classified(name):
+        if ck.cfg_profile == 1:
+            fail_module_why(ck, segs[1], "' cannot be used in the 'freestanding' profile (", "a stdlib module that has not been classified yet — safe default: reject", "FreestandingModuleForbidden")
+        if ck.cfg_mobile != 0:
+            fail_module_why(ck, segs[1], "' cannot be used on a mobile target (", "it has not been classified for the mobile capability mask", "CapabilityNotGranted")
+        return
+    ordv: int = module_caps_ord(name)
     while ordv != 0:
         cid: int = (ordv & 15) - 1
         ordv = ordv >> 4
@@ -5218,6 +5276,16 @@ def check_module_caps(ck: Ck, segs: list[int]) -> None:
             mp(ck, cap_label(cid))
             mp(ck, "' is denied (--deny-capability)")
             raise mk_fail(ck, "CapabilityNotGranted")
+        if ck.cfg_mobile != 0 and cap_profile_grants(ck, cid):
+            mp(ck, "' cannot be used on a mobile target (required capability: '")
+            mp(ck, cap_label(cid))
+            mp(ck, "')")
+            raise mk_fail(ck, "CapabilityNotGranted")
+        if ck.cfg_profile == 1:
+            mp(ck, "' cannot be used in the 'freestanding' profile (required capability: '")
+            mp(ck, cap_label(cid))
+            mp(ck, "' — this profile does not provide it)")
+            raise mk_fail(ck, "FreestandingModuleForbidden")
         mp(ck, "' cannot be used in the 'hosted' profile (required capability: '")
         mp(ck, cap_label(cid))
         mp(ck, "' — this profile does not provide it; it is only available in 'freestanding')")
@@ -5388,9 +5456,27 @@ def is_intrinsic_call(ck: Ck, segs: list[int]) -> bool:
         return segs[2] == sym_lit(ck, "start") or segs[2] == sym_lit(ck, "pool_run")
     return False
 
+# Zig `sharesRuntime`: M:N paylaşımlı çalışma zamanı LLVM'de (`cfg_backend` 1) ve hosted QBE'de vardır; freestanding QBE iş parçacıksızdır.
+def shares_runtime(ck: Ck) -> bool:
+    return ck.cfg_backend == 1 or ck.cfg_profile == 0
+
+# Zig `isThreadTransferSafeType` (etiketler: 5 list, 6 class, 7 Task, 8 Channel, 9 ThreadHandle, 11 TaskLocal, 13 dict, 14 func, 15 optional).
 def is_thread_transfer_safe_type(ck: Ck, t: int) -> bool:
     g: int = ck.tt.tag[t]
-    return g != 9 and g != 14 and g != 15
+    if g == 9 or g == 14 or g == 15:
+        return False
+    if shares_runtime(ck):
+        return True
+    return g != 5 and g != 6 and g != 13 and g != 7 and g != 8 and g != 11
+
+# Zig `isSpawnParamSafeType`: paylaşımsız çalışma zamanında list/class/dict kapanış paketlemesinden geçemez.
+def is_spawn_param_safe_type(ck: Ck, t: int) -> bool:
+    g: int = ck.tt.tag[t]
+    if g == 9 or g == 14 or g == 15:
+        return False
+    if shares_runtime(ck):
+        return True
+    return g != 5 and g != 6 and g != 13
 
 def is_http_handler_factory(ck: Ck, nsym: int) -> bool:
     if m2_get(ck.afn, 0, nsym) >= 0:
@@ -5558,6 +5644,12 @@ def check_http_serve_base(ck: Ck, a: Ast, fx: Fx, c: int, fn_label: str, first_a
 
 def check_http_serve_generic(ck: Ck, a: Ast, fx: Fx, c: int, name: str, is_multicore: bool, want_ws: bool, want_tls: bool) -> int:
     fn_label: str = "nox.http." + name
+    # Zig: `serve*_tls` OpenSSL `libssl` açar; mobil çalışma zamanında yoktur.
+    if want_tls and ck.cfg_mobile != 0:
+        mp(ck, "the call to '")
+        mp(ck, fn_label)
+        mp(ck, "' was rejected on a mobile target (it loads libssl, which is not part of the mobile runtime)")
+        raise mk_fail(ck, "CapabilityNotGranted")
     nxt: int = 2
     nt_idx: int = -1
     if is_multicore:
@@ -10056,9 +10148,24 @@ def cap_label(cid: int) -> str:
 def cap_denied(ck: Ck, cid: int) -> bool:
     return ((ck.cfg_deny_caps >> cid) & 1) == 1
 
-# Zig `grantsCapability`, hosted profil (mobil/wasm/freestanding yapılandırması `--checker nox` köprüsünde Zig denetleyicisine bırakılır): reddedilmemiş ve `arch_x86_64` dışı.
+# Zig `profileGrants`: hosted (`cfg_profile` 0) `arch_x86_64` dışındaki her yeteneği, freestanding (1) yalnız `arch_x86_64`ü sağlar.
+def cap_profile_grants(ck: Ck, cid: int) -> bool:
+    if ck.cfg_profile == 1:
+        return cid == 8
+    return cid != 8
+
+# Zig `grantsCapability`: reddedilmemiş, profilin sağladığı ve mobil maskede (`cfg_mobile` != 0) process/shared_memory/dynamic_code dışı.
 def cap_granted(ck: Ck, cid: int) -> bool:
-    return not cap_denied(ck, cid) and cid != 8
+    if cap_denied(ck, cid) or not cap_profile_grants(ck, cid):
+        return False
+    if ck.cfg_mobile == 0:
+        return True
+    return cid != 5 and cid != 6 and cid != 9
+
+def ck_profile_name(ck: Ck) -> str:
+    if ck.cfg_profile == 1:
+        return "freestanding"
+    return "hosted"
 
 # Yetenek listesi sıralı paketlenir: her öğe 4 bitte `cid + 1` (Zig dilimi sırasıyla gezilir; ilk reddedilen bildirilir). Yinelenen öğeler atlanır (ilk geçiş belirleyicidir).
 def cap_ord_push(ordv: int, n: int, cid: int) -> int:
@@ -10218,6 +10325,12 @@ def register_decorators(ck: Ck, a: Ast, fd: int, fn_sym: int) -> None:
             ck_record_dec(ck, a, sym_to_str(ck, fn_sym), dec, pnames_d, ptys_d, ret_d, 0, "")
 
 def check_capability_call(ck: Ck, fn_sym: int) -> None:
+    # Zig `MOBILE_UNAVAILABLE_FUNCTIONS`: `noxclibs` arşivine dayanan işlevler mobilde çağrı noktasında reddedilir.
+    if ck.cfg_mobile != 0 and fn_sym == sym_lit(ck, "nox_zstd_compress"):
+        mp(ck, "the call to '")
+        mp_sym(ck, fn_sym)
+        mp(ck, "' was rejected on a mobile target (it needs the embedded C libraries, which are not linked there)")
+        raise mk_fail(ck, "CapabilityNotGranted")
     ce: int = m2_get(ck.cap_fns, 0, fn_sym)
     if ce < 0:
         return
@@ -10233,8 +10346,14 @@ def check_capability_call(ck: Ck, fn_sym: int) -> None:
             mp(ck, "' was rejected: the capability '")
             mp(ck, cap_label(cid))
             mp(ck, "' is denied (--deny-capability)")
+        elif ck.cfg_mobile != 0 and cap_profile_grants(ck, cid):
+            mp(ck, "' was rejected on a mobile target (required capability: '")
+            mp(ck, cap_label(cid))
+            mp(ck, "')")
         else:
-            mp(ck, "' was rejected in the 'hosted' profile (required capability: '")
+            mp(ck, "' was rejected in the '")
+            mp(ck, ck_profile_name(ck))
+            mp(ck, "' profile (required capability: '")
             mp(ck, cap_label(cid))
             mp(ck, "' — this profile does not provide it)")
         raise mk_fail(ck, "CapabilityNotGranted")
@@ -10278,10 +10397,9 @@ def register_func(ck: Ck, a: Ast, fd: int) -> None:
         pnames.append(sym_of(ck, a, pk(a.n[pk_node + 0], a.n[pk_node + 0 + 1])))
     ret: int = type_expr_to_type(ck, a, a.n[fd + 6])
     if a.n[fd + 10] != 0:
-        # `isSpawnParamSafeType` (hosted profil, varsayılan): thread_handle(9)/func(14)/optional(15) kapanış paketlemesinden geçemez
+        # Zig `isSpawnParamSafeType` (backend/profile bağlı; bkz. `is_spawn_param_safe_type`)
         for k2 in range(len(tys)):
-            tg: int = ck.tt.tag[tys[k2]]
-            if tg == 9 or tg == 14 or tg == 15:
+            if not is_spawn_param_safe_type(ck, tys[k2]):
                 mp(ck, "'async def ")
                 mp_sym(ck, sym)
                 mp(ck, "': parameter '")
@@ -17227,7 +17345,7 @@ def nox_ck_bench(seed: int, ns: int, nn: int, m: int) -> int:
 # Zig'den düz-dizi olarak itilen (`ast_schema.G`) birleşik modülü denetler (`ck-diff checkm`).
 def nox_ck_check_loaded(body_start: int, body_len: int) -> int:
     global CG
-    CG = Ck(ty_global())
+    CG = ck_renew(CG)
     try:
         return check_module(CG, loaded_ast(), pk(body_start, body_len))
     except Exception:
@@ -17235,7 +17353,7 @@ def nox_ck_check_loaded(body_start: int, body_len: int) -> int:
 
 def nox_ck_check() -> int:
     global CG
-    CG = Ck(ty_global())
+    CG = ck_renew(CG)
     # beklenmeyen (CkErr/CkUnsupported dışı) çalışma hatası sessizce 0 dönmesin: -1 = iç hata
     try:
         return check_module(CG, parse_ast(), parse_body())
@@ -17419,21 +17537,20 @@ def nox_ck_set_config(backend: int, profile: int, mobile: int, wasm: int, wasm_f
     CG.cfg_deny_caps = deny
     return 0
 
+# Yeni denetim durumu; `nox_ck_set_config` ile verilen hedef yapılandırması (backend/profil/mobil/wasm/deny) korunur.
+def ck_renew(old: Ck) -> Ck:
+    c: Ck = Ck(ty_global())
+    c.cfg_backend = old.cfg_backend
+    c.cfg_profile = old.cfg_profile
+    c.cfg_mobile = old.cfg_mobile
+    c.cfg_wasm = old.cfg_wasm
+    c.cfg_wasm_fs = old.cfg_wasm_fs
+    c.cfg_deny_caps = old.cfg_deny_caps
+    return c
+
 def nox_ck_check_loaded_bridge(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
     global CG
-    b_val: int = CG.cfg_backend
-    p_val: int = CG.cfg_profile
-    m_val: int = CG.cfg_mobile
-    w_val: bool = CG.cfg_wasm
-    wf_val: bool = CG.cfg_wasm_fs
-    d_val: int = CG.cfg_deny_caps
-    CG = Ck(ty_global())
-    CG.cfg_backend = b_val
-    CG.cfg_profile = p_val
-    CG.cfg_mobile = m_val
-    CG.cfg_wasm = w_val
-    CG.cfg_wasm_fs = wf_val
-    CG.cfg_deny_caps = d_val
+    CG = ck_renew(CG)
     try:
         a: Ast = loaded_ast()
         body_sl: int = pk(body_start, body_len)
