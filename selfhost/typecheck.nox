@@ -15539,6 +15539,290 @@ def guard_normalize_run(a: Ast, body: int) -> None:
             for mi in range(pky(ms)):
                 gn_norm_block(a, sl_at(a, stmt_at(a, ms, mi), 8))
 
+# ---- v2.2.117 (Pulse NOX-TYPE-002): Zig `guard_normalize.topLevelGuards` aynası — üst düzey koruma sonrası fiilen sabit Optional modül değişkenleri ----
+def tg_ref_sym(ck: Ck, a: Ast, x: int) -> int:
+    return sym_of(ck, a, pk(a.n[x], a.n[x + 1]))
+
+# Saf ad zinciri (`a.b.c`) → `a_b_c`; değilse "".
+def tg_dotted_us(ck: Ck, a: Ast, e: int) -> str:
+    if a.n[e] == 5:
+        return sym_to_str(ck, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])))
+    if a.n[e] == 9:
+        at: int = a.n[e + 1]
+        base: str = tg_dotted_us(ck, a, a.n[at + 0])
+        if len(base) == 0:
+            return ""
+        return base + "_" + sym_to_str(ck, tg_ref_sym(ck, a, at + 1))
+    return ""
+
+def tg_add_targets(ck: Ck, a: Ast, e: int, names: Map2, attrs: Map2) -> None:
+    tag: int = a.n[e]
+    if tag == 5:
+        m2_put(names, 0, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])), 1)
+    elif tag == 9:
+        d: str = tg_dotted_us(ck, a, e)
+        if len(d) > 0:
+            m2_put(attrs, 0, sym_lit(ck, d), 1)
+    elif tag == 20 or tag == 11:
+        el: int = sl_at(a, e, 1)
+        for i in range(pky(el)):
+            tg_add_targets(ck, a, stmt_at(a, el, i), names, attrs)
+
+def tg_local_bindings(ck: Ck, a: Ast, s: int, out: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + 0), 1)
+        elif tag == 6:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + 0), 1)
+            tg_local_bindings(ck, a, sl_at(a, pay, 3), out)
+        elif tag == 5:
+            tg_local_bindings(ck, a, sl_at(a, pay, 1), out)
+        elif tag == 4:
+            tg_local_bindings(ck, a, sl_at(a, pay, 1), out)
+            ecs: int = sl_at(a, pay, 3)
+            for ei in range(pky(ecs)):
+                tg_local_bindings(ck, a, sl_at(a, a.l[pkx(ecs) + ei], 1), out)
+            if a.n[pay + 5] != -4611686018427387904:
+                tg_local_bindings(ck, a, sl_at(a, pay, 5), out)
+        elif tag == 13:
+            tg_local_bindings(ck, a, sl_at(a, pay, 0), out)
+            txs: int = sl_at(a, pay, 2)
+            for ti in range(pky(txs)):
+                ec: int = a.l[pkx(txs) + ti]
+                if a.n[ec + 2] != -4611686018427387904:
+                    m2_put(out, 0, tg_ref_sym(ck, a, ec + 2), 1)
+                tg_local_bindings(ck, a, sl_at(a, ec, 4), out)
+            if a.n[pay + 4] != -4611686018427387904:
+                tg_local_bindings(ck, a, sl_at(a, pay, 4), out)
+        elif tag == 21:
+            if a.n[pay + 1] != -4611686018427387904:
+                m2_put(out, 0, tg_ref_sym(ck, a, pay + 1), 1)
+            tg_local_bindings(ck, a, sl_at(a, pay, 3), out)
+        elif tag == 14:
+            tg_local_bindings(ck, a, sl_at(a, pay, 0), out)
+        elif tag == 7:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + 0), 1)
+
+def tg_func_writes(ck: Ck, a: Ast, fd: int, names: Map2, attrs: Map2) -> None:
+    local: Map2 = Map2()
+    ps: int = sl_at(a, fd, 4)
+    for i in range(pky(ps)):
+        m2_put(local, 0, tg_ref_sym(ck, a, stmt_at(a, ps, i) + 0), 1)
+    tg_local_bindings(ck, a, sl_at(a, fd, 8), local)
+    gl: list[int] = seg_syms(ck, a, fd, 17)
+    writes: Map2 = Map2()
+    tg_body_writes(ck, a, sl_at(a, fd, 8), writes, attrs, names)
+    for k in range(len(writes.k2)):
+        if writes.dead[k] != 0:
+            continue
+        w: int = writes.k2[k]
+        is_global: bool = m2_get(local, 0, w) < 0
+        for g in range(len(gl)):
+            if gl[g] == w:
+                is_global = True
+        if is_global:
+            m2_put(names, 0, w, 1)
+
+def tg_body_writes(ck: Ck, a: Ast, s: int, writes: Map2, attrs: Map2, globs: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 3:
+            tg_add_targets(ck, a, a.n[pay + 0], writes, attrs)
+        elif tag == 20:
+            tg_add_targets(ck, a, pay, writes, attrs)
+        elif tag == 6:
+            tg_body_writes(ck, a, sl_at(a, pay, 3), writes, attrs, globs)
+        elif tag == 5:
+            tg_body_writes(ck, a, sl_at(a, pay, 1), writes, attrs, globs)
+        elif tag == 4:
+            tg_body_writes(ck, a, sl_at(a, pay, 1), writes, attrs, globs)
+            ecs: int = sl_at(a, pay, 3)
+            for ei in range(pky(ecs)):
+                tg_body_writes(ck, a, sl_at(a, a.l[pkx(ecs) + ei], 1), writes, attrs, globs)
+            if a.n[pay + 5] != -4611686018427387904:
+                tg_body_writes(ck, a, sl_at(a, pay, 5), writes, attrs, globs)
+        elif tag == 13:
+            tg_body_writes(ck, a, sl_at(a, pay, 0), writes, attrs, globs)
+            txs: int = sl_at(a, pay, 2)
+            for ti in range(pky(txs)):
+                tg_body_writes(ck, a, sl_at(a, a.l[pkx(txs) + ti], 4), writes, attrs, globs)
+            if a.n[pay + 4] != -4611686018427387904:
+                tg_body_writes(ck, a, sl_at(a, pay, 4), writes, attrs, globs)
+        elif tag == 21:
+            tg_body_writes(ck, a, sl_at(a, pay, 3), writes, attrs, globs)
+        elif tag == 14:
+            tg_body_writes(ck, a, sl_at(a, pay, 0), writes, attrs, globs)
+        elif tag == 7:
+            tg_func_writes(ck, a, pay, globs, attrs)
+        elif tag == 8:
+            ms: int = sl_at(a, pay, 16)
+            for mi in range(pky(ms)):
+                tg_func_writes(ck, a, stmt_at(a, ms, mi), globs, attrs)
+
+# Üst düzey (iç bloklar dahil) yazımlar; `skip` (bildirim deyimi) sayılmaz.
+def tg_top_writes(ck: Ck, a: Ast, s: int, skip: int, names: Map2, attrs: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        if st == skip:
+            continue
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            if a.n[pay + 4] < 0:
+                m2_put(names, 0, tg_ref_sym(ck, a, pay + 0), 1)
+        elif tag == 3:
+            tg_add_targets(ck, a, a.n[pay + 0], names, attrs)
+        elif tag == 20:
+            tg_add_targets(ck, a, pay, names, attrs)
+        elif tag == 6:
+            m2_put(names, 0, tg_ref_sym(ck, a, pay + 0), 1)
+            tg_top_writes(ck, a, sl_at(a, pay, 3), skip, names, attrs)
+        elif tag == 5:
+            tg_top_writes(ck, a, sl_at(a, pay, 1), skip, names, attrs)
+        elif tag == 4:
+            tg_top_writes(ck, a, sl_at(a, pay, 1), skip, names, attrs)
+            ecs: int = sl_at(a, pay, 3)
+            for ei in range(pky(ecs)):
+                tg_top_writes(ck, a, sl_at(a, a.l[pkx(ecs) + ei], 1), skip, names, attrs)
+            if a.n[pay + 5] != -4611686018427387904:
+                tg_top_writes(ck, a, sl_at(a, pay, 5), skip, names, attrs)
+        elif tag == 13:
+            tg_top_writes(ck, a, sl_at(a, pay, 0), skip, names, attrs)
+            txs: int = sl_at(a, pay, 2)
+            for ti in range(pky(txs)):
+                ec: int = a.l[pkx(txs) + ti]
+                if a.n[ec + 2] != -4611686018427387904:
+                    m2_put(names, 0, tg_ref_sym(ck, a, ec + 2), 1)
+                tg_top_writes(ck, a, sl_at(a, ec, 4), skip, names, attrs)
+            if a.n[pay + 4] != -4611686018427387904:
+                tg_top_writes(ck, a, sl_at(a, pay, 4), skip, names, attrs)
+        elif tag == 21:
+            if a.n[pay + 1] != -4611686018427387904:
+                m2_put(names, 0, tg_ref_sym(ck, a, pay + 1), 1)
+            tg_top_writes(ck, a, sl_at(a, pay, 3), skip, names, attrs)
+        elif tag == 14:
+            tg_top_writes(ck, a, sl_at(a, pay, 0), skip, names, attrs)
+        elif tag == 7:
+            tg_func_writes(ck, a, pay, names, attrs)
+        elif tag == 8:
+            ms: int = sl_at(a, pay, 16)
+            for mi in range(pky(ms)):
+                tg_func_writes(ck, a, stmt_at(a, ms, mi), names, attrs)
+
+def tg_none_leaves(ck: Ck, a: Ast, cond: int, out: list[int]) -> None:
+    if a.n[cond] != 7:
+        return
+    bp: int = a.n[cond + 1]
+    op: int = a.n[bp + 0]
+    l: int = a.n[bp + 1]
+    r: int = a.n[bp + 2]
+    if op == 7:
+        if a.n[l] == 5 and a.n[r] == 4:
+            out.append(sym_of(ck, a, pk(a.n[l + 1], a.n[l + 2])))
+        if a.n[r] == 5 and a.n[l] == 4:
+            out.append(sym_of(ck, a, pk(a.n[r + 1], a.n[r + 2])))
+    elif op == 14:
+        tg_none_leaves(ck, a, l, out)
+        tg_none_leaves(ck, a, r, out)
+
+def tg_attr_writes(ck: Ck, attrs: Map2, aliases: Map2, name: int) -> bool:
+    ns: str = sym_to_str(ck, name)
+    for k in range(len(attrs.k2)):
+        if attrs.dead[k] != 0:
+            continue
+        ks: str = sym_to_str(ck, attrs.k2[k])
+        if ks == ns:
+            return True
+        us: int = -1
+        for j in range(len(ks)):
+            if ks[j] == "_":
+                us = j
+                break
+        if us > 0:
+            ae: int = m2_get(aliases, 0, sym_lit(ck, ks[0:us]))
+            if ae >= 0 and sym_to_str(ck, aliases.vv[ae]) + ks[us:len(ks)] == ns:
+                return True
+    return False
+
+def tg_is_guard(a: Ast, pay: int) -> bool:
+    return a.n[pay + 5] == -4611686018427387904 and pky(sl_at(a, pay, 3)) == 0 and gn_has_none_leaf(a, a.n[pay + 0]) and gn_always_exits(a, sl_at(a, pay, 1))
+
+# Dönüş: koruma `if` deyim düğümü → `out_l` içindeki ofset (`[say, sym...]`).
+def top_level_guards(ck: Ck, a: Ast, body: int, out_l: list[int]) -> Map2:
+    res: Map2 = Map2()
+    decl_at: Map2 = Map2()
+    any_guard: bool = False
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            if a.n[pay + 4] < 0 and a.n[a.n[pay + 2]] == 3:
+                vs: int = tg_ref_sym(ck, a, pay + 0)
+                if m2_get(decl_at, 0, vs) < 0:
+                    m2_put(decl_at, 0, vs, i)
+        elif tag == 4:
+            if tg_is_guard(a, pay):
+                any_guard = True
+    if not any_guard or decl_at.live == 0:
+        return res
+    aliases: Map2 = Map2()
+    for i2 in range(pky(body)):
+        st2: int = stmt_at(a, body, i2)
+        kn2: int = a.n[st2 + 0]
+        pay2: int = a.n[kn2 + 1]
+        if a.n[kn2] == 15 and a.n[pay2 + 2] != -4611686018427387904:
+            segs: list[int] = seg_syms(ck, a, pay2, 0)
+            j: str = ""
+            for si in range(len(segs)):
+                if si > 0:
+                    j = j + "_"
+                j = j + sym_to_str(ck, segs[si])
+            m2_put(aliases, 0, tg_ref_sym(ck, a, pay2 + 2), sym_lit(ck, j))
+    for i3 in range(pky(body)):
+        st3: int = stmt_at(a, body, i3)
+        kn3: int = a.n[st3 + 0]
+        pay3: int = a.n[kn3 + 1]
+        if a.n[kn3] != 4 or not tg_is_guard(a, pay3):
+            continue
+        leaves: list[int] = []
+        tg_none_leaves(ck, a, a.n[pay3 + 0], leaves)
+        keep: list[int] = []
+        for li in range(len(leaves)):
+            nm: int = leaves[li]
+            de: int = m2_get(decl_at, 0, nm)
+            if de < 0:
+                continue
+            at: int = decl_at.vv[de]
+            if at >= i3:
+                continue
+            names: Map2 = Map2()
+            attrs: Map2 = Map2()
+            tg_top_writes(ck, a, body, stmt_at(a, body, at), names, attrs)
+            if m2_get(names, 0, nm) >= 0 or tg_attr_writes(ck, attrs, aliases, nm):
+                continue
+            dup: bool = False
+            for kk in range(len(keep)):
+                if keep[kk] == nm:
+                    dup = True
+            if not dup and len(keep) < 8:
+                keep.append(nm)
+        if len(keep) > 0:
+            m2_put(res, 0, st3, len(out_l))
+            out_l.append(len(keep))
+            for ki in range(len(keep)):
+                out_l.append(keep[ki])
+    return res
+
 # ---- TODO 8.2: mixin_flatten ----
 def mx_resolve(ck: Ck, c_map: Map2, sym: int) -> int:
     e: int = m2_get(c_map, 0, sym)
@@ -17384,6 +17668,8 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         return 1
     ck.top_scope = sc_new(ck, -1, False)
     top: Fx = Fx(ck.top_scope, -1, True)
+    tg_l: list[int] = []
+    tg_m: Map2 = top_level_guards(ck, a, body, tg_l)
     for k in range(pky(body)):
         st3: int = stmt_at(a, body, k)
         ck.cur_line = a.n[st3 + 1]
@@ -17408,6 +17694,20 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         except CkErr:
             ck.depth = 0
             record_diag(ck, a)
+        # v2.2.117 (Pulse NOX-TYPE-002): Zig'in aynası — koruma deyimi (hata olsa da) denetlendikten sonra daraltma kalıcı uygulanır.
+        if a.n[kn3] == 4 and tg_m.live > 0:
+            tge: int = m2_get(tg_m, 0, st3)
+            if tge >= 0:
+                tgo: int = tg_m.vv[tge]
+                for tgi in range(tg_l[tgo]):
+                    tgs: int = tg_l[tgo + 1 + tgi]
+                    tgt: int = sc_lookup_local(ck, ck.top_scope, tgs)
+                    if tgt < 0:
+                        tgg: int = m2_get(ck.globs, 0, tgs)
+                        if tgg >= 0:
+                            tgt = ck.globs.vv[tgg]
+                    if tgt >= 0 and ck.tt.tag[tgt] == 15:
+                        m2_put(top.narrowed, 0, tgs, ck.tt.xa[tgt])
     if ck.has_any_spawn:
         try:
             check_no_post_spawn_caller_mutation(ck, a, body, -1)

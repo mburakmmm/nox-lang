@@ -587,11 +587,45 @@ pub const RuntimeState = struct {
     cb_boxes: ?*anyopaque = null,
     cb_deinit_hook: ?*const fn (?*anyopaque) callconv(.c) void = null,
 
+    /// UR-015 (v2.2.117): `--host-abi` bağlamında (`runtime/host.zig`) ayırıcı başarısızlığında çağrılır; o iş parçacığının bariyeri varsa geri dönmez
+    /// (bariyere atlar), yoksa döner ve çağıran eski yoldan devam eder. Bağımsız programlarda null (sarmalayıcı vtable kullanılmaz, maliyet yok).
+    oom_hook: ?*const fn (?*anyopaque) callconv(.c) void = null,
+
     pub fn allocator(self: *RuntimeState) std.mem.Allocator {
+        if (self.oom_hook != null) return .{ .ptr = self, .vtable = &oom_guard_vtable };
+        return self.baseAllocator();
+    }
+
+    pub fn baseAllocator(self: *RuntimeState) std.mem.Allocator {
         if (use_debug_allocator) return self.debug_gpa.allocator();
         return self.injected_allocator;
     }
 };
+
+/// UR-015: ayırıcı başarısızlığını tek noktada yakalar (`nox_alloc`, liste/dict büyütme, Zig çalışma zamanı kodu — hepsi `RuntimeState.allocator()`dan geçer).
+const oom_guard_vtable: std.mem.Allocator.VTable = .{ .alloc = oomGuardAlloc, .resize = oomGuardResize, .remap = oomGuardRemap, .free = oomGuardFree };
+
+fn oomGuardAlloc(p: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+    const st: *RuntimeState = @ptrCast(@alignCast(p));
+    if (st.baseAllocator().rawAlloc(len, alignment, ret_addr)) |r| return r;
+    if (st.oom_hook) |h| h(st);
+    return null;
+}
+
+fn oomGuardResize(p: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+    const st: *RuntimeState = @ptrCast(@alignCast(p));
+    return st.baseAllocator().rawResize(memory, alignment, new_len, ret_addr);
+}
+
+fn oomGuardRemap(p: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+    const st: *RuntimeState = @ptrCast(@alignCast(p));
+    return st.baseAllocator().rawRemap(memory, alignment, new_len, ret_addr);
+}
+
+fn oomGuardFree(p: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+    const st: *RuntimeState = @ptrCast(@alignCast(p));
+    st.baseAllocator().rawFree(memory, alignment, ret_addr);
+}
 
 /// Faz [YENİ] (bkz. plan dosyası "RuntimeState'in 80x büyümesini
 /// düzeltme"): bir `WorkerPool` GERÇEKTEN kurulduğunda (`worker_pool.

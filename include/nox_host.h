@@ -41,6 +41,8 @@ extern "C" {
 typedef int32_t NoxHostStatus;
 #define NOX_HOST_OK 0
 #define NOX_HOST_ERR_EXCEPTION 1 /* bir Nox istisnası fırlatıldı; *err'e bakın */
+/* NOMEM: host tablosu tahsisi başarısız (bağlam sağlıklı) ya da v2.2.117+ (UR-015) çalışma zamanı içi bellek yetersizliği — ikincisinde bağlam zehirlenir:
+ * sonraki çağrılar NOX_HOST_ERR_STATE döner, yalnızca nox_host_context_destroy geçerlidir. */
 #define NOX_HOST_ERR_NOMEM 2
 #define NOX_HOST_ERR_INVAL 3 /* NULL/geçersiz bağlam ya da argüman */
 #define NOX_HOST_ERR_VERSION 4

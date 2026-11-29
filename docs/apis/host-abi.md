@@ -212,8 +212,13 @@ Contract for Nox code: do not grow the list returned by `as_list()` while the bu
 - **Recoverable integer overflow (UR-015).** Under `--host-abi`, plain `int` `+ - *` and every fixed-width integer trap are *checked* and do **not** terminate the process: the export returns `NOX_HOST_ERR_OVERFLOW` (11) with a `NoxHostError` (`OverflowError`,
   `integer overflow in type '…'`), the context stays healthy (`add(20, 22) == 42` afterwards) and other contexts are untouched. The trap is not catchable with `except` inside Nox (it carries no Nox class) but `finally` blocks run. Outside `--host-abi`, plain `int` still wraps and
   fixed-width overflow still stops the program. Overflow in module top-level code (`nox_host_module_init_*` globals) still stops the process.
-- **Out of memory — known limit.** Allocation failure *inside the runtime* still ends the process (`nox_out_of_memory`): Nox has no unwind tables, so a safe recoverable OOM needs a guarded-stack barrier that is not part of this ABI yet. Failures in the host-side tables (value trees, tasks,
-  handles) already return `NOX_HOST_ERR_NOMEM`.
+- **Out of memory (UR-015, v2.2.117).** If the runtime's allocator fails *inside* a call (sync export, module init, async-start or a task on the context's
+  worker), the call returns `NOX_HOST_ERR_NOMEM` instead of ending the process. Every generated entry runs behind a small C barrier (`runtime/c_glue/host_guard.c`:
+  `__builtin_setjmp` on x86-64, `_setjmp` on aarch64 — no stack unwinding, no unwind tables); the allocator failure jumps back to it. The Nox frames in between are
+  abandoned without cleanup, so the context is **poisoned**: every later call returns `NOX_HOST_ERR_STATE`, the only valid operation is `nox_host_context_destroy`
+  (which then frees only the host-side tables and deliberately leaks the runtime heap — with a custom `NoxHostAllocator` the host can reclaim it). Other contexts and
+  the process are unaffected. A task that runs out of memory finishes with `NOX_HOST_ERR_NOMEM` (its `on_done` is called; all other tasks of that context too).
+  Failures in the host-side tables (value trees, tasks, handles) return `NOX_HOST_ERR_NOMEM` without poisoning. Standalone programs keep exiting on OOM.
 - **Context isolation (subinterpreters).** A `NoxHostContext` shares no mutable runtime state with another: the module-level declarations reachable from the core host path are write-once function-pointer registries filled with the same values by every context of one extension
   (`dispatch_registry`, `diag_sink`), the immutable pinned empty string, and per-OS-thread scheduler slots (a task worker owns its own). `runtime/host.zig` declares no module-level `var` (checked by `scripts/check_host_isolation.py` and `scripts/check_global_state.py`).
   Standard-library modules that keep process-wide caches (`nox.http`/`nox.tls` pools and CA store, `nox.sqlite`/`nox.postgres` library loaders, `nox.terminal`, `nox.signal`) are **not** isolation-safe and should not be used in an extension that may be loaded into several subinterpreters.
@@ -223,6 +228,7 @@ Contract for Nox code: do not grow the list returned by `as_list()` while the bu
   `noxrt.o` + `swap_asm.o`. It bundles the runtime, the fiber context switch (`nox_swap_context`) and Zig's compiler-rt (`___chkstk_ms`, `__divti3`, `__udivti3`, `__modti3`, `__umodti3`,
   `__stack_chk_fail`), and its fiber member carries `/DEFAULTLIB` directives for the system libraries the runtime needs beyond `kernel32` and the CRT (`ntdll`, `ws2_32`,
   `crypt32`, `advapi32`), so no extra libraries have to be named: `link /DLL ext.obj fm.obj noxrt.lib` (plus the CRT the extension already uses).
+  The archive targets MSVC-style linkers; with MinGW/`zig cc` keep linking `noxrt.o` + `swap_asm.o` (as `noxc` does) and pass `-lntdll -lws2_32 -lcrypt32 -ladvapi32`.
   Verified on Windows 10 with `lld-link` and no compiler-rt/libgcc: a C host linked against the archive passes the `host.c` suite, and a `.pyd`-style DLL loads with `LoadLibrary`
   and calls into Nox (debug and release archives).
 
@@ -251,6 +257,6 @@ Types are spelled canonically as written in Nox source: `tuple[int, str]`, `list
 
 ## Known limits
 
-- Out-of-memory inside the runtime terminates the process (Nox has no unwind tables); integer overflow is recoverable (`NOX_HOST_ERR_OVERFLOW`).
-- Generic exports need an explicit `--specialize`. Async tasks: see above for the cooperative-cancel and single-lock limits. Out-of-memory inside the runtime is not recoverable (see above).
+- Out-of-memory inside the runtime returns `NOX_HOST_ERR_NOMEM` and poisons that context (see above); integer overflow is recoverable (`NOX_HOST_ERR_OVERFLOW`) and leaves the context healthy.
+- Generic exports need an explicit `--specialize`. Async tasks: see above for the cooperative-cancel and single-lock limits.
 - The static archive form cannot hide the runtime's symbols.

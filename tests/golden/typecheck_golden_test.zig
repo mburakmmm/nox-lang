@@ -2767,3 +2767,17 @@ test "golden(typecheck): v2.2.114 — async jenerik (protokol parametreli) işle
         @embedFile("typecheck_cases/err_async_generic_direct_call.expected"),
     );
 }
+
+test "golden(typecheck): v2.2.117 — modül değişkenine yazan işlev varsa koruma sonrası daraltma yapılmaz (Pulse NOX-TYPE-002)" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_module_guard_writer_fn.nox"),
+        @embedFile("typecheck_cases/err_module_guard_writer_fn.expected"),
+    );
+}
+
+test "golden(typecheck): v2.2.117 — üst düzeyde yeniden atanan modül değişkeni koruma sonrası daraltılmaz (Pulse NOX-TYPE-002)" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_module_guard_reassigned.nox"),
+        @embedFile("typecheck_cases/err_module_guard_reassigned.expected"),
+    );
+}

@@ -15537,6 +15537,290 @@ def guard_normalize_run(a: Ast, body: int) -> None:
             for mi in range(pky(ms)):
                 gn_norm_block(a, sl_at(a, stmt_at(a, ms, mi), {{O:FuncDef.body}}))
 
+# ---- v2.2.117 (Pulse NOX-TYPE-002): Zig `guard_normalize.topLevelGuards` aynası — üst düzey koruma sonrası fiilen sabit Optional modül değişkenleri ----
+def tg_ref_sym(ck: Ck, a: Ast, x: int) -> int:
+    return sym_of(ck, a, pk(a.n[x], a.n[x + 1]))
+
+# Saf ad zinciri (`a.b.c`) → `a_b_c`; değilse "".
+def tg_dotted_us(ck: Ck, a: Ast, e: int) -> str:
+    if a.n[e] == {{T:Expr.identifier}}:
+        return sym_to_str(ck, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])))
+    if a.n[e] == {{T:Expr.attribute}}:
+        at: int = a.n[e + 1]
+        base: str = tg_dotted_us(ck, a, a.n[at + {{O:Attribute.obj}}])
+        if len(base) == 0:
+            return ""
+        return base + "_" + sym_to_str(ck, tg_ref_sym(ck, a, at + {{O:Attribute.attr}}))
+    return ""
+
+def tg_add_targets(ck: Ck, a: Ast, e: int, names: Map2, attrs: Map2) -> None:
+    tag: int = a.n[e]
+    if tag == {{T:Expr.identifier}}:
+        m2_put(names, 0, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])), 1)
+    elif tag == {{T:Expr.attribute}}:
+        d: str = tg_dotted_us(ck, a, e)
+        if len(d) > 0:
+            m2_put(attrs, 0, sym_lit(ck, d), 1)
+    elif tag == {{T:Expr.tuple_lit}} or tag == {{T:Expr.list_lit}}:
+        el: int = sl_at(a, e, 1)
+        for i in range(pky(el)):
+            tg_add_targets(ck, a, stmt_at(a, el, i), names, attrs)
+
+def tg_local_bindings(ck: Ck, a: Ast, s: int, out: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + {{O:VarDecl.name}}), 1)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + {{O:ForStmt.var_name}}), 1)
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:ForStmt.body}}), out)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:WhileStmt.body}}), out)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:IfStmt.then_body}}), out)
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for ei in range(pky(ecs)):
+                tg_local_bindings(ck, a, sl_at(a, a.l[pkx(ecs) + ei], {{O:ElifClause.body}}), out)
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+                tg_local_bindings(ck, a, sl_at(a, pay, {{O:IfStmt.else_body}}), out)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:TryStmt.try_body}}), out)
+            txs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for ti in range(pky(txs)):
+                ec: int = a.l[pkx(txs) + ti]
+                if a.n[ec + {{O:ExceptClause.bind_name}}] != {{NONE}}:
+                    m2_put(out, 0, tg_ref_sym(ck, a, ec + {{O:ExceptClause.bind_name}}), 1)
+                tg_local_bindings(ck, a, sl_at(a, ec, {{O:ExceptClause.body}}), out)
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                tg_local_bindings(ck, a, sl_at(a, pay, {{O:TryStmt.finally_body}}), out)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}}:
+                m2_put(out, 0, tg_ref_sym(ck, a, pay + {{O:WithStmt.binding}}), 1)
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:WithStmt.body}}), out)
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            tg_local_bindings(ck, a, sl_at(a, pay, {{O:LowLevelStmt.body}}), out)
+        elif tag == {{T:StmtKind.func_def}}:
+            m2_put(out, 0, tg_ref_sym(ck, a, pay + {{O:FuncDef.name}}), 1)
+
+def tg_func_writes(ck: Ck, a: Ast, fd: int, names: Map2, attrs: Map2) -> None:
+    local: Map2 = Map2()
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    for i in range(pky(ps)):
+        m2_put(local, 0, tg_ref_sym(ck, a, stmt_at(a, ps, i) + {{O:Param.name}}), 1)
+    tg_local_bindings(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), local)
+    gl: list[int] = seg_syms(ck, a, fd, {{O:FuncDef.globals}})
+    writes: Map2 = Map2()
+    tg_body_writes(ck, a, sl_at(a, fd, {{O:FuncDef.body}}), writes, attrs, names)
+    for k in range(len(writes.k2)):
+        if writes.dead[k] != 0:
+            continue
+        w: int = writes.k2[k]
+        is_global: bool = m2_get(local, 0, w) < 0
+        for g in range(len(gl)):
+            if gl[g] == w:
+                is_global = True
+        if is_global:
+            m2_put(names, 0, w, 1)
+
+def tg_body_writes(ck: Ck, a: Ast, s: int, writes: Map2, attrs: Map2, globs: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg_add_targets(ck, a, a.n[pay + {{O:Assign.target}}], writes, attrs)
+        elif tag == {{T:StmtKind.del_stmt}}:
+            tg_add_targets(ck, a, pay, writes, attrs)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:ForStmt.body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:WhileStmt.body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:IfStmt.then_body}}), writes, attrs, globs)
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for ei in range(pky(ecs)):
+                tg_body_writes(ck, a, sl_at(a, a.l[pkx(ecs) + ei], {{O:ElifClause.body}}), writes, attrs, globs)
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+                tg_body_writes(ck, a, sl_at(a, pay, {{O:IfStmt.else_body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:TryStmt.try_body}}), writes, attrs, globs)
+            txs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for ti in range(pky(txs)):
+                tg_body_writes(ck, a, sl_at(a, a.l[pkx(txs) + ti], {{O:ExceptClause.body}}), writes, attrs, globs)
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                tg_body_writes(ck, a, sl_at(a, pay, {{O:TryStmt.finally_body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:WithStmt.body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            tg_body_writes(ck, a, sl_at(a, pay, {{O:LowLevelStmt.body}}), writes, attrs, globs)
+        elif tag == {{T:StmtKind.func_def}}:
+            tg_func_writes(ck, a, pay, globs, attrs)
+        elif tag == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for mi in range(pky(ms)):
+                tg_func_writes(ck, a, stmt_at(a, ms, mi), globs, attrs)
+
+# Üst düzey (iç bloklar dahil) yazımlar; `skip` (bildirim deyimi) sayılmaz.
+def tg_top_writes(ck: Ck, a: Ast, s: int, skip: int, names: Map2, attrs: Map2) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        if st == skip:
+            continue
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            if a.n[pay + {{O:VarDecl.class_attr}}] < 0:
+                m2_put(names, 0, tg_ref_sym(ck, a, pay + {{O:VarDecl.name}}), 1)
+        elif tag == {{T:StmtKind.assign}}:
+            tg_add_targets(ck, a, a.n[pay + {{O:Assign.target}}], names, attrs)
+        elif tag == {{T:StmtKind.del_stmt}}:
+            tg_add_targets(ck, a, pay, names, attrs)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            m2_put(names, 0, tg_ref_sym(ck, a, pay + {{O:ForStmt.var_name}}), 1)
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:ForStmt.body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:WhileStmt.body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:IfStmt.then_body}}), skip, names, attrs)
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for ei in range(pky(ecs)):
+                tg_top_writes(ck, a, sl_at(a, a.l[pkx(ecs) + ei], {{O:ElifClause.body}}), skip, names, attrs)
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+                tg_top_writes(ck, a, sl_at(a, pay, {{O:IfStmt.else_body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:TryStmt.try_body}}), skip, names, attrs)
+            txs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for ti in range(pky(txs)):
+                ec: int = a.l[pkx(txs) + ti]
+                if a.n[ec + {{O:ExceptClause.bind_name}}] != {{NONE}}:
+                    m2_put(names, 0, tg_ref_sym(ck, a, ec + {{O:ExceptClause.bind_name}}), 1)
+                tg_top_writes(ck, a, sl_at(a, ec, {{O:ExceptClause.body}}), skip, names, attrs)
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                tg_top_writes(ck, a, sl_at(a, pay, {{O:TryStmt.finally_body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}}:
+                m2_put(names, 0, tg_ref_sym(ck, a, pay + {{O:WithStmt.binding}}), 1)
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:WithStmt.body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            tg_top_writes(ck, a, sl_at(a, pay, {{O:LowLevelStmt.body}}), skip, names, attrs)
+        elif tag == {{T:StmtKind.func_def}}:
+            tg_func_writes(ck, a, pay, names, attrs)
+        elif tag == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for mi in range(pky(ms)):
+                tg_func_writes(ck, a, stmt_at(a, ms, mi), names, attrs)
+
+def tg_none_leaves(ck: Ck, a: Ast, cond: int, out: list[int]) -> None:
+    if a.n[cond] != {{T:Expr.binary}}:
+        return
+    bp: int = a.n[cond + 1]
+    op: int = a.n[bp + {{O:Binary.op}}]
+    l: int = a.n[bp + {{O:Binary.left}}]
+    r: int = a.n[bp + {{O:Binary.right}}]
+    if op == {{E:BinaryOp.eq}}:
+        if a.n[l] == {{T:Expr.identifier}} and a.n[r] == {{T:Expr.none_lit}}:
+            out.append(sym_of(ck, a, pk(a.n[l + 1], a.n[l + 2])))
+        if a.n[r] == {{T:Expr.identifier}} and a.n[l] == {{T:Expr.none_lit}}:
+            out.append(sym_of(ck, a, pk(a.n[r + 1], a.n[r + 2])))
+    elif op == {{E:BinaryOp.or_}}:
+        tg_none_leaves(ck, a, l, out)
+        tg_none_leaves(ck, a, r, out)
+
+def tg_attr_writes(ck: Ck, attrs: Map2, aliases: Map2, name: int) -> bool:
+    ns: str = sym_to_str(ck, name)
+    for k in range(len(attrs.k2)):
+        if attrs.dead[k] != 0:
+            continue
+        ks: str = sym_to_str(ck, attrs.k2[k])
+        if ks == ns:
+            return True
+        us: int = -1
+        for j in range(len(ks)):
+            if ks[j] == "_":
+                us = j
+                break
+        if us > 0:
+            ae: int = m2_get(aliases, 0, sym_lit(ck, ks[0:us]))
+            if ae >= 0 and sym_to_str(ck, aliases.vv[ae]) + ks[us:len(ks)] == ns:
+                return True
+    return False
+
+def tg_is_guard(a: Ast, pay: int) -> bool:
+    return a.n[pay + {{O:IfStmt.else_body}}] == {{NONE}} and pky(sl_at(a, pay, {{O:IfStmt.elif_clauses}})) == 0 and gn_has_none_leaf(a, a.n[pay + {{O:IfStmt.cond}}]) and gn_always_exits(a, sl_at(a, pay, {{O:IfStmt.then_body}}))
+
+# Dönüş: koruma `if` deyim düğümü → `out_l` içindeki ofset (`[say, sym...]`).
+def top_level_guards(ck: Ck, a: Ast, body: int, out_l: list[int]) -> Map2:
+    res: Map2 = Map2()
+    decl_at: Map2 = Map2()
+    any_guard: bool = False
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            if a.n[pay + {{O:VarDecl.class_attr}}] < 0 and a.n[a.n[pay + {{O:VarDecl.type_expr}}]] == {{T:TypeExpr.optional}}:
+                vs: int = tg_ref_sym(ck, a, pay + {{O:VarDecl.name}})
+                if m2_get(decl_at, 0, vs) < 0:
+                    m2_put(decl_at, 0, vs, i)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if tg_is_guard(a, pay):
+                any_guard = True
+    if not any_guard or decl_at.live == 0:
+        return res
+    aliases: Map2 = Map2()
+    for i2 in range(pky(body)):
+        st2: int = stmt_at(a, body, i2)
+        kn2: int = a.n[st2 + {{O:Stmt.kind}}]
+        pay2: int = a.n[kn2 + 1]
+        if a.n[kn2] == {{T:StmtKind.import_stmt}} and a.n[pay2 + {{O:ImportStmt.alias}}] != {{NONE}}:
+            segs: list[int] = seg_syms(ck, a, pay2, {{O:ImportStmt.segments}})
+            j: str = ""
+            for si in range(len(segs)):
+                if si > 0:
+                    j = j + "_"
+                j = j + sym_to_str(ck, segs[si])
+            m2_put(aliases, 0, tg_ref_sym(ck, a, pay2 + {{O:ImportStmt.alias}}), sym_lit(ck, j))
+    for i3 in range(pky(body)):
+        st3: int = stmt_at(a, body, i3)
+        kn3: int = a.n[st3 + {{O:Stmt.kind}}]
+        pay3: int = a.n[kn3 + 1]
+        if a.n[kn3] != {{T:StmtKind.if_stmt}} or not tg_is_guard(a, pay3):
+            continue
+        leaves: list[int] = []
+        tg_none_leaves(ck, a, a.n[pay3 + {{O:IfStmt.cond}}], leaves)
+        keep: list[int] = []
+        for li in range(len(leaves)):
+            nm: int = leaves[li]
+            de: int = m2_get(decl_at, 0, nm)
+            if de < 0:
+                continue
+            at: int = decl_at.vv[de]
+            if at >= i3:
+                continue
+            names: Map2 = Map2()
+            attrs: Map2 = Map2()
+            tg_top_writes(ck, a, body, stmt_at(a, body, at), names, attrs)
+            if m2_get(names, 0, nm) >= 0 or tg_attr_writes(ck, attrs, aliases, nm):
+                continue
+            dup: bool = False
+            for kk in range(len(keep)):
+                if keep[kk] == nm:
+                    dup = True
+            if not dup and len(keep) < 8:
+                keep.append(nm)
+        if len(keep) > 0:
+            m2_put(res, 0, st3, len(out_l))
+            out_l.append(len(keep))
+            for ki in range(len(keep)):
+                out_l.append(keep[ki])
+    return res
+
 # ---- TODO 8.2: mixin_flatten ----
 def mx_resolve(ck: Ck, c_map: Map2, sym: int) -> int:
     e: int = m2_get(c_map, 0, sym)
@@ -17382,6 +17666,8 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         return 1
     ck.top_scope = sc_new(ck, -1, False)
     top: Fx = Fx(ck.top_scope, -1, True)
+    tg_l: list[int] = []
+    tg_m: Map2 = top_level_guards(ck, a, body, tg_l)
     for k in range(pky(body)):
         st3: int = stmt_at(a, body, k)
         ck.cur_line = a.n[st3 + {{O:Stmt.line}}]
@@ -17406,6 +17692,20 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         except CkErr:
             ck.depth = 0
             record_diag(ck, a)
+        # v2.2.117 (Pulse NOX-TYPE-002): Zig'in aynası — koruma deyimi (hata olsa da) denetlendikten sonra daraltma kalıcı uygulanır.
+        if a.n[kn3] == {{T:StmtKind.if_stmt}} and tg_m.live > 0:
+            tge: int = m2_get(tg_m, 0, st3)
+            if tge >= 0:
+                tgo: int = tg_m.vv[tge]
+                for tgi in range(tg_l[tgo]):
+                    tgs: int = tg_l[tgo + 1 + tgi]
+                    tgt: int = sc_lookup_local(ck, ck.top_scope, tgs)
+                    if tgt < 0:
+                        tgg: int = m2_get(ck.globs, 0, tgs)
+                        if tgg >= 0:
+                            tgt = ck.globs.vv[tgg]
+                    if tgt >= 0 and ck.tt.tag[tgt] == 15:
+                        m2_put(top.narrowed, 0, tgs, ck.tt.xa[tgt])
     if ck.has_any_spawn:
         try:
             check_no_post_spawn_caller_mutation(ck, a, body, -1)

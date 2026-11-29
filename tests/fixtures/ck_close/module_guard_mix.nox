@@ -1,0 +1,37 @@
+# v2.2.117 (Pulse NOX-TYPE-002) parite: üst düzey koruma sonrası daraltma — daraltılan (a, c), yazanı olan (b: `global` + işlev ataması), gölgelenen (c:
+# işlevde yerel), üst düzeyde yeniden atanan (d), öznitelik yazımı (`self.a` modül yazımı sayılmaz).
+class Box:
+    def __init__(self) -> None:
+        self.a = 1
+
+    def bump(self) -> None:
+        self.a = self.a + 1
+
+def mk_i() -> int | None:
+    return 3
+
+def mk_s() -> str | None:
+    return "x"
+
+a: int | None = mk_i()
+b: int | None = mk_i()
+c: str | None = mk_s()
+d: int | None = mk_i()
+
+def touch_b() -> None:
+    global b
+    b = None
+
+def local_c() -> int:
+    c: int = 2
+    return c
+
+if a is None or b is None:
+    raise ValueError("a/b")
+if c is None or d is None:
+    raise ValueError("c/d")
+print(a + 1, len(c), local_c(), b + 1)
+bx: Box = Box()
+bx.bump()
+d = 5
+print(bx.a)

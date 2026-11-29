@@ -39,19 +39,77 @@ fn resetFn(self: *Codegen) void {
     self.mod_cache = .empty;
 }
 
-/// `ctx` → `rt`; `rt == 0` ise `ERR_INVAL` döner. Dönüş: `rt` temp adı.
+/// `ctx` → `rt`; `rt == 0` ise `ERR_INVAL` (bellek yetersizliğinden sonra zehirlenmiş bağlamda `ERR_STATE`, UR-015) döner. Dönüş: `rt` temp adı.
 fn emitCtxCheck(self: *Codegen) CodegenError![]const u8 {
     const rt = try self.newTemp();
-    try self.qbeCall(.{ .name = rt, .ty = .l }, "$nox_host_enter", &.{.{ .ty = .l, .text = "%ctx" }}); // bağlam kilidini alır (UR-004); null = geçersiz bağlam (kilit alınmadı)
+    try self.qbeCall(.{ .name = rt, .ty = .l }, "$nox_host_enter", &.{.{ .ty = .l, .text = "%ctx" }}); // bağlam kilidini alır (UR-004); null = geçersiz/zehirlenmiş bağlam (kilit alınmadı)
     const bad = try self.newTemp();
     try self.qbeOp2Imm(bad, .w, "ceql", rt, 0);
     const bad_l = try self.newLabel("host_ctx_bad");
     const go_l = try self.newLabel("host_ctx_ok");
     try self.qbeJnz(bad, bad_l, go_l);
     try self.qbeLabel(bad_l);
-    try self.qbeRet(ERR_INVAL_RET);
+    const st = try self.newTemp();
+    try self.qbeCall(.{ .name = st, .ty = .w }, "$nox_host_ctx_status", &.{.{ .ty = .l, .text = "%ctx" }});
+    try self.qbeRet(st);
     try self.qbeLabel(go_l);
     return rt;
+}
+
+/// UR-015 (v2.2.117, kullanıcı kararı 2026-11-29): bellek yetersizliği bariyeri. Dışa açık C sembolü (`sym`) parametrelerini bir yığın çerçevesine yazar ve
+/// `nox_host_guarded(ctx, body, frame)`i (C trampoline, `runtime/c_glue/host_guard.c`) çağırır; gövde (`body_sym`) parametreleri AYNI adlarla çerçeveden okur ve
+/// asıl işi yapar. Çalışma zamanının ayırıcısı bu bağlamda başarısız olursa trampoline'a geri atlanır (`__builtin_setjmp`/`_setjmp`; yığın çözme yok, İlke #3):
+/// çağrı `NOX_HOST_ERR_NOMEM` döner, bağlam zehirlenir (sonraki çağrılar `ERR_STATE`), süreç ve diğer bağlamlar yaşar. `params[0]` her zaman `%ctx`dir.
+const PDesc = struct { name: []const u8, ty: types.QbeType };
+
+fn emitGuardOuter(self: *Codegen, sym: []const u8, body_sym: []const u8, params: []const PDesc) CodegenError!void {
+    resetFn(self);
+    try self.qbeFuncHeaderStart(.w, sym);
+    for (params, 0..) |p, i| try self.qbeFuncParam(p.ty, p.name, i == 0);
+    try self.qbeFuncHeaderEnd();
+    const frame = try self.newTemp();
+    try self.qbeAlloc(frame, .eight, params.len * 8);
+    for (params, 0..) |p, i| {
+        const addr = try self.newTemp();
+        try self.qbeOp2Imm(addr, .l, "add", frame, @as(i64, @intCast(i)) * 8);
+        try self.qbeStore(p.ty, p.name, addr);
+    }
+    const st = try self.newTemp();
+    try self.qbeCall(.{ .name = st, .ty = .w }, "$nox_host_guarded", &.{ .{ .ty = .l, .text = "%ctx" }, .{ .ty = .l, .text = body_sym }, .{ .ty = .l, .text = frame } });
+    try self.qbeRet(st);
+    try self.qbeFuncEnd();
+}
+
+fn emitGuardBodyHeader(self: *Codegen, body_sym: []const u8, params: []const PDesc) CodegenError!void {
+    resetFn(self);
+    try self.qbeFuncHeaderStart(.w, body_sym);
+    try self.qbeFuncParam(.l, "%frame", true);
+    try self.qbeFuncHeaderEnd();
+    for (params, 0..) |p, i| {
+        const addr = try self.newTemp();
+        try self.qbeOp2Imm(addr, .l, "add", "%frame", @as(i64, @intCast(i)) * 8);
+        try self.qbeLoad(p.name, p.ty, p.ty, addr);
+    }
+}
+
+/// Senkron/async sarmalayıcıların C parametreleri (`%ctx`, parametreler, `extra` [ör. `%out`, `%err`]) — `genHostExport`/`genHostAsyncExport` başlıklarıyla aynı sıra.
+fn hostParamDescs(self: *Codegen, ex: HostExport, extra: []const []const u8) CodegenError![]const PDesc {
+    var ps: std.ArrayListUnmanaged(PDesc) = .empty;
+    try ps.append(self.allocator, .{ .name = "%ctx", .ty = .l });
+    for (ex.params, 0..) |k, i| {
+        switch (k) {
+            .int, .handle, .value => try ps.append(self.allocator, .{ .name = try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), .ty = .l }),
+            .float => try ps.append(self.allocator, .{ .name = try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), .ty = .d }),
+            .bool => try ps.append(self.allocator, .{ .name = try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), .ty = .w }),
+            .str, .bytes => {
+                try ps.append(self.allocator, .{ .name = try std.fmt.allocPrint(self.allocator, "%d{d}", .{i}), .ty = .l });
+                try ps.append(self.allocator, .{ .name = try std.fmt.allocPrint(self.allocator, "%n{d}", .{i}), .ty = .l });
+            },
+            .none => return error.Unsupported,
+        }
+    }
+    for (extra) |e| try ps.append(self.allocator, .{ .name = e, .ty = .l });
+    return ps.items;
 }
 
 /// Bekleyen istisna varsa `nox_host_capture(rt, err)` ile durumu döndürür (`on_exc` etiketine, `ok` yoksa ret'e dallanır).
@@ -82,12 +140,12 @@ fn emitHandleTypeCheck(self: *Codegen, ex: HostExport, i: usize, obj: []const u8
 
 pub fn genHostModuleEntry(self: *Codegen, mod: []const u8) CodegenError!void {
     resetFn(self);
-    // nox_host_module_init_<mod>(ctx, err)
+    // nox_host_module_init_<mod>(ctx, err) — üst düzey kod da bellek yetersizliği bariyeri altında çalışır (UR-015).
     const init_sym = try std.fmt.allocPrint(self.allocator, "$nox_host_module_init_{s}", .{mod});
-    try self.qbeFuncHeaderStart(.w, init_sym);
-    try self.qbeFuncParam(.l, "%ctx", true);
-    try self.qbeFuncParam(.l, "%err", false);
-    try self.qbeFuncHeaderEnd();
+    const init_body = try std.fmt.allocPrint(self.allocator, "$nox_host_body_module_init_{s}", .{mod});
+    const init_ps = [_]PDesc{ .{ .name = "%ctx", .ty = .l }, .{ .name = "%err", .ty = .l } };
+    try emitGuardOuter(self, init_sym, init_body, &init_ps);
+    try emitGuardBodyHeader(self, init_body, &init_ps);
     const rt = try emitCtxCheck(self);
     try self.qbeCall(null, "$nox_lib_init", &.{.{ .ty = .l, .text = rt }});
     const exc_l = try self.newLabel("host_init_exc");
@@ -127,25 +185,12 @@ pub fn genHostModuleEntry(self: *Codegen, mod: []const u8) CodegenError!void {
 
 pub fn genHostExport(self: *Codegen, mod: []const u8, ex: HostExport) CodegenError!void {
     if (ex.is_async) return genHostAsyncExport(self, mod, ex);
-    resetFn(self);
-    const sym = try std.fmt.allocPrint(self.allocator, "$nox_host_export_{s}_{s}", .{ mod, ex.export_name orelse ex.name });
-    try self.qbeFuncHeaderStart(.w, sym);
-    try self.qbeFuncParam(.l, "%ctx", true);
-    for (ex.params, 0..) |k, i| {
-        switch (k) {
-            .int, .handle, .value => try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .float => try self.qbeFuncParam(.d, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .bool => try self.qbeFuncParam(.w, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .str, .bytes => {
-                try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%d{d}", .{i}), false);
-                try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%n{d}", .{i}), false);
-            },
-            .none => return error.Unsupported,
-        }
-    }
-    if (ex.ret != .none) try self.qbeFuncParam(.l, "%out", false);
-    try self.qbeFuncParam(.l, "%err", false);
-    try self.qbeFuncHeaderEnd();
+    const ename_s = ex.export_name orelse ex.name;
+    const sym = try std.fmt.allocPrint(self.allocator, "$nox_host_export_{s}_{s}", .{ mod, ename_s });
+    const body_sym = try std.fmt.allocPrint(self.allocator, "$nox_host_body_{s}_{s}", .{ mod, ename_s });
+    const descs = try hostParamDescs(self, ex, if (ex.ret != .none) &.{ "%out", "%err" } else &.{"%err"});
+    try emitGuardOuter(self, sym, body_sym, descs);
+    try emitGuardBodyHeader(self, body_sym, descs);
 
     const rt = try emitCtxCheck(self);
 
@@ -323,28 +368,12 @@ fn genHostAsyncExport(self: *Codegen, mod: []const u8, ex: HostExport) CodegenEr
     try self.qbeRet(task);
     try self.qbeFuncEnd();
 
-    // ---- host tarafı: başlatma sarmalayıcısı ----
-    resetFn(self);
+    // ---- host tarafı: başlatma sarmalayıcısı (UR-015 bariyeri altında; argüman kopyaları bağlamın ayırıcısını kullanır) ----
     const sym = try std.fmt.allocPrint(self.allocator, "$nox_host_async_start_{s}_{s}", .{ mod, ename });
-    try self.qbeFuncHeaderStart(.w, sym);
-    try self.qbeFuncParam(.l, "%ctx", true);
-    for (ex.params, 0..) |k, i| {
-        switch (k) {
-            .int, .handle, .value => try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .float => try self.qbeFuncParam(.d, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .bool => try self.qbeFuncParam(.w, try std.fmt.allocPrint(self.allocator, "%a{d}", .{i}), false),
-            .str, .bytes => {
-                try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%d{d}", .{i}), false);
-                try self.qbeFuncParam(.l, try std.fmt.allocPrint(self.allocator, "%n{d}", .{i}), false);
-            },
-            .none => return error.Unsupported,
-        }
-    }
-    try self.qbeFuncParam(.l, "%on_done", false);
-    try self.qbeFuncParam(.l, "%ud", false);
-    try self.qbeFuncParam(.l, "%out_task", false);
-    try self.qbeFuncParam(.l, "%err", false);
-    try self.qbeFuncHeaderEnd();
+    const body_sym = try std.fmt.allocPrint(self.allocator, "$nox_host_body_async_start_{s}_{s}", .{ mod, ename });
+    const descs = try hostParamDescs(self, ex, &.{ "%on_done", "%ud", "%out_task", "%err" });
+    try emitGuardOuter(self, sym, body_sym, descs);
+    try emitGuardBodyHeader(self, body_sym, descs);
 
     const rt = try emitCtxCheck(self);
     try self.qbeCall(null, "$nox_host_clear_err", &.{.{ .ty = .l, .text = "%err" }});

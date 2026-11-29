@@ -98,6 +98,142 @@ SYM(nox_swap_context):
     pop %rbx
     pop %rbp
     ret
+
+/* UR-015 (v2.2.117): `--host-abi` bellek yetersizliği bariyeri — Windows x64. COFF `build-obj`, Zig modülüne C kaynağı eklendiğinde Zig kodunu atar
+ * (Faz LL.6), bu yüzden `runtime/c_glue/host_guard.c` Windows'ta bu ayrı fiber nesnesinde taşınır. Aşağıdaki kod o C dosyasının
+ * `zig cc -S -O2 -g0 -target x86_64-windows-gnu -fno-asynchronous-unwind-tables -fno-stack-protector` çıktısıdır (`__builtin_setjmp`: tüm callee-saved
+ * yazmaçlar ve xmm6-15 trampoline'da saklanır; `__builtin_longjmp` yalnızca rbp/rsp/devam adresini geri yükler — `RtlUnwindEx` YOK). host_guard.c
+ * değişirse yeniden üretin. */
+	.def	nox_host_guarded;
+	.scl	2;
+	.type	32;
+	.endef
+	.text
+	.globl	nox_host_guarded
+	.p2align	4
+nox_host_guarded:
+.seh_proc nox_host_guarded
+	pushq	%rbp
+	.seh_pushreg %rbp
+	pushq	%r15
+	.seh_pushreg %r15
+	pushq	%r14
+	.seh_pushreg %r14
+	pushq	%r13
+	.seh_pushreg %r13
+	pushq	%r12
+	.seh_pushreg %r12
+	pushq	%rsi
+	.seh_pushreg %rsi
+	pushq	%rdi
+	.seh_pushreg %rdi
+	pushq	%rbx
+	.seh_pushreg %rbx
+	subq	$280, %rsp
+	.seh_stackalloc 280
+	leaq	128(%rsp), %rbp
+	.seh_setframe %rbp, 128
+	movaps	%xmm15, 128(%rbp)
+	.seh_savexmm %xmm15, 256
+	movaps	%xmm14, 112(%rbp)
+	.seh_savexmm %xmm14, 240
+	movaps	%xmm13, 96(%rbp)
+	.seh_savexmm %xmm13, 224
+	movaps	%xmm12, 80(%rbp)
+	.seh_savexmm %xmm12, 208
+	movaps	%xmm11, 64(%rbp)
+	.seh_savexmm %xmm11, 192
+	movaps	%xmm10, 48(%rbp)
+	.seh_savexmm %xmm10, 176
+	movaps	%xmm9, 32(%rbp)
+	.seh_savexmm %xmm9, 160
+	movaps	%xmm8, 16(%rbp)
+	.seh_savexmm %xmm8, 144
+	movaps	%xmm7, (%rbp)
+	.seh_savexmm %xmm7, 128
+	movaps	%xmm6, -16(%rbp)
+	.seh_savexmm %xmm6, 112
+	.seh_endprologue
+	movq	%r8, -32(%rbp)
+	movq	%rdx, -40(%rbp)
+	movq	%rcx, -56(%rbp)
+	leaq	-96(%rbp), %rdx
+	movq	%rcx, -48(%rbp)
+	callq	nox_host_guard_push
+	movl	%eax, -20(%rbp)
+	leaq	-128(%rbp), %rax
+	movq	%rax, -96(%rbp)
+	movq	%rsp, -80(%rbp)
+	leaq	.LBB0_7(%rip), %rax
+	movq	%rax, -88(%rbp)
+	xorl	%eax, %eax
+	jmp	.LBB0_2
+.LBB0_7:
+	movl	$1, %eax
+.LBB0_2:
+	testl	%eax, %eax
+	movq	-48(%rbp), %rdi
+	je	.LBB0_4
+	movq	-56(%rbp), %rdi
+	leaq	-96(%rbp), %rdx
+	movq	%rdi, %rcx
+	callq	nox_host_after_oom
+	movl	%eax, %esi
+	jmp	.LBB0_5
+.LBB0_4:
+	movq	-32(%rbp), %rcx
+	callq	*-40(%rbp)
+	movl	%eax, %esi
+	cmpl	$0, -20(%rbp)
+	je	.LBB0_6
+.LBB0_5:
+	leaq	-96(%rbp), %rdx
+	movq	%rdi, %rcx
+	callq	nox_host_guard_pop
+.LBB0_6:
+	movl	%esi, %eax
+	movaps	-16(%rbp), %xmm6
+	movaps	(%rbp), %xmm7
+	movaps	16(%rbp), %xmm8
+	movaps	32(%rbp), %xmm9
+	movaps	48(%rbp), %xmm10
+	movaps	64(%rbp), %xmm11
+	movaps	80(%rbp), %xmm12
+	movaps	96(%rbp), %xmm13
+	movaps	112(%rbp), %xmm14
+	movaps	128(%rbp), %xmm15
+	.seh_startepilogue
+	addq	$280, %rsp
+	popq	%rbx
+	popq	%rdi
+	popq	%rsi
+	popq	%r12
+	popq	%r13
+	popq	%r14
+	popq	%r15
+	popq	%rbp
+	.seh_endepilogue
+	retq
+	.seh_endproc
+	.def	nox_host_oom_longjmp;
+	.scl	2;
+	.type	32;
+	.endef
+	.globl	nox_host_oom_longjmp
+	.p2align	4
+nox_host_oom_longjmp:
+.seh_proc nox_host_oom_longjmp
+	pushq	%rbp
+	.seh_pushreg %rbp
+	movq	%rsp, %rbp
+	.seh_setframe %rbp, 0
+	.seh_endprologue
+	movq	(%rcx), %rbp
+	movq	8(%rcx), %rax
+	movq	16(%rcx), %rsp
+	jmpq	*%rax
+	.seh_endproc
+
 #else
 .text
 .balign 16

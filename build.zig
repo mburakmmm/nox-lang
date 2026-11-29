@@ -136,6 +136,14 @@ fn addFreestandingRuntimeChain(
 /// v2.1.63: `nox.gzip` macOS ve Linux hedeflerinde libdeflate (MIT, `third_party/libdeflate`) kullanır: sıkıştırma ve açma Zig `std.compress.flate`ten ~2-3x hızlıdır.
 /// WebAssembly, mobil, çıplak çekirdek ve WINDOWS hedeflerinde bağlanmaz (kaynakta `gzip.zig`nin `use_libdeflate` koşuluyla aynı; COFF tek nesneye birden çok nesne gömemez, swap asm'in ayrı
 /// gönderilmesiyle aynı sınır); `zig cc` ile C olarak çalışma zamanı modülüne derlenir.
+/// UR-015 (v2.2.117): `--host-abi` bellek yetersizliği bariyeri (`runtime/c_glue/host_guard.c`; `runtime/host.zig` ondan `nox_host_guarded`/`nox_host_oom_longjmp`
+/// alır). `runtime/lib.zig` kökünü kullanan her çalışma zamanı modülüne eklenir. Windows'ta EKLENMEZ: COFF `build-obj` C kaynağı varken Zig kodunu
+/// atar (Faz LL.6); orada aynı kod `swap_x86_64.S`in `_WIN32` bölümünde (ayrı fiber nesnesi `swap_asm.o`) taşınır.
+fn addHostGuard(b: *std.Build, mod: *std.Build.Module, os_tag: std.Target.Os.Tag) void {
+    if (os_tag == .windows) return;
+    mod.addCSourceFile(.{ .file = b.path("runtime/c_glue/host_guard.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined", "-fno-stack-protector" } });
+}
+
 fn addLibdeflate(b: *std.Build, mod: *std.Build.Module, arch: std.Target.Cpu.Arch, os_tag: std.Target.Os.Tag) void {
     if (os_tag != .macos and os_tag != .linux) return;
     mod.addIncludePath(b.path("third_party/libdeflate"));
@@ -265,6 +273,7 @@ fn addHostedRuntimeChain(
         },
     });
     addLibdeflate(b, mod, arch, os_tag);
+    addHostGuard(b, mod, os_tag);
     // 2.2 aşama 9: işlev/veri başına bölüm (bağlayıcı `--gc-sections`/`-dead_strip` kullanılmayan çalışma zamanı parçalarını atabilsin). COFF'ta bir nesne 32767 bölümü aşarsa GNU ld
     // bölüm numaralarını yanlış çözer: Debug nesnesi ~42 bin bölüm üretir (bölümlenmez), ReleaseFast ~12 bin (ölçüldü) ve güvenli aralıkta.
     const split_sections = os_tag != .windows or optimize != .Debug;
@@ -491,6 +500,7 @@ fn addMobileRuntimeChain(
         swap_o_path,     swap_src,
     });
     mod.addObjectFile(b.path(swap_o_path));
+    addHostGuard(b, mod, query.os_tag orelse .linux);
     const log_src: []const u8 = if (query.os_tag == .ios) "runtime/mobile/log_apple.c" else "runtime/mobile/log_android.c";
     const log_o = b.fmt("runtime/mobile/{s}.o", .{install_name});
     const compile_log = if (query.os_tag == .ios)
@@ -968,6 +978,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     if (!is_freestanding) addLibdeflate(b, noxrt_mod, target.result.cpu.arch, target.result.os.tag);
+    if (!is_freestanding) addHostGuard(b, noxrt_mod, target.result.os.tag);
     // Faz 21: `runtime/async_rt/bridge.zig` (Faz 21 aşama 4, `runtime/lib.zig`
     // üzerinden `noxrt_mod`a bağlı), `fiber.zig` aracılığıyla AYNI
     // `nox_swap_context` sembolüne ihtiyaç duyar.
@@ -1053,6 +1064,7 @@ pub fn build(b: *std.Build) void {
         noxc_nightly_mod.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ b.install_prefix, "lib", "noxrt.o" }) });
     } else {
         addLibdeflate(b, noxrt_nightly_mod, target.result.cpu.arch, target.result.os.tag);
+        addHostGuard(b, noxrt_nightly_mod, target.result.os.tag);
         if (target.result.os.tag != .windows) noxrt_nightly_mod.addObjectFile(b.path(swap_asm_o_path));
         const noxrt_nightly = b.addObject(.{ .name = "noxrt-nightly", .root_module = noxrt_nightly_mod });
         noxrt_nightly.link_function_sections = split_sections;

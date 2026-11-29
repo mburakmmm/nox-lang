@@ -4357,6 +4357,8 @@ pub const Checker = struct {
         // `main`i bir fiber'a sarmalayarak bunu gerçekleştirir, bkz.
         // codegen.zig, `moduleUsesAsync`).
         var top_ctx: FnCtx = .{ .scope = &top_scope, .expected_return = null, .in_async = true };
+        // v2.2.117 (Pulse NOX-TYPE-002): üst düzey koruma (`if x is None: raise`) sonrası fiilen sabit Optional modül değişkenleri daraltılır (bkz. `topLevelGuards`).
+        const top_guards = try guard_normalize.topLevelGuards(self.allocator, module.body);
         for (module.body) |*stmt| {
             self.current_line = stmt.line;
             self.current_span = stmt.span;
@@ -4404,7 +4406,14 @@ pub const Checker = struct {
                 // İKİ deyim türünün genel `checkStmt` yoluna (HER ZAMAN "yalnızca
                 // modül seviyesinde olabilir" hatası verirdi) DÜŞMESİNİ ÖNLEMEK.
                 .import_stmt, .from_import_stmt => {},
-                else => self.checkStmt(&top_ctx, stmt) catch |e| try self.recordDiagnostic(e),
+                else => {
+                    self.checkStmt(&top_ctx, stmt) catch |e| try self.recordDiagnostic(e);
+                    if (stmt.kind == .if_stmt and top_guards.count() > 0) {
+                        if (top_guards.get(guard_normalize.guardKey(stmt.kind.if_stmt))) |names| for (names) |n| {
+                            if (top_scope.lookupLocal(n) orelse self.module_globals.get(n)) |t| if (t == .optional) try top_ctx.narrowed.put(self.allocator, n, t.optional.*);
+                        };
+                    }
+                },
             }
         }
         // GG.22: modülün üst-düzey deyimleri de ("main"in kendisi, bkz.

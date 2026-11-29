@@ -1,0 +1,36 @@
+# v2.2.117 (Pulse NOX-TYPE-002): modül üst düzeyinde `if x is None: raise` sonrası fiilen sabit Optional değişken daraltılır (sınıf, kutulu skaler,
+# str; `or` zinciri; iç bloklar; aynı adlı yerel değişkeni olan işlev yazan sayılmaz).
+class Value:
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+def load_value() -> Value | None:
+    return Value(7)
+
+def load_n() -> int | None:
+    return 41
+
+def load_s() -> str | None:
+    return "abc"
+
+def shadow() -> int:
+    n: int = 5
+    n = n + 1
+    return n
+
+value: Value | None = load_value()
+n: int | None = load_n()
+s: str | None = load_s()
+if value is None or n is None:
+    raise ValueError("missing")
+if s is None:
+    raise ValueError("no s")
+print(value.number, n + 1, len(s))
+total: int = n * 2
+for i in range(2):
+    print(n + i, s + "!")
+if total > 0:
+    print(value.number + n)
+def later() -> int | None:
+    return n
+print(total, later(), shadow())

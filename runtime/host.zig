@@ -97,7 +97,12 @@ const RLock = struct {
         self.spin.unlock();
         if (pending) {
             const ctx: *Context = @alignCast(@fieldParentPtr("lock", self));
-            destroyNow(ctx);
+            // UR-015: çağrı hâlâ bir bariyerin (`nox_host_guarded`) içindeyse yok etme son bariyer kaldırılınca (`nox_host_guard_pop`) yapılır —
+            // trampoline bağlama `guard_pop` ile yeniden dokunur.
+            ctx.tmu.lock();
+            const guarded = ctx.n_guards != 0;
+            ctx.tmu.unlock();
+            if (!guarded) destroyNow(ctx);
         }
     }
 
@@ -157,7 +162,99 @@ const Context = struct {
     sched: ?*anyopaque = null,
     /// Çıkmaz (deadlock) sonrası zamanlayıcı bozulmuş sayılır: yeni görev başlatılamaz.
     async_dead: bool = false,
+    /// UR-015 (v2.2.117): bellek yetersizliği bariyerleri (`runtime/c_glue/host_guard.c`). İş parçacığı başına yığın gibi kullanılır (iç içe geri çağrılar);
+    /// sabit dizi — OOM yolunda tahsis yok. `tmu` ile korunur.
+    guards: [MAX_GUARDS]GuardRec = @splat(.{}),
+    n_guards: u32 = 0,
+    /// OOM'dan sonra bağlam zehirlenir: atlanan Nox çerçevelerinin temizliği çalışmadığından durum tutarsız olabilir. Sonraki çağrılar `ERR_STATE`;
+    /// yok etme çalışma zamanına dokunmaz (bilinçli sızıntı).
+    poisoned: std.atomic.Value(bool) = .init(false),
 };
+
+const MAX_GUARDS = 8;
+/// `held`: bariyer kurulurken bu iş parçacığının tuttuğu bağlam kilidi derinliği (OOM sonrası kilit bu derinliğe geri indirilir).
+const GuardRec = struct { tid: usize = 0, buf: ?*anyopaque = null, held: u32 = 0 };
+
+extern fn nox_host_oom_longjmp(buf: ?*anyopaque) noreturn;
+extern fn nox_host_guarded(ctx: ?*anyopaque, body: *const fn (?*anyopaque) callconv(.c) i32, frame: ?*anyopaque) i32;
+
+/// `host_guard.c`: bariyeri kaydeder (dolu tabloda 0: bu çağrı korumasız kalır).
+pub export fn nox_host_guard_push(ctx_ptr: ?*anyopaque, buf: ?*anyopaque) i32 {
+    const ctx = ctxFrom(ctx_ptr) orelse return 0;
+    const t = RLock.me();
+    ctx.tmu.lock();
+    defer ctx.tmu.unlock();
+    if (ctx.n_guards >= MAX_GUARDS) return 0;
+    const held: u32 = if (ctx.lock.owner.load(.acquire) == t) ctx.lock.depth else 0;
+    ctx.guards[ctx.n_guards] = .{ .tid = t, .buf = buf, .held = held };
+    ctx.n_guards += 1;
+    return 1;
+}
+
+pub export fn nox_host_guard_pop(ctx_ptr: ?*anyopaque, buf: ?*anyopaque) void {
+    const ctx: *Context = @ptrCast(@alignCast(ctx_ptr orelse return));
+    if (ctx.magic != CTX_MAGIC) return;
+    ctx.tmu.lock();
+    var i: u32 = ctx.n_guards;
+    while (i > 0) {
+        i -= 1;
+        if (ctx.guards[i].buf == buf) {
+            var j = i;
+            while (j + 1 < ctx.n_guards) : (j += 1) ctx.guards[j] = ctx.guards[j + 1];
+            ctx.n_guards -= 1;
+            break;
+        }
+    }
+    const last = ctx.n_guards == 0;
+    ctx.tmu.unlock();
+    // Geri çağrı içinden istenip bariyer yüzünden ertelenen yok etme (bkz. `RLock.unlock`): kilit boşaldıysa şimdi yapılır.
+    if (last and ctx.lock.destroy_pending and ctx.lock.owner.load(.acquire) == 0) destroyNow(ctx);
+}
+
+/// Çalışma zamanının ayırıcısı başarısız oldu (`asap.RuntimeState.oom_hook`): bu iş parçacığının bu bağlamda bir bariyeri varsa oraya atlanır; yoksa döner
+/// (çağıran eski yoldan devam eder: bağımsız programdaki gibi süreç sonlanır).
+fn hostOomHook(rt: ?*anyopaque) callconv(.c) void {
+    const state = rtState(rt);
+    const ctx: *Context = @ptrCast(@alignCast(state.host_ctx orelse return));
+    if (ctx.magic != CTX_MAGIC) return;
+    const t = RLock.me();
+    var target: ?*anyopaque = null;
+    ctx.tmu.lock();
+    var i: u32 = ctx.n_guards;
+    while (i > 0) {
+        i -= 1;
+        if (ctx.guards[i].tid == t) {
+            target = ctx.guards[i].buf;
+            break;
+        }
+    }
+    ctx.tmu.unlock();
+    const buf = target orelse return;
+    ctx.poisoned.store(true, .release);
+    nox_host_oom_longjmp(buf);
+}
+
+/// `host_guard.c`: OOM atlamasından sonra (bariyer çerçevesinde): bağlamı zehirler, kilidi bariyer anındaki derinliğe indirir, `ERR_NOMEM` döner.
+pub export fn nox_host_after_oom(ctx_ptr: ?*anyopaque, buf: ?*anyopaque) i32 {
+    const ctx: *Context = @ptrCast(@alignCast(ctx_ptr orelse return ERR_NOMEM));
+    if (ctx.magic != CTX_MAGIC) return ERR_NOMEM;
+    ctx.poisoned.store(true, .release);
+    var held: u32 = 0;
+    ctx.tmu.lock();
+    for (ctx.guards[0..ctx.n_guards]) |g| if (g.buf == buf) {
+        held = g.held;
+    };
+    ctx.tmu.unlock();
+    const t = RLock.me();
+    while (ctx.lock.owner.load(.acquire) == t and ctx.lock.depth > held) ctx.lock.unlock();
+    return ERR_NOMEM;
+}
+
+/// Üretilen sarmalayıcılar: `nox_host_enter` null döndüğünde durum kodu — zehirlenmiş bağlamda `ERR_STATE`, geçersiz bağlamda `ERR_INVAL`.
+pub export fn nox_host_ctx_status(ctx_ptr: ?*anyopaque) i32 {
+    const ctx = ctxFrom(ctx_ptr) orelse return ERR_INVAL;
+    return if (ctx.poisoned.load(.acquire)) ERR_STATE else ERR_INVAL;
+}
 
 pub const ThunkFn = *const fn (rt: ?*anyopaque, argv: ?[*]u64) callconv(.c) ?*anyopaque;
 pub const TaskCallback = *const fn (user_data: ?*anyopaque, ctx: ?*anyopaque, task: u64, final_status: i32) callconv(.c) void;
@@ -223,6 +320,7 @@ pub export fn nox_host_context_create(config: ?*const Config, out: ?*?*anyopaque
     };
     ctx.rt = rt;
     rtState(rt).host_ctx = ctx; // UR-008: `nox_hv_*` ilkelleri bağlamı `rt`den bulur
+    rtState(rt).oom_hook = hostOomHook; // UR-015: ayırıcı başarısızlığı bariyere atlar
     o.* = ctx;
     return OK;
 }
@@ -299,6 +397,27 @@ pub export fn nox_host_context_destroy(ctx_ptr: ?*anyopaque) void {
 fn destroyNow(ctx: *Context) void {
     shutdownAsync(ctx); // UR-011: çalışan görevleri iptal et, işçiyi bekle (kilit tutulmaz)
     const rt = ctx.rt;
+    // UR-015: zehirlenmiş bağlamın çalışma zamanı durumu tutarsız olabilir (atlanan çerçevelerin kilitleri/yarım nesneleri): tutamaç nesneleri ve
+    // çalışma zamanı bırakılmaz (bilinçli sızıntı; host ayırıcısı kendi belleğini geri alabilir), yalnızca host tarafı tablolar ve bağlam bırakılır.
+    if (ctx.poisoned.load(.acquire)) {
+        ctx.closing = true;
+        ctx.pins.deinit(std.heap.page_allocator);
+        ctx.free_pins.deinit(std.heap.page_allocator);
+        ctx.slots.deinit(std.heap.page_allocator);
+        ctx.free_slots.deinit(std.heap.page_allocator);
+        for (ctx.vals.items) |vs| nodeRelease(vs.node);
+        ctx.vals.deinit(std.heap.page_allocator);
+        ctx.free_vals.deinit(std.heap.page_allocator);
+        if (ctx.call_err_msg.len != 0) std.heap.page_allocator.free(ctx.call_err_msg);
+        if (rt != null) {
+            rtState(rt).host_ctx = null;
+            rtState(rt).oom_hook = null;
+        }
+        ctx.magic = 0;
+        ctx.rt = null;
+        std.heap.page_allocator.destroy(ctx);
+        return;
+    }
     ctx.closing = true;
     // Açık kalan handle'ların nesneleri çalışma zamanı kapanmadan ÖNCE bırakılır (sızıntı/sarkan başvuru yok).
     for (ctx.pins.items) |pr| if (pr.obj != null) releaseObject(rt, pr.obj);
@@ -328,6 +447,7 @@ fn ctxFrom(p: ?*anyopaque) ?*Context {
 /// Her başarılı `nox_host_enter` tam bir `nox_host_leave` ile eşleşmelidir. Girişte ARC sahipliği çağıran iş parçacığına devredilir (Debug iş parçacığı denetimi).
 pub export fn nox_host_enter(ctx_ptr: ?*anyopaque) ?*anyopaque {
     const ctx = ctxFrom(ctx_ptr) orelse return null;
+    if (ctx.poisoned.load(.acquire)) return null; // UR-015: OOM sonrası yalnızca yok edilebilir (`nox_host_ctx_status` → ERR_STATE)
     ctx.lock.lock();
     if (ctx.rt) |rt| asap.handOverArcOwner(@ptrCast(@alignCast(rt)));
     return ctx.rt;
@@ -1341,6 +1461,45 @@ fn wakeWorkerLocked(ctx: *Context) void {
 fn workerMain(ctx: *Context) void {
     if (comptime !threaded) return;
     ctx.worker_id.store(RLock.me(), .release);
+    // UR-015: görevlerin OOM'u işçinin bariyerine atlar: bağlam zehirlenir, bekleyen/çalışan tüm görevler `ERR_NOMEM` ile biter, işçi durur.
+    if (nox_host_guarded(ctx, workerBodyC, ctx) == ERR_NOMEM) failAllOom(ctx);
+}
+
+fn workerBodyC(p: ?*anyopaque) callconv(.c) i32 {
+    workerBody(@ptrCast(@alignCast(p.?)));
+    return OK;
+}
+
+/// OOM sonrası (kilit tutulmuyor, zamanlayıcı/fiber durumu terk edildi): görev kayıtlarını `ERR_NOMEM` ile bitirir; `on_done` host'a yine bildirilir.
+fn failAllOom(ctx: *Context) void {
+    if (comptime !threaded) return;
+    ctx.tmu.lock();
+    ctx.async_dead = true;
+    ctx.worker_running = false;
+    ctx.sched = null;
+    var pending: std.ArrayListUnmanaged(u32) = .empty;
+    for (ctx.tasks.items, 0..) |rec, i| {
+        if (rec.state == .queued or rec.state == .running) pending.append(std.heap.page_allocator, @intCast(i)) catch {};
+    }
+    ctx.queue.clearRetainingCapacity();
+    ctx.tmu.unlock();
+    ctx.live.clearRetainingCapacity();
+    // `finishRec` kilit ELDE çağrılır (`on_done` için açıp geri alır); zehirli bağlamda `enter` reddedilir ama kilidin kendisi alınabilir.
+    ctx.lock.lock();
+    for (pending.items) |idx| {
+        const rec = &ctx.tasks.items[idx];
+        rec.task_ptr = null;
+        rec.argv = null;
+        rec.thunk = null;
+        finishRec(ctx, idx, ERR_NOMEM, 0, null);
+    }
+    ctx.lock.unlock();
+    pending.deinit(std.heap.page_allocator);
+    ctx.worker_id.store(0, .release);
+}
+
+fn workerBody(ctx: *Context) void {
+    if (comptime !threaded) return;
     ctx.lock.lock();
     if (ctx.rt) |rt| asap.handOverArcOwner(@ptrCast(@alignCast(rt)));
     bridge.nox_async_init(ctx.rt);

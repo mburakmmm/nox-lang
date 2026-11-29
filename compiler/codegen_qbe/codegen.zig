@@ -1366,6 +1366,9 @@ pub const Codegen = struct {
     /// ham değer), bu yüzden codegen'in KENDİSİNİN de "şu an neredeyiz"i
     /// bilmesi GEREKİR.
     narrowed_unbox: std.StringHashMapUnmanaged(void) = .empty,
+    /// v2.2.117 (Pulse NOX-TYPE-002): üst düzey koruma `if`lerinden sonra daraltılan modül değişkenleri (checker ile aynı sözdizimsel karar,
+    /// `guard_normalize.topLevelGuards`); `genStmts` `in_main` iken koruma deyiminden sonra kutulu olanları `narrowed_unbox`a kalıcı ekler.
+    top_guards: @import("../typecheck/guard_normalize.zig").TopGuards = .empty,
     /// Faz GG.5 (manuel LICM — bkz. nox-teknik-spesifikasyon.md §3.66):
     /// `str`-tipli, bir döngü gövdesi İÇİNDE HİÇ yeniden atanmayan bir
     /// isim `s[i]` İLE indekslendiğinde, `genStrIndex`in sınır kontrolü
@@ -2307,6 +2310,7 @@ pub fn generateModuleWithMetaSinkSplit(allocator: std.mem.Allocator, module: ast
     // KENDİSİ BUNU HİÇ KULLANMAZ, SADECE `use_async == true` İKEN
     // `genMainAsync`e taşınır.
     const pin_single_worker = gen.globals_pinned;
+    gen.top_guards = try @import("../typecheck/guard_normalize.zig").topLevelGuards(gen.allocator, module.body);
     try gen.genMain(loose.items, use_async, wants_multicore_pool, pin_single_worker);
 
     // `list[T]`nin elemanları heap-yönetimliyken (sınıf/iç içe liste) gereken

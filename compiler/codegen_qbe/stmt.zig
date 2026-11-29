@@ -197,7 +197,16 @@ pub fn genStmts(self: *Codegen, stmts: []const ast.Stmt, ret_qtype: QbeType) Cod
                 // bırak (görev çalışmaya devam eder; çalışma zamanı görevin kendi referansını tutar). Önceden her çağrıda sızıyordu.
                 if (e == .spawn_expr and v.heap == .task) try self.destroyNonArcValue(v.text, .task);
             },
-            .if_stmt => |f| try self.genIf(f, ret_qtype),
+            .if_stmt => |f| {
+                try self.genIf(f, ret_qtype);
+                // v2.2.117 (Pulse NOX-TYPE-002): üst düzey koruma sonrası daraltma (checker'ın aynası) — kutulu skaler Optional'lar kalıcı açılır.
+                if (self.in_main and self.top_guards.count() > 0) {
+                    if (self.top_guards.get(@import("../typecheck/guard_normalize.zig").guardKey(f))) |names| for (names) |n| {
+                        const heap: ?HeapKind = if (self.vars.get(n)) |info| info.heap else if (self.module_globals.get(n)) |g| g.info.heap else null;
+                        if (heap == .boxed_scalar) try self.narrowed_unbox.put(self.allocator, n, {});
+                    };
+                }
+            },
             .while_stmt => |w| {
                 const saved_bounds_ctx = self.bounds_elide_ctx;
                 self.bounds_elide_ctx = try self.detectWhileBoundsElideCtx(stmts, stmt_idx, w);

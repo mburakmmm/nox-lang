@@ -1,0 +1,20 @@
+# UR-015 (v2.2.117): `--host-abi` bağlamında çalışma zamanının ayırıcısı başarısız olunca süreç sonlanmaz — çağrı NOX_HOST_ERR_NOMEM döner, bağlam zehirlenir.
+from nox.time import sleep_ms
+
+@export
+def add(a: int, b: int) -> int:
+    return a + b
+
+@export
+def grow(n: int) -> int:
+    xs: list[str] = []
+    i: int = 0
+    while i < n:
+        xs.append("item-" + str(i))
+        i = i + 1
+    return len(xs)
+
+@export
+async def agrow(n: int, ms: int) -> int:
+    sleep_ms(ms)
+    return grow(n)
