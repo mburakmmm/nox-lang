@@ -250,6 +250,14 @@ class Ck:
     cfg_wasm: bool
     cfg_wasm_fs: bool
     cfg_deny_caps: int
+    # Zig `module_exports`: modül noktalı yolu (sembol) -> `mexp_l` ofseti (sayı + ad sembolleri); `exp_sl` = yükleyicinin `__all__` dilimi (`pk(başlangıç, uzunluk)`, boş = yok)
+    mexp: Map2
+    mexp_l: list[int]
+    # Zig `class_defs_by_name` kopyası (`collectClassNames`): jenerik/statik metot çıkarımından ÖNCEKİ metot dilimi (sınıf sembolü -> paketli dilim); `findMethodDef` bunu görür
+    cls_orig_ms: Map2
+    # classmethod düğümünün `cls` kaydırılmadan önceki parametre dilimi (düğüm -> paketli dilim; Zig kopyası değişmez)
+    fd_orig_ps: Map2
+    exp_sl: int
     meta: list[int]
     out_body_s: int
     out_body_n: int
@@ -441,6 +449,11 @@ class Ck:
         self.cfg_wasm = False
         self.cfg_wasm_fs = False
         self.cfg_deny_caps = 0
+        self.mexp = Map2()
+        self.cls_orig_ms = Map2()
+        self.fd_orig_ps = Map2()
+        self.mexp_l = []
+        self.exp_sl = 0
         self.meta = []
         self.out_body_s = 0
         self.out_body_n = 0
@@ -823,6 +836,7 @@ def type_expr_to_type(ck: Ck, a: Ast, te: int) -> int:
             mp(ck, "unknown module: ")
             mp_sym(ck, qmod)
             raise mk_fail(ck, "UnknownType")
+        require_public(ck, qmod, qsegs[qn - 1])
         qms: int = join_syms(ck, qsegs, qn, 95)
         if class_idx(ck, qms) >= 0:
             return ty_class(tt, qms)
@@ -1064,9 +1078,17 @@ def check_expr_inner(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
         return check_list_comp(ck, a, fx, a.n[e + 1], -1)
     if tag == 22:
         return check_dict_comp(ck, a, fx, a.n[e + 1], -1)
+    if tag == 17:
+        # Zig `checkExpr` `.kwarg`: çağrı argüman listesi dışında (ör. yerleşiğe verilen `ad=değer`)
+        mp(ck, "a keyword argument (name=value) can only be used in the argument list of a function/method call")
+        raise mk_fail(ck, "TypeMismatch")
     raise unsup(ck, "check_expr_inner#" + str(tag))
 
 # `spawn f(...)`: yalnızca üst-düzey `async def` çağrısı (iç içe async/`obj.metod` sarmalayıcısı kapsam dışı) -> `Task[T]`.
+def keep_orig_methods(ck: Ck, csym: int, ms: int) -> None:
+    if m2_get(ck.cls_orig_ms, 0, csym) < 0:
+        m2_put(ck.cls_orig_ms, 0, csym, ms)
+
 def find_method_def(ck: Ck, a: Ast, cls_sym: int, attr_sym: int) -> int:
     cur: int = cls_sym
     while cur >= 0:
@@ -1076,6 +1098,9 @@ def find_method_def(ck: Ck, a: Ast, cls_sym: int, attr_sym: int) -> int:
         cd: int = ck.cls_node[ci]
         if cd >= 0:
             ms: int = sl_at(a, cd, 16)
+            oe: int = m2_get(ck.cls_orig_ms, 0, cur)
+            if oe >= 0:
+                ms = ck.cls_orig_ms.vv[oe]
             for i in range(pky(ms)):
                 m: int = stmt_at(a, ms, i)
                 if sym_of(ck, a, pk(a.n[m + 0], a.n[m + 0 + 1])) == attr_sym:
@@ -1090,6 +1115,7 @@ def resolve_spawn_attr_callee(ck: Ck, a: Ast, fx: Fx, c: int, at: int) -> None:
         segs: list[int] = subst_alias(ck, raw_segs)
         mod_sym: int = join_syms(ck, segs, len(segs) - 1, 46)
         if m2_get(ck.imod, 0, mod_sym) >= 0:
+            require_public(ck, mod_sym, segs[len(segs) - 1])
             msym: int = join_syms(ck, segs, len(segs), 95)
             a.n[c + 0] = mk_ident_node(a, sym_to_str(ck, msym))
             return
@@ -1108,6 +1134,9 @@ def resolve_spawn_attr_callee(ck: Ck, a: Ast, fx: Fx, c: int, at: int) -> None:
         mp(ck, "'")
         raise mk_fail(ck, "UndefinedMethod")
     mps: int = sl_at(a, md, 4)
+    ope: int = m2_get(ck.fd_orig_ps, 0, md)
+    if ope >= 0:
+        mps = ck.fd_orig_ps.vv[ope]
     mpn: int = pky(mps)
     cargs: int = sl_at(a, c, 1)
     can: int = pky(cargs)
@@ -1671,20 +1700,20 @@ def check_identifier(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
     if fe >= 0:
         mn_sym: int = ck.fimp.vv[fe]
         mfi: int = m2_get(ck.fmap, 0, mn_sym)
-        if mfi < 0:
-            raise unsup(ck, "check_identifier#fromimport")
-        rfi: int = ck.fmap.vv[mfi]
-        if m2_get(ck.afn, 0, mn_sym) >= 0:
-            mp(ck, "'")
-            mp_sym(ck, sym)
-            mp(ck, "' is an 'async def' function and cannot be used as a value")
-            raise mk_fail(ck, "TypeMismatch")
-        m2_put(ck.fn_used_val, 0, mn_sym, 1)
-        ty_func_begin(ck.tt)
-        st2: int = ck.fps[rfi]
-        for i2 in range(ck.fpn[rfi]):
-            ty_func_param(ck.tt, ck.fpar[st2 + i2])
-        return ty_func_end(ck.tt, ck.fret[rfi])
+        # v2.2.113: işlev olmayan `from` adı (sınıf, jenerik) değer olarak → yerel sınıf adıyla aynı "undefined variable" (Zig'deki `.?` paniği düzeltildi).
+        if mfi >= 0:
+            rfi: int = ck.fmap.vv[mfi]
+            if m2_get(ck.afn, 0, mn_sym) >= 0:
+                mp(ck, "'")
+                mp_sym(ck, sym)
+                mp(ck, "' is an 'async def' function and cannot be used as a value")
+                raise mk_fail(ck, "TypeMismatch")
+            m2_put(ck.fn_used_val, 0, mn_sym, 1)
+            ty_func_begin(ck.tt)
+            st2: int = ck.fps[rfi]
+            for i2 in range(ck.fpn[rfi]):
+                ty_func_param(ck.tt, ck.fpar[st2 + i2])
+            return ty_func_end(ck.tt, ck.fret[rfi])
     mp(ck, "undefined variable: ")
     mp_sym(ck, sym)
     raise mk_fail(ck, "UndefinedVariable")
@@ -3118,6 +3147,7 @@ def try_qual_generic_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     mod: int = join_syms(ck, segs, n - 1, 46)
     if m2_get(ck.imod, 0, mod) < 0:
         return -1
+    require_public(ck, mod, segs[n - 1])
     mangled: int = join_syms(ck, segs, n, 95)
     ge: int = m2_get(ck.gcls, 0, mangled)
     gfe: int = m2_get(ck.gfn, 0, mangled)
@@ -3191,6 +3221,7 @@ def generic_enum_name(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
     mod: int = join_syms(ck, segs, len(segs) - 1, 46)
     if m2_get(ck.imod, 0, mod) < 0:
         return -1
+    require_public(ck, mod, segs[len(segs) - 1])
     mangled: int = join_syms(ck, segs, len(segs), 95)
     ge3: int = m2_get(ck.gcls, 0, mangled)
     if ge3 >= 0 and pky(sl_at(a, ck.gcls.vv[ge3], 22)) > 0:
@@ -3288,13 +3319,8 @@ def ensure_static_inst(ck: Ck, a: Ast, owner_sym: int, recv_sym: int, msym: int,
     register_func(ck, a, conc)
     if is_cls:
         m2_put(ck.cls_alias_by_fn, 0, msym_out, recv_sym)
-    sv_cl: int = ck.cur_line
-    sv_cs: int = ck.cur_span
-    try:
-        check_function_body(ck, a, conc)
-    finally:
-        ck.cur_line = sv_cl
-        ck.cur_span = sv_cs
+    # Zig `ensureStaticInst` satır/span'ı geri yüklemez (v2.2.113): sonraki tanı gövdedeki son konumu taşır
+    check_function_body(ck, a, conc)
     return msym_out
 
 def try_resolve_static_method_call(ck: Ck, a: Ast, fx: Fx, c: int) -> None:
@@ -4635,17 +4661,16 @@ def check_lambda(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> int:
         if not ty_assignable(tt, ret, rt):
             mp(ck, "return type mismatch")
             raise mk_fail(ck, "TypeMismatch")
-    # modül düzeyindeki lambda yalnız modül-global'lerini yakalayabilir (Zig `closure_infos` HashMap sırası: ≥2 ihlalde sıra taklit edilemez)
+    # modül düzeyindeki lambda yalnız modül-global'lerini yakalayabilir; birden fazla ihlalde ada göre en küçüğü (v2.2.113, Zig ile aynı)
     if fx.ret < 0:
         bad: int = 0
         bsym: int = -1
         for ce in range(len(ck.caps.k1)):
             if ck.caps.k1[ce] == ck.sc[inner] and ck.caps.dead[ce] == 0 and m2_get(ck.globs, 0, ck.caps.k2[ce]) < 0:
                 bad = bad + 1
-                bsym = ck.caps.k2[ce]
-        if bad > 1:
-            raise unsup(ck, "lambda#captures_order")
-        if bad == 1:
+                if bsym < 0 or sym_to_str(ck, ck.caps.k2[ce]) < sym_to_str(ck, bsym):
+                    bsym = ck.caps.k2[ce]
+        if bad >= 1:
             mp(ck, "a module-level lambda cannot capture the local variable '")
             mp_sym(ck, bsym)
             mp(ck, "' defined inside a loop/block — use the lambda inside a function, or define the variable at the top level")
@@ -5240,6 +5265,98 @@ def fail_module_why(ck: Ck, seg: int, mid: str, why: str, code: str) -> None:
     mp(ck, ")")
     raise mk_fail(ck, code)
 
+# Zig `checkModule` başı: yükleyicinin `__all__` listeleri `module_exports`e (aynı modül tekrar gelirse son yazan kazanır).
+def load_module_exports(ck: Ck, a: Ast) -> None:
+    sl: int = ck.exp_sl
+    for i in range(pky(sl)):
+        ex: int = a.l[pkx(sl) + i]
+        msym: int = sym_of(ck, a, pk(a.n[ex + 0], a.n[ex + 0 + 1]))
+        nms: int = sl_at(a, ex, 2)
+        off: int = len(ck.mexp_l)
+        ck.mexp_l.append(pky(nms))
+        for j in range(pky(nms)):
+            ck.mexp_l.append(sym_of(ck, a, pk(a.l[pkx(nms) + j * 2], a.l[pkx(nms) + j * 2 + 1])))
+        m2_put(ck.mexp, 0, msym, off)
+
+# Zig `type_alias.exported` / `module_exports` üyeliği: modülün `__all__`i yoksa her ad açıktır.
+def module_exported(ck: Ck, msym: int, nsym: int) -> bool:
+    e: int = m2_get(ck.mexp, 0, msym)
+    if e < 0:
+        return True
+    off: int = ck.mexp.vv[e]
+    for j in range(ck.mexp_l[off]):
+        if ck.mexp_l[off + 1 + j] == nsym:
+            return True
+    return False
+
+def mp_not_public(ck: Ck, msym: int, nsym: int) -> None:
+    mp(ck, "'")
+    mp_sym(ck, nsym)
+    mp(ck, "' is not part of the public API of module '")
+    mp_sym(ck, msym)
+    mp(ck, "' (it is not listed in that module's __all__)")
+
+# Zig `requirePublic`: `msym` noktalı modül yolu, `nsym` üye adı.
+def require_public(ck: Ck, msym: int, nsym: int) -> None:
+    if module_exported(ck, msym, nsym):
+        return
+    mp_not_public(ck, msym, nsym)
+    raise mk_fail(ck, "UndefinedFunction")
+
+# Zig `validateModuleExports` (kayıt geçişlerinden sonra): `__all__`teki her ad modülün işlevi/sınıfı/jeneriği, takma adı, modül değişkeni ya da yeniden dışa aktarılan bir `from` adı olmalı.
+def validate_module_exports(ck: Ck, a: Ast, body: int) -> None:
+    sl: int = ck.exp_sl
+    for i in range(pky(sl)):
+        ex: int = a.l[pkx(sl) + i]
+        msr: int = pk(a.n[ex + 0], a.n[ex + 0 + 1])
+        mstr: str = sref_str(a, msr)
+        us: str = mstr.replace(".", "_")
+        nms: int = sl_at(a, ex, 2)
+        for j in range(pky(nms)):
+            nsr: int = pk(a.l[pkx(nms) + j * 2], a.l[pkx(nms) + j * 2 + 1])
+            nstr: str = sref_str(a, nsr)
+            ms: int = sym_lit(ck, us + "_" + nstr)
+            if m2_get(ck.fmap, 0, ms) >= 0 or class_idx(ck, ms) >= 0 or m2_get(ck.gcls, 0, ms) >= 0 or m2_get(ck.gfn, 0, ms) >= 0:
+                continue
+            if export_alias_ok(ck, a, body, ms, nstr):
+                continue
+            mp(ck, "__all__ of module '")
+            mp(ck, mstr)
+            mp(ck, "' lists '")
+            mp(ck, nstr)
+            mp(ck, "', which is not a function or class defined there")
+            raise mk_fail(ck, "UndefinedFunction")
+
+def export_alias_ok(ck: Ck, a: Ast, body: int, ms: int, nstr: str) -> bool:
+    ok: bool = False
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 2:
+            if sym_of(ck, a, pk(a.n[pay + 0], a.n[pay + 0 + 1])) == ms:
+                ok = True
+        elif tag == 1:
+            if sym_of(ck, a, pk(a.n[pay + 0], a.n[pay + 0 + 1])) == ms:
+                ok = True
+        elif tag == 16:
+            fsegs: list[int] = seg_syms(ck, a, pay, 0)
+            fns: int = sl_at(a, pay, 2)
+            for k in range(pky(fns)):
+                fnm: int = a.l[pkx(fns) + k]
+                fsr: int = pk(a.n[fnm + 0], a.n[fnm + 0 + 1])
+                if sref_str(a, fsr) != nstr:
+                    continue
+                full: list[int] = []
+                for q in range(len(fsegs)):
+                    full.append(fsegs[q])
+                full.append(sym_of(ck, a, fsr))
+                src: int = join_syms(ck, full, len(full), 95)
+                if module_declares_var(ck, a, body, src) or m2_get(ck.fmap, 0, src) >= 0 or class_idx(ck, src) >= 0 or m2_get(ck.gcls, 0, src) >= 0 or m2_get(ck.gfn, 0, src) >= 0:
+                    ok = True
+    return ok
+
 # Zig `checkModuleCapabilitiesAllowed`: wasm/mobil/freestanding'de bulunmayan modüller, sınıflandırılmamış modül (freestanding/mobilde güvenli varsayılan: ret), sonra tablo sırasıyla ilk sağlanmayan yetenek.
 def check_module_caps(ck: Ck, segs: list[int]) -> None:
     if len(segs) < 2 or segs[0] != sym_lit(ck, "nox"):
@@ -5307,11 +5424,13 @@ def collect_imports(ck: Ck, a: Ast, body: int) -> None:
             check_module_caps(ck, segs)
         elif a.n[kn] == 16:
             fsegs: list[int] = seg_syms(ck, a, pay, 0)
-            m2_put(ck.imod, 0, join_syms(ck, fsegs, len(fsegs), 46), 1)
+            fjoined: int = join_syms(ck, fsegs, len(fsegs), 46)
+            m2_put(ck.imod, 0, fjoined, 1)
             names: int = sl_at(a, pay, 2)
             for k in range(pky(names)):
                 nm: int = a.l[pkx(names) + k]
                 nsym: int = sym_of(ck, a, pk(a.n[nm + 0], a.n[nm + 0 + 1]))
+                require_public(ck, fjoined, nsym)
                 full: list[int] = []
                 for q in range(len(fsegs)):
                     full.append(fsegs[q])
@@ -5821,6 +5940,7 @@ def qualified_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     mod: int = join_syms(ck, segs, n - 1, 46)
     if m2_get(ck.imod, 0, mod) < 0:
         return -1
+    require_public(ck, mod, segs[n - 1])
     return resolve_mangled_call(ck, a, fx, c, join_syms(ck, segs, n, 95), 1, mod, segs[n - 1])
 
 # `hasDunder`: sınıfta o adlı METOD var mı (sentezlenen tuple sınıfı dunder taşımaz; varsa yeniden yazım gerekir: kapsam dışı).
@@ -6352,6 +6472,7 @@ def qualified_generic_base(ck: Ck, a: Ast, gn: int) -> int:
         mp(ck, "unknown module: ")
         mp_sym(ck, mod)
         raise mk_fail(ck, "UnknownType")
+    require_public(ck, mod, resolved[len(resolved) - 1])
     return join_syms(ck, resolved, len(resolved), 95)
 
 def lookup_generic_class(ck: Ck, a: Ast, gn: int) -> int:
@@ -6457,8 +6578,6 @@ def instantiate_generic_class(ck: Ck, a: Ast, gcd: int, bound: list[int]) -> int
         gm: int = def_gms[gmi]
         gmn: int = pk(a.n[gm + 0], a.n[gm + 0 + 1])
         gmsym: int = sym_of(ck, a, gmn)
-        if pky(sl_at(a, gm, 11)) > 0 or a.n[gm + 10] != 0 or a.n[gm + 19] != 0:
-            raise unsup(ck, "class#method_features")
         gm_ps: int = sl_at(a, gm, 4)
         if pky(sl_at(a, gm, 2)) != 1:
             mp(ck, "generic method '")
@@ -6811,8 +6930,6 @@ def extract_generic_methods(ck: Ck, a: Ast, body: int) -> None:
                 continue
             mn: int = pk(a.n[m2 + 0], a.n[m2 + 0 + 1])
             msym: int = sym_of(ck, a, mn)
-            if pky(sl_at(a, m2, 11)) > 0 or a.n[m2 + 10] != 0 or a.n[m2 + 19] != 0:
-                raise unsup(ck, "class#method_features")
             mps: int = sl_at(a, m2, 4)
             if pky(tps) != 1:
                 mp(ck, "generic method '")
@@ -6843,6 +6960,7 @@ def extract_generic_methods(ck: Ck, a: Ast, body: int) -> None:
             if pky(sl_at(a, m3, 2)) == 0:
                 kept_ms.append(m3)
         kms_sl: int = list_put_slice(a, kept_ms)
+        keep_orig_methods(ck, csym, ms)
         a.n[cd + 16] = pkx(kms_sl)
         a.n[cd + 16 + 1] = pky(kms_sl)
 
@@ -6887,9 +7005,7 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
         return -1
     args: int = sl_at(a, c, 1)
     na: int = pky(args)
-    for ki in range(na):
-        if a.n[stmt_at(a, args, ki)] == 17:
-            raise unsup(ck, "check_args_sig#kwarg")
+    # Zig `tryResolveGenericMethodCall` `kwarg`ı ayrıca ele almaz: çıkarım yolunda `check_expr` → "keyword argument" hatası, açık `[T]` yolunda normal metot çağrısı denetimi (v2.2.113)
     ps: int = sl_at(a, gm, 4)
     if pky(ps) != na + 1:
         mp(ck, "'")
@@ -6966,7 +7082,8 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
         cret: int = subst_type_expr(ck, a, a.n[gm + 6], bnd)
         cbody: int = subst_stmts(ck, a, sl_at(a, gm, 8), bnd)
         msr: int = ast_str_sym(ck, a, mangled_m)
-        conc: int = mk_FuncDef(a, pkx(msr), pky(msr), 0, 0, pkx(psl), pky(psl), cret, a.n[gm + 7], pkx(cbody), pky(cbody), a.n[gm + 10], 0, 0, -4611686018427387904, 0, 0, 0, a.n[gm + 17], a.n[gm + 17 + 1], a.n[gm + 19], a.n[gm + 20])
+        # Zig `tryResolveGenericMethodCall` somut `FuncDef`i: yalnız ad/parametre/dönüş/gövde/`is_async`; dekoratör, `ret_omitted`, `globals`, `allow_await`, `line` varsayılan (v2.2.113)
+        conc: int = mk_FuncDef(a, pkx(msr), pky(msr), 0, 0, pkx(psl), pky(psl), cret, 0, pkx(cbody), pky(cbody), a.n[gm + 10], 0, 0, -4611686018427387904, 0, 0, 0, 0, 0, 0, 0)
         stys: list[int] = []
         snms: list[int] = []
         for pi3 in range(pky(psl) - 1):
@@ -7110,6 +7227,7 @@ def extract_static_methods(ck: Ck, a: Ast, body: int) -> None:
                 a.n[m2 + 11] = 0
                 a.n[m2 + 11 + 1] = 0
                 if kind == 2:
+                    m2_put(ck.fd_orig_ps, 0, m2, mps)
                     a.n[m2 + 4] = pkx(mps) + 1
                     a.n[m2 + 4 + 1] = pky(mps) - 1
                 m2_put(ck.static_meths, csym, msym, m2)
@@ -7156,6 +7274,7 @@ def extract_static_methods(ck: Ck, a: Ast, body: int) -> None:
                     mp(ck, "' has a setter but no '@property' getter")
                     raise mk_fail(ck, "TypeMismatch")
         ksl: int = list_put_slice(a, kept)
+        keep_orig_methods(ck, csym, ms)
         a.n[cd + 16] = pkx(ksl)
         a.n[cd + 16 + 1] = pky(ksl)
 
@@ -7204,6 +7323,8 @@ def resolve_generic_bases(ck: Ck, a: Ast, body: int) -> None:
         a.n[cd + 6 + 1] = pky(bsr)
         a.n[cd + 10] = 0
         a.n[cd + 10 + 1] = 0
+        # Zig `resolveGenericBases` `class_defs_by_name`e güncel (çıkarım sonrası) tanımı yeniden koyar
+        m2_remove(ck.cls_orig_ms, 0, csym)
 
 def check_pending_inst(ck: Ck, a: Ast) -> None:
     i: int = 0
@@ -7749,23 +7870,16 @@ def check_class(ck: Ck, a: Ast, idx: int) -> None:
         if pky(sl_at(a, m, 2)) == 0 and sref_eq(a, pk(a.n[m + 0], a.n[m + 0 + 1]), "__init__"):
             check_method_guarded(ck, a, idx, m, True)
     if len(ck.dcode) == before and pky(sl_at(a, cd, 22)) == 0:
-        nun: int = 0
-        usym: int = -1
+        # v2.2.113: Zig de bildirim sırasıyla raporlar (`cls_unas` ekleme sıralı = `cd.fields` sırası)
         for e in range(len(ck.cls_unas.k1)):
             if ck.cls_unas.k1[e] == idx and ck.cls_unas.dead[e] == 0:
-                nun = nun + 1
-                usym = ck.cls_unas.k2[e]
-        if nun > 1:
-            # Zig HashMap yineleme sırası (tanı sırası) taklit edilemez: ≥2 atanmamış alan kapsam dışı
-            raise unsup(ck, "class#unassigned_multi")
-        if nun == 1:
-            mp(ck, "class '")
-            mp_sym(ck, ck.cls_sym[idx])
-            mp(ck, "': the declared field '")
-            mp_sym(ck, usym)
-            mp(ck, "' is never assigned in __init__")
-            mk_fail(ck, "UnassignedField")
-            record_diag(ck, a)
+                mp(ck, "class '")
+                mp_sym(ck, ck.cls_sym[idx])
+                mp(ck, "': the declared field '")
+                mp_sym(ck, ck.cls_unas.k2[e])
+                mp(ck, "' is never assigned in __init__")
+                mk_fail(ck, "UnassignedField")
+                record_diag(ck, a)
     for j in range(pky(ms)):
         m2: int = stmt_at(a, ms, j)
         mn2: int = pk(a.n[m2 + 0], a.n[m2 + 0 + 1])
@@ -7819,6 +7933,7 @@ def receiver_class_name(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
         mod: int = join_syms(ck, segs, len(segs) - 1, 46)
         if m2_get(ck.imod, 0, mod) < 0:
             return -1
+        require_public(ck, mod, segs[len(segs) - 1])
         mangled: int = join_syms(ck, segs, len(segs), 95)
         return class_idx(ck, mangled)
     if a.n[e] != 5:
@@ -14921,6 +15036,10 @@ def ta_subst_te(ck: Ck, a: Ast, te: int, ta_map: Map2, memo: Map2, stack: list[i
         mangled: int = join_syms(ck, full, len(full), 95)
         if m2_get(ta_map, 0, mangled) < 0:
             return te
+        q_mod: int = join_syms(ck, full, len(full) - 1, 46)
+        if not module_exported(ck, q_mod, full[len(full) - 1]):
+            mp_not_public(ck, q_mod, full[len(full) - 1])
+            raise mk_fail(ck, "TypeMismatch")
         return ta_resolve(ck, a, mangled, te, ta_map, memo, stack, mal_map, mal_segs)
     if tag == 3:
         return mk_TypeExpr_optional(a, ta_subst_te(ck, a, a.n[te + 1], ta_map, memo, stack, mal_map, mal_segs))
@@ -15219,6 +15338,11 @@ def type_alias_run(ck: Ck, a: Ast, body: int) -> None:
             mangled: int = sym_lit(ck, pref + sref_str(a, fn_sr))
             if m2_get(ta_map, 0, mangled) < 0:
                 continue
+            fi_mod: int = join_syms(ck, pref_list, len(pref_list), 46)
+            if not module_exported(ck, fi_mod, sym_of(ck, a, fn_sr)):
+                ck.cur_line = a.n[st4 + 1]
+                mp_not_public(ck, fi_mod, sym_of(ck, a, fn_sr))
+                raise mk_fail(ck, "TypeMismatch")
             lsr: int = fn_sr
             if a.n[fn + 2] != -4611686018427387904:
                 lsr = pk(a.n[fn + 2], a.n[fn + 2 + 1])
@@ -17136,6 +17260,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
     ck.o_msg = []
     try:
         ck.sig_empty = new_sig(ck, [], [], 4)
+        load_module_exports(ck, a)
         type_alias_run(ck, a, body)
         generator_desugar_run(ck, a, body)
         nonlocal_desugar_run(ck, a, body)
@@ -17167,6 +17292,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
                 csym_r: int = sym_of(ck, a, pk(a.n[a.n[kn2 + 1] + 0], a.n[a.n[kn2 + 1] + 0 + 1]))
                 if m2_get(ck.gcls, 0, csym_r) < 0:
                     ensure_class_sig(ck, a, class_idx(ck, csym_r))
+        validate_module_exports(ck, a, body)
         check_pending_inst(ck, a)
         resolve_reexport(ck, a, body)
         collect_module_globals(ck, a, body)
@@ -17208,6 +17334,21 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
     if ck.has_any_spawn:
         try:
             check_no_post_spawn_caller_mutation(ck, a, body, -1)
+        except CkUnsupported:
+            return 2
+        except CkErr:
+            ck.depth = 0
+            record_diag(ck, a)
+    # Zig `checkModule` sonu (v2.2.113): hiç çağrılmayan static/classmethod gövdeleri de somutlaştırılıp denetlenir (bildirim sırası; hatalar kaydedilir)
+    for se in range(len(ck.static_meths.k1)):
+        if ck.static_meths.dead[se] != 0:
+            continue
+        s_cls: int = ck.static_meths.k1[se]
+        s_m: int = ck.static_meths.k2[se]
+        s_owner: int = ck.static_owner.vv[m2_get(ck.static_owner, s_cls, s_m)]
+        s_is_cls: bool = ck.static_is_cls.vv[m2_get(ck.static_is_cls, s_cls, s_m)] != 0
+        try:
+            ensure_static_inst(ck, a, s_owner, s_owner, s_m, ck.static_meths.vv[se], s_is_cls)
         except CkUnsupported:
             return 2
         except CkErr:
@@ -17343,9 +17484,10 @@ def nox_ck_bench(seed: int, ns: int, nn: int, m: int) -> int:
 
 # ---- 3.3: `check` farksal köprüsü ----
 # Zig'den düz-dizi olarak itilen (`ast_schema.G`) birleşik modülü denetler (`ck-diff checkm`).
-def nox_ck_check_loaded(body_start: int, body_len: int) -> int:
+def nox_ck_check_loaded(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
     global CG
     CG = ck_renew(CG)
+    CG.exp_sl = pk(exp_start, exp_len)
     try:
         return check_module(CG, loaded_ast(), pk(body_start, body_len))
     except Exception:
@@ -17551,6 +17693,7 @@ def ck_renew(old: Ck) -> Ck:
 def nox_ck_check_loaded_bridge(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
     global CG
     CG = ck_renew(CG)
+    CG.exp_sl = pk(exp_start, exp_len)
     try:
         a: Ast = loaded_ast()
         body_sl: int = pk(body_start, body_len)

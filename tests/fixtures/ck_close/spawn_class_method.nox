@@ -1,0 +1,15 @@
+class S:
+    def __init__(self) -> None:
+        self.n = 1
+
+    @classmethod
+    async def work(cls, x: int) -> int:
+        return x
+
+async def go() -> int:
+    s: S = S()
+    t: Task[int] = spawn s.work(3)
+    return await t
+
+t0: Task[int] = spawn go()
+print(await t0)

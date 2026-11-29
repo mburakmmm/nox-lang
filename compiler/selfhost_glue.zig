@@ -85,7 +85,7 @@ extern fn typecheck_nox_ck_tab_live(rt: ?*anyopaque, which: i64) i64;
 extern fn typecheck_nox_ck_assigns_name(rt: ?*anyopaque, base: i64, off: i64, n: i64) i64;
 extern fn typecheck_nox_ck_mem(rt: ?*anyopaque) i64;
 extern fn typecheck_nox_ck_check(rt: ?*anyopaque) i64;
-extern fn typecheck_nox_ck_check_loaded(rt: ?*anyopaque, body_start: i64, body_len: i64) i64;
+extern fn typecheck_nox_ck_check_loaded(rt: ?*anyopaque, body_start: i64, body_len: i64, exp_start: i64, exp_len: i64) i64;
 extern fn typecheck_nox_ck_text(rt: ?*anyopaque, which: i64, i: i64) i64;
 extern fn typecheck_nox_ck_out_buffer(rt: ?*anyopaque) i64;
 extern fn typecheck_nox_ck_diag_n(rt: ?*anyopaque) i64;
@@ -166,8 +166,8 @@ pub const CheckApi = struct {
         return typecheck_nox_ck_check(self.rt);
     }
     /// Zig'den `Runtime.loadAst` ile yüklenmiş birleşik modülü denetler (aynı durum kodları).
-    pub fn checkLoaded(self: CheckApi, body_start: i64, body_len: i64) i64 {
-        return typecheck_nox_ck_check_loaded(self.rt, body_start, body_len);
+    pub fn checkLoaded(self: CheckApi, body_start: i64, body_len: i64, exp_start: i64, exp_len: i64) i64 {
+        return typecheck_nox_ck_check_loaded(self.rt, body_start, body_len, exp_start, exp_len);
     }
     /// which: 0 sonuç hata kodu adı, 1 sonuç iletisi, 2 i. tanılamanın kodu, 3 i. tanılamanın iletisi.
     pub fn text(self: CheckApi, a: std.mem.Allocator, which: i64, i: i64) ![]u8 {

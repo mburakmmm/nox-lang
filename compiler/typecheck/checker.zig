@@ -643,7 +643,8 @@ pub const Checker = struct {
     generic_methods: std.StringHashMapUnmanaged(GenericMethod) = .{},
     generic_method_names: std.StringHashMapUnmanaged(void) = .{},
     /// `"Sınıf.ad"` → `@staticmethod`/`@classmethod` tanımı (`extractStaticMethods`).
-    static_methods: std.StringHashMapUnmanaged(StaticMethod) = .{},
+    /// v2.2.113: ekleme sıralı (sınıf ve metot bildirim sırası): hiç çağrılmayanların somutlaştırma sırası (IR işlev sırası) deterministik.
+    static_methods: std.StringArrayHashMapUnmanaged(StaticMethod) = .{},
     static_method_names: std.StringHashMapUnmanaged(void) = .{},
     /// `"Sınıf.ad"` → özelliğin (`@property`) ayarlayıcısı (`@ad.setter`, `__setprop_ad`) var mı.
     properties: std.StringHashMapUnmanaged(bool) = .{},
@@ -6147,9 +6148,10 @@ pub const Checker = struct {
         // `enum` sınıflarında kullanılmayan varyantların payload alanları sıfırlı bellekte kalır (yalnızca etiketi eşleşen varyantın alanları okunur): denetim atlanır.
         if (self.diagnostics.items.len == diagnostics_before_init and cd.enum_variants.len == 0) {
             const info = self.classes.get(cd.name).?;
-            var it = info.declared_unassigned.keyIterator();
-            while (it.next()) |name| {
-                try self.recordDiagnostic(self.fail(error.UnassignedField, "class '{s}': the declared field '{s}' is never assigned in __init__", .{ cd.name, name.* }));
+            // v2.2.113: bildirim sırası (önceden HashMap yineleme sırasıydı: ≥2 atanmamış alanda tanı sırası deterministik değildi).
+            for (cd.fields) |fd| {
+                if (!info.declared_unassigned.contains(fd.name)) continue;
+                try self.recordDiagnostic(self.fail(error.UnassignedField, "class '{s}': the declared field '{s}' is never assigned in __init__", .{ cd.name, fd.name }));
             }
         }
         for (cd.methods) |m| {
@@ -7478,7 +7480,8 @@ pub const Checker = struct {
         const resolved_name = if (self.functions.contains(name))
             name
         else if (self.from_imports.get(name)) |mangled|
-            mangled
+            // v2.2.113: `from m import Sınıf` + `Sınıf` değer olarak → yerel sınıf adıyla aynı "undefined variable" (önceden `.?` paniği).
+            (if (self.functions.contains(mangled)) mangled else null)
         else
             null;
         if (resolved_name) |rn| {
@@ -10771,10 +10774,14 @@ pub const Checker = struct {
         // Modül düzeyinde lambda üst-düzey fonksiyona yükselir: yakaladığı değişkenler modül-global olarak terfi edebilenler (üst-düzey `var_decl`) olmalı.
         if (ctx.path.len == 0) {
             if (self.closure_infos.get(inner_path)) |ci| {
+                // v2.2.113: birden fazla ihlalde ada göre en küçüğü bildirilir (önceden HashMap yineleme sırasıydı).
+                var bad: ?[]const u8 = null;
                 for (ci.captures) |cv| {
-                    if (!self.module_globals.contains(cv.name)) {
-                        return self.fail(error.TypeMismatch, "a module-level lambda cannot capture the local variable '{s}' defined inside a loop/block — use the lambda inside a function, or define the variable at the top level", .{cv.name});
-                    }
+                    if (self.module_globals.contains(cv.name)) continue;
+                    if (bad == null or std.mem.lessThan(u8, cv.name, bad.?)) bad = cv.name;
+                }
+                if (bad) |bn| {
+                    return self.fail(error.TypeMismatch, "a module-level lambda cannot capture the local variable '{s}' defined inside a loop/block — use the lambda inside a function, or define the variable at the top level", .{bn});
                 }
             }
         }

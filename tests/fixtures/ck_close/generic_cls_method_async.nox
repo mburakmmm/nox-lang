@@ -1,0 +1,14 @@
+class Box[U]:
+    def __init__(self, u: U) -> None:
+        self.u = u
+
+    async def map[T](self, v: T) -> T:
+        return v
+
+async def go() -> int:
+    b: Box[int] = Box[int](1)
+    t2: Task[int] = spawn b.map(7)
+    return await t2
+
+t: Task[int] = spawn go()
+print(await t)

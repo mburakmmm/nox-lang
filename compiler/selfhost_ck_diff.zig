@@ -456,7 +456,7 @@ pub fn checkLoaded(gpa: std.mem.Allocator, a: std.mem.Allocator, nrt: glue.Runti
     _ = nrt.types().reset();
     nrt.loadAst(flat, src);
     cfg.apply(api);
-    const status = api.checkLoaded(flat.body_start, flat.body_len);
+    const status = api.checkLoaded(flat.body_start, flat.body_len, flat.exp_start, flat.exp_len);
     if (status < 0) {
         std.debug.print("ck-diff: {s}: Nox iç hata (beklenmeyen istisna)\n", .{path});
         return error.Mismatch;

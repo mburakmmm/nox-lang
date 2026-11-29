@@ -2739,3 +2739,17 @@ test "golden(typecheck): dil yüzeyi 2 (v2.2.22) — takma adlar tip denetiminde
         @embedFile("typecheck_cases/ok_type_alias.expected"),
     );
 }
+
+test "golden(typecheck): v2.2.113 — 'from m import Sınıf' ardından 'Sınıf' değer olarak: yerel sınıf gibi 'undefined variable' (önceden panik)" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_from_import_class_as_value.nox"),
+        @embedFile("typecheck_cases/err_from_import_class_as_value.expected"),
+    );
+}
+
+test "golden(typecheck): v2.2.113 — 'from m import JenerikSınıf' değer olarak: 'undefined variable' (önceden panik)" {
+    try expectGolden(
+        @embedFile("typecheck_cases/err_from_import_generic_class_as_value.nox"),
+        @embedFile("typecheck_cases/err_from_import_generic_class_as_value.expected"),
+    );
+}

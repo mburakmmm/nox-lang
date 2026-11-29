@@ -41,7 +41,12 @@ check_out() {
     printf '%s\n' "$out" | sed -n '2,6p'
     return
   fi
-  bad=$(printf '%s\n' "$out" | grep -v '^ck-diff: OK' || true)
+  bad=$(printf '%s\n' "$out" | grep -v '^ck-diff: OK' | grep -vE '^ck-diff: ir backend=[a-z]+ total=[0-9]+ matched=[0-9]+ diff_ir=0 nox_err=0 ' || true)
+  # v2.2.113: Nox denetleyicisi hiçbir yapıda Zig'e düşmez; `unsupported>0` artık regresyondur.
+  if printf '%s\n' "$out" | grep -qE 'unsupported=[1-9]'; then
+    rc=1
+    echo "  unsupported>0 (Nox denetleyicisi bir yapıda Zig'e düştü)"
+  fi
   if [ -z "$first" ] || [ -n "$bad" ]; then
     rc=1
     printf '%s\n' "$bad" | head -n 5
@@ -70,6 +75,12 @@ done
 add_job "repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN ck-diff check"
 # v2.2.110: `--checker zig|nox` `--deny-capability` matrisi (gerçek `build` yolu; değer başına bir iş).
 add_job "deny" "sh scripts/ck_deny_diff.sh $BIN"
+# v2.2.113: `__all__` / dışa aktarım kuralları (yerel modüller `nox.json` ile; `lib*.nox` giriş değil, içe aktarılan modüldür).
+add_job "exports checkm" "$BIN ck-diff checkm tests/fixtures/ck_exports/[oe]*.nox"
+# v2.2.113: Aşama 3 kapanışı (Zig'e düşen son yapılar + statik metot/HashMap sırası) — tanı ve IR (iki backend).
+add_job "close checkm" "$BIN ck-diff checkm tests/fixtures/ck_close/*.nox"
+add_job "close ir qbe" "$BIN ck-diff ir --summary tests/fixtures/ck_close/*.nox 2>/dev/null"
+add_job "close ir llvm" "$BIN ck-diff ir --backend llvm --summary tests/fixtures/ck_close/*.nox 2>/dev/null"
 # v2.2.111: hedef yapılandırması matrisi (freestanding/mobil/wasm/backend). `check` korpusu hızlıdır;
 # modül yükleyen `checkm` yalnız tests/fixtures/ck_target'ta (tam korpus checkm ~15 dk/yapılandırma: elle).
 TGT_FILES=$(ls tests/golden/typecheck_cases/*.nox tests/golden/codegen_cases/*.nox tests/fixtures/ck_deny/*.nox tests/fixtures/ck_target/*.nox | tr '\n' ' ')

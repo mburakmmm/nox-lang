@@ -11,6 +11,17 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.113] - 2026-11-29
+
+### Değiştirilenler / Eklenenler
+- **Selfhost Aşama 3 kapanışı: Nox tip denetleyicisi artık hiçbir yapıda Zig'e düşmez** (24 üreteç kipi × 1500 + depo: `unsupported=0`; `ck_regress.sh` artık `unsupported>0`ı da hata sayar).
+  - **`__all__` / dışa aktarım kuralları Nox'ta:** `requirePublic` (8 nokta: `from` içe aktarma, nitelikli tip/çağrı/jenerik taban/jenerik çağrı/enum/statik alıcı/`spawn mod.f`), `validateModuleExports` ve `type_alias` kapıları; yükleyicinin `__all__` dilimi `ck-diff checkm` ile de geçirilir. `tests/fixtures/ck_exports/` (3 yerel modül + `nox.json` + 20 giriş dosyası).
+  - **Zig düzeltmesi:** `from m import Sınıf` ardından `Sınıf` değer olarak kullanılınca derleyici `.?` ile çöküyordu; artık yerel sınıf adı gibi `undefined variable: Sınıf` (2 yeni typecheck golden).
+  - **Zig'deki HashMap sırası bağımlılıkları deterministik:** atanmamış alan tanıları bildirim sırasıyla; modül düzeyi lambda'nın birden çok yerel yakalamasında ada göre en küçüğü; hiç çağrılmayan static/classmethod somutlaştırma sırası (`static_methods` artık ekleme sıralı) — kod üretimi dışında yalnız tanı/işlev sırası etkilenir.
+  - **Nox'ta eksik olan modül sonu denetimi eklendi:** hiç çağrılmayan static/classmethod gövdeleri de somutlaştırılıp denetlenir (önceden Nox'ta ne tanı ne IR üretiliyordu; `@derive("json")` + çağrılmayan `from_json` IR farkının kökü).
+  - **Kapanan son kapılar:** `class#unassigned_multi`, `lambda#captures_order`, `class#method_features` (dekoratörlü/async jenerik metot; somut `FuncDef` Zig gibi yalnız ad/parametre/dönüş/gövde/`is_async` taşır), `check_args_sig#kwarg`, `check_expr_inner#17` (çağrı dışı `ad=değer`), `check_identifier#fromimport`; `spawn obj.m(...)` Zig `class_defs_by_name` gibi çıkarım öncesi metot tanımını görür (jenerik metot, classmethod `cls`).
+- **Doğrulama:** `tests/fixtures/ck_close/` (15 dosya) + `ck_exports` checkm 35/35, QBE/LLVM IR; elle mutasyon 11 mutant: 9 doğrudan yakalandı, `kwarg` dalı mutantı `unsupported>0` kuralıyla yakalanır, 1 eşdeğer (somut metodun `line` alanı gözlemlenemez); `ck_regress` yeni işler (`exports checkm`, `close checkm`, `close ir qbe/llvm`).
+
 ## [2.2.112] - 2026-11-29
 
 ### Değiştirilenler / Eklenenler
