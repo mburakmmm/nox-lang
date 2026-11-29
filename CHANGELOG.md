@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.112] - 2026-11-29
+
+### Değiştirilenler / Eklenenler
+- **`scripts/ck_regress.sh` paralel + `--quick`:** 24 üreteç kipi, depo, deny matrisi ve 16 hedef işi bağımsız iş olarak `xargs -P` ile (varsayılan çekirdek sayısı, `JOBS=N`) koşar; sonuçlar sabit sırayla toplanır, eksik sonuç da hata sayılır. Kapsam aynı: tam koşu (N=1500) ~65 dk → **~15 dk**; `--quick` (kip başına 200 program, geliştirme döngüsü) ~5 dk.
+- **`scripts/ck_deny_diff.sh` paralel:** 22 deny değeri ayrı işler; 286 hücrenin tamamı yine gerçek `build` yolundan (`--checker zig` / `nox`) karşılaştırılır, hücre sayısı da doğrulanır (~48 sn).
+
 ## [2.2.111] - 2026-11-29
 
 ### Değiştirilenler / Eklenenler
