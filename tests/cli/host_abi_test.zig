@@ -468,3 +468,78 @@ fn peExportNames(gpa: std.mem.Allocator, bytes: []const u8) ![][]const u8 {
     }
     return out;
 }
+
+test "host-abi: @export içermeyen paket --export-public/--export-modules/--specialize ile C'den çağrılır (UR-016.3–16.5)" {
+    if (builtin.os.tag == .windows) return;
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    if (!fileExists(io, "zig-out/lib/noxrt.o")) return;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &buf);
+    const dir = buf[0..len];
+    const obj = try std.fmt.allocPrint(gpa, "{s}/pub.o", .{dir});
+    defer gpa.free(obj);
+    const exe = try std.fmt.allocPrint(gpa, "{s}/pub_host", .{dir});
+    defer gpa.free(exe);
+    const flags = [_][]const u8{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--export-modules", "errors", "--specialize", "first_of[float]=first_f", "--specialize", "Box[float]=FloatBox", "--specialize", "errors.pick[int]=pick_i", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" };
+    const built = try run(gpa, io, &flags);
+    defer gpa.free(built.stdout);
+    defer gpa.free(built.stderr);
+    if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
+    try std.testing.expectEqual(@as(u8, 0), exitCode(built));
+    // atlanan semboller: `*args`, giriş modülü dışındaki sınıf/istisna (özelleştirilen jenerikler raporlanmaz)
+    try std.testing.expect(std.mem.indexOf(u8, built.stderr, "\"name\": \"many\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, built.stderr, "CLASS_OUTSIDE_ENTRY_MODULE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, built.stderr, "\"name\": \"Box\"") == null);
+
+    const cc = run(gpa, io, &.{ "clang", "-I", "include", "tests/compat/host_abi/public/public_host.c", obj, "zig-out/lib/noxrt.o", "-lm", "-pthread", "-o", exe }) catch return; // clang yoksa atla
+    defer gpa.free(cc.stdout);
+    defer gpa.free(cc.stderr);
+    if (exitCode(cc) != 0) {
+        std.debug.print("clang: {s}\n", .{cc.stderr});
+        return error.LinkFailed;
+    }
+    const r = try run(gpa, io, &.{exe});
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    if (exitCode(r) != 0) std.debug.print("host çıktısı:\n{s}{s}\n", .{ r.stdout, r.stderr });
+    try std.testing.expectEqual(@as(u8, 0), exitCode(r));
+    try std.testing.expect(std.mem.indexOf(u8, r.stdout, "ALL OK") != null);
+
+    // `--strict-export`: seçilmiş ama dışa açılamayan sembol derlemeyi durdurur; `--export-select` yalnız seçilenleri açar.
+    const strict = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    defer gpa.free(strict.stdout);
+    defer gpa.free(strict.stderr);
+    try std.testing.expect(exitCode(strict) != 0);
+    try std.testing.expect(std.mem.indexOf(u8, strict.stderr, "lib.many (function): VARARGS_UNSUPPORTED") != null);
+    const sel = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-select", "add,errors.tag", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    defer gpa.free(sel.stdout);
+    defer gpa.free(sel.stderr);
+    if (exitCode(sel) != 0) std.debug.print("noxc: {s}\n", .{sel.stderr});
+    try std.testing.expectEqual(@as(u8, 0), exitCode(sel));
+    // `--export-public` olmadan `--host-abi` gerekliliği
+    const no_abi = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--export-public", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    defer gpa.free(no_abi.stdout);
+    defer gpa.free(no_abi.stderr);
+    try std.testing.expect(exitCode(no_abi) != 0);
+    try std.testing.expect(std.mem.indexOf(u8, no_abi.stderr, "require --host-abi") != null);
+}
+
+test "host-abi: Windows noxrt.lib kendi kendine yeter — runtime + fiber (.drectve) + compiler-rt üyeleri (UR-017)" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const lib: []const u8 = if (fileExists(io, "zig-out/lib/noxrt-windows-x64.lib")) "zig-out/lib/noxrt-windows-x64.lib" else if (fileExists(io, "zig-out/lib/noxrt.lib")) "zig-out/lib/noxrt.lib" else return;
+    const r = run(gpa, io, &.{ "zig", "ar", "t", lib }) catch return; // zig yoksa atla
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    try std.testing.expectEqual(@as(u8, 0), exitCode(r));
+    try std.testing.expect(std.mem.indexOf(u8, r.stdout, "compiler_rt") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.stdout, "swap_winlib") != null);
+    // Yönerge arşivin içindedir (MSVC/lld-link ntdll/ws2_32/crypt32/advapi32'yi kendiliğinden bağlar).
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, lib, gpa, .limited(256 * 1024 * 1024));
+    defer gpa.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "-defaultlib:ntdll -defaultlib:ws2_32 -defaultlib:crypt32 -defaultlib:advapi32") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "nox_swap_context") != null);
+}

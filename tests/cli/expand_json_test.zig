@@ -337,3 +337,108 @@ test "expand --json (UR-014) reports a b\"...\" default as hex" {
     try std.testing.expect(p0.get("has_default").?.bool);
     try std.testing.expectEqualStrings("00016162", p0.get("default").?.object.get("hex").?.string);
 }
+
+// v2.2.116 (UR-016.2): `expand --public-api --json` — `@export` gerektirmeyen semantik public API (şema v2). Fixture: `tests/compat/host_abi/public/`.
+fn findSym(items: []const std.json.Value, module: []const u8, name: []const u8) ?std.json.ObjectMap {
+    for (items) |it| {
+        const o = it.object;
+        if (std.mem.eql(u8, o.get("module").?.string, module) and std.mem.eql(u8, o.get("name").?.string, name)) return o;
+    }
+    return null;
+}
+
+test "expand --public-api --json: paket dizini, parametre türleri, uyumluluk kodları (UR-016.2)" {
+    if (builtin.os.tag == .windows) return;
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--json", "--specialize", "first_of[float]=first_f", "tests/compat/host_abi/public" });
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    if (exitCode(r) != 0) std.debug.print("noxc: {s}\n", .{r.stderr});
+    try std.testing.expectEqual(@as(u8, 0), exitCode(r));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, r.stdout, .{});
+    defer parsed.deinit();
+    const root = parsed.value.object;
+    try std.testing.expectEqual(@as(i64, 2), root.get("schema_version").?.integer);
+    try std.testing.expectEqualStrings("pubpkg", root.get("package").?.string);
+    try std.testing.expectEqualStrings("0.3.1", root.get("version").?.string);
+    try std.testing.expect(root.get("subinterpreter_safe").?.bool);
+    try std.testing.expectEqual(@as(usize, 2), root.get("modules").?.array.items.len);
+    const syms = root.get("symbols").?.array.items;
+    // `_hidden` ve `_secret` raporlanmaz
+    try std.testing.expect(findSym(syms, "lib", "_hidden") == null);
+    const label = findSym(syms, "lib", "label").?;
+    try std.testing.expectEqualStrings("pubpkg.lib.label", label.get("qualified_name").?.string);
+    try std.testing.expectEqualStrings("exportable", label.get("compatibility").?.string);
+    const lp = label.get("params").?.array.items;
+    try std.testing.expectEqualStrings("keyword_only", lp[1].object.get("kind").?.string);
+    try std.testing.expectEqualStrings("bool", lp[1].object.get("default").?.object.get("type").?.string);
+    // `type Score = int` çözülür
+    try std.testing.expectEqualStrings("int", findSym(syms, "lib", "ranked").?.get("return_type").?.string);
+    const many = findSym(syms, "lib", "many").?;
+    try std.testing.expectEqualStrings("unsupported", many.get("compatibility").?.string);
+    try std.testing.expectEqualStrings("VARARGS_UNSUPPORTED", many.get("reason_code").?.string);
+    try std.testing.expectEqualStrings("var_positional", many.get("params").?.array.items[0].object.get("kind").?.string);
+    const box = findSym(syms, "lib", "Box").?;
+    try std.testing.expectEqualStrings("needs_specialization", box.get("compatibility").?.string);
+    try std.testing.expectEqualStrings("GENERIC_REQUIRES_SPECIALIZATION", box.get("reason_code").?.string);
+    const counter = findSym(syms, "lib", "Counter").?;
+    try std.testing.expectEqualStrings("class", counter.get("kind").?.string);
+    try std.testing.expectEqualStrings("instance_locked", counter.get("thread_policy").?.string);
+    try std.testing.expectEqual(@as(usize, 1), counter.get("methods").?.array.items.len); // `_secret` dışa açılmaz
+    try std.testing.expectEqualStrings("exception", findSym(syms, "lib", "BadInput").?.get("kind").?.string);
+    try std.testing.expectEqualStrings("exception", findSym(syms, "errors", "PkgError").?.get("kind").?.string);
+    // UR-016.4: özelleştirilmiş somut imza
+    const ff = findSym(syms, "lib", "first_f").?;
+    try std.testing.expectEqualStrings("exportable", ff.get("compatibility").?.string);
+    try std.testing.expectEqualStrings("first_of[float]", ff.get("specialization_of").?.string);
+    try std.testing.expectEqualStrings("float", ff.get("return_type").?.string);
+}
+
+test "expand --public-api --json: süreç-geneli stdlib içe aktaran modül subinterpreter_safe=false (UR-016.2)" {
+    if (builtin.os.tag == .windows) return;
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "net.nox", .data = "import nox.http\n\ndef ping(url: str) -> int:\n    return len(url)\n" });
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &buf);
+    const src = try std.fmt.allocPrint(gpa, "{s}/net.nox", .{buf[0..len]});
+    defer gpa.free(src);
+    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--json", src });
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    try std.testing.expectEqual(@as(u8, 0), exitCode(r));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, r.stdout, .{});
+    defer parsed.deinit();
+    const root = parsed.value.object;
+    try std.testing.expect(!root.get("subinterpreter_safe").?.bool);
+    try std.testing.expectEqualStrings("nox.http", root.get("unsafe_stdlib_imports").?.array.items[0].string);
+    try std.testing.expect(root.get("package").? == .null);
+}
+
+test "expand --public-api --host-abi --json: --export-public dönüşümünün exports[] bildirimi (UR-016.3)" {
+    if (builtin.os.tag == .windows) return;
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--host-abi", "--json", "--export-modules", "errors", "--specialize", "Box[float]=FloatBox", "--module-name", "pub", "tests/compat/host_abi/public/lib.nox" });
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    if (exitCode(r) != 0) std.debug.print("noxc: {s}\n", .{r.stderr});
+    try std.testing.expectEqual(@as(u8, 0), exitCode(r));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, r.stdout, .{});
+    defer parsed.deinit();
+    const exports = parsed.value.object.get("exports").?.array.items;
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    defer names.deinit(gpa);
+    for (exports) |x| try names.put(gpa, x.object.get("name").?.string, {});
+    for ([_][]const u8{ "add", "label", "ranked", "make_counter", "Counter", "BadInput", "errors_tag", "errors_scale", "FloatBox" }) |n| {
+        if (!names.contains(n)) std.debug.print("eksik: {s}\n", .{n});
+        try std.testing.expect(names.contains(n));
+    }
+    try std.testing.expect(!names.contains("many"));
+    try std.testing.expect(!names.contains("_hidden"));
+    // atlanan semboller stderr'de yapılandırılmış tanı
+    try std.testing.expect(std.mem.indexOf(u8, r.stderr, "\"reason_code\": \"VARARGS_UNSUPPORTED\"") != null);
+}

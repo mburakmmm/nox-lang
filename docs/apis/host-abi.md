@@ -14,6 +14,36 @@ noxc build --emit-shared-lib --host-abi --module-name fastmath src/lib.nox   # .
 ```
 
 Top-level `def`s and `class`es decorated with `@export` are exported (the same set `noxc expand --json` reports). `--host-abi` needs the LLVM backend and a desktop target.
+
+### Exporting an unmodified package (UR-016, v2.2.116)
+
+No `@export` is needed when the compiler is told what to export; the source files are never edited:
+
+```text
+noxc build --backend llvm --emit-obj --host-abi --module-name atlas \
+  --export-public                         # every public (non-`_`) top-level def/class of the entry module
+  --export-modules table,errors           # public functions of other modules (C name `<module>_<fn>`)
+  --export-select values.add,Table        # only these (instead of the two flags above)
+  --specialize "Series[float]=FloatSeries" --specialize "sum_slice[int]=sum_i64"   # concrete generics
+  --strict-export                         # a selected symbol that cannot cross the ABI is an error
+  -o atlas.o values.nox
+```
+
+- Public classes are exported exactly like `@export("instance_locked")` (UR-009); the default thread policy of an unannotated class is `instance_locked`.
+- Functions of other modules get compiler-generated forwarders; classes and exceptions are exported from the entry module only (`CLASS_OUTSIDE_ENTRY_MODULE`).
+- `--specialize "G[T]=Name"` creates a concrete export: for a generic function a forwarder `Name(...)` calling `G[T](...)`, for a generic class a concrete subclass `Name(G[T])`
+  whose constructor and public instance methods forward to the base (methods whose specialised signature cannot cross the ABI are skipped). Qualified bases (`mod.G[T]`) work.
+- Symbols that cannot be exported are skipped with one JSON diagnostic per line on stderr (`{"diagnostic": "export_skipped", "reason_code": ...}`); `--strict-export` fails instead.
+- `noxc expand --public-api --host-abi --json <same flags> <entry.nox>` prints the schema-v1 `exports[]` manifest of exactly that transformation.
+
+`noxc expand --public-api --json [--package <dir>] [--modules m1,m2] [--specialize ...] <file.nox|package-dir>` (schema v2) reports the semantic public API of a
+package without requiring `@export`: per symbol `kind` (`function | class | exception`), `module`, `qualified_name`, `is_async`, `is_generic`, `type_params`,
+`params[]` (`kind` = `positional_only | positional_or_keyword | keyword_only | var_positional | var_keyword`, constant `default`), `return_type` (type aliases and
+imported types resolved, imported names spelled `module.Name`), class `fields`/`constructor`/`methods`, `compatibility` (`exportable | needs_specialization |
+unsupported`) with a deterministic `reason_code` (`GENERIC_REQUIRES_SPECIALIZATION`, `VARARGS_UNSUPPORTED`, `UNSUPPORTED_PARAM_TYPE`, `UNSUPPORTED_RETURN_TYPE`,
+`UNSUPPORTED_METHOD_SIGNATURE`, `ENUM_UNSUPPORTED`, `DATACLASS_UNSUPPORTED`, `NON_LITERAL_DEFAULT`) and `reason_detail`, plus package-level `subinterpreter_safe` /
+`unsafe_stdlib_imports` (transitive `nox.http`, `nox.tls`, `nox.sqlite`, `nox.postgres`, `nox.terminal`, `nox.signal`). Each module is checked through the package's
+own import resolution, so circular imports inside a package keep one identity per module.
 In the shared-library form every symbol except `nox_host_*` is made local (macOS `-exported_symbols_list`, ELF `--version-script`), so two independently built Nox
 extensions can live in one process without symbol clashes. Link an object or static archive yourself with the same export policy.
 
@@ -189,7 +219,12 @@ Contract for Nox code: do not grow the list returned by `as_list()` while the bu
   Standard-library modules that keep process-wide caches (`nox.http`/`nox.tls` pools and CA store, `nox.sqlite`/`nox.postgres` library loaders, `nox.terminal`, `nox.signal`) are **not** isolation-safe and should not be used in an extension that may be loaded into several subinterpreters.
   `tests/compat/host_abi/traps_host.c` runs independent contexts concurrently on several threads.
 - **Windows.** `noxc build --backend llvm --emit-obj|--emit-shared-lib --host-abi --target windows-x64` produces a COFF object / `.dll` + import `.lib`; the DLL exports **exactly** the `nox_host_*` symbols (an explicit `.def` list built from the COFF symbol tables, instead of mingw's export-everything default).
-  Checked on a cross-build (the export table is verified by the test-suite); loading into a CPython `.pyd` on a real Windows machine is still to be validated by NoxPy.
+  **Linking an object into a `.pyd` with MSVC `link` / `lld-link` (UR-017, v2.2.116):** use the self-contained archive `lib/noxrt.lib` (cross builds: `lib/noxrt-windows-x64.lib`) instead of
+  `noxrt.o` + `swap_asm.o`. It bundles the runtime, the fiber context switch (`nox_swap_context`) and Zig's compiler-rt (`___chkstk_ms`, `__divti3`, `__udivti3`, `__modti3`, `__umodti3`,
+  `__stack_chk_fail`), and its fiber member carries `/DEFAULTLIB` directives for the system libraries the runtime needs beyond `kernel32` and the CRT (`ntdll`, `ws2_32`,
+  `crypt32`, `advapi32`), so no extra libraries have to be named: `link /DLL ext.obj fm.obj noxrt.lib` (plus the CRT the extension already uses).
+  Verified on Windows 10 with `lld-link` and no compiler-rt/libgcc: a C host linked against the archive passes the `host.c` suite, and a `.pyd`-style DLL loads with `LoadLibrary`
+  and calls into Nox (debug and release archives).
 
 ## Lifecycle
 
@@ -217,5 +252,5 @@ Types are spelled canonically as written in Nox source: `tuple[int, str]`, `list
 ## Known limits
 
 - Out-of-memory inside the runtime terminates the process (Nox has no unwind tables); integer overflow is recoverable (`NOX_HOST_ERR_OVERFLOW`).
-- Generic exports are not supported. Async tasks: see above for the cooperative-cancel and single-lock limits. Out-of-memory inside the runtime is not recoverable (see above).
+- Generic exports need an explicit `--specialize`. Async tasks: see above for the cooperative-cancel and single-lock limits. Out-of-memory inside the runtime is not recoverable (see above).
 - The static archive form cannot hide the runtime's symbols.

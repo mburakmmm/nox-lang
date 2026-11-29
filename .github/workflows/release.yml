@@ -376,6 +376,8 @@ jobs:
           # KOŞULSUZ ürettiği İKİNCİ nesne dosyası).
           Copy-Item "zig-out\lib\noxrt-freestanding.o" "$stage\lib\"
           Copy-Item "zig-out\lib\swap_asm.o" "$stage\lib\"
+          # v2.2.116 (NoxPy UR-017): MSVC `link` / `lld-link` için kendi kendine yeten arşiv (runtime + `nox_swap_context` + compiler-rt + ntdll/ws2_32/crypt32/advapi32 `.drectve`).
+          Copy-Item "zig-out\lib\noxrt.lib" "$stage\lib\"
           # v2.0.150: WASM çalışma zamanı nesneleri (macOS/Linux paketleme adımıyla aynı gerekçe).
           zig build wasm-rt -Doptimize=ReleaseFast
           if ($LASTEXITCODE -ne 0) { throw "zig build wasm-rt basarisiz (exit $LASTEXITCODE)" }

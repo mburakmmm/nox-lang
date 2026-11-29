@@ -1,0 +1,53 @@
+# UR-016.3–16.5 (v2.2.116): hiç `@export` içermeyen giriş modülü; `noxc build --host-abi --export-public --export-modules errors --specialize ...` ile dışa açılır.
+import errors
+
+type Score = int
+
+class BadInput(Exception):
+    pass
+
+class Counter:
+    def __init__(self, start: int) -> None:
+        self.n = start
+
+    def inc(self, by: int) -> int:
+        if by < 0:
+            raise BadInput("negative")
+        self.n = self.n + by
+        return self.n
+
+    def _secret(self) -> int:
+        return 0
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+def label(s: str, *, loud: bool = False) -> str:
+    if loud:
+        return s + "!"
+    return s
+
+def ranked(s: Score) -> Score:
+    return s * 10
+
+def make_counter(n: int) -> Counter:
+    return Counter(n)
+
+def many(*xs: int) -> int:
+    return len(xs)
+
+def _hidden() -> int:
+    return 1
+
+def first_of[T](a: T, b: T) -> T:
+    return a
+
+class Box[T]:
+    def __init__(self, v: T) -> None:
+        self.v = v
+
+    def get(self) -> T:
+        return self.v
+
+    def twice(self, k: int) -> int:
+        return k * 2

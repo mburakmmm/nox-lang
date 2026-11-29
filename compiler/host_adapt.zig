@@ -73,7 +73,7 @@ pub fn isHostObjectType(te: ast.TypeExpr) bool {
 }
 
 /// Modülün üst-düzey (jenerik/enum olmayan) sınıf adları: kapsayıcı içinde `NOX_HOST_VALUE_HANDLE` olarak geçebilirler (UR-009).
-const ClassSet = std.StringHashMapUnmanaged(void);
+pub const ClassSet = std.StringHashMapUnmanaged(void);
 
 fn collectClassSet(a: std.mem.Allocator, module: ast.Module) !ClassSet {
     var set: ClassSet = .empty;
@@ -119,7 +119,14 @@ fn typeText(a: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), te: ast.Type
     }
 }
 
-fn textOf(a: std.mem.Allocator, te: ast.TypeExpr) std.mem.Allocator.Error!?[]const u8 {
+/// v2.2.116 (UR-016): tip ifadesi host ABI sınırını geçebilir mi (`--export-public` / `expand --public-api` uyumluluk sınıflaması)? `cls`: sınıf örneği
+/// olarak (`NoxHostHandle`) geçebilecek dışa açık sınıflar; `None` yalnız dönüşte.
+pub fn crossable(te: ast.TypeExpr, cls: *const ClassSet, is_ret: bool) bool {
+    if (te == .simple and std.mem.eql(u8, te.simple, "None")) return is_ret;
+    return validElem(te, false, cls);
+}
+
+pub fn textOf(a: std.mem.Allocator, te: ast.TypeExpr) std.mem.Allocator.Error!?[]const u8 {
     var buf: std.ArrayListUnmanaged(u8) = .empty;
     if (!try typeText(a, &buf, te)) return null;
     return buf.items;

@@ -161,7 +161,7 @@ fn resolveImportsImpl(
     var vars_reg: VarRegistry = .empty;
     var aliased: std.StringHashMapUnmanaged(void) = .empty;
     var pkg_canon: PkgCanon = .empty;
-    try loadImportsRecursive(a, env, user_module.body, &loaded, &vars_reg, &aliased, &extra, &module_exports, alias_roots, stdlib_root, project_root, own_name, own_name, if (own_name != null) project_root else null, &pkg_canon);
+    try loadImportsRecursive(a, env, user_module.body, &loaded, &vars_reg, &aliased, &extra, &module_exports, alias_roots, stdlib_root, project_root, own_name, own_name, if (own_name != null) project_root else null, &pkg_canon, null);
 
     const combined = try a.alloc(ast.Stmt, extra.items.len + user_module.body.len);
     @memcpy(combined[0..extra.items.len], extra.items);
@@ -290,6 +290,32 @@ fn canonicalPackageName(
     return if (n.len == 0) null else n;
 }
 
+/// v2.2.116 (UR-016.1): paket kökünde `<kök>/<yol>.nox`; yoksa ve `<kök>/src/<yol>.nox` varsa o (`src/` düzenli paketler). İkisi de yoksa ilk aday döner
+/// (eski hata iletisi korunur).
+fn pkgFile(a: std.mem.Allocator, env: LoadEnv, root: []const u8, rest_segs: []const []const u8) LoadError![]const u8 {
+    const rest = try joinWith(a, rest_segs, '/');
+    const c1 = try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rest });
+    if (env.exists(c1)) return c1;
+    const c2 = try std.fmt.allocPrint(a, "{s}/src/{s}.nox", .{ root, rest });
+    if (env.exists(c2)) return c2;
+    return c1;
+}
+
+/// v2.2.116 (UR-016.1): bağımlılık P'nin kökünde paket-göreli dosya (`<P>/a/b.nox`, yoksa `<P>/src/a/b.nox`). P'nin kendi `requires[]` takma adı olan ilk
+/// segment paket-göreli sayılmaz (takma ad önceliklidir).
+fn packageRelativePath(a: std.mem.Allocator, env: LoadEnv, root: []const u8, segments: []const []const u8) LoadError!?[]const u8 {
+    if (comptime builtin.os.tag == .freestanding) return null;
+    if (project.loadManifest(a, env.io, root)) |m| {
+        for (m.requires) |r| if (std.mem.eql(u8, r.alias, segments[0])) return null;
+    } else |_| {}
+    const rel = try joinWith(a, segments, '/');
+    const c1 = try toNativePath(a, try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rel }));
+    if (env.exists(c1)) return c1;
+    const c2 = try toNativePath(a, try std.fmt.allocPrint(a, "{s}/src/{s}.nox", .{ root, rel }));
+    if (env.exists(c2)) return c2;
+    return null;
+}
+
 fn loadImportsRecursive(
     a: std.mem.Allocator,
     env: LoadEnv,
@@ -306,6 +332,7 @@ fn loadImportsRecursive(
     current_own_name: ?[]const u8,
     current_own_root: ?[]const u8,
     pkg_canon: *PkgCanon,
+    mod_alias_out: ?*RenameMap,
 ) LoadError!void {
     for (stmts) |*stmt_ptr| {
         // Faz U.3: `from X.Y import foo` DA `import X.Y`İLE AYNI dosya
@@ -344,6 +371,48 @@ fn loadImportsRecursive(
                 }
             }
         }
+        // v2.2.116 (noxPY UR-016.1): bir BAĞIMLILIK paketinin (P) içindeki çıplak içe aktarma (`import errors`, `from errors import X`, `import sub.mod`)
+        // P'nin kendi kökünde (`<P>/errors.nox`, yoksa `<P>/src/errors.nox`) çözülür; tüketicinin dizinine hiç düşülmez. Öncelik: `nox.*` → P'nin kendi
+        // `requires[]` takma adları → paket-göreli dosya. Kimlik `P.errors` olur (deyim yerinde yeniden yazılır; adlar `P_errors_*` ile ayrışır, iki kardeş
+        // paketin `errors.nox`u çakışmaz). Takma adsız `import errors` için P'nin gövdesinde `errors` kökü, P'ye özel ve tüketicinin yazamayacağı
+        // `__nox_pkg_<P>__errors` takma adına çevrilir (yerel gölgeleme `shadowedMap` ile korunur).
+        var pkg_rel_path: ?[]const u8 = null;
+        if (alias_roots != null and current_own_name != null and current_own_root != null and segments.len > 0 and
+            !std.mem.eql(u8, segments[0], "nox") and !std.mem.eql(u8, segments[0], current_own_name.?) and
+            !(project_root != null and std.mem.eql(u8, current_own_root.?, project_root.?)))
+        {
+            if (try packageRelativePath(a, env, current_own_root.?, segments)) |path| {
+                const own = current_own_name.?;
+                pkg_rel_path = path;
+                const ns = try a.alloc([]const u8, segments.len + 1);
+                ns[0] = own;
+                @memcpy(ns[1..], segments);
+                const had_alias = switch (stmt_ptr.kind) {
+                    .import_stmt => |*imp| blk: {
+                        imp.segments = ns;
+                        break :blk imp.alias != null;
+                    },
+                    .from_import_stmt => |*fi| blk: {
+                        fi.segments = ns;
+                        break :blk true;
+                    },
+                    else => true,
+                };
+                if (!had_alias) {
+                    const alias_name = try std.fmt.allocPrint(a, "__nox_pkg_{s}__{s}", .{ own, segments[0] });
+                    if (mod_alias_out) |mo| try mo.put(a, segments[0], alias_name);
+                    const key = try std.fmt.allocPrint(a, "\x01pkg-rel\x00{s}", .{alias_name});
+                    if (!loaded.contains(key)) {
+                        try loaded.put(a, key, {});
+                        const asegs = try a.alloc([]const u8, 2);
+                        asegs[0] = own;
+                        asegs[1] = segments[0];
+                        try out.append(a, .{ .kind = .{ .import_stmt = .{ .segments = asegs, .alias = alias_name } }, .line = stmt_ptr.line, .span = stmt_ptr.span });
+                    }
+                }
+                segments = ns;
+            }
+        }
         const stmt = stmt_ptr.*;
 
         const joined_dot = try joinWith(a, segments, '.');
@@ -365,10 +434,13 @@ fn loadImportsRecursive(
         const is_nox_stdlib = segments.len == 0 or std.mem.eql(u8, segments[0], "nox");
         var pkg_root: ?[]const u8 = null;
         const file_path = blk: {
+            if (pkg_rel_path) |pp| {
+                pkg_root = current_own_root.?;
+                break :blk pp;
+            }
             if (forced_root) |root| {
                 pkg_root = root;
-                const rest = try joinWith(a, segments[1..], '/');
-                break :blk try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rest });
+                break :blk try pkgFile(a, env, root, segments[1..]);
             }
             // Faz NN.3: BU paketin KENDİ İÇİNDEYKEN (`current_own_name`
             // set VE `segments[0]` ONA eşitse), tüketicinin `alias_roots`ına
@@ -386,21 +458,22 @@ fn loadImportsRecursive(
                 if (segments.len > 0 and std.mem.eql(u8, segments[0], own) and !legacy_exists) {
                     const root = current_own_root.?;
                     pkg_root = root;
-                    const rest = try joinWith(a, segments[1..], '/');
-                    break :blk try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rest });
+                    break :blk try pkgFile(a, env, root, segments[1..]);
                 }
             }
             if (alias_roots) |roots| {
                 if (!is_nox_stdlib) {
                     if (roots.get(segments[0])) |root| {
                         pkg_root = root;
-                        const rest = try joinWith(a, segments[1..], '/');
-                        break :blk try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rest });
+                        break :blk try pkgFile(a, env, root, segments[1..]);
                     }
                     if (project_root) |proot| {
                         const rel_path = try joinWith(a, segments, '/');
                         const candidate = try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ proot, rel_path });
                         if (env.exists(candidate)) break :blk candidate;
+                        // v2.2.116: `src/` düzenli projeler (`<kök>/src/<yol>.nox`).
+                        const cand_src = try std.fmt.allocPrint(a, "{s}/src/{s}.nox", .{ proot, rel_path });
+                        if (env.exists(cand_src)) break :blk cand_src;
                     }
                     return error.UnknownImportAlias;
                 }
@@ -443,7 +516,8 @@ fn loadImportsRecursive(
         // ÖNCE bu stdlib modülünün KENDİ import'larını özyinelemeli çöz
         // (transitif — bir stdlib modülü başka bir stdlib modülünü import
         // edebilir).
-        try loadImportsRecursive(a, env, stdlib_module.body, loaded, vars_reg, aliased, out, exports, alias_roots, stdlib_root, project_root, project_name, next_own_name, next_own_root, pkg_canon);
+        var child_aliases: RenameMap = .empty;
+        try loadImportsRecursive(a, env, stdlib_module.body, loaded, vars_reg, aliased, out, exports, alias_roots, stdlib_root, project_root, project_name, next_own_name, next_own_root, pkg_canon, &child_aliases);
 
         // Bu modülün KENDİ üst-düzey `func_def`/`class_def` adlarını topla.
         var rename_map: std.StringHashMapUnmanaged([]const u8) = .empty;
@@ -457,6 +531,33 @@ fn loadImportsRecursive(
                 .var_decl => |v| if (v.class_attr == null and !std.mem.eql(u8, v.name, "__all__")) try rename_map.put(a, v.name, try mangleWith(a, segments, v.name)),
                 else => {},
             }
+        }
+        // v2.2.116 (UR-016.1): bu modülün gerçek tanımları (`P_mod_ad`) kaydedilir; bağımlılık gövdelerindeki `from X import n` başvuruları aşağıda
+        // doğrudan bu adlara çevrilir.
+        var def_it = rename_map.valueIterator();
+        while (def_it.next()) |v| try loaded.put(a, try std.fmt.allocPrint(a, "\x02def\x00{s}", .{v.*}), {});
+        // `from X import n [as m]` birleşik modülde global bir bağlamadır: iki kardeş paket aynı adı (ör. kendi `errors.tag`ları) içe aktarınca son
+        // yüklenen kazanırdı. Bağımlılık paketinin gövdesinde `m` başvuruları X'in gerçek tanım adına (`X_n`) çevrilir; X adı kendisi tanımlamıyorsa
+        // (cephe/yeniden dışa aktarma) checker'ın eski çözümü korunur.
+        const in_dependency = next_own_root != null and !(project_root != null and std.mem.eql(u8, next_own_root.?, project_root.?));
+        if (in_dependency) {
+            for (stdlib_module.body) |s2| {
+                const fi = switch (s2.kind) {
+                    .from_import_stmt => |f| f,
+                    else => continue,
+                };
+                for (fi.names) |nm| {
+                    const local = nm.alias orelse nm.name;
+                    if (rename_map.contains(local)) continue;
+                    const mangled = try mangleWith(a, fi.segments, nm.name);
+                    if (loaded.contains(try std.fmt.allocPrint(a, "\x02def\x00{s}", .{mangled}))) try rename_map.put(a, local, mangled);
+                }
+            }
+        }
+        // v2.2.116 (UR-016.1): paket-göreli modül kökleri (`errors` → `__nox_pkg_<P>__errors`); aynı adlı üst-düzey tanım önceliklidir.
+        var ca_it = child_aliases.iterator();
+        while (ca_it.next()) |e| {
+            if (!rename_map.contains(e.key_ptr.*)) try rename_map.put(a, e.key_ptr.*, e.value_ptr.*);
         }
 
         // Şimdi TÜM üst-düzey deyimlerini (kendi `import`ları DAHİL — bu
@@ -559,7 +660,16 @@ fn renameTypeExpr(a: std.mem.Allocator, te: ast.TypeExpr, map: *const RenameMap)
         // `.qualified` dalı) DENETİM ZAMANINDA yapılır, bu ERKEN birleştirme/
         // yeniden-adlandırma geçişinde DEĞİL. Değiştirmeden olduğu gibi
         // bırak.
-        .qualified => te,
+        // v2.2.116 (UR-016.1): yalnızca paket-göreli modül kökü (`errors.PkgError` → `__nox_pkg_<P>__errors.PkgError`) yeniden yazılır.
+        .qualified => |segs| blk: {
+            if (segs.len == 0) break :blk te;
+            const m = map.get(segs[0]) orelse break :blk te;
+            if (!std.mem.startsWith(u8, m, "__nox_pkg_")) break :blk te;
+            const ns = try a.alloc([]const u8, segs.len);
+            ns[0] = m;
+            @memcpy(ns[1..], segs[1..]);
+            break :blk .{ .qualified = ns };
+        },
     };
 }
 
@@ -686,8 +796,18 @@ fn renameStmts(a: std.mem.Allocator, stmts: []const ast.Stmt, map: *const Rename
 fn renameNames(a: std.mem.Allocator, names: []const []const u8, map: *const RenameMap) std.mem.Allocator.Error![]const []const u8 {
     if (names.len == 0) return names;
     const out = try a.alloc([]const u8, names.len);
-    for (names, 0..) |n, i| out[i] = map.get(n) orelse n;
+    for (names, 0..) |n, i| out[i] = try renameDottedName(a, n, map);
     return out;
+}
+
+/// Dize olarak tutulan ad (`except X`, sınıf tabanı): çıplak ad `map`ten; noktalı ad (`errors.PkgError`) yalnızca kökü paket-göreli modül takma adıysa
+/// (`__nox_pkg_*`, v2.2.116 UR-016.1) yeniden yazılır.
+fn renameDottedName(a: std.mem.Allocator, name: []const u8, map: *const RenameMap) std.mem.Allocator.Error![]const u8 {
+    if (map.get(name)) |m| return m;
+    const dot = std.mem.indexOfScalar(u8, name, '.') orelse return name;
+    const m = map.get(name[0..dot]) orelse return name;
+    if (!std.mem.startsWith(u8, m, "__nox_pkg_")) return name;
+    return std.fmt.allocPrint(a, "{s}{s}", .{ m, name[dot..] });
 }
 
 fn renameConsts(a: std.mem.Allocator, consts: []const ast.ConstDecl, map: *const RenameMap) std.mem.Allocator.Error![]const ast.ConstDecl {
@@ -954,7 +1074,7 @@ fn renameStmt(a: std.mem.Allocator, s: ast.Stmt, map: *const RenameMap) std.mem.
             // sınıfıdır (`Exception` GİBİ, `map`de YOKTUR, OLDUĞU GİBİ
             // KALIR) — HER İKİ durumda da checker'ın `self.classes.get(
             // base_name)`i DOĞRU sonucu BULUR.
-            break :blk .{ .class_def = .{ .name = map.get(cd.name).?, .base = if (cd.base) |b| (map.get(b) orelse b) else null, .extra_bases = try renameNames(a, cd.extra_bases, map), .consts = try renameConsts(a, cd.consts, map), .doc = cd.doc, .type_params = cd.type_params, .methods = methods, .fields = fields, .decorators = cd.decorators, .enum_variants = try renameEnumVariants(a, cd.enum_variants, map) } };
+            break :blk .{ .class_def = .{ .name = map.get(cd.name).?, .base = if (cd.base) |b| try renameDottedName(a, b, map) else null, .extra_bases = try renameNames(a, cd.extra_bases, map), .consts = try renameConsts(a, cd.consts, map), .doc = cd.doc, .type_params = cd.type_params, .methods = methods, .fields = fields, .decorators = cd.decorators, .enum_variants = try renameEnumVariants(a, cd.enum_variants, map) } };
         },
         .protocol_def => |pd| blk: {
             const methods = try a.alloc(ast.FuncDef, pd.methods.len);
@@ -970,7 +1090,7 @@ fn renameStmt(a: std.mem.Allocator, s: ast.Stmt, map: *const RenameMap) std.mem.
         .try_stmt => |t| blk: {
             const ecs = try a.alloc(ast.ExceptClause, t.except_clauses.len);
             for (t.except_clauses, 0..) |ec, i| ecs[i] = .{
-                .class_name = if (ec.class_name) |cn| (map.get(cn) orelse cn) else null,
+                .class_name = if (ec.class_name) |cn| try renameDottedName(a, cn, map) else null,
                 .bind_name = ec.bind_name,
                 .body = try renameStmts(a, ec.body, map),
             };

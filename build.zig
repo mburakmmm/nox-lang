@@ -309,8 +309,33 @@ fn addHostedRuntimeChain(
         const install_swap = b.addInstallFile(b.path(swap_o_path), b.fmt("lib/swap_asm-{s}.o", .{install_name}));
         install_swap.step.dependOn(&compile_swap.step);
         b.getInstallStep().dependOn(&install_swap.step);
+        addWindowsSelfContainedLib(b, os_target, optimize, obj, b.fmt("lib/{s}.lib", .{install_name}));
         return .{ .obj = obj, .swap_asm_o_path = b.fmt("lib/swap_asm-{s}.o", .{install_name}) };
     }
+}
+
+/// UR-017 (NoxPy, v2.2.116): Windows için kendi kendine yeten çalışma zamanı arşivi (`noxrt.lib`): runtime nesnesi + fiber bağlamı (`nox_swap_context`) + Zig
+/// compiler-rt. MSVC `link` / `lld-link` `--host-abi --emit-obj` nesnelerini (CPython `.pyd`) yalnızca bu arşiv ve sistem kütüphaneleriyle bağlayabilir
+/// (`ntdll`/`ws2_32`/`crypt32`/`advapi32` fiber üyesindeki `.drectve` yönergesiyle, bkz. `runtime/async_rt/swap_x86_64_winlib.S`). `noxrt.o` + `swap_asm.o`
+/// ayrı dosyaları aynen kurulmaya devam eder (`noxc`nin kendi `zig cc` bağlama yolu değişmez). Yalnız x86-64.
+fn addWindowsSelfContainedLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, obj: *std.Build.Step.Compile, install_rel: []const u8) void {
+    if (target.result.cpu.arch != .x86_64) return;
+    const triple = target.result.zigTriple(b.allocator) catch @panic("OOM");
+    const swap_cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", triple, "-c" });
+    swap_cc.addFileArg(b.path("runtime/async_rt/swap_x86_64_winlib.S"));
+    swap_cc.addArg("-o");
+    const swap_o = swap_cc.addOutputFileArg("swap_winlib.o");
+    const crt_mod = b.createModule(.{ .root_source_file = b.path("runtime/win_host_crt.zig"), .target = target, .optimize = optimize });
+    const crt = b.addLibrary(.{ .name = "noxrt-compiler-rt", .linkage = .static, .root_module = crt_mod });
+    crt.bundle_compiler_rt = true;
+    // `qcsL`: üyeleri ekle, dizin yaz, `L` ile compiler-rt arşivinin üyelerini düzleştir.
+    const ar = b.addSystemCommand(&.{ b.graph.zig_exe, "ar", "qcsL" });
+    const out = ar.addOutputFileArg("noxrt.lib");
+    ar.addFileArg(obj.getEmittedBin());
+    ar.addFileArg(swap_o);
+    ar.addFileArg(crt.getEmittedBin());
+    const install = b.addInstallFile(out, install_rel);
+    b.getInstallStep().dependOn(&install.step);
 }
 
 /// Mobil hosted runtime. Masaüstü `zig build` bu nesnelere bağlı değildir;
@@ -997,6 +1022,7 @@ pub fn build(b: *std.Build) void {
     noxrt.link_data_sections = split_sections;
     noxrt.step.dependOn(&compile_swap_asm.step);
     const install_noxrt = b.addInstallFile(noxrt.getEmittedBin(), "lib/noxrt.o");
+    if (target.result.os.tag == .windows and !is_freestanding) addWindowsSelfContainedLib(b, target, optimize, noxrt, "lib/noxrt.lib");
 
     // v2.2.115: noxc-nightly'nin gömülü çalışma zamanı ayrı derlenir: aynı kaynak, yalnızca `DebugAllocator` yığın izi derinliği varsayılan 0
     // (`-Dnightly-trace-frames=N`). Debug'da her tahsis/serbest bırakmada yakalanan iz, Zig 0.16'nın DWARF unwind önbelleğinde (global arena) hiç

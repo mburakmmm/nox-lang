@@ -546,6 +546,129 @@ test "ucdan uca: farkli takma adla eklenen paket kendi adiyla ic import yapsa da
     }
 }
 
+// v2.2.116 (noxPY UR-016.1): bağımlılık paketinin İÇİNDEKİ çıplak içe aktarma (`import errors`) paketin kendi kökünde (ya da `src/`) çözülür; iki kardeş
+// paketin ve tüketicinin aynı adlı `errors.nox`ları ayrı modüllerdir; nitelikli tip (`errors.PkgError`), `from errors import`, çok segmentli
+// (`import sub.deep`) ve yerel gölgeleme (`errors: int`) çalışır.
+fn writePkgRelFixture(io: std.Io, dir: std.Io.Dir, name: []const u8, prefix: []const u8, tag: []const u8) !void {
+    var buf: [512]u8 = undefined;
+    try dir.writeFile(io, .{ .sub_path = "nox.json", .data = try std.fmt.bufPrint(&buf, "{{\"name\":\"{s}\",\"entry\":\"main.nox\"}}", .{name}) });
+    try dir.createDirPath(io, if (prefix.len == 0) "sub" else "src/sub");
+    var p1: [64]u8 = undefined;
+    var e_buf: [512]u8 = undefined;
+    try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&p1, "{s}errors.nox", .{prefix}), .data = try std.fmt.bufPrint(&e_buf,
+        \\class PkgError(Exception):
+        \\    pass
+        \\
+        \\def tag() -> str:
+        \\    return "{s}"
+        \\
+    , .{tag}) });
+    var p2: [64]u8 = undefined;
+    try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&p2, "{s}sub/deep.nox", .{prefix}), .data =
+        \\def depth() -> int:
+        \\    return 3
+        \\
+    });
+    var p3: [64]u8 = undefined;
+    try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&p3, "{s}values.nox", .{prefix}), .data =
+        \\import errors
+        \\import sub.deep
+        \\from errors import tag
+        \\
+        \\def label(s: str) -> str:
+        \\    if len(s) == 0:
+        \\        raise errors.PkgError("empty")
+        \\    return tag() + ":" + s + ":" + str(sub.deep.depth())
+        \\
+        \\def guarded(s: str) -> str:
+        \\    try:
+        \\        return label(s)
+        \\    except errors.PkgError as e:
+        \\        return "caught " + str(e)
+        \\
+        \\def shadow() -> int:
+        \\    errors: int = 4
+        \\    return errors + 1
+        \\
+        \\def make() -> errors.PkgError:
+        \\    return errors.PkgError("m")
+        \\
+    });
+    try dir.writeFile(io, .{ .sub_path = "main.nox", .data = "print(0)\n" });
+}
+
+test "ucdan uca: bagimlilik icindeki ciplak import paketin kendi kokunde cozulur (UR-016.1)" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var pa = std.testing.tmpDir(.{});
+    defer pa.cleanup();
+    try writePkgRelFixture(io, pa.dir, "pa", "", "A");
+    var pa_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const pa_path = try absPath(io, pa.dir, &pa_buf);
+    try initFixtureRepo(io, std.testing.allocator, pa_path);
+
+    var pb = std.testing.tmpDir(.{});
+    defer pb.cleanup();
+    try writePkgRelFixture(io, pb.dir, "pb", "src/", "B");
+    var pb_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const pb_path = try absPath(io, pb.dir, &pb_buf);
+    try initFixtureRepo(io, std.testing.allocator, pb_path);
+
+    var proj = std.testing.tmpDir(.{});
+    defer proj.cleanup();
+    var proj_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const proj_path = try absPath(io, proj.dir, &proj_buf);
+    const manifest_json = try std.fmt.allocPrint(a,
+        \\{{"name":"proj","entry":"main.nox","requires":[{{"alias":"pa","repo":"{s}","ref":"main"}},{{"alias":"pb","repo":"{s}","ref":"main"}}]}}
+    , .{ pa_path, pb_path });
+    try proj.dir.writeFile(io, .{ .sub_path = "nox.json", .data = manifest_json });
+    try proj.dir.writeFile(io, .{ .sub_path = "errors.nox", .data = "def tag() -> str:\n    return \"P\"\n" });
+    try proj.dir.writeFile(io, .{
+        .sub_path = "main.nox",
+        .data =
+        \\import errors
+        \\import pa.values
+        \\import pb.values
+        \\
+        \\print(errors.tag(), pa.values.label("x"), pb.values.label("y"))
+        \\print(pa.values.guarded(""), pb.values.guarded(""), pa.values.shadow())
+        \\e: pb.errors.PkgError = pb.values.make()
+        \\print(str(e))
+        \\
+        ,
+    });
+
+    var home = std.testing.tmpDir(.{});
+    defer home.cleanup();
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home_path = try absPath(io, home.dir, &home_buf);
+    var env_map = try std.testing.environ.createMap(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put("NOX_HOME", home_path);
+
+    const main_path = try std.fmt.allocPrint(a, "{s}/main.nox", .{proj_path});
+    const bin_path = try builtBin(a, proj_path);
+    for ([_][]const u8{ "llvm", "qbe" }) |backend| {
+        const build_result = try std.process.run(std.testing.allocator, io, .{
+            .argv = &.{ noxcPath(), "build", "--backend", backend, main_path },
+            .environ_map = &env_map,
+        });
+        defer std.testing.allocator.free(build_result.stdout);
+        defer std.testing.allocator.free(build_result.stderr);
+        if (build_result.term != .exited or build_result.term.exited != 0) {
+            std.debug.print("build ({s}) basarisiz, stderr: {s}\n", .{ backend, build_result.stderr });
+        }
+        try std.testing.expect(build_result.term == .exited and build_result.term.exited == 0);
+        const run_result = try std.process.run(std.testing.allocator, io, .{ .argv = &.{bin_path} });
+        defer std.testing.allocator.free(run_result.stdout);
+        defer std.testing.allocator.free(run_result.stderr);
+        try std.testing.expectEqualStrings("P A:x:3 B:y:3\ncaught empty caught empty 5\nm\n", run_result.stdout);
+    }
+}
+
 fn addFixtureCommit(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8, file_name: []const u8, contents: []const u8) !void {
     // `std.Io.Dir.openAbsolute` bu Zig sürümünde YOK — `project.zig`nin
     // `saveLockfile`i GİBİ, `Dir.cwd()`e MUTLAK bir `sub_path` geçmek

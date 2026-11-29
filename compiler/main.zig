@@ -36,6 +36,7 @@ const ast_schema = @import("parser/ast_schema.zig");
 const checker = @import("typecheck/checker.zig");
 const tc_types = @import("typecheck/types.zig");
 const host_adapt = @import("host_adapt.zig");
+const public_api = @import("public_api.zig");
 const ownership = @import("ownership/analysis.zig");
 const codegen = @import("codegen_qbe/codegen.zig");
 const local_escape = @import("codegen_qbe/local_escape.zig");
@@ -70,6 +71,13 @@ var g_tsan: bool = false;
 /// UR-002 (NoxPy): `noxc build --host-abi [--module-name <ad>]` — `include/nox_host.h` sarmalayıcıları (yalnız kütüphane çıktısıyla; bkz. `host_abi.zig`).
 var g_host_abi: bool = false;
 var g_module_name: ?[]const u8 = null;
+/// v2.2.116 (UR-016.3/16.4): `--export-public`, `--export-modules a,b`, `--export-select m.f,C`, `--strict-export`, `--specialize "f[int]=g"` (tekrarlanabilir).
+var g_export_public: bool = false;
+var g_export_modules: ?[]const u8 = null;
+var g_export_select: ?[]const u8 = null;
+var g_strict_export: bool = false;
+var g_specialize_buf: [64][]const u8 = undefined;
+var g_specialize_n: usize = 0;
 var g_use_color: bool = false;
 
 fn detectUseColor(io: std.Io, environ_map: *const std.process.Environ.Map) bool {
@@ -2840,6 +2848,26 @@ fn parseBuildOpts(args: []const []const u8) BuildOpts {
         } else if (std.mem.eql(u8, arg, "--module-name")) {
             i += 1;
             if (i < args.len) g_module_name = args[i];
+        } else if (std.mem.eql(u8, arg, "--export-public")) {
+            g_export_public = true;
+        } else if (std.mem.eql(u8, arg, "--strict-export")) {
+            g_strict_export = true;
+        } else if (std.mem.eql(u8, arg, "--export-modules")) {
+            i += 1;
+            if (i < args.len) g_export_modules = args[i];
+        } else if (std.mem.eql(u8, arg, "--export-select")) {
+            i += 1;
+            if (i < args.len) g_export_select = args[i];
+        } else if (std.mem.eql(u8, arg, "--specialize")) {
+            i += 1;
+            if (i < args.len) {
+                if (g_specialize_n == g_specialize_buf.len) {
+                    printErr("--specialize: at most {d} specializations\n", .{g_specialize_buf.len});
+                    std.process.exit(1);
+                }
+                g_specialize_buf[g_specialize_n] = args[i];
+                g_specialize_n += 1;
+            }
         } else if (opts.path == null) {
             opts.path = arg;
         }
@@ -2931,9 +2959,9 @@ fn isRunnableOnHost(profile: codegen.Profile, target: []const u8) bool {
 /// `parseBuildOpts`in tanıdığı derleme bayrakları: `null` = derleme bayrağı değil; `false` = tek başına bayrak; `true` = bir sonraki argümanı değer olarak alır. `cmdRun`
 /// betik yolunu (ilk bayrak-olmayan argüman) bulmak için kullanır; `parseBuildOpts` ile aynı listede kalmalıdır.
 fn buildFlagTakesValue(arg: []const u8) ?bool {
-    const valued = [_][]const u8{ "-o", "--backend", "--profile", "--target", "--module-name" };
+    const valued = [_][]const u8{ "-o", "--backend", "--profile", "--target", "--module-name", "--export-modules", "--export-select", "--specialize" };
     for (valued) |f| if (std.mem.eql(u8, arg, f)) return true;
-    const bare = [_][]const u8{ "--dump", "-v", "-g", "--release", "--strict-spawn-shared", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi" };
+    const bare = [_][]const u8{ "--dump", "-v", "-g", "--release", "--strict-spawn-shared", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi", "--export-public", "--strict-export" };
     for (bare) |f| if (std.mem.eql(u8, arg, f)) return false;
     return null;
 }
@@ -4013,6 +4041,105 @@ fn cmdCheck(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, args: []co
 /// DOĞRU ayrıştırıldığını/geçerli argümanlar TAŞIDIĞINI DOĞRULAMASI İçİndir.
 /// UR-002 (NoxPy): `@export` taşıyan ÜST-DÜZEY kullanıcı işlevlerini `--host-abi` sarmalayıcı betimleyicilerine çevirir (UR-007 `expand --json` ile AYNI küme). Desteklenen tipler:
 /// `int`, `float`, `bool`, `str`, `bytes` (parametre); dönüşte ayrıca `None`. Başka tip açık iletiyle reddedilir (sınıf/liste/Optional host sınırından geçmez).
+/// v2.2.116 (UR-016.3/16.4): komut satırı bayraklarından `public_api.Spec`.
+fn exportSpecFromFlags(a: std.mem.Allocator) !public_api.Spec {
+    var spec: public_api.Spec = .{ .public = g_export_public, .strict = g_strict_export };
+    if (g_export_modules) |m| spec.modules = try splitCommaList(a, m);
+    if (g_export_select) |s| spec.select = try splitCommaList(a, s);
+    const specs = try a.alloc(public_api.Specialization, g_specialize_n);
+    for (g_specialize_buf[0..g_specialize_n], 0..) |raw, i| {
+        specs[i] = public_api.parseSpecialization(a, raw) catch {
+            printErr("--specialize '{s}': expected 'Name[Type, ...]=ExportName' (e.g. \"Series[float]=FloatSeries\")\n", .{raw});
+            return error.BuildFailed;
+        };
+    }
+    spec.specs = specs;
+    return spec;
+}
+
+fn splitCommaList(a: std.mem.Allocator, s: []const u8) ![]const []const u8 {
+    var out: std.ArrayListUnmanaged([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, s, ',');
+    while (it.next()) |part| {
+        const t = std.mem.trim(u8, part, " ");
+        if (t.len > 0) try out.append(a, t);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// `entry_path`in projesinde noktalı modül adının (`errors`, `sub.deep`, `dep.values`) dosyası: `<kök>/<yol>.nox`, `<kök>/src/<yol>.nox`, ya da ilk segment bir
+/// `requires[]` takma adıysa `nox.lock`taki önbellek dizini (önce `noxc fetch`).
+fn resolveExportModuleFile(io: std.Io, a: std.mem.Allocator, entry_path: []const u8, nox_home: []const u8, dotted: []const u8) ![]const u8 {
+    const cwd_abs = try std.process.currentPathAlloc(io, a);
+    const dir = std.fs.path.dirname(entry_path) orelse ".";
+    const start = if (std.fs.path.isAbsolute(dir)) try a.dupe(u8, dir) else try std.fs.path.resolve(a, &.{ cwd_abs, dir });
+    const root = (try project.findProjectRoot(a, io, start)) orelse start;
+    const rel = try a.dupe(u8, dotted);
+    for (rel) |*c| if (c.* == '.') {
+        c.* = '/';
+    };
+    const c1 = try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ root, rel });
+    if (std.Io.Dir.accessAbsolute(io, c1, .{})) |_| return c1 else |_| {}
+    const c2 = try std.fmt.allocPrint(a, "{s}/src/{s}.nox", .{ root, rel });
+    if (std.Io.Dir.accessAbsolute(io, c2, .{})) |_| return c2 else |_| {}
+    const slash = std.mem.indexOfScalar(u8, rel, '/');
+    if (slash) |sl| {
+        const lock = project.loadLockfile(a, io, root) catch return error.ModuleNotFound;
+        if (project.findLocked(lock, rel[0..sl])) |locked| {
+            const cache = try fetch.cachedDirFor(a, nox_home, locked.repo, locked.resolved);
+            const d1 = try std.fmt.allocPrint(a, "{s}/{s}.nox", .{ cache, rel[sl + 1 ..] });
+            if (std.Io.Dir.accessAbsolute(io, d1, .{})) |_| return d1 else |_| {}
+            const d2 = try std.fmt.allocPrint(a, "{s}/src/{s}.nox", .{ cache, rel[sl + 1 ..] });
+            if (std.Io.Dir.accessAbsolute(io, d2, .{})) |_| return d2 else |_| {}
+        }
+    }
+    return error.ModuleNotFound;
+}
+
+/// `--export-public` & co. dönüşümünü giriş modülüne uygular: plan → atlanan sembol tanıları (stderr, satır başına JSON) → sentezlenen metin kaynağın sonuna
+/// eklenip yeniden ayrıştırılır → `@export` işaretleri. Dönen plan, sonraki her yeniden ayrıştırmadan sonra `public_api.applyMarks` ile yeniden uygulanmalıdır.
+fn applyExportSpec(io: std.Io, a: std.mem.Allocator, user_module: *ast.Module, src: *[]const u8, path_arg: []const u8, nox_home: []const u8) !?public_api.Plan {
+    const spec = try exportSpecFromFlags(a);
+    if (!spec.active()) return null;
+    var wanted: std.StringHashMapUnmanaged(void) = .empty;
+    for (spec.modules) |m| try wanted.put(a, m, {});
+    for (spec.select) |s| if (std.mem.lastIndexOfScalar(u8, s, '.')) |d| try wanted.put(a, s[0..d], {});
+    for (spec.specs) |sp| if (sp.module) |m| try wanted.put(a, m, {});
+    const entry_mod = moduleNameFromPath(path_arg);
+    _ = wanted.remove(entry_mod);
+    var others: std.ArrayListUnmanaged(public_api.ModuleSrc) = .empty;
+    var wit = wanted.keyIterator();
+    while (wit.next()) |k| {
+        const file = resolveExportModuleFile(io, a, path_arg, nox_home, k.*) catch {
+            printErr("--export-modules: module '{s}' not found (looked under the project root, its src/ and locked dependencies; run 'noxc fetch' first)\n", .{k.*});
+            return error.BuildFailed;
+        };
+        const msrc = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(1024 * 1024)) catch {
+            printErr("--export-modules: cannot read '{s}'\n", .{file});
+            return error.BuildFailed;
+        };
+        try others.append(a, .{ .dotted = k.*, .module = try parseUserSource(a, msrc, file) });
+    }
+    const p = try public_api.plan(a, user_module.*, entry_mod, spec, others.items);
+    if (spec.strict) {
+        if (try public_api.strictError(a, p)) |msg| {
+            printErr("{s}", .{msg});
+            return error.BuildFailed;
+        }
+    }
+    if (p.skipped.len > 0) {
+        var ebuf: std.Io.Writer.Allocating = .init(a);
+        for (p.skipped) |s| try public_api.writeSkipJson(&ebuf.writer, s);
+        printErr("{s}", .{ebuf.written()});
+    }
+    if (p.text.len > 0) {
+        src.* = try std.mem.concat(a, u8, &.{ src.*, "\n", p.text });
+        user_module.* = try parseUserSource(a, src.*, path_arg);
+    }
+    try public_api.applyMarks(a, user_module, &p.marks);
+    return p;
+}
+
 fn collectHostExports(a: std.mem.Allocator, user_module: ast.Module, st: *checker.Checker, module_name: []const u8) !codegen.HostAbiOpts {
     for (module_name) |c| {
         if (!(std.ascii.isAlphanumeric(c) or c == '_')) {
@@ -4360,12 +4487,14 @@ fn writeExportMetadataJson(a: std.mem.Allocator, w: *std.Io.Writer, user_module:
         if (!first) try w.writeAll(",");
         first = false;
         try w.writeAll("\n    {\"kind\": \"function\", \"id\": ");
-        const id = try std.fmt.allocPrint(a, "{s}::{s}", .{ module_name, fd.name });
+        // v2.2.116: `--export-public`/`--specialize` ileten sarmalayıcıları (`nox_hcls_<ad>`) C'ye öneksiz adla açılır (`collectHostExports` ile aynı kural).
+        const ename = host_adapt.exportNameOf(fd.name);
+        const id = try std.fmt.allocPrint(a, "{s}::{s}", .{ module_name, ename });
         try writeJsonString(w, id);
         try w.writeAll(", \"name\": ");
-        try writeJsonString(w, fd.name);
+        try writeJsonString(w, ename);
         try w.writeAll(", \"c_symbol\": ");
-        const sym = try std.fmt.allocPrint(a, "nox_host_export_{s}_{s}", .{ module_name, fd.name });
+        const sym = try std.fmt.allocPrint(a, "nox_host_export_{s}_{s}", .{ module_name, ename });
         try writeJsonString(w, sym);
         try w.writeAll(", \"doc\": ");
         if (fd.body.len > 0 and fd.body[0].kind == .expr_stmt and fd.body[0].kind.expr_stmt == .string_lit) {
@@ -4391,28 +4520,544 @@ fn writeExportMetadataJson(a: std.mem.Allocator, w: *std.Io.Writer, user_module:
     try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
 }
 
+/// UR-016.2: süreç-geneli önbellek tutan, alt yorumlayıcılarla (subinterpreter) güvenli olmayan stdlib modülleri (`docs/apis/host-abi.md`, UR-013).
+const unsafe_stdlib_modules = [_][]const u8{ "nox.http", "nox.tls", "nox.sqlite", "nox.postgres", "nox.terminal", "nox.signal" };
+
+fn isTestOrToolPath(rel: []const u8) bool {
+    var it = std.mem.splitAny(u8, rel, "/\\");
+    while (it.next()) |part| {
+        for ([_][]const u8{ "tests", "test", "examples", "example", "benchmarks", "bench", "docs", "scripts", ".nox", ".git", "node_modules", "zig-out", "vendor" }) |d| if (std.mem.eql(u8, part, d)) return true;
+    }
+    const base = std.fs.path.basename(rel);
+    return std.mem.startsWith(u8, base, "test_") or std.mem.endsWith(u8, base, "_test.nox");
+}
+
+fn underscoredDots(a: std.mem.Allocator, dotted: []const u8) ![]const u8 {
+    const out = try a.dupe(u8, dotted);
+    for (out) |*c| if (c.* == '.') {
+        c.* = '_';
+    };
+    return out;
+}
+
+/// `values.nox` → `values`, `src/sub/deep.nox` → `sub.deep` (kökten göreli).
+fn dottedModuleName(a: std.mem.Allocator, rel: []const u8) ![]const u8 {
+    var r = rel;
+    if (std.mem.startsWith(u8, r, "src/")) r = r[4..];
+    if (std.mem.endsWith(u8, r, ".nox")) r = r[0 .. r.len - 4];
+    const out = try a.dupe(u8, r);
+    for (out) |*c| if (c.* == '/' or c.* == '\\') {
+        c.* = '.';
+    };
+    return out;
+}
+
+/// Birleşik modülde başka modüllerden gelen adlar mangled'dır (`errors_FieldError`); rapordaki tipler noktalı yazılır (`errors.FieldError`).
+const Demangle = struct {
+    prefixes: std.ArrayListUnmanaged([2][]const u8) = .empty,
+
+    fn build(a: std.mem.Allocator, module: ast.Module) !Demangle {
+        var d: Demangle = .{};
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        for (module.body) |st| {
+            const segs = switch (st.kind) {
+                .import_stmt => |imp| imp.segments,
+                .from_import_stmt => |fi| fi.segments,
+                else => continue,
+            };
+            if (segs.len == 0) continue;
+            var us: std.ArrayListUnmanaged(u8) = .empty;
+            var dt: std.ArrayListUnmanaged(u8) = .empty;
+            for (segs, 0..) |sg, i| {
+                if (i > 0) try dt.append(a, '.');
+                try us.appendSlice(a, sg);
+                try us.append(a, '_');
+                try dt.appendSlice(a, sg);
+            }
+            try dt.append(a, '.');
+            if (seen.contains(us.items)) continue;
+            try seen.put(a, us.items, {});
+            try d.prefixes.append(a, .{ us.items, dt.items });
+        }
+        // En uzun önek önce (`a_b_` `a_`dan önce eşleşmeli).
+        std.mem.sort([2][]const u8, d.prefixes.items, {}, struct {
+            fn less(_: void, x: [2][]const u8, y: [2][]const u8) bool {
+                return x[0].len > y[0].len;
+            }
+        }.less);
+        return d;
+    }
+
+    fn apply(self: Demangle, a: std.mem.Allocator, s: []const u8) ![]const u8 {
+        var out: std.ArrayListUnmanaged(u8) = .empty;
+        var i: usize = 0;
+        while (i < s.len) {
+            if (std.ascii.isAlphabetic(s[i]) or s[i] == '_') {
+                var j = i;
+                while (j < s.len and (std.ascii.isAlphanumeric(s[j]) or s[j] == '_')) j += 1;
+                const tok = s[i..j];
+                var done = false;
+                for (self.prefixes.items) |p| {
+                    if (tok.len > p[0].len and std.mem.startsWith(u8, tok, p[0])) {
+                        try out.appendSlice(a, p[1]);
+                        try out.appendSlice(a, tok[p[0].len..]);
+                        done = true;
+                        break;
+                    }
+                }
+                if (!done) try out.appendSlice(a, tok);
+                i = j;
+            } else {
+                try out.append(a, s[i]);
+                i += 1;
+            }
+        }
+        return out.items;
+    }
+};
+
+const PublicApiCtx = struct {
+    a: std.mem.Allocator,
+    w: *std.Io.Writer,
+    st: *checker.Checker,
+    dm: Demangle,
+    al: public_api.Aliases,
+    cls: host_adapt.ClassSet,
+    orig: ast.Module,
+    /// Denetlenmiş birleşik modül ve bu modülün ad öneki (`table_`; sanal giriş üzerinden yüklendiğinde). Tipler buradaki (yeniden adlandırılmış) tanımlardan çözülür.
+    merged: ast.Module,
+    prefix: []const u8,
+    module: []const u8,
+    package: ?[]const u8,
+    file: []const u8,
+    first: *bool,
+
+    fn sep(self: PublicApiCtx) !void {
+        if (!self.first.*) try self.w.writeAll(",");
+        self.first.* = false;
+        try self.w.writeAll("\n    ");
+    }
+
+    /// `mte`: birleşik modüldeki (yeniden adlandırılmış) tip; çözülemezse `te`nin (kaynak) yüzey yazımı.
+    fn typeStr2(self: PublicApiCtx, te: ast.TypeExpr, mte: ?ast.TypeExpr, subst: ?*const public_api.Aliases) ![]const u8 {
+        if (subst == null) {
+            if (self.st.resolveTypeExpr(mte orelse te)) |t| {
+                var buf: std.Io.Writer.Allocating = .init(self.a);
+                try formatCanonicalType(self.st, t, &buf.writer);
+                return self.dm.apply(self.a, buf.written());
+            } else |_| {}
+        }
+        return (try public_api.typeText(self.a, te, &self.al, subst)) orelse "?";
+    }
+
+    fn typeStr(self: PublicApiCtx, te: ast.TypeExpr, subst: ?*const public_api.Aliases) ![]const u8 {
+        return self.typeStr2(te, null, subst);
+    }
+
+    fn mergedTop(self: PublicApiCtx, name: []const u8) ?ast.Stmt {
+        const full = std.fmt.allocPrint(self.a, "{s}{s}", .{ self.prefix, name }) catch return null;
+        for (self.merged.body) |st| switch (st.kind) {
+            .func_def => |fd| if (std.mem.eql(u8, fd.name, full)) return st,
+            .class_def => |cd| if (std.mem.eql(u8, cd.name, full)) return st,
+            else => {},
+        };
+        return null;
+    }
+
+    fn mergedMethod(self: PublicApiCtx, class_name: []const u8, m: ast.FuncDef) ?ast.FuncDef {
+        const st = self.mergedTop(class_name) orelse return null;
+        if (st.kind != .class_def) return null;
+        for (st.kind.class_def.methods) |mm| if (std.mem.eql(u8, mm.name, m.name) and mm.params.len == m.params.len) return mm;
+        return null;
+    }
+
+    fn qualified(self: PublicApiCtx, name: []const u8) ![]const u8 {
+        if (self.package) |p| return std.fmt.allocPrint(self.a, "{s}.{s}.{s}", .{ p, self.module, name });
+        return std.fmt.allocPrint(self.a, "{s}.{s}", .{ self.module, name });
+    }
+
+    fn params(self: PublicApiCtx, ps: []const ast.Param, mps: ?[]const ast.Param, subst: ?*const public_api.Aliases) !void {
+        const w = self.w;
+        try w.writeAll("[");
+        for (ps, 0..) |p, i| {
+            if (i > 0) try w.writeAll(", ");
+            try w.writeAll("{\"name\": ");
+            try writeJsonString(w, p.name);
+            try w.writeAll(", \"type\": ");
+            const mte: ?ast.TypeExpr = if (mps) |m| (if (i < m.len) m[i].type_expr else null) else null;
+            try writeJsonString(w, try self.typeStr2(p.type_expr, mte, subst));
+            const kind: []const u8 = if (p.variadic) "var_positional" else if (p.var_kw) "var_keyword" else if (p.kw_only) "keyword_only" else if (p.pos_only) "positional_only" else "positional_or_keyword";
+            try w.print(", \"kind\": \"{s}\", \"default\": ", .{kind});
+            try writeDefaultJson(w, p.default);
+            try w.writeAll("}");
+        }
+        try w.writeAll("]");
+    }
+
+    fn compat(self: PublicApiCtx, c: public_api.Compat) !void {
+        try self.w.print(", \"compatibility\": \"{s}\", \"reason_code\": ", .{c.statusName()});
+        if (c.reason) |r| try writeJsonString(self.w, r) else try self.w.writeAll("null");
+        try self.w.writeAll(", \"reason_detail\": ");
+        if (c.detail) |d| try writeJsonString(self.w, d) else try self.w.writeAll("null");
+    }
+
+    fn span(self: PublicApiCtx, line: u32) !void {
+        try self.w.writeAll(", \"span\": {\"file\": ");
+        try writeJsonString(self.w, self.file);
+        try self.w.print(", \"line\": {d}, \"column\": 1}}", .{line});
+    }
+
+    fn function(self: PublicApiCtx, fd: ast.FuncDef, line: u32, name: []const u8, subst: ?*const public_api.Aliases, spec_of: ?[]const u8) !void {
+        const w = self.w;
+        try self.sep();
+        try w.writeAll("{\"kind\": \"function\", \"module\": ");
+        try writeJsonString(w, self.module);
+        try w.writeAll(", \"name\": ");
+        try writeJsonString(w, name);
+        try w.writeAll(", \"qualified_name\": ");
+        try writeJsonString(w, try self.qualified(name));
+        if (spec_of) |so| {
+            try w.writeAll(", \"specialization_of\": ");
+            try writeJsonString(w, so);
+        }
+        const generic = fd.type_params.len > 0 and subst == null;
+        try w.print(", \"is_async\": {s}, \"is_generic\": {s}, \"type_params\": [", .{ if (fd.is_async) "true" else "false", if (generic) "true" else "false" });
+        if (generic) for (fd.type_params, 0..) |tp, i| {
+            if (i > 0) try w.writeAll(", ");
+            try writeJsonString(w, tp);
+        };
+        try w.writeAll("], \"params\": ");
+        // Somut (jenerik olmayan) işlevlerde tipler checker'ın çözdüğü birleşik tanımdan (takma adlar/içe aktarılan tipler çözülmüş); diğerlerinde yüzey yazımından.
+        const mfd: ?ast.FuncDef = if (self.mergedTop(fd.name)) |ms| (if (ms.kind == .func_def) ms.kind.func_def else null) else null;
+        try self.params(fd.params, if (mfd) |m| m.params else null, subst);
+        try w.writeAll(", \"return_type\": ");
+        try writeJsonString(w, try self.typeStr2(fd.return_type, if (mfd) |m| m.return_type else null, subst));
+        try self.compat(try public_api.funcCompat(self.a, fd, &self.al, subst, &self.cls, false));
+        try w.writeAll(", \"doc\": ");
+        if (docOf(fd)) |d| try writeJsonString(w, d) else try w.writeAll("null");
+        try self.span(line);
+        try w.writeAll("}");
+    }
+
+    fn class(self: PublicApiCtx, cd: ast.ClassDef, line: u32) !void {
+        const w = self.w;
+        try self.sep();
+        const is_exc = host_adapt.isExceptionClass(self.orig, cd);
+        try w.writeAll("{\"kind\": ");
+        try writeJsonString(w, if (is_exc) "exception" else "class");
+        try w.writeAll(", \"module\": ");
+        try writeJsonString(w, self.module);
+        try w.writeAll(", \"name\": ");
+        try writeJsonString(w, cd.name);
+        try w.writeAll(", \"qualified_name\": ");
+        try writeJsonString(w, try self.qualified(cd.name));
+        try w.print(", \"is_generic\": {s}, \"type_params\": [", .{if (cd.type_params.len > 0) "true" else "false"});
+        for (cd.type_params, 0..) |tp, i| {
+            if (i > 0) try w.writeAll(", ");
+            try writeJsonString(w, tp);
+        }
+        try w.print("], \"is_exception\": {s}, \"base\": ", .{if (is_exc) "true" else "false"});
+        if (cd.base) |b| try writeJsonString(w, b) else try w.writeAll("null");
+        var policy: []const u8 = "instance_locked";
+        for (cd.decorators) |d| if (std.mem.eql(u8, d.name, "export") and d.args.len > 0 and d.args[0] == .string_lit) {
+            policy = d.args[0].string_lit;
+        };
+        try w.writeAll(", \"thread_policy\": ");
+        try writeJsonString(w, policy);
+        try w.writeAll(", \"fields\": [");
+        const mcd: ?ast.ClassDef = if (self.mergedTop(cd.name)) |ms| (if (ms.kind == .class_def) ms.kind.class_def else null) else null;
+        for (cd.fields, 0..) |f, i| {
+            if (i > 0) try w.writeAll(", ");
+            try w.writeAll("{\"name\": ");
+            try writeJsonString(w, f.name);
+            try w.writeAll(", \"type\": ");
+            const mte: ?ast.TypeExpr = if (mcd) |m| (if (i < m.fields.len) m.fields[i].type_expr else null) else null;
+            try writeJsonString(w, try self.typeStr2(f.type_expr, mte, null));
+            try w.writeAll("}");
+        }
+        try w.writeAll("]");
+        const plan = if (is_exc or cd.type_params.len > 0 or cd.enum_variants.len > 0) null else try public_api.classPlanFor(self.a, self.orig, cd);
+        try w.writeAll(", \"constructor\": ");
+        if (plan) |cp| {
+            try w.writeAll("{\"params\": ");
+            const mctor: ?ast.FuncDef = if (cp.ctor) |c| self.mergedMethod(cd.name, c) else null;
+            try self.params(cp.ctor_params, if (mctor) |m| (if (m.params.len > 0) m.params[1..] else m.params) else null, null);
+            try w.writeAll("}, \"methods\": [");
+            for (cp.methods, 0..) |mp, i| {
+                if (i > 0) try w.writeAll(", ");
+                try w.writeAll("{\"name\": ");
+                try writeJsonString(w, mp.name);
+                try w.print(", \"method_kind\": \"{s}\", \"is_async\": {s}, \"params\": ", .{ host_adapt.methodKindName(mp.kind), if (mp.fd.is_async) "true" else "false" });
+                const mm = self.mergedMethod(cd.name, mp.fd);
+                const drop: usize = if (mp.kind == .staticmethod) 0 else 1;
+                try self.params(mp.params, if (mm) |m| (if (m.params.len >= drop) m.params[drop..] else m.params) else null, null);
+                try w.writeAll(", \"return_type\": ");
+                try writeJsonString(w, if (mp.kind == .property_set) "None" else try self.typeStr2(mp.fd.return_type, if (mm) |m| m.return_type else null, null));
+                try self.compat(try public_api.funcCompat(self.a, mp.fd, &self.al, null, &self.cls, mp.kind != .staticmethod));
+                try w.writeAll("}");
+            }
+            try w.writeAll("]");
+        } else try w.writeAll("null, \"methods\": []");
+        try self.compat(try public_api.classCompat(self.a, self.orig, cd, &self.al, &self.cls));
+        try w.writeAll(", \"doc\": ");
+        if (cd.doc) |d| try writeJsonString(w, d) else try w.writeAll("null");
+        try self.span(line);
+        try w.writeAll("}");
+    }
+};
+
+/// UR-016.2: `noxc expand --public-api --json`. Her modül kendi dosyasından (proje kökü + bağımlılıklar `noxc check` ile aynı çözümlemeyle) denetlenir;
+/// semboller `@export` gerektirmeden public (`_` ile başlamayan) üst-düzey işlev/sınıf/istisnalardır.
+fn cmdPublicApi(io: std.Io, a: std.mem.Allocator, target: []const u8, package_dir: ?[]const u8, modules_filter: ?[]const u8, nox_home: []const u8, resource_dirs: project.ResourceDirs, fetch_policy: fetch.FetchPolicy) !void {
+    const cwd_abs = try std.process.currentPathAlloc(io, a);
+    const abs_target = if (std.fs.path.isAbsolute(target)) try a.dupe(u8, target) else try std.fs.path.resolve(a, &.{ cwd_abs, target });
+    const is_dir = blk: {
+        var d = std.Io.Dir.openDirAbsolute(io, abs_target, .{}) catch break :blk false;
+        d.close(io);
+        break :blk true;
+    };
+    const root: ?[]const u8 = if (package_dir) |pd|
+        (if (std.fs.path.isAbsolute(pd)) try a.dupe(u8, pd) else try std.fs.path.resolve(a, &.{ cwd_abs, pd }))
+    else if (is_dir)
+        abs_target
+    else
+        try project.findProjectRoot(a, io, std.fs.path.dirname(abs_target) orelse cwd_abs);
+    // Modül listesi: paket dizininde tüm `.nox` dosyaları (test/örnek/araç dizinleri hariç); tek dosyada yalnızca o.
+    var files: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (is_dir) {
+        var dir = std.Io.Dir.openDirAbsolute(io, abs_target, .{ .iterate = true }) catch {
+            printErr("expand --public-api: cannot open '{s}'\n", .{target});
+            std.process.exit(1);
+        };
+        defer dir.close(io);
+        var walker = try dir.walk(a);
+        defer walker.deinit();
+        while (try walker.next(io)) |entry| {
+            if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".nox")) continue;
+            if (isTestOrToolPath(entry.path)) continue;
+            try files.append(a, try std.fmt.allocPrint(a, "{s}/{s}", .{ abs_target, entry.path }));
+        }
+        std.mem.sort([]const u8, files.items, {}, struct {
+            fn less(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.order(u8, x, y) == .lt;
+            }
+        }.less);
+    } else try files.append(a, abs_target);
+    const filter: []const []const u8 = if (modules_filter) |m| try splitCommaList(a, m) else &.{};
+
+    var pkg_name: ?[]const u8 = null;
+    var pkg_version: ?[]const u8 = null;
+    if (root) |r| {
+        if (project.loadManifest(a, io, r)) |m| {
+            if (m.name.len > 0) pkg_name = m.name;
+        } else |_| {}
+        const mpath = try std.fmt.allocPrint(a, "{s}/nox.json", .{r});
+        if (std.Io.Dir.cwd().readFileAlloc(io, mpath, a, .limited(1024 * 1024))) |bytes| {
+            if (std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{})) |v| {
+                if (v == .object) if (v.object.get("version")) |ver| if (ver == .string) {
+                    pkg_version = ver.string;
+                };
+            } else |_| {}
+        } else |_| {}
+    }
+
+    const spec = exportSpecFromFlags(a) catch std.process.exit(1);
+    var out: std.Io.Writer.Allocating = .init(a);
+    const w = &out.writer;
+    var mod_names: std.ArrayListUnmanaged([]const u8) = .empty;
+    var unsafe: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var first = true;
+    try w.writeAll("{\n  \"schema_version\": 2,\n  \"compiler\": ");
+    try writeJsonString(w, try std.fmt.allocPrint(a, "noxc {s}", .{build_options.version}));
+    try w.writeAll(",\n  \"package\": ");
+    if (pkg_name) |p| try writeJsonString(w, p) else try w.writeAll("null");
+    try w.writeAll(",\n  \"version\": ");
+    if (pkg_version) |v| try writeJsonString(w, v) else try w.writeAll("null");
+    var sym_buf: std.Io.Writer.Allocating = .init(a);
+    for (files.items) |file| {
+        const rel = if (root) |r| (if (std.mem.startsWith(u8, file, r) and file.len > r.len + 1) file[r.len + 1 ..] else std.fs.path.basename(file)) else std.fs.path.basename(file);
+        const dotted = try dottedModuleName(a, rel);
+        if (filter.len > 0) {
+            var keep = false;
+            for (filter) |f| if (std.mem.eql(u8, f, dotted)) {
+                keep = true;
+            };
+            if (!keep) continue;
+        }
+        const src = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(1024 * 1024)) catch {
+            printErr("expand --public-api: cannot read '{s}'\n", .{file});
+            std.process.exit(1);
+        };
+        const orig = parseUserSource(a, src, file) catch std.process.exit(1);
+        // Projede modül, kökteki sanal bir `import <modül>` girişi üzerinden yüklenir: paket içi döngüsel içe aktarmalarda (table ↔ reshape) tüm modüller tek
+        // kimlikle görünür (giriş olarak denetlenen modül ikinci bir kopya olurdu). Projesiz tek dosya doğrudan giriştir.
+        var prefix: []const u8 = "";
+        const merged = if (root) |r| blk: {
+            const vpath = try std.fmt.allocPrint(a, "{s}/__nox_public_api__.nox", .{r});
+            const vsrc = try std.fmt.allocPrint(a, "import {s}\n", .{dotted});
+            const vmod = parseUserSource(a, vsrc, vpath) catch std.process.exit(1);
+            prefix = try std.fmt.allocPrint(a, "{s}_", .{try underscoredDots(a, dotted)});
+            break :blk resolveImportsForBuild(io, a, vmod, vpath, nox_home, resource_dirs, fetch_policy) catch std.process.exit(1);
+        } else blk: {
+            const fresh = parseUserSource(a, src, file) catch std.process.exit(1);
+            break :blk resolveImportsForBuild(io, a, fresh, file, nox_home, resource_dirs, fetch_policy) catch std.process.exit(1);
+        };
+        var st = checker.Checker.init(a);
+        applyDeniedCapabilities(&st);
+        st.checkModule(merged) catch |e| {
+            printErr("{s}: type error ({t}): {s}\n", .{ rel, e, st.diagnostic orelse "(no message)" });
+            std.process.exit(1);
+        };
+        if (st.diagnostics.items.len > 0) {
+            for (st.diagnostics.items) |d| printErr("{s}: type error ({t}): {s}\n", .{ rel, d.code, d.message });
+            std.process.exit(1);
+        }
+        try mod_names.append(a, dotted);
+        for (merged.body) |s2| {
+            const segs = switch (s2.kind) {
+                .import_stmt => |imp| imp.segments,
+                .from_import_stmt => |fi| fi.segments,
+                else => continue,
+            };
+            var j: std.ArrayListUnmanaged(u8) = .empty;
+            for (segs, 0..) |sg, i| {
+                if (i > 0) try j.append(a, '.');
+                try j.appendSlice(a, sg);
+            }
+            for (unsafe_stdlib_modules) |um| {
+                if (std.mem.eql(u8, j.items, um) or (j.items.len > um.len and std.mem.startsWith(u8, j.items, um) and j.items[um.len] == '.')) try unsafe.put(a, um, {});
+            }
+        }
+        const al = try public_api.collectAliases(a, orig);
+        const ctx: PublicApiCtx = .{ .a = a, .w = &sym_buf.writer, .st = &st, .dm = try Demangle.build(a, merged), .al = al, .cls = try public_api.exportableClassSet(a, orig, &al), .orig = orig, .merged = merged, .prefix = prefix, .module = dotted, .package = pkg_name, .file = rel, .first = &first };
+        // Enum varyant kurucuları (`Outcome__Err`) ayrıştırıcının sentezidir; sınıf kaydıyla birlikte raporlanır.
+        var enum_prefixes: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (orig.body) |s2| if (s2.kind == .class_def and s2.kind.class_def.enum_variants.len > 0) try enum_prefixes.append(a, try std.fmt.allocPrint(a, "{s}__", .{s2.kind.class_def.name}));
+        for (orig.body) |s2| switch (s2.kind) {
+            .func_def => |fd| if (public_api.isPublicName(fd.name)) {
+                var synth = false;
+                for (enum_prefixes.items) |ep| if (std.mem.startsWith(u8, fd.name, ep)) {
+                    synth = true;
+                };
+                if (!synth) try ctx.function(fd, if (fd.line != 0) fd.line else s2.line, fd.name, null, null);
+            },
+            .class_def => |cd| if (public_api.isPublicName(cd.name)) try ctx.class(cd, s2.line),
+            else => {},
+        };
+        // UR-016.4: `--specialize` ile verilen somut örnekler `exportable` imzalarıyla raporlanır.
+        for (spec.specs) |sp| {
+            if (!std.mem.eql(u8, sp.module orelse dotted, dotted)) continue;
+            for (orig.body) |s2| switch (s2.kind) {
+                .func_def => |fd| if (std.mem.eql(u8, fd.name, sp.base) and fd.type_params.len == sp.args.len) {
+                    var subst: public_api.Aliases = .empty;
+                    for (fd.type_params, 0..) |tp, i| try subst.put(a, tp, sp.args[i]);
+                    try ctx.function(fd, if (fd.line != 0) fd.line else s2.line, sp.name, &subst, try std.fmt.allocPrint(a, "{s}[{s}]", .{ sp.base, sp.args_text }));
+                },
+                else => {},
+            };
+        }
+    }
+    try w.writeAll(",\n  \"modules\": [");
+    for (mod_names.items, 0..) |m, i| {
+        if (i > 0) try w.writeAll(", ");
+        try writeJsonString(w, m);
+    }
+    try w.print("],\n  \"subinterpreter_safe\": {s},\n  \"unsafe_stdlib_imports\": [", .{if (unsafe.count() == 0) "true" else "false"});
+    for (unsafe.keys(), 0..) |u, i| {
+        if (i > 0) try w.writeAll(", ");
+        try writeJsonString(w, u);
+    }
+    try w.writeAll("],\n  \"symbols\": [");
+    try w.writeAll(sym_buf.written());
+    try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
+    var stdout_buf: [4096]u8 = undefined;
+    var sw = std.Io.File.stdout().writer(io, &stdout_buf);
+    try sw.interface.writeAll(out.written());
+    try sw.interface.flush();
+}
+
 fn cmdExpand(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, args: []const []const u8, nox_home: []const u8, resource_dirs: project.ResourceDirs, fetch_policy: fetch.FetchPolicy) !void {
+    _ = gpa;
     var json = false;
+    var public_api_mode = false;
+    var host_abi_manifest = false;
+    var package_dir: ?[]const u8 = null;
+    var modules_filter: ?[]const u8 = null;
     var module_name_opt: ?[]const u8 = null;
     var path_opt: ?[]const u8 = null;
     var ai: usize = 0;
     while (ai < args.len) : (ai += 1) {
-        if (std.mem.eql(u8, args[ai], "--json")) {
+        const arg = args[ai];
+        if (std.mem.eql(u8, arg, "--json")) {
             json = true;
-        } else if (std.mem.eql(u8, args[ai], "--module") and ai + 1 < args.len) {
+        } else if (std.mem.eql(u8, arg, "--public-api")) {
+            public_api_mode = true;
+        } else if (std.mem.eql(u8, arg, "--host-abi")) {
+            host_abi_manifest = true;
+        } else if (std.mem.eql(u8, arg, "--export-public")) {
+            g_export_public = true;
+        } else if (std.mem.eql(u8, arg, "--strict-export")) {
+            g_strict_export = true;
+        } else if (ai + 1 < args.len and (std.mem.eql(u8, arg, "--module") or std.mem.eql(u8, arg, "--module-name"))) {
             ai += 1;
             module_name_opt = args[ai];
-        } else if (path_opt == null) path_opt = args[ai];
+        } else if (ai + 1 < args.len and std.mem.eql(u8, arg, "--package")) {
+            ai += 1;
+            package_dir = args[ai];
+        } else if (ai + 1 < args.len and std.mem.eql(u8, arg, "--modules")) {
+            ai += 1;
+            modules_filter = args[ai];
+        } else if (ai + 1 < args.len and std.mem.eql(u8, arg, "--export-modules")) {
+            ai += 1;
+            g_export_modules = args[ai];
+        } else if (ai + 1 < args.len and std.mem.eql(u8, arg, "--export-select")) {
+            ai += 1;
+            g_export_select = args[ai];
+        } else if (ai + 1 < args.len and std.mem.eql(u8, arg, "--specialize")) {
+            ai += 1;
+            if (g_specialize_n == g_specialize_buf.len) {
+                printErr("--specialize: at most {d} specializations\n", .{g_specialize_buf.len});
+                std.process.exit(1);
+            }
+            g_specialize_buf[g_specialize_n] = args[ai];
+            g_specialize_n += 1;
+        } else if (path_opt == null) {
+            if (std.mem.startsWith(u8, arg, "--")) {
+                printErr("expand: unknown option '{s}'\n", .{arg});
+                std.process.exit(1);
+            }
+            path_opt = arg;
+        }
+    }
+    // v2.2.116 (UR-016.2): `expand --public-api --json [--package <dir>] [--modules m1,m2] [--specialize ...] <dosya|paket>` — `@export` gerektirmeyen semantik public API raporu.
+    if (public_api_mode and !host_abi_manifest) {
+        if (!json) {
+            printErr("expand --public-api requires --json\n", .{});
+            std.process.exit(1);
+        }
+        const target = path_opt orelse package_dir orelse {
+            printErr("usage: noxc expand --public-api --json [--package <dir>] [--modules m1,m2] [--specialize \"G[T]=Name\"] <file.nox|package-dir>\n", .{});
+            std.process.exit(1);
+        };
+        return cmdPublicApi(io, a, target, package_dir, modules_filter, nox_home, resource_dirs, fetch_policy);
     }
     const path_arg = path_opt orelse {
         std.debug.print("usage: noxc expand [--json [--module <name>]] <file.nox>\n", .{});
         std.process.exit(1);
     };
 
-    const source = try std.Io.Dir.cwd().readFileAlloc(io, path_arg, gpa, .limited(1024 * 1024));
-    defer gpa.free(source);
+    var source: []const u8 = try std.Io.Dir.cwd().readFileAlloc(io, path_arg, a, .limited(1024 * 1024));
 
-    const user_module = try parseUserSource(a, source, path_arg);
+    var user_module = try parseUserSource(a, source, path_arg);
+    // v2.2.116 (UR-016.3): `expand --public-api --host-abi --json` — `build --host-abi --export-public` ile AYNI dönüşümün `exports[]` bildirimi (şema v1).
+    if (host_abi_manifest) {
+        if (!json) {
+            printErr("expand --host-abi requires --json\n", .{});
+            std.process.exit(1);
+        }
+        if (public_api_mode and g_export_select == null) g_export_public = true;
+        _ = applyExportSpec(io, a, &user_module, &source, path_arg, nox_home) catch std.process.exit(1);
+    }
     // UR-009: `@export class` planı checker'dan ÖNCE alınır (checker `@property`/`@staticmethod` dekoratörlerini sınıf gövdesinden çıkarır).
     const class_plans: []const host_adapt.ClassPlan = if (json) switch (try host_adapt.planClasses(a, user_module)) {
         .ok => |p| p,
@@ -5160,8 +5805,14 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     // `user_module`ün ayrıştırıldığı metin (`--checker nox` köprüsü span'leri buna göre çözer).
     var module_src: []const u8 = source;
     // UR-008: `--host-abi` + konteyner/Optional imzalı `@export` işlevleri için Nox adaptörleri kaynağın SONUNA eklenip yeniden ayrıştırılır (satır numaraları değişmez; bkz. host_adapt.zig).
+    if (!g_host_abi and (exportSpecFromFlags(a) catch return error.BuildFailed).active()) {
+        printErr("--export-public/--export-modules/--export-select/--specialize require --host-abi\n", .{});
+        return error.BuildFailed;
+    }
     if (g_host_abi) {
         var host_src: []const u8 = source;
+        // v2.2.116 (UR-016.3–16.5): `--export-public` & co. — seçili public semboller sentetik `@export` alır, diğer modüller/özelleştirmeler için sarmalayıcılar eklenir.
+        const export_plan = try applyExportSpec(io, a, &user_module, &host_src, path_arg, nox_home);
         // UR-009: `@export class` → üst-düzey `@export def <Sınıf>_<yöntem>` sarmalayıcıları (önce); sonra UR-008 konteyner adaptörleri bunların imzalarını da kapsar.
         switch (try host_adapt.synthesizeClasses(a, user_module)) {
             .none => {},
@@ -5172,6 +5823,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
             .text => |extra| {
                 host_src = try std.mem.concat(a, u8, &.{ host_src, "\n", extra });
                 user_module = try parseUserSource(a, host_src, path_arg);
+                if (export_plan) |ep| try public_api.applyMarks(a, &user_module, &ep.marks);
             },
         }
         switch (try host_adapt.synthesize(a, user_module)) {
@@ -5183,6 +5835,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
             .text => |extra| {
                 host_src = try std.mem.concat(a, u8, &.{ host_src, "\n", extra });
                 user_module = try parseUserSource(a, host_src, path_arg);
+                if (export_plan) |ep| try public_api.applyMarks(a, &user_module, &ep.marks);
             },
         }
         module_src = host_src;
