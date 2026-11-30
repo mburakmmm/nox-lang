@@ -7,6 +7,7 @@
 | Dilim | Sürüm | Durum |
 |---|---|---|
 | 4.0 Altyapı | v2.2.119 | ✔ `--codegen zig\|nox`, `cg-diff ir\|snap\|explain\|selftest` (`--per-fn`), `scripts/cg_regress.sh`, Nox iskeleti (`selfhost/codegen.nox.in`) |
+| (ara) | v2.2.120 | Windows CI düzeltmesi, paralel `scripts/cg_mutate.py`, `-Dnightly-obj` |
 | 4.1 Dikiş + metin | — | sıradaki |
 
 ## Mimari (4.0'da kurulan)
@@ -39,6 +40,10 @@
 - `sh scripts/cg_regress.sh [--quick]` — tüm işler paralel; kapı `diff=0 nox_err=0` (+ `--per-fn`: `fn_diff=0 fn_extra=0 header_diff=0 decl_diff=0`); `main m <bk>`: her `m_*.nox`
   için `$main` üretilip eşleşmeli, `main u <bk>`: `u_*.nox` kapsam dışı kalmalı. `CG_STRICT=1` `unsupported>0`ı da hata yapar (4.11'den sonra varsayılan).
 - Fixture: `tests/fixtures/cg_main/` (`m_*` = 4.0 kapısı, `u_*` = kapsam dışı kalması gerekenler).
+- Mutasyon turu (v2.2.120): `python3 scripts/cg_mutate.py [--jobs N] [--only a,b]`; mutantlar + kapılar `scripts/cg_mutants.py` (her dilim EKLER, eskiler kalır).
+  Depoya dokunmaz; taban önce yeşil olmalı. Süre: nesne derleme paralel (~25 sn/nesne), bağlama SIRALI (~13 sn/mutant; `zig build nightly -Dnightly-obj`
+  grafiği depo içine ortak `runtime/async_rt/*.o` yazdığı için paralel bağlama yarışır — hızlandırma adayı: o adımı önbellekli/çıktı-bildirimli yapmak).
+  Not: düz `zig build nightly` kaynak değişmese de ~50 sn (stage0 sistem komutu her seferinde koşar) — ayrı iyileştirme adayı.
 
 ## Tuzaklar / dersler
 

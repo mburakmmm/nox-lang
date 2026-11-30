@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.120] - 2026-11-30
+
+### Düzeltilenler
+- **Windows CI (v2.2.117–119 kırmızı, `zig build async-rt-test`):** `swap_x86_64.S`in Windows bölümündeki UR-015 OOM bariyeri (`nox_host_guarded`) çalışma zamanı sembollerine (`nox_host_guard_push/pop`, `nox_host_after_oom`) başvurur; COFF bağlayıcısı nesneyi bütünüyle aldığından çalışma zamanını içermeyen yalıtılmış async_rt testleri (fiber/scheduler/channel/io/worker_pool) `lld-link: undefined symbol` ile bağlanamıyordu. Bariyer `NOX_NO_HOST_GUARD` koruması altına alındı; bu testler tanımla derlenmiş ayrı `swap_*_pure.o` nesnesini bağlar. Çalışma zamanı, `noxrt.lib` ve runtime testleri değişmedi (Windows hedefine çapraz derlemeyle sembol tablosu doğrulandı).
+
+### Eklenenler
+- **`scripts/cg_mutate.py` + `scripts/cg_mutants.py`:** selfhost codegen mutasyon turu artık depo kaynağına dokunmadan, mutant başına `selfhost/` kopyasıyla ve nesneleri PARALEL derleyerek koşar (taban kapısı önce doğrulanır); 4.0'ın 12 mutantı 12/12, ~10 dk → ~4,8 dk. Bunun için `zig build nightly -Dnightly-obj=<yol>` hazır `--selfhost-obj` nesnesini bağlar (stage0 ve tam kurulum atlanır).
+- **`build.nox` planı (Aşama 5.6, kullanıcı kararı):** `project/build-nox-tasarimi-2026-11-30.md` — `nox.json` kalıcı bildirimsel manifest, `build.nox` isteğe bağlı ve kısıtlı yetenek profilinde çalışan adım grafiği; açık kararlar `[K1]–[K5]`. Selfhost planına 5.6 ve 6.6 maddeleri eklendi.
+
 ## [2.2.119] - 2026-11-30
 
 ### Eklenenler

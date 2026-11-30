@@ -103,7 +103,11 @@ SYM(nox_swap_context):
  * (Faz LL.6), bu yüzden `runtime/c_glue/host_guard.c` Windows'ta bu ayrı fiber nesnesinde taşınır. Aşağıdaki kod o C dosyasının
  * `zig cc -S -O2 -g0 -target x86_64-windows-gnu -fno-asynchronous-unwind-tables -fno-stack-protector` çıktısıdır (`__builtin_setjmp`: tüm callee-saved
  * yazmaçlar ve xmm6-15 trampoline'da saklanır; `__builtin_longjmp` yalnızca rbp/rsp/devam adresini geri yükler — `RtlUnwindEx` YOK). host_guard.c
- * değişirse yeniden üretin. */
+ * değişirse yeniden üretin.
+ * v2.2.120: `NOX_NO_HOST_GUARD` tanımlıyken bu bölüm atlanır — çalışma zamanını (`runtime/host.zig`: `nox_host_guard_push/pop`, `nox_host_after_oom`) İÇERMEYEN
+ * yalıtılmış async_rt testleri (`async-rt-test`: fiber/scheduler/channel/io/worker_pool) bu nesneyi bağlar; COFF bağlayıcısı nesneyi bütünüyle aldığından
+ * bariyerin dış başvuruları orada çözümsüz kalıyordu (v2.2.117–119 Windows CI kırmızı). */
+#if !defined(NOX_NO_HOST_GUARD)
 	.def	nox_host_guarded;
 	.scl	2;
 	.type	32;
@@ -231,6 +235,7 @@ nox_host_oom_longjmp:
 	movq	16(%rcx), %rsp
 	jmpq	*%rax
 	.seh_endproc
+#endif /* !NOX_NO_HOST_GUARD */
 
 #else
 .text

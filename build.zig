@@ -680,6 +680,22 @@ pub fn build(b: *std.Build) void {
     }) else b.addSystemCommand(&.{
         "cc", "-c", "-o", swap_asm_o_path, swap_asm_src,
     });
+    // v2.2.120: çalışma zamanını İÇERMEYEN yalıtılmış async_rt testleri (fiber/scheduler/channel/io/worker_pool) için `NOX_NO_HOST_GUARD`lı ayrı nesne:
+    // Windows'ta `swap_x86_64.S` UR-015 bariyerini (`nox_host_guarded` -> `runtime/host.zig` sembolleri) de taşır ve COFF bağlayıcısı nesneyi bütünüyle alır.
+    // Diğer platformlarda tanım etkisizdir (bariyer orada `host_guard.c`dedir).
+    const swap_asm_pure_o_path = switch (swap_asm_arch) {
+        .aarch64 => "runtime/async_rt/swap_aarch64_pure.o",
+        .x86_64 => "runtime/async_rt/swap_x86_64_pure.o",
+    };
+    const compile_swap_asm_pure = if (is_freestanding) b.addSystemCommand(&.{
+        b.graph.zig_exe,       "cc",
+        "-target",             b.fmt("{s}-freestanding-none", .{@tagName(target.result.cpu.arch)}),
+        "-DNOX_NO_HOST_GUARD", "-c",
+        "-o",                  swap_asm_pure_o_path,
+        swap_asm_src,
+    }) else b.addSystemCommand(&.{
+        "cc", "-DNOX_NO_HOST_GUARD", "-c", "-o", swap_asm_pure_o_path, swap_asm_src,
+    });
 
     // Faz P1.2: derleyici (`nox_mod`) VE çalışma zamanı (`noxrt_mod`) İKİ
     // BAĞIMSIZ Zig modülü olduğundan (aşağıda), ABI/bellek-düzeni
@@ -803,10 +819,13 @@ pub fn build(b: *std.Build) void {
     const nightly_stage0 = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", "noxc" }), "build", "--selfhost-obj", "-o", nightly_obj_path, "selfhost/selfhost.nox" });
     nightly_stage0.step.dependOn(&nightly_mkdir.step);
     nightly_stage0.step.dependOn(b.getInstallStep()); // stage0 noxc + stdlib + noxrt.o kurulu olmalı
-    noxc_nightly_mod.addObjectFile(.{ .cwd_relative = nightly_obj_path });
+    // v2.2.120: `-Dnightly-obj=<yol>` hazır bir `--selfhost-obj` nesnesini bağlar; stage0 ve tam kurulum adımı atlanır (yalnız bağlama). Mutasyon turu
+    // (`scripts/cg_mutate.py`) mutant nesnelerini paralel derleyip her birini ayrı `--prefix`e bağlar. Çalıştırırken stdlib için `NOX_RESOURCE_DIR=<depo>/zig-out`.
+    const nightly_prebuilt_obj = b.option([]const u8, "nightly-obj", "noxc-nightly: stage0 yerine bu hazır selfhost nesnesini bağla (mutasyon turu)");
+    noxc_nightly_mod.addObjectFile(.{ .cwd_relative = nightly_prebuilt_obj orelse nightly_obj_path });
     // v2.2.115: çalışma zamanı nesnesi aşağıda (`noxrt_nightly`, `noxrt_mod` tanımından sonra) bağlanır.
     const noxc_nightly = b.addExecutable(.{ .name = "noxc-nightly", .root_module = noxc_nightly_mod });
-    noxc_nightly.step.dependOn(&nightly_stage0.step);
+    if (nightly_prebuilt_obj == null) noxc_nightly.step.dependOn(&nightly_stage0.step);
     const install_nightly = b.addInstallArtifact(noxc_nightly, .{});
     const nightly_step = b.step("nightly", "noxc-nightly: noxc + Nox ile yazılmış bileşenler (selfhost/) -> zig-out/bin/noxc-nightly");
     // R1-P2.2 (v2.2.52): Windows'ta nightly DESTEKLENMEZ (build adımı `mkdir -p`/stage0 kabuk komutlarına ve POSIX yollarına dayanır; CI matrisi yalnızca ubuntu+macos). Belirsiz bir
@@ -2289,9 +2308,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    fiber_test_mod.addObjectFile(b.path(swap_asm_o_path));
+    fiber_test_mod.addObjectFile(b.path(swap_asm_pure_o_path));
     const fiber_test = b.addTest(.{ .root_module = fiber_test_mod });
-    fiber_test.step.dependOn(&compile_swap_asm.step);
+    fiber_test.step.dependOn(&compile_swap_asm_pure.step);
     test_step.dependOn(&addTimedTestRun(b, fiber_test, win_test_timeout_s).step);
 
     // ---- Planlanan Faz 21, aşama 2: zamanlayıcı + Task[T] ----
@@ -2308,9 +2327,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    scheduler_test_mod.addObjectFile(b.path(swap_asm_o_path));
+    scheduler_test_mod.addObjectFile(b.path(swap_asm_pure_o_path));
     const scheduler_test = b.addTest(.{ .root_module = scheduler_test_mod });
-    scheduler_test.step.dependOn(&compile_swap_asm.step);
+    scheduler_test.step.dependOn(&compile_swap_asm_pure.step);
     test_step.dependOn(&addTimedTestRun(b, scheduler_test, win_test_timeout_s).step);
 
     // ---- Planlanan Faz 21, aşama 3: Channel[T] + deadlock tespiti ----
@@ -2323,9 +2342,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    channel_test_mod.addObjectFile(b.path(swap_asm_o_path));
+    channel_test_mod.addObjectFile(b.path(swap_asm_pure_o_path));
     const channel_test = b.addTest(.{ .root_module = channel_test_mod });
-    channel_test.step.dependOn(&compile_swap_asm.step);
+    channel_test.step.dependOn(&compile_swap_asm_pure.step);
     test_step.dependOn(&addTimedTestRun(b, channel_test, win_test_timeout_s).step);
 
     // ---- D.0: Async I/O reaktörü (kqueue) + non-blocking soket ilkelleri
@@ -2344,9 +2363,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    io_test_mod.addObjectFile(b.path(swap_asm_o_path));
+    io_test_mod.addObjectFile(b.path(swap_asm_pure_o_path));
     const io_test = b.addTest(.{ .root_module = io_test_mod });
-    io_test.step.dependOn(&compile_swap_asm.step);
+    io_test.step.dependOn(&compile_swap_asm_pure.step);
     test_step.dependOn(&addTimedTestRun(b, io_test, win_test_timeout_s).step);
 
     // Faz LL.2/LL.3 (bkz. nox-teknik-spesifikasyon.md §3.71): `fiber_test`/
@@ -2379,9 +2398,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    worker_pool_test_mod.addObjectFile(b.path(swap_asm_o_path));
+    worker_pool_test_mod.addObjectFile(b.path(swap_asm_pure_o_path));
     const worker_pool_test = b.addTest(.{ .root_module = worker_pool_test_mod });
-    worker_pool_test.step.dependOn(&compile_swap_asm.step);
+    worker_pool_test.step.dependOn(&compile_swap_asm_pure.step);
     const worker_pool_test_step = b.step("worker-pool-test", "Yalnızca Faz MN.3b'nin worker_pool.zig testini çalıştırır (hızlı yineleme İçİn)");
     worker_pool_test_step.dependOn(&addTimedTestRun(b, worker_pool_test, win_test_timeout_s).step);
     test_step.dependOn(&addTimedTestRun(b, worker_pool_test, win_test_timeout_s).step);

@@ -201,6 +201,9 @@ Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800
 - [ ] 5.3 `noxc upgrade`/imza/SBOM/doğrulama.
 - [ ] 5.4 LSP/bindgen — **kapsam dışı bırakılabilir `[K]`** (Zig'de kalır; Aşama 6 sonrası ayrı karar).
 - [ ] 5.5 CLI davranış testleri (yardım ekranı, hata mesajları, çıkış kodları) aynı.
+- [ ] 5.6 **`build.nox` programlanabilir derleme sistemi** (kullanıcı kararı 2026-11-30): `nox.json` kalıcı bildirimsel manifest olarak kalır, `build.nox` isteğe bağlı
+  adım grafiği; betik kısıtlı yetenek profilinde çalışır, yan etkiler yalnız `nox.build` API'siyle bildirilir (`noxc build --plan`). Tam plan ve açık kararlar
+  `[K1]–[K5]`: `project/build-nox-tasarimi-2026-11-30.md` (alt aşamalar 5.6.0–5.6.6).
 
 ## 9. Aşama 6 — Sabit nokta ve devralma
 
@@ -209,6 +212,7 @@ Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800
 - [ ] 6.3 Nox-noxc'nin `zig build test` korpusunun tamamını geçmesi (iki backend).
 - [ ] 6.4 Üretim varsayılanına geçiş kararı `[K]` (Zig tohumu bootstrap-only kalır).
 - [ ] 6.5 Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi.
+- [ ] 6.6 `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi; o güne dek derleyici `build.zig` ile kalır.
 
 ## 10. Performans/bellek bütçeleri (kapı ölçütleri)
 
