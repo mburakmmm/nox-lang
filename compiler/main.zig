@@ -1250,7 +1250,7 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
     try sw.interface.flush();
 }
 
-/// `noxc-nightly cg-diff selftest` | `cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] <dosya...>`
+/// `noxc-nightly cg-diff selftest` | `cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT] <dosya...>`
 /// (Aşama 4.0, K3/K4/K7): referans hat (Zig checker + Zig codegen; `snap`ta çekili `tests/golden/ir_snapshots/**.ssa`, `explain`de `noxc explain` metni) ↔
 /// `--checker nox --codegen nox`. Modül kipi bayt-bayt; `--per-fn` işlev düzeyinde (dize sembolleri içeriğe normalleştirilir, bkz. `selfhost_cg_diff.zig`).
 /// Nox üretecinin kapsamadığı modül `unsupported` sayılır (hata değil; `cg_regress.sh` kapanış diliminden sonra hata yapar). Fark ya da Nox iç hatası: çıkış 1.
@@ -1265,7 +1265,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var stdout_buf: [4096]u8 = undefined;
     var sw = std.Io.File.stdout().writer(io, &stdout_buf);
     const out = &sw.interface;
-    const usage = "usage: noxc-nightly cg-diff selftest | cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] <file.nox...>\n";
+    const usage = "usage: noxc-nightly cg-diff selftest | cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT]... <file.nox...>\n";
     if (rest.len == 0) {
         printErr(usage, .{});
         std.process.exit(1);
@@ -1324,6 +1324,10 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var show_why = false;
     var dump_dir: ?[]const u8 = null;
     var limit: usize = std.math.maxInt(usize);
+    // 4.2: `--expect <kalıp>` (tekrarlanabilir; tam ad, `*sonek`, `önek*`) — Zig'de kalıba uyup Nox'un üretmediği işlev/veri `missing` sayılır.
+    var expects: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer expects.deinit(gpa);
+    var missing: usize = 0;
     var fi: usize = 1;
     while (fi < rest.len) {
         const arg = rest[fi];
@@ -1348,7 +1352,14 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         } else if (std.mem.eql(u8, arg, "--why")) {
             show_why = true;
             fi += 1;
+        } else if (std.mem.eql(u8, arg, "--expect") and fi + 1 < rest.len) {
+            try expects.append(gpa, rest[fi + 1]);
+            fi += 2;
         } else break;
+    }
+    if (expects.items.len > 0 and !per_fn) {
+        printErr("cg-diff: '--expect' requires '--per-fn'\n", .{});
+        std.process.exit(1);
     }
     if (kind == .snap and backend != .qbe) {
         printErr("cg-diff snap: snapshots are QBE IR; drop '--backend llvm'\n", .{});
@@ -1451,8 +1462,15 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             fs.diff += st.diff;
             fs.extra += st.extra;
             fs.decl_diff += st.decl_diff;
+            fs.data_diff += st.data_diff;
             if (!st.header_ok) fs.header_ok = false;
-            if (st.diff > 0 or st.extra > 0 or st.decl_diff > 0 or !st.header_ok) mismatch = st.first;
+            if (st.diff > 0 or st.extra > 0 or st.decl_diff > 0 or st.data_diff > 0 or !st.header_ok) mismatch = st.first;
+            var first_missing: ?[]const u8 = null;
+            const nm = try cgd.countMissing(aa, ref, nox_text, expects.items, &first_missing);
+            missing += nm;
+            if (first_missing) |fm| {
+                if (list) try out.print("MISSING {s}: {s} (+{d})\n", .{ path, fm, nm - 1 });
+            }
         } else {
             mismatch = cgd.compareModule(ref, nox_text);
         }
@@ -1473,7 +1491,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         }
     }
     try out.print("cg-diff: {s} backend={t} total={d} matched={d} diff={d} unsupported={d} nox_err={d} zig_err={d} skipped={d}", .{ sub, backend, total, matched, diff, unsupported, nox_err, zig_err, skipped });
-    if (per_fn) try out.print(" fn_zig={d} fn_nox={d} fn_matched={d} fn_diff={d} fn_extra={d} header_diff={d} decl_diff={d}", .{ fs.zig_fns, fs.nox_fns, fs.matched, fs.diff, fs.extra, @intFromBool(!fs.header_ok), fs.decl_diff });
+    if (per_fn) try out.print(" fn_zig={d} fn_nox={d} fn_matched={d} fn_diff={d} fn_extra={d} header_diff={d} decl_diff={d} data_diff={d}", .{ fs.zig_fns, fs.nox_fns, fs.matched, fs.diff, fs.extra, @intFromBool(!fs.header_ok), fs.decl_diff, fs.data_diff });
+    if (expects.items.len > 0) try out.print(" missing={d}", .{missing});
     try out.writeAll("\n");
     if (show_why) {
         var it = why_hist.iterator();

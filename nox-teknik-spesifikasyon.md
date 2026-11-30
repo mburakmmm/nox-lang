@@ -30562,3 +30562,10 @@ Kullanıcı onayıyla (`project/selfhost-typecheck-devir-notu-2026-11-26.md` §8
 - **Kapsam dışı (why):** çalışma zamanı denetimi istisna nesnesi kuran işlemler (değişken bölenli `//`/`%`, tamsayı `**`, `<<`/`>>`; dilim 4.5), dize birleştirme/karşılaştırma ve f-string, `None` karşılaştırması, `in`, indeksleme, `float` değişmezi (dilim 4.3).
 - **Ölçüm:** `scripts/cg_mutate.py` kapısı `m_*` dosyalarının her birinde `$main` üretilmesini (`fn_nox = total`) şart koşar.
 - **Derleme (Windows):** `pg_mobile_test` bariyersiz `swap_<arch>_pure.o`yu bağlar (§3.552'nin kapsamına eklenen altıncı yalıtılmış test).
+
+### 3.555 v2.2.123 — Selfhost Aşama 4.2a: Nox kod üretecinde tip düzeni ve sınıf release makinesi (2026-11-30)
+- **Kapsam:** yalnız `noxc-nightly`; Zig codegen değişmedi. `selfhost/codegen.nox.in` `registration.resolveType`, `registerClassesInOrder`/`registerClass`/`registerInitFields`/`inferFieldType`, `computeInheritingClasses`, `layout.computeCyclicClasses`/`genClassRelease`/`emitDelHook`/`genClassVtable`/`genClassReleaseDispatch`/`genClassNameDispatch` ve `ownership.releaseValueIfSet`/`genListElemRelease`/`releaseFnNameFor`/`emitInlinePredecrement`/`emitClassFreePayload`/`destroyNonArcValue`, `codegen.mangleNonAsciiSymbols` yüzeyini taşır. `class_id` ataması Zig iş listesinin `swapRemove` sırasına bağlıdır ve aynen korunur.
+- **Kapsam dışı (why; 4.2b/4.2c):** kullanıcı jenerik sınıf tip ifadesi (`Box[int]` alan tipi) ve nitelikli tip adı, çoklu kalıtım (mixin düzeni), `trace`/`gc_free`/`eq` ve dispatch'leri, list/dict eşitlik kuyrukları; LLVM'de kapanış alanının dolaylı release çağrısı (dikiş, 4.4). Kip 0 (tam modül) hâlâ her zaman Zig'e düşer.
+- **Ölçüm:** `cg-diff` işlev düzeyinde adlandırılmış `data` tanımlarını karşılaştırır (`data_diff`) ve `--expect` kalıplarıyla "bu öğelerin hepsi üretilir" iddiasını denetler (`missing`). Geri alınan bir öğenin sembolü LLVM `declare` hesabında tanımlı sayılır (Zig onu tanımlar).
+- **Derleme (Windows):** `alloc-abi-test`in fiber nesnesi `-DNOX_NO_HOST_GUARD` ile derlenir (§3.552'nin yedinci yalıtılmış testi).
+

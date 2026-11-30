@@ -143,6 +143,8 @@ pub const FnStats = struct {
     extra: usize = 0,
     header_ok: bool = true,
     decl_diff: usize = 0,
+    /// 4.2: Nox'un ürettiği adlandırılmış `data` tanımları (vtable, sınıf adı; `$strN`/`$fmt_litN` hariç — onlar başvuru normalleştirmesiyle karşılaştırılır).
+    data_diff: usize = 0,
     /// İlk fark: işlev adı (ya da "<header>"/"<declare NAME>"), satır numarası (işlev içi, 1 tabanlı) ve iki satır.
     first: ?Mismatch = null,
 };
@@ -197,7 +199,62 @@ pub fn compareFns(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8) 
             if (st.first == null) st.first = .{ .what = try std.fmt.allocPrint(a, "<declare {s}>", .{e.key_ptr.*}), .line = 1, .zig = zl, .nox = e.value_ptr.* };
         }
     }
+    var ddit = n.data.iterator();
+    while (ddit.next()) |e| {
+        if (isNumberedLiteral(e.key_ptr.*)) continue;
+        const zd = z.data.get(e.key_ptr.*) orelse "<yok>";
+        if (!std.mem.eql(u8, zd, e.value_ptr.*)) {
+            st.data_diff += 1;
+            if (st.first == null) st.first = .{ .what = try std.fmt.allocPrint(a, "<data {s}>", .{e.key_ptr.*}), .line = 1, .zig = zd, .nox = e.value_ptr.* };
+        }
+    }
     return st;
+}
+
+/// `--expect` kalıbı: tam ad, `*sonek` ya da `önek*`.
+pub fn patternMatches(pat: []const u8, name: []const u8) bool {
+    if (pat.len > 0 and pat[0] == '*') return std.mem.endsWith(u8, name, pat[1..]);
+    if (pat.len > 0 and pat[pat.len - 1] == '*') return std.mem.startsWith(u8, name, pat[0 .. pat.len - 1]);
+    return std.mem.eql(u8, pat, name);
+}
+
+/// Zig IR'ında bir `--expect` kalıbına uyan işlev ya da adlandırılmış `data` olup Nox'un ÜRETMEDİĞİ öğeler (4.2 kapısı: "bu dilim şu öğelerin
+/// HEPSİNİ üretir" iddiası). İlk eksik ad `first`e yazılır.
+pub fn countMissing(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8, patterns: []const []const u8, first: *?[]const u8) !usize {
+    if (patterns.len == 0) return 0;
+    const z = try parse(a, zig_ir);
+    const n = try parse(a, nox_ir);
+    var missing: usize = 0;
+    var it = z.funcs.iterator();
+    while (it.next()) |e| {
+        for (patterns) |p| if (patternMatches(p, e.key_ptr.*)) {
+            if (!n.funcs.contains(e.key_ptr.*)) {
+                missing += 1;
+                if (first.* == null) first.* = e.key_ptr.*;
+            }
+            break;
+        };
+    }
+    var dit = z.data.iterator();
+    while (dit.next()) |e| {
+        if (isNumberedLiteral(e.key_ptr.*)) continue;
+        for (patterns) |p| if (patternMatches(p, e.key_ptr.*)) {
+            if (!n.data.contains(e.key_ptr.*)) {
+                missing += 1;
+                if (first.* == null) first.* = e.key_ptr.*;
+            }
+            break;
+        };
+    }
+    return missing;
+}
+
+/// `strN` / `fmt_litN`: numaraları modül geneli olan değişmez havuzu sembolleri (işlev düzeyinde içerikle normalleştirilir, adla karşılaştırılmaz).
+fn isNumberedLiteral(name: []const u8) bool {
+    const p: usize = if (std.mem.startsWith(u8, name, "fmt_lit")) "fmt_lit".len else if (std.mem.startsWith(u8, name, "str")) "str".len else return false;
+    if (name.len == p) return false;
+    for (name[p..]) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
 }
 
 /// Modül kipi: ilk farklı satır (`null` = bayt-bayt aynı).

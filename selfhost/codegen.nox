@@ -3,15 +3,16 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.1b. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi);
-# diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
+# Durum: dilim 4.2a. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
 # Kip (K3/K7): 0 = modül (tam üretim; kapsam dışı yapı varsa durum 2 + why, çağıran modülü BÜTÜNÜYLE Zig codegen'e düşürür, karışık çıktı yok);
 #              1 = işlev düzeyi (`cg-diff --per-fn`: üretilebilen işlevler + kapsam dışı öğelerin why listesi; yalnız farksal ölçüm içindir).
 from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
-from parser import pk, pkx, pky, sref_len, sref_byte
-from typecheck import Ck, Map2, ck_current, m2_get, sl_at, stmt_at
+from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
+from types import sym_intern_list
+from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
 
@@ -32,6 +33,147 @@ STR_PAYLOAD_OFF: int = 16
 
 class CgUnsupported(Exception):
     pass
+
+# ---- 4.2 tip temsili (`codegen_qbe/types.zig`) ----
+# `HeapKind`
+HK_NONE: int = 0
+HK_STR: int = 1
+HK_LIST: int = 2
+HK_CLASS: int = 3
+HK_TASK: int = 4
+HK_CHANNEL: int = 5
+HK_DICT: int = 6
+HK_CLOSURE: int = 7
+HK_THREAD_HANDLE: int = 8
+HK_THREAD_CHANNEL: int = 9
+HK_BOXED: int = 10
+HK_TASK_LOCAL: int = 11
+HK_TYPED_PTR: int = 12
+# Yalnız depolama (liste elemanı) QBE tipleri: `b`/`sb`/`h`/`sh`.
+QT_B: int = 4
+QT_SB: int = 5
+QT_H: int = 6
+QT_SH: int = 7
+# `ClassLayoutMode`
+LM_DEFAULT: int = 0
+LM_REPR_C: int = 1
+LM_PACKED: int = 2
+
+# `TypeInfo`. `eh`/`di`/`fs`: `Cg.ehs`/`dis`/`fss` havuz indeksleri (-1 = yok); `fixed`/`elem_fixed`: `FIK_NAMES` indeksi (-1 = yok); `cls` "" = yok.
+class TI:
+    qt: int
+    heap: int
+    elem_qt: int
+    cls: str
+    eh: int
+    elem_is_str: bool
+    di: int
+    fs: int
+    fixed: int
+    elem_fixed: int
+
+    def __init__(self, qt: int, heap: int) -> None:
+        self.qt = qt
+        self.heap = heap
+        self.elem_qt = 0
+        self.cls = ""
+        self.eh = -1
+        self.elem_is_str = False
+        self.di = -1
+        self.fs = -1
+        self.fixed = -1
+        self.elem_fixed = -1
+
+# `ElemHeapInfo` (`nested`: `Cg.ehs` indeksi, -1 = yok).
+class EH:
+    heap: int
+    cls: str
+    elem_qt: int
+    nested: int
+    elem_is_str: bool
+    fs: int
+    di: int
+
+    def __init__(self, heap: int, cls: str, elem_qt: int, nested: int, elem_is_str: bool, fs: int, di: int) -> None:
+        self.heap = heap
+        self.cls = cls
+        self.elem_qt = elem_qt
+        self.nested = nested
+        self.elem_is_str = elem_is_str
+        self.fs = fs
+        self.di = di
+
+# `DictInfo` (`val_ti`: `Cg.tis` indeksi, -1 = yok).
+class DI:
+    key_is_str: bool
+    key_qt: int
+    val_qt: int
+    val_is_str: bool
+    val_is_class: bool
+    val_cls: str
+    val_heap: int
+    val_ti: int
+
+    def __init__(self) -> None:
+        self.key_is_str = False
+        self.key_qt = 0
+        self.val_qt = 0
+        self.val_is_str = False
+        self.val_is_class = False
+        self.val_cls = ""
+        self.val_heap = 0
+        self.val_ti = -1
+
+# `FuncSigInfo`
+class FS:
+    params: list[TI]
+    ret: TI
+
+    def __init__(self) -> None:
+        self.params = []
+        self.ret = TI(0, 0)
+
+# `ClassInfo` — 4.2a alt kümesi: alan düzeni, `class_id`, kalıtım/vtable yuvaları, `__del__` sahibi. Metod imzaları, `init_params` ve `simple_init`
+# kurucu/metod gövdeleriyle (4.3/4.4) gelir. Yer tutucu (`registered == False`): `resolveType`in "sınıf adı biliniyor" sorusu için.
+class CI:
+    name: str
+    node: int
+    registered: bool
+    f_name: list[str]
+    f_ti: list[TI]
+    f_off: list[int]
+    total_size: int
+    class_id: int
+    has_init: bool
+    init_owner: str
+    base: str
+    has_vtable: bool
+    next_slot: int
+    layout: int
+    del_owner: str
+    m_name: list[str]
+    m_owner: list[str]
+    m_slot: list[int]
+
+    def __init__(self, name: str, node: int) -> None:
+        self.name = name
+        self.node = node
+        self.registered = False
+        self.f_name = []
+        self.f_ti = []
+        self.f_off = []
+        self.total_size = 0
+        self.class_id = 0
+        self.has_init = True
+        self.init_owner = ""
+        self.base = ""
+        self.has_vtable = False
+        self.next_slot = 0
+        self.layout = 0
+        self.del_owner = ""
+        self.m_name = []
+        self.m_owner = []
+        self.m_slot = []
 
 class Cg:
     a: Ast
@@ -73,6 +215,22 @@ class Cg:
     decl_names: list[str]
     decl_lines: list[str]
     defined: list[str]
+    # 4.2 tip düzeni: tip havuzları (`ElemHeapInfo`/`DictInfo`/`FuncSigInfo`/paylaşılan `TypeInfo`), sınıf tablosu (`Codegen.classes`; ad -> `cis` indeksi
+    # `ci_map`te, anahtar (0, SymbolId)), düz enum / kalıtım / döngüsel sınıf kümeleri, `list_release_queue` (+ görülenler) ve `in_class_release`.
+    tis: list[TI]
+    ehs: list[EH]
+    dis: list[DI]
+    fss: list[FS]
+    cis: list[CI]
+    ci_map: Map2
+    flat: Map2
+    inherit: Map2
+    cyclic: Map2
+    next_class_id: int
+    lrq_name: list[str]
+    lrq_eh: list[int]
+    lr_seen: Map2
+    in_class_release: bool
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -107,6 +265,20 @@ class Cg:
         self.decl_names = []
         self.decl_lines = []
         self.defined = []
+        self.tis = []
+        self.ehs = []
+        self.dis = []
+        self.fss = []
+        self.cis = []
+        self.ci_map = Map2()
+        self.flat = Map2()
+        self.inherit = Map2()
+        self.cyclic = Map2()
+        self.next_class_id = 1
+        self.lrq_name = []
+        self.lrq_eh = []
+        self.lr_seen = Map2()
+        self.in_class_release = False
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -1546,6 +1718,1259 @@ def module_uses(cg: Cg, body: int, k: int) -> bool:
             return True
     return False
 
+# ---- 4.2a tip düzeni: `registration.resolveType`/`registerClass*`, `layout.zig` (release, vtable, release/ad dispatch, döngüsel sınıflar),
+# `ownership.zig` release yolu (`releaseValueIfSet`, `genListElemRelease`, satır içi predecrement / sınıf belleği iadesi) ----
+# `shared/abi_layout.zig`
+TAG_SIZE: int = 8
+VTABLE_PTR_SIZE: int = 8
+FIELD_SLOT_SIZE: int = 8
+ARC_HEADER_SIZE: int = 8
+STR_HEADER_SIZE: int = 8
+CLOSURE_RELEASE_FN_PTR_OFFSET: int = 8
+LIST_DATA_OFF: int = 16
+RT_HOT_POOL_ROW_BACK: int = 32
+RT_HOT_FAST_OFF_BACK: int = 24
+POOL_NUM_CLASSES: int = 10
+# `ownership.STR_PINNED_THRESHOLD` = PINNED_REFCOUNT / 2
+STR_PINNED_THRESHOLD: int = 536870912
+LOW32_MASK: int = 4294967295
+# `FixedIntKind` adları ve bayt genişlikleri (`typecheck/types.zig`).
+FIK_NAMES: list[str] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "usize", "isize"]
+FIK_BYTES: list[int] = [1, 1, 2, 2, 4, 4, 8, 8, 8, 8]
+
+def min_i64() -> int:
+    return -9223372036854775807 - 1
+
+def str_starts(s: str, p: str) -> bool:
+    return len(s) >= len(p) and s[:len(p)] == p
+
+# Sembol <-> `str`: sembol tablosu UTF-8 bayt tutar, Nox `str`i kod noktasıdır (`typecheck.sym_to_str`/`sym_lit` bayt = karakter varsayar; ASCII
+# dışı adlar — `Öğrenci` — çift kodlanırdı).
+def sym_str(cg: Cg, sym: int) -> str:
+    o: int = cg.ck.tt.so[sym]
+    n: int = cg.ck.tt.sl[sym]
+    out: str = ""
+    i: int = 0
+    while i < n:
+        b: int = cg.ck.tt.sb[o + i]
+        cp: int = b
+        k: int = 0
+        if b >= 240:
+            cp = b & 7
+            k = 3
+        elif b >= 224:
+            cp = b & 15
+            k = 2
+        elif b >= 192:
+            cp = b & 31
+            k = 1
+        j: int = 0
+        while j < k and i + 1 < n:
+            i = i + 1
+            cp = (cp << 6) | (cg.ck.tt.sb[o + i] & 63)
+            j = j + 1
+        out = out + chr(cp)
+        i = i + 1
+    return out
+
+def str_sym(cg: Cg, s: str) -> int:
+    xs: list[int] = utf8_bytes(s)
+    return sym_intern_list(cg.ck.tt, xs, 0, len(xs))
+
+# Düğümdeki (node + off, node + off + 1) sref'in metni.
+def ast_name(cg: Cg, node: int, off: int) -> str:
+    a: Ast = cg.a
+    return sym_str(cg, sym_of(cg.ck, a, pk(a.n[node + off], a.n[node + off + 1])))
+
+def set_has(cg: Cg, m: Map2, s: str) -> bool:
+    return m2_get(m, 0, str_sym(cg, s)) >= 0
+
+def set_add(cg: Cg, m: Map2, s: str) -> None:
+    m2_put(m, 0, str_sym(cg, s), 1)
+
+def ci_find(cg: Cg, name: str) -> int:
+    e: int = m2_get(cg.ci_map, 0, str_sym(cg, name))
+    if e < 0:
+        return -1
+    return cg.ci_map.vv[e]
+
+def ci_field(info: CI, name: str) -> int:
+    for i in range(len(info.f_name)):
+        if info.f_name[i] == name:
+            return i
+    return -1
+
+def ci_method(info: CI, name: str) -> int:
+    for i in range(len(info.m_name)):
+        if info.m_name[i] == name:
+            return i
+    return -1
+
+# `abi.qbeTypeName` (depolama tipleri dahil) / `qbeSizeOf` / `isHeapManaged` / `fixedIntComputeClass` / `elemStorageQtype` / `storageSizeOf`.
+def qt_type_name(t: int) -> str:
+    if t == QT_B or t == QT_SB:
+        return "b"
+    if t == QT_H or t == QT_SH:
+        return "h"
+    return qname(t)
+
+def qt_size(t: int) -> int:
+    if t == QT_B or t == QT_SB:
+        return 1
+    if t == QT_H or t == QT_SH:
+        return 2
+    if t == QT_W:
+        return 4
+    if t == QT_L or t == QT_D:
+        return 8
+    return 0
+
+def is_heap_managed(h: int) -> bool:
+    return h == HK_LIST or h == HK_CLASS or h == HK_STR or h == HK_CLOSURE or h == HK_DICT or h == HK_BOXED
+
+# `list`/`ptr`/`Task`... eleman betimleyicisi gerektiren yığın türleri.
+def eh_heap(h: int) -> bool:
+    return h == HK_CLASS or h == HK_LIST or h == HK_STR or h == HK_CLOSURE or h == HK_DICT
+
+def fik_index(nm: str) -> int:
+    for i in range(len(FIK_NAMES)):
+        if FIK_NAMES[i] == nm:
+            return i
+    return -1
+
+def fik_class(k: int) -> int:
+    if FIK_BYTES[k] <= 4:
+        return QT_W
+    return QT_L
+
+def elem_storage_qt(q: int, fixed: int, heap: int) -> int:
+    if heap != HK_NONE:
+        return q
+    if fixed >= 0:
+        nm: str = FIK_NAMES[fixed]
+        if nm == "u8":
+            return QT_B
+        if nm == "i8":
+            return QT_SB
+        if nm == "u16":
+            return QT_H
+        if nm == "i16":
+            return QT_SH
+        return q
+    if q == QT_W:
+        return QT_B
+    return q
+
+def storage_size(qt: int, fixed: int) -> int:
+    if fixed >= 0:
+        return FIK_BYTES[fixed]
+    return qt_size(qt)
+
+def class_ti(cg: Cg, name: str) -> TI:
+    if set_has(cg, cg.flat, name):
+        return TI(QT_L, HK_NONE)
+    t: TI = TI(QT_L, HK_CLASS)
+    t.cls = name
+    return t
+
+# `ElemHeapInfo{ heap, class_name, elem_qtype, nested, elem_is_str, func_sig, dict_info }` = `elem`in kendi betimleyicisi.
+def eh_of(cg: Cg, el: TI) -> int:
+    cg.ehs.append(EH(el.heap, el.cls, el.elem_qt, el.eh, el.elem_is_str, el.fs, el.di))
+    return len(cg.ehs) - 1
+
+# `abi.makeDictInfo`
+def make_dict_info(cg: Cg, k: TI, v: TI) -> int:
+    d: DI = DI()
+    d.key_is_str = k.heap == HK_STR
+    d.key_qt = k.qt
+    d.val_qt = v.qt
+    d.val_is_str = v.heap == HK_STR
+    d.val_is_class = v.heap == HK_CLASS
+    d.val_cls = v.cls
+    if v.heap == HK_LIST or v.heap == HK_DICT:
+        cg.tis.append(v)
+        d.val_heap = v.heap
+        d.val_ti = len(cg.tis) - 1
+    cg.dis.append(d)
+    return len(cg.dis) - 1
+
+# `DictInfo.valueIsArc`
+def dict_val_is_arc(d: DI) -> bool:
+    return d.val_is_class or d.val_heap == HK_LIST or d.val_heap == HK_DICT
+
+def b01(v: bool) -> str:
+    if v:
+        return "1"
+    return "0"
+
+# `registration.resolveType`. Kapsam dışı (4.2b): kullanıcı jenerik sınıf tip ifadesi (`Box[int]`, `mangleGenericClassName`), nitelikli ad (`pkg.mod.Sınıf`).
+def resolve_type(cg: Cg, te: int) -> TI:
+    a: Ast = cg.a
+    tag: int = a.n[te]
+    if tag == 0:
+        nm: str = ast_name(cg, te, 1)
+        if nm == "int":
+            return TI(QT_L, HK_NONE)
+        if nm == "float":
+            return TI(QT_D, HK_NONE)
+        if nm == "bool":
+            return TI(QT_W, HK_NONE)
+        if nm == "None":
+            return TI(QT_NONE, HK_NONE)
+        if nm == "str" or nm == "bytes":
+            return TI(QT_L, HK_STR)
+        if nm == "ptr":
+            return TI(QT_L, HK_NONE)
+        fk: int = fik_index(nm)
+        if fk >= 0:
+            ft: TI = TI(fik_class(fk), HK_NONE)
+            ft.fixed = fk
+            return ft
+        if ci_find(cg, nm) >= 0:
+            return class_ti(cg, nm)
+        fe: int = m2_get(cg.ck.fimp, 0, str_sym(cg, nm))
+        if fe >= 0:
+            mangled: str = sym_str(cg, cg.ck.fimp.vv[fe])
+            if ci_find(cg, mangled) >= 0:
+                return class_ti(cg, mangled)
+        if ci_find(cg, nm + "__Base") >= 0:
+            return class_ti(cg, nm + "__Base")
+        raise unsup(cg, "type:unknown")
+    if tag == 1:
+        g: int = a.n[te + 1]
+        gn: str = ast_name(cg, g, 0)
+        gargs: int = sl_at(a, g, 2)
+        na: int = pky(gargs)
+        if gn == "ptr":
+            if na != 1:
+                raise unsup(cg, "type:ptr-arity")
+            pe: TI = resolve_type(cg, stmt_at(a, gargs, 0))
+            pt: TI = TI(QT_L, HK_TYPED_PTR)
+            if eh_heap(pe.heap):
+                pt.eh = eh_of(cg, pe)
+            elif pe.heap != HK_NONE:
+                raise unsup(cg, "type:ptr-elem")
+            pt.elem_qt = pe.qt
+            pt.elem_is_str = pe.heap == HK_STR
+            pt.elem_fixed = pe.fixed
+            return pt
+        if gn == "dict":
+            if na != 2:
+                raise unsup(cg, "type:dict-arity")
+            k: TI = resolve_type(cg, stmt_at(a, gargs, 0))
+            v: TI = resolve_type(cg, stmt_at(a, gargs, 1))
+            if k.heap != HK_NONE and k.heap != HK_STR:
+                raise unsup(cg, "type:dict-key")
+            if v.heap != HK_NONE and v.heap != HK_STR and v.heap != HK_CLASS and v.heap != HK_LIST and v.heap != HK_DICT:
+                raise unsup(cg, "type:dict-value")
+            dt: TI = TI(QT_L, HK_DICT)
+            dt.di = make_dict_info(cg, k, v)
+            return dt
+        hk: int = -1
+        if gn == "list":
+            hk = HK_LIST
+        elif gn == "Task":
+            hk = HK_TASK
+        elif gn == "Channel":
+            hk = HK_CHANNEL
+        elif gn == "ThreadHandle":
+            hk = HK_THREAD_HANDLE
+        elif gn == "ThreadChannel":
+            hk = HK_THREAD_CHANNEL
+        elif gn == "TaskLocal":
+            hk = HK_TASK_LOCAL
+        if hk < 0:
+            raise unsup(cg, "type:generic-class")
+        if na != 1:
+            raise unsup(cg, "type:generic-arity")
+        el: TI = resolve_type(cg, stmt_at(a, gargs, 0))
+        lt: TI = TI(QT_L, hk)
+        if eh_heap(el.heap):
+            lt.eh = eh_of(cg, el)
+        elif el.heap != HK_NONE:
+            raise unsup(cg, "type:container-elem")
+        if hk == HK_LIST:
+            lt.elem_qt = elem_storage_qt(el.qt, el.fixed, el.heap)
+        else:
+            lt.elem_qt = el.qt
+        lt.elem_is_str = el.heap == HK_STR
+        lt.elem_fixed = el.fixed
+        return lt
+    if tag == 2:
+        fp: int = a.n[te + 1]
+        ps: int = sl_at(a, fp, 0)
+        sig: FS = FS()
+        for i in range(pky(ps)):
+            sig.params.append(resolve_type(cg, stmt_at(a, ps, i)))
+        sig.ret = resolve_type(cg, a.n[fp + 2])
+        cg.fss.append(sig)
+        ct: TI = TI(QT_L, HK_CLOSURE)
+        ct.fs = len(cg.fss) - 1
+        return ct
+    if tag == 3:
+        ite: int = a.n[te + 1]
+        inner: TI = resolve_type(cg, ite)
+        is_ptr: bool = a.n[ite] == 0 and ast_name(cg, ite, 1) == "ptr"
+        if is_heap_managed(inner.heap) or is_ptr:
+            return inner
+        if inner.heap == HK_NONE and (inner.qt == QT_L or inner.qt == QT_D or inner.qt == QT_W):
+            bt: TI = TI(QT_L, HK_BOXED)
+            bt.elem_qt = inner.qt
+            return bt
+        raise unsup(cg, "type:optional")
+    raise unsup(cg, "type:qualified")
+
+# ---- sınıf kaydı (`registration.registerClassesInOrder`/`registerClass`/`registerInitFields`/`inferFieldType`, `computeInheritingClasses`) ----
+def cd_name(cg: Cg, cd: int) -> str:
+    return ast_name(cg, cd, 0)
+
+# `resolveClassBase`: denetleyicinin çözdüğü taban (`resolved_bases` = `ck.cls_base`), yoksa AST'deki ad.
+def cd_base(cg: Cg, cd: int) -> str:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    ci: int = class_idx(ck, str_sym(cg, cd_name(cg, cd)))
+    if ci >= 0 and ck.cls_base[ci] >= 0:
+        return sym_str(cg, ck.cls_base[ci])
+    if a.n[cd + 6] != -4611686018427387904:
+        return ast_name(cg, cd, 6)
+    return ""
+
+# `ast.ClassDef.isFlatEnum`: en az bir varyant ve hiçbirinin alanı yok.
+def cd_is_flat_enum(cg: Cg, cd: int) -> bool:
+    a: Ast = cg.a
+    evs: int = sl_at(a, cd, 22)
+    if pky(evs) == 0:
+        return False
+    for i in range(pky(evs)):
+        if pky(sl_at(a, stmt_at(a, evs, i), 3)) > 0:
+            return False
+    return True
+
+def fd_name(cg: Cg, fd: int) -> str:
+    return ast_name(cg, fd, 0)
+
+def align_up(x: int, al: int) -> int:
+    return (x + al - 1) & ~(al - 1)
+
+# `abi.nextFieldOffset` (`cur[0]`: taşınan kürsör).
+def next_field_offset(cur: list[int], layout: int, t: TI) -> int:
+    width: int = storage_size(t.qt, t.fixed)
+    off: int = cur[0]
+    if layout == LM_REPR_C:
+        off = align_up(cur[0], width)
+    cur[0] = off + width
+    return off
+
+def field_offset(info: CI, cur: list[int], fbo: int, t: TI) -> int:
+    if info.layout == LM_DEFAULT:
+        return fbo + len(info.f_name) * FIELD_SLOT_SIZE
+    return next_field_offset(cur, info.layout, t)
+
+def add_field(info: CI, name: str, t: TI, off: int) -> None:
+    info.f_name.append(name)
+    info.f_ti.append(t)
+    info.f_off.append(off)
+
+# `inferFieldType`: `self`, `__init__` parametresi (ilk parametre `self` atlanır) ya da skaler/str değişmezi.
+def infer_field_type(cg: Cg, cname: str, ps: int, e: int) -> TI:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 5:
+        sr: int = pk(a.n[e + 1], a.n[e + 2])
+        if sref_eq(a, sr, "self"):
+            return class_ti(cg, cname)
+        for i in range(1, pky(ps)):
+            p: int = stmt_at(a, ps, i)
+            if sref_eq2(a, pk(a.n[p + 0], a.n[p + 0 + 1]), sr):
+                return resolve_type(cg, a.n[p + 6])
+        raise unsup(cg, "class:field-infer")
+    if tag == 0:
+        return TI(QT_L, HK_NONE)
+    if tag == 1:
+        return TI(QT_D, HK_NONE)
+    if tag == 2:
+        return TI(QT_W, HK_NONE)
+    if tag == 3:
+        return TI(QT_L, HK_STR)
+    raise unsup(cg, "class:field-infer")
+
+# `registerInitFields`: `__init__` (ya da `__nox_init_<Mixin>`) gövdesindeki üst düzey `self.<ad> = ...` atamalarından yeni alanlar.
+def register_init_fields(cg: Cg, cname: str, fd: int, info: CI, cur: list[int], fbo: int) -> None:
+    a: Ast = cg.a
+    body: int = sl_at(a, fd, 8)
+    ps: int = sl_at(a, fd, 4)
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        if a.n[kn] != 3:
+            continue
+        pay: int = a.n[kn + 1]
+        tg: int = a.n[pay + 0]
+        if a.n[tg] != 9:
+            continue
+        at: int = a.n[tg + 1]
+        ob: int = a.n[at + 0]
+        if a.n[ob] != 5 or not sref_eq(a, pk(a.n[ob + 1], a.n[ob + 2]), "self"):
+            continue
+        fname: str = ast_name(cg, at, 1)
+        if ci_field(info, fname) >= 0:
+            continue
+        # `opt(node)` "yok" = -1 (`-4611686018427387904` yalnız opt(str)/opt(slice) içindir).
+        ann: int = a.n[pay + 2]
+        ft: TI = TI(QT_NONE, HK_NONE)
+        if ann >= 0:
+            ft = resolve_type(cg, ann)
+        else:
+            ft = infer_field_type(cg, cname, ps, a.n[pay + 1])
+        add_field(info, fname, ft, field_offset(info, cur, fbo, ft))
+
+# `classTotalSize` (çoklu kalıtımsız).
+def class_total_size(info: CI, fbo: int, cur: int) -> int:
+    if info.layout == LM_DEFAULT:
+        return fbo + len(info.f_name) * FIELD_SLOT_SIZE
+    return cur
+
+def register_class(cg: Cg, cd: int) -> None:
+    a: Ast = cg.a
+    cname: str = cd_name(cg, cd)
+    ms: int = sl_at(a, cd, 16)
+    init_fd: int = -1
+    for i in range(pky(ms)):
+        if fd_name(cg, stmt_at(a, ms, i)) == "__init__":
+            init_fd = stmt_at(a, ms, i)
+    info: CI = CI(cname, cd)
+    info.base = cd_base(cg, cd)
+    info.has_vtable = set_has(cg, cg.inherit, cname)
+    fbo: int = TAG_SIZE
+    if info.has_vtable:
+        fbo = TAG_SIZE + VTABLE_PTR_SIZE
+    decs: int = sl_at(a, cd, 20)
+    saw_repr: bool = False
+    saw_packed: bool = False
+    for i in range(pky(decs)):
+        dn: str = ast_name(cg, stmt_at(a, decs, i), 0)
+        if dn == "repr":
+            saw_repr = True
+        if dn == "packed":
+            saw_packed = True
+    if saw_packed:
+        info.layout = LM_PACKED
+    elif saw_repr:
+        info.layout = LM_REPR_C
+    bi: int = -1
+    cur: list[int] = [fbo]
+    if info.base != "":
+        bi = ci_find(cg, info.base)
+        if bi < 0 or not cg.cis[bi].registered:
+            raise unsup(cg, "class:base")
+        bci: CI = cg.cis[bi]
+        for k in range(len(bci.f_name)):
+            add_field(info, bci.f_name[k], bci.f_ti[k], bci.f_off[k])
+        cur[0] = bci.total_size
+    fds: int = sl_at(a, cd, 18)
+    for i in range(pky(fds)):
+        fdl: int = stmt_at(a, fds, i)
+        dt: TI = resolve_type(cg, a.n[fdl + 2])
+        add_field(info, ast_name(cg, fdl, 0), dt, field_offset(info, cur, fbo, dt))
+    for i in range(pky(ms)):
+        mfd: int = stmt_at(a, ms, i)
+        if str_starts(fd_name(cg, mfd), "__nox_init_"):
+            register_init_fields(cg, cname, mfd, info, cur, fbo)
+    if init_fd >= 0:
+        register_init_fields(cg, cname, init_fd, info, cur, fbo)
+        info.has_init = True
+        info.init_owner = cname
+    elif bi >= 0:
+        info.has_init = cg.cis[bi].has_init
+        info.init_owner = cg.cis[bi].init_owner
+    else:
+        info.has_init = False
+    info.total_size = class_total_size(info, fbo, cur[0])
+    info.class_id = cg.next_class_id
+    cg.next_class_id = cg.next_class_id + 1
+    next_slot: int = 0
+    if bi >= 0:
+        bm: CI = cg.cis[bi]
+        for k in range(len(bm.m_name)):
+            info.m_name.append(bm.m_name[k])
+            info.m_owner.append(bm.m_owner[k])
+            info.m_slot.append(bm.m_slot[k])
+        next_slot = bm.next_slot
+    for i in range(pky(ms)):
+        mname: str = fd_name(cg, stmt_at(a, ms, i))
+        if mname == "__init__":
+            continue
+        slot: int = 0
+        j: int = ci_method(info, mname)
+        if info.has_vtable:
+            if j >= 0:
+                slot = info.m_slot[j]
+            else:
+                slot = next_slot
+                next_slot = next_slot + 1
+        if j >= 0:
+            info.m_owner[j] = cname
+            info.m_slot[j] = slot
+        else:
+            info.m_name.append(mname)
+            info.m_owner.append(cname)
+            info.m_slot.append(slot)
+    info.next_slot = next_slot
+    jd: int = ci_method(info, "__del__")
+    if jd >= 0:
+        info.del_owner = info.m_owner[jd]
+    info.registered = True
+    cg.cis[ci_find(cg, cname)] = info
+
+# `registerClassesInOrder`: taban önce; Zig iş listesinin `swapRemove` sırası birebir korunur (`class_id` ataması buna bağlıdır).
+def register_in_order(cg: Cg, cds: list[int]) -> None:
+    rem: list[int] = []
+    for i in range(len(cds)):
+        rem.append(cds[i])
+    done: Map2 = Map2()
+    while len(rem) > 0:
+        progress: bool = False
+        i: int = 0
+        while i < len(rem):
+            cd: int = rem[i]
+            base: str = cd_base(cg, cd)
+            if base == "" or set_has(cg, done, base):
+                register_class(cg, cd)
+                set_add(cg, done, cd_name(cg, cd))
+                last: int = len(rem) - 1
+                rem[i] = rem[last]
+                rem.pop()
+                progress = True
+            else:
+                i = i + 1
+        if not progress:
+            raise unsup(cg, "class:order")
+
+# `layout.computeCyclicClasses` (çoklu kalıtımsız): `sub[t*n+i]` = i, t'nin kendisi ya da alt sınıfı; `adj[r*n+j]` = r'nin bir alanı j'ye işaret edebilir.
+def adj_add_subtree(cg: Cg, adj: list[bool], sub: list[bool], r: int, t: int, n: int) -> None:
+    for i in range(n):
+        if sub[t * n + i]:
+            adj[r * n + i] = True
+
+def adj_add_name(cg: Cg, adj: list[bool], sub: list[bool], r: int, name: str, n: int) -> bool:
+    if name == "":
+        return True
+    t: int = ci_find(cg, name)
+    if t < 0:
+        return True
+    adj_add_subtree(cg, adj, sub, r, t, n)
+    return False
+
+def compute_cyclic(cg: Cg) -> None:
+    n: int = len(cg.cis)
+    sub: list[bool] = []
+    adj: list[bool] = []
+    for i in range(n * n):
+        sub.append(False)
+        adj.append(False)
+    for i in range(n):
+        c: int = i
+        guard: int = 0
+        while c >= 0 and guard <= n:
+            sub[c * n + i] = True
+            b: str = cg.cis[c].base
+            if b == "":
+                c = -1
+            else:
+                c = ci_find(cg, b)
+            guard = guard + 1
+    for r in range(n):
+        info: CI = cg.cis[r]
+        for k in range(len(info.f_name)):
+            t: TI = info.f_ti[k]
+            unknown: bool = False
+            if t.heap == HK_CLASS:
+                unknown = adj_add_name(cg, adj, sub, r, t.cls, n)
+            elif t.heap == HK_LIST or t.heap == HK_DICT:
+                e: int = t.eh
+                while e >= 0:
+                    h: EH = cg.ehs[e]
+                    if h.heap == HK_CLASS and adj_add_name(cg, adj, sub, r, h.cls, n):
+                        unknown = True
+                    e = h.nested
+                if t.heap == HK_DICT and t.di >= 0:
+                    d: DI = cg.dis[t.di]
+                    if d.val_is_class and adj_add_name(cg, adj, sub, r, d.val_cls, n):
+                        unknown = True
+            if unknown:
+                for j in range(n):
+                    adj[r * n + j] = True
+    for r in range(n):
+        visited: list[bool] = []
+        for i in range(n):
+            visited.append(False)
+        stack: list[int] = []
+        for j in range(n):
+            if adj[r * n + j]:
+                stack.append(j)
+        found: bool = False
+        while len(stack) > 0:
+            u: int = stack.pop()
+            if u == r:
+                found = True
+                break
+            if visited[u]:
+                continue
+            visited[u] = True
+            for v in range(n):
+                if adj[u * n + v] and (not visited[v] or v == r):
+                    stack.append(v)
+        if found:
+            set_add(cg, cg.cyclic, cg.cis[r].name)
+
+# `generateModule`in sınıf hazırlığı: yer tutucular (+ düz enumlar), kalıtım ön-taraması, taban-önce kayıt, döngüsel sınıflar. Dönüş: sınıf makinesi
+# üretilecek (düz enum olmayan) sınıfların `cis` indeksleri, Zig'in üretim/`class_ids` sırasıyla (modül gövdesi, sonra denetleyici örneklemeleri).
+def register_all_classes(cg: Cg, body: int) -> list[int]:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    cds: list[int] = []
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        if a.n[kn] != 8:
+            continue
+        cd: int = a.n[kn + 1]
+        if pky(sl_at(a, cd, 14)) != 0:
+            continue
+        if m2_get(ck.gcls, 0, str_sym(cg, cd_name(cg, cd))) >= 0:
+            continue
+        cds.append(cd)
+    for j in range(len(ck.inst_cds)):
+        cds.append(ck.inst_cds[j])
+    for i in range(len(cds)):
+        nm: str = cd_name(cg, cds[i])
+        if pky(sl_at(a, cds[i], 12)) > 0:
+            raise unsup(cg, "class:mixin")
+        if ci_find(cg, nm) < 0:
+            cg.cis.append(CI(nm, cds[i]))
+            m2_put(cg.ci_map, 0, str_sym(cg, nm), len(cg.cis) - 1)
+        if cd_is_flat_enum(cg, cds[i]):
+            set_add(cg, cg.flat, nm)
+    for i in range(len(cds)):
+        b: str = cd_base(cg, cds[i])
+        if b != "":
+            set_add(cg, cg.inherit, cd_name(cg, cds[i]))
+            set_add(cg, cg.inherit, b)
+    register_in_order(cg, cds)
+    compute_cyclic(cg)
+    order: list[int] = []
+    for i in range(len(cds)):
+        nm2: str = cd_name(cg, cds[i])
+        if not set_has(cg, cg.flat, nm2):
+            order.append(ci_find(cg, nm2))
+    return order
+
+# ---- release yolu (`ownership.zig`) ----
+# `emitInlinePredecrement` (`emitRcStat` tanılaması yalnız derleme anındaki `NOX_RC_STATS` ortam değişkeniyle açılır; parite onun KAPALI olmasını varsayar).
+def inline_predecrement(cg: Cg, ptr: str, heap: int) -> str:
+    hdr: str = new_temp(cg)
+    off: int = ARC_HEADER_SIZE
+    if heap == HK_STR:
+        off = ARC_HEADER_SIZE + STR_HEADER_SIZE
+    op2imm(cg, hdr, QT_L, "sub", ptr, off)
+    rc2: str = atomic_rc(cg, hdr, 1, "sub")
+    sf: str = new_temp(cg)
+    if heap == HK_CLASS or heap == HK_LIST:
+        mk: str = new_temp(cg)
+        op2imm(cg, mk, QT_L, "and", rc2, LOW32_MASK)
+        op2imm(cg, sf, QT_W, "ceql", mk, 0)
+    else:
+        op2imm(cg, sf, QT_W, "cslel", rc2, 0)
+    return sf
+
+def bit_len(x: int) -> int:
+    n: int = 0
+    while x > 0:
+        x = x >> 1
+        n = n + 1
+    return n
+
+# `inlinePoolIdx`: havuz sınıf indeksi (-1 = havuz dışı).
+def inline_pool_idx(size: int) -> int:
+    total: int = size + 8
+    if total <= 16:
+        return 0
+    idx: int = bit_len(total - 1) - 4
+    if idx >= POOL_NUM_CLASSES:
+        return -1
+    return idx
+
+# `emitClassFreePayload` (barındırılan 64 bit hedef: satır içi serbest-liste yolu açık).
+def emit_class_free_payload(cg: Cg, ptr: str, size: int) -> None:
+    idx: int = inline_pool_idx(size)
+    st: str = str(size)
+    if idx < 0:
+        call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, st])
+        return
+    off_addr: str = new_temp(cg)
+    op2imm(cg, off_addr, QT_L, "sub", "%rt", RT_HOT_FAST_OFF_BACK)
+    off: str = new_temp(cg)
+    load_l(cg, off, off_addr)
+    off_set: str = new_temp(cg)
+    op2imm(cg, off_set, QT_W, "ceql", off, 0)
+    slow_l: str = new_label(cg, "cfree_slow")
+    fast_l: str = new_label(cg, "cfree_fast")
+    done_l: str = new_label(cg, "cfree_done")
+    jnz(cg, off_set, slow_l, fast_l)
+    label(cg, fast_l)
+    row_addr: str = new_temp(cg)
+    op2imm(cg, row_addr, QT_L, "sub", "%rt", RT_HOT_POOL_ROW_BACK)
+    row: str = new_temp(cg)
+    load_l(cg, row, row_addr)
+    head_addr: str = new_temp(cg)
+    op2imm(cg, head_addr, QT_L, "add", row, idx * 8)
+    old: str = new_temp(cg)
+    load_l(cg, old, head_addr)
+    node: str = new_temp(cg)
+    op2imm(cg, node, QT_L, "sub", ptr, 8)
+    store_l(cg, old, node)
+    store_l(cg, node, head_addr)
+    jmp(cg, done_l)
+    label(cg, slow_l)
+    call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, st])
+    jmp(cg, done_l)
+    label(cg, done_l)
+
+# `Codegen.emitListData`: eleman tamponu işaretçisi (LLVM TBAA `list_data`).
+def emit_list_data(cg: Cg, list_text: str) -> str:
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", list_text, LIST_DATA_OFF)
+    d: str = new_temp(cg)
+    cg.mem_tag = 3
+    load_l(cg, d, addr)
+    cg.mem_tag = 0
+    return d
+
+def emit_list_free(cg: Cg, ptr: str, elem_qt: int) -> None:
+    call(cg, "", QT_NONE, "$nox_list_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, str(qt_size(elem_qt))])
+
+def call_dict_release(cg: Cg, ptr: str, di: int) -> None:
+    d: DI = cg.dis[di]
+    call(cg, "", QT_NONE, "$nox_dict_release", [QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", ptr, b01(d.key_is_str), b01(d.val_is_str), b01(dict_val_is_arc(d))])
+
+# Kapanış değerinin kendi `release_fn_ptr` alanı üzerinden dolaylı çağrı.
+def call_closure_release(cg: Cg, ptr: str) -> None:
+    ra: str = new_temp(cg)
+    op2imm(cg, ra, QT_L, "add", ptr, CLOSURE_RELEASE_FN_PTR_OFFSET)
+    rf: str = new_temp(cg)
+    load_l(cg, rf, ra)
+    call(cg, "", QT_NONE, rf, [QT_L, QT_L], ["%rt", ptr])
+
+# `releaseFnNameFor`: değerin kendi release işlevinin adı (`$`sız); `list` için `List_<iç>` tembel olarak kuyruğa alınır.
+def release_fn_name_for(cg: Cg, ehi: int) -> str:
+    h: EH = cg.ehs[ehi]
+    if h.heap == HK_CLASS:
+        return h.cls
+    if h.heap == HK_STR:
+        return "str"
+    if h.heap == HK_CLOSURE:
+        return "closure"
+    if h.heap == HK_DICT:
+        return "dict"
+    if h.heap == HK_LIST:
+        inner: str = ""
+        if h.nested >= 0:
+            inner = release_fn_name_for(cg, h.nested)
+        else:
+            inner = "prim" + qt_type_name(h.elem_qt)
+        nm: str = "List_" + inner
+        if not set_has(cg, cg.lr_seen, nm):
+            set_add(cg, cg.lr_seen, nm)
+            cg.lrq_name.append(nm)
+            cg.lrq_eh.append(ehi)
+        return nm
+    raise unsup(cg, "release:elem-kind")
+
+# `releaseValueIfSet`
+def release_value_if_set(cg: Cg, ptr: str, t: TI) -> None:
+    is_null: str = new_temp(cg)
+    op2imm(cg, is_null, QT_W, "ceql", ptr, 0)
+    rl: str = new_label(cg, "release")
+    sk: str = new_label(cg, "release_skip")
+    dn: str = new_label(cg, "release_done")
+    jnz(cg, is_null, sk, rl)
+    label(cg, rl)
+    h: int = t.heap
+    if h == HK_CLASS:
+        sym: str = "$" + t.cls + "_release"
+        ci: int = ci_find(cg, t.cls)
+        if ci >= 0 and cg.cis[ci].has_vtable:
+            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ptr])
+        elif ci >= 0 and not cg.in_class_release:
+            call(cg, "", QT_NONE, sym, [QT_L, QT_L], ["%rt", ptr])
+        else:
+            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_fixed", [QT_L, QT_L, QT_L], ["%rt", ptr, sym])
+    elif h == HK_CLOSURE:
+        call_closure_release(cg, ptr)
+    elif h == HK_STR:
+        fl: str = new_label(cg, "str_free")
+        sfl: str = new_label(cg, "str_free_skip")
+        fdl: str = new_label(cg, "str_free_done")
+        al: str = new_label(cg, "str_rel_atomic")
+        ph: str = new_temp(cg)
+        op2imm(cg, ph, QT_L, "sub", ptr, ARC_HEADER_SIZE + STR_HEADER_SIZE)
+        prc: str = new_temp(cg)
+        load_atomic_l(cg, prc, ph)
+        ip: str = new_temp(cg)
+        op2imm(cg, ip, QT_W, "csgel", prc, STR_PINNED_THRESHOLD)
+        jnz(cg, ip, fdl, al)
+        label(cg, al)
+        sf: str = inline_predecrement(cg, ptr, HK_STR)
+        jnz(cg, sf, fl, sfl)
+        label(cg, fl)
+        call(cg, "", QT_NONE, "$nox_str_free_now", [QT_L, QT_L], ["%rt", ptr])
+        jmp(cg, fdl)
+        label(cg, sfl)
+        jmp(cg, fdl)
+        label(cg, fdl)
+    elif h == HK_DICT:
+        call_dict_release(cg, ptr, t.di)
+    elif h == HK_BOXED:
+        sf2: str = inline_predecrement(cg, ptr, HK_BOXED)
+        bf: str = new_label(cg, "boxed_free")
+        bfs: str = new_label(cg, "boxed_free_skip")
+        bfd: str = new_label(cg, "boxed_free_done")
+        jnz(cg, sf2, bf, bfs)
+        label(cg, bf)
+        call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, "8"])
+        jmp(cg, bfd)
+        label(cg, bfs)
+        jmp(cg, bfd)
+        label(cg, bfd)
+    elif t.eh >= 0:
+        cg.ehs.append(EH(HK_LIST, "", t.elem_qt, t.eh, False, -1, -1))
+        fnm: str = release_fn_name_for(cg, len(cg.ehs) - 1)
+        call(cg, "", QT_NONE, "$" + fnm + "_release", [QT_L, QT_L], ["%rt", ptr])
+    else:
+        sf3: str = inline_predecrement(cg, ptr, HK_LIST)
+        lf: str = new_label(cg, "list_free")
+        lfs: str = new_label(cg, "list_free_skip")
+        lfd: str = new_label(cg, "list_free_done")
+        jnz(cg, sf3, lf, lfs)
+        label(cg, lf)
+        emit_list_free(cg, ptr, t.elem_qt)
+        jmp(cg, lfd)
+        label(cg, lfs)
+        jmp(cg, lfd)
+        label(cg, lfd)
+    jmp(cg, dn)
+    label(cg, sk)
+    jmp(cg, dn)
+    label(cg, dn)
+
+# `destroyNonArcValue`
+def destroy_non_arc(cg: Cg, ptr: str, heap: int) -> None:
+    fname: str = "nox_tasklocal_destroy"
+    if heap == HK_TASK:
+        fname = "nox_async_destroy_task"
+    elif heap == HK_CHANNEL:
+        fname = "nox_channel_destroy"
+    elif heap == HK_THREAD_HANDLE:
+        if mn(cg):
+            fname = "nox_async_destroy_task"
+        else:
+            fname = "nox_thread_destroy"
+    elif heap == HK_THREAD_CHANNEL:
+        if mn(cg):
+            fname = "nox_channel_destroy"
+        else:
+            fname = "nox_threadchannel_destroy"
+    call(cg, "", QT_NONE, "$" + fname, [QT_L, QT_L], ["%rt", ptr])
+
+# `genListElemRelease`
+def gen_list_elem_release(cg: Cg, name: str, ehi: int) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    info: EH = cg.ehs[ehi]
+    func_header_start(cg, QT_NONE, "$" + name + "_release")
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+    sf: str = inline_predecrement(cg, "%p", HK_LIST)
+    fl: str = new_label(cg, "list_release_free")
+    dl: str = new_label(cg, "list_release_done")
+    jnz(cg, sf, fl, dl)
+    label(cg, fl)
+    len_t: str = new_temp(cg)
+    load_l(cg, len_t, "%p")
+    if info.nested >= 0:
+        n: EH = cg.ehs[info.nested]
+        callee: str = ""
+        if not (n.heap == HK_STR or n.heap == HK_CLOSURE or n.heap == HK_DICT):
+            callee = release_fn_name_for(cg, info.nested)
+        idx_slot: str = new_temp(cg)
+        alloc(cg, idx_slot, 8, 8)
+        store_imm_l(cg, 0, idx_slot)
+        cond_l: str = new_label(cg, "list_release_cond")
+        body_l: str = new_label(cg, "list_release_body")
+        end_l: str = new_label(cg, "list_release_loopend")
+        skip_l: str = new_label(cg, "list_release_skip")
+        rel_l: str = new_label(cg, "list_release_elem")
+        jmp(cg, cond_l)
+        label(cg, cond_l)
+        idx_cur: str = new_temp(cg)
+        load_l(cg, idx_cur, idx_slot)
+        cont: str = new_temp(cg)
+        op2(cg, cont, QT_W, "csltl", idx_cur, len_t)
+        jnz(cg, cont, body_l, end_l)
+        label(cg, body_l)
+        off: str = new_temp(cg)
+        op2imm(cg, off, QT_L, "mul", idx_cur, 8)
+        data_t: str = emit_list_data(cg, "%p")
+        addr: str = new_temp(cg)
+        op2(cg, addr, QT_L, "add", data_t, off)
+        elem: str = new_temp(cg)
+        load_l(cg, elem, addr)
+        isn: str = new_temp(cg)
+        op2imm(cg, isn, QT_W, "ceql", elem, 0)
+        jnz(cg, isn, skip_l, rel_l)
+        label(cg, rel_l)
+        if callee != "":
+            if n.heap == HK_CLASS:
+                ci: int = ci_find(cg, callee)
+                if ci >= 0 and cg.cis[ci].has_vtable:
+                    call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", elem])
+                else:
+                    call(cg, "", QT_NONE, "$nox_rc_release_enqueue_fixed", [QT_L, QT_L, QT_L], ["%rt", elem, "$" + callee + "_release"])
+            else:
+                call(cg, "", QT_NONE, "$" + callee + "_release", [QT_L, QT_L], ["%rt", elem])
+        elif n.heap == HK_CLOSURE:
+            call_closure_release(cg, elem)
+        elif n.heap == HK_DICT:
+            call_dict_release(cg, elem, n.di)
+        else:
+            call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", elem])
+        jmp(cg, skip_l)
+        label(cg, skip_l)
+        nx: str = new_temp(cg)
+        op2imm(cg, nx, QT_L, "add", idx_cur, 1)
+        store_l(cg, nx, idx_slot)
+        jmp(cg, cond_l)
+        label(cg, end_l)
+        emit_list_free(cg, "%p", QT_L)
+    else:
+        emit_list_free(cg, "%p", info.elem_qt)
+    jmp(cg, dl)
+    label(cg, dl)
+    ret(cg, False, "")
+    func_end(cg)
+
+# ---- `layout.zig` ----
+# `emitDelHook`: `__del__` en fazla bir kez (başlık bit 63), çağrı süresince refcount 1'e pinli, bekleyen istisna saklanıp geri konur, `__del__`in kendi
+# istisnası yutulur; nesne canlandırılırsa serbest bırakma atlanır.
+def emit_del_hook(cg: Cg, del_owner: str, done_label: str) -> None:
+    hdr: str = new_temp(cg)
+    op2imm(cg, hdr, QT_L, "sub", "%p", ARC_HEADER_SIZE)
+    word: str = new_temp(cg)
+    load_atomic_l(cg, word, hdr)
+    fin_bits: str = new_temp(cg)
+    op2imm(cg, fin_bits, QT_L, "and", word, min_i64())
+    already: str = new_temp(cg)
+    op2imm(cg, already, QT_W, "cnel", fin_bits, 0)
+    run_l: str = new_label(cg, "del_run")
+    proceed: str = new_label(cg, "del_proceed")
+    jnz(cg, already, proceed, run_l)
+    label(cg, run_l)
+    atomic_rc(cg, hdr, min_i64(), "add")
+    saved: str = new_temp(cg)
+    call(cg, saved, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+    atomic_rc(cg, hdr, 1, "add")
+    call(cg, "", QT_NONE, "$" + del_owner + "___del__", [QT_L, QT_L], ["%rt", "%p"])
+    pending: str = new_temp(cg)
+    call(cg, pending, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+    sw_l: str = new_label(cg, "del_swallow")
+    asw_l: str = new_label(cg, "del_after_swallow")
+    jnz(cg, pending, sw_l, asw_l)
+    label(cg, sw_l)
+    exc: str = new_temp(cg)
+    call(cg, exc, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+    call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", exc])
+    jmp(cg, asw_l)
+    label(cg, asw_l)
+    had: str = new_temp(cg)
+    op2imm(cg, had, QT_W, "cnel", saved, 0)
+    rs_l: str = new_label(cg, "del_restore")
+    ars_l: str = new_label(cg, "del_after_restore")
+    jnz(cg, had, rs_l, ars_l)
+    label(cg, rs_l)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", saved, "0"])
+    jmp(cg, ars_l)
+    label(cg, ars_l)
+    rc2: str = atomic_rc(cg, hdr, 1, "sub")
+    masked: str = new_temp(cg)
+    op2imm(cg, masked, QT_L, "and", rc2, LOW32_MASK)
+    alive: str = new_temp(cg)
+    op2imm(cg, alive, QT_W, "cnel", masked, 0)
+    jnz(cg, alive, done_label, proceed)
+    label(cg, proceed)
+
+# `genClassRelease`
+def gen_class_release(cg: Cg, ci: int) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    info: CI = cg.cis[ci]
+    has_class_field: bool = False
+    for k in range(len(info.f_ti)):
+        t: TI = info.f_ti[k]
+        if t.heap == HK_CLASS:
+            has_class_field = True
+        elif t.heap == HK_LIST and t.eh >= 0 and cg.ehs[t.eh].heap == HK_CLASS:
+            has_class_field = True
+        elif t.heap == HK_DICT and t.di >= 0 and cg.dis[t.di].val_is_class:
+            has_class_field = True
+    func_header_start(cg, QT_NONE, "$" + info.name + "_release")
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+    should_free: str = inline_predecrement(cg, "%p", HK_CLASS)
+    free_l: str = new_label(cg, "release_free")
+    done_l: str = new_label(cg, "release_done")
+    registers_root: bool = set_has(cg, cg.cyclic, info.name)
+    tracks: bool = has_class_field or registers_root
+    if registers_root:
+        root_l: str = new_label(cg, "release_possible_root")
+        jnz(cg, should_free, free_l, root_l)
+        label(cg, root_l)
+        call(cg, "", QT_NONE, "$nox_cycle_possible_root", [QT_L, QT_L], ["%rt", "%p"])
+        jmp(cg, done_l)
+    else:
+        jnz(cg, should_free, free_l, done_l)
+    label(cg, free_l)
+    if info.del_owner != "":
+        emit_del_hook(cg, info.del_owner, done_l)
+    if tracks:
+        call(cg, "", QT_NONE, "$nox_cycle_forget", [QT_L, QT_L], ["%rt", "%p"])
+    cg.in_class_release = True
+    for k in range(len(info.f_ti)):
+        ft: TI = info.f_ti[k]
+        if is_heap_managed(ft.heap):
+            addr: str = new_temp(cg)
+            op2imm(cg, addr, QT_L, "add", "%p", info.f_off[k])
+            fv: str = new_temp(cg)
+            load_l(cg, fv, addr)
+            release_value_if_set(cg, fv, ft)
+        elif ft.heap == HK_TASK or ft.heap == HK_CHANNEL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TASK_LOCAL:
+            addr2: str = new_temp(cg)
+            op2imm(cg, addr2, QT_L, "add", "%p", info.f_off[k])
+            fv2: str = new_temp(cg)
+            load_l(cg, fv2, addr2)
+            destroy_non_arc(cg, fv2, ft.heap)
+    cg.in_class_release = False
+    emit_class_free_payload(cg, "%p", info.total_size)
+    jmp(cg, done_l)
+    label(cg, done_l)
+    ret(cg, False, "")
+    func_end(cg)
+
+# `genClassVtable`: `data $<Sınıf>_vtable` (yuva sırasıyla `$<Sahip>_<metod>`; boş yuva 0).
+def gen_class_vtable(cg: Cg, ci: int) -> None:
+    info: CI = cg.cis[ci]
+    if not info.has_vtable or info.next_slot == 0:
+        return
+    syms: list[str] = []
+    for i in range(info.next_slot):
+        syms.append("")
+    for j in range(len(info.m_name)):
+        syms[info.m_slot[j]] = info.m_owner[j] + "_" + info.m_name[j]
+    if cg.backend == BK_QBE:
+        w(cg, "data $" + info.name + "_vtable = { ")
+        for i in range(len(syms)):
+            if i > 0:
+                w(cg, ", ")
+            if syms[i] != "":
+                w(cg, "l $" + syms[i])
+            else:
+                w(cg, "l 0")
+        w(cg, " }\n")
+        return
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-vtable")
+    items: str = ""
+    for i in range(len(syms)):
+        if i != 0:
+            items = items + ", "
+        if syms[i] == "":
+            items = items + "i64 0"
+        else:
+            items = items + "i64 ptrtoint (ptr @" + syms[i] + " to i64)"
+    w(cg, "@" + info.name + "_vtable = private unnamed_addr constant [" + str(len(syms)) + " x i64] [" + items + "]\n")
+
+# Düz (ARC başlıksız, NUL sonlu) C dizesi verisi: QBE `data $ad = { b "...", b 0 }` / `llvm_emit.llvmCStringConstant`.
+def emit_cstr_data(cg: Cg, name: str, text: str) -> None:
+    bs: list[u8] = []
+    nox_u8list_extend_from_str(bs, text)
+    off: int = len(cg.pool)
+    for i in range(len(bs)):
+        cg.pool.append(int(bs[i]))
+    n: int = len(bs)
+    if cg.backend == BK_QBE:
+        w(cg, "data $" + name + " = { b \"")
+        w_qbe_escaped(cg, off, n)
+        w(cg, "\", b 0 }\n")
+    else:
+        w(cg, "@" + name + " = private unnamed_addr global [" + str(n + 1) + " x i8] c\"")
+        w_ll_escaped(cg, off, n)
+        w(cg, "\\00\"\n")
+    while len(cg.pool) > off:
+        cg.pool.pop()
+
+def dispatch_header(cg: Cg, ret_qt: int, name: str) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    func_header_start(cg, ret_qt, name)
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%tag", False)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+
+# `genClassReleaseDispatch`
+def gen_class_release_dispatch(cg: Cg, order: list[int]) -> None:
+    dispatch_header(cg, QT_NONE, "$nox_class_release_dispatch")
+    for k in range(len(order)):
+        info: CI = cg.cis[order[k]]
+        eq: str = new_temp(cg)
+        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
+        case_l: str = new_label(cg, "class_release_case")
+        next_l: str = new_label(cg, "class_release_next")
+        jnz(cg, eq, case_l, next_l)
+        label(cg, case_l)
+        call(cg, "", QT_NONE, "$" + info.name + "_release", [QT_L, QT_L], ["%rt", "%p"])
+        ret(cg, False, "")
+        label(cg, next_l)
+    ret(cg, False, "")
+    func_end(cg)
+
+# `genClassNameDispatch` (+ `$__nox_classname_*` verisi, işlevden önce).
+def gen_class_name_dispatch(cg: Cg, order: list[int]) -> None:
+    emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")
+    for k in range(len(order)):
+        nm: str = cg.cis[order[k]].name
+        emit_cstr_data(cg, "__nox_classname_" + nm, nm)
+    dispatch_header(cg, QT_L, "$nox_class_name_dispatch")
+    for k in range(len(order)):
+        info: CI = cg.cis[order[k]]
+        eq: str = new_temp(cg)
+        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
+        case_l: str = new_label(cg, "class_name_case")
+        next_l: str = new_label(cg, "class_name_next")
+        jnz(cg, eq, case_l, next_l)
+        label(cg, case_l)
+        ret(cg, True, "$__nox_classname_" + info.name)
+        label(cg, next_l)
+    ret(cg, True, "$__nox_classname_unknown")
+    func_end(cg)
+
+# ---- işlev düzeyinde öğe üretimi: kapsam dışı öğe geri alınır (yarım metin, dizeler, declare'ler, tanımlı semboller), `why`a yazılır ----
+class Snap:
+    out_n: int
+    sd: int
+    fd: int
+    decl: int
+    dfn: int
+    str_n: int
+    fmt_n: int
+
+    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int) -> None:
+        self.out_n = out_n
+        self.sd = sd
+        self.fd = fd
+        self.decl = decl
+        self.dfn = dfn
+        self.str_n = str_n
+        self.fmt_n = fmt_n
+
+def snap(cg: Cg) -> Snap:
+    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n)
+
+def restore(cg: Cg, s: Snap) -> None:
+    if cg.hoist_active:
+        cg.out = cg.fn_saved
+        cg.hoist_active = False
+    while len(cg.out) > s.out_n:
+        cg.out.pop()
+    while len(cg.sd_sym) > s.sd:
+        cg.sd_sym.pop()
+        cg.sd_off.pop()
+        cg.sd_len.pop()
+    while len(cg.fd_sym) > s.fd:
+        cg.fd_sym.pop()
+        cg.fd_off.pop()
+        cg.fd_len.pop()
+    while len(cg.decl_names) > s.decl:
+        cg.decl_names.pop()
+        cg.decl_lines.pop()
+    while len(cg.defined) > s.dfn:
+        cg.defined.pop()
+    cg.str_n = s.str_n
+    cg.fmt_n = s.fmt_n
+    cg.in_class_release = False
+
+# Öğe türleri: 1 sınıf release, 2 vtable, 3 release dispatch, 4 ad dispatch, 5 `List_*_release` (ad/eh).
+def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) -> None:
+    s: Snap = snap(cg)
+    try:
+        if kind == 1:
+            gen_class_release(cg, ci)
+        elif kind == 2:
+            gen_class_vtable(cg, ci)
+        elif kind == 3:
+            gen_class_release_dispatch(cg, order)
+        elif kind == 4:
+            gen_class_name_dispatch(cg, order)
+        else:
+            gen_list_elem_release(cg, nm, ehi)
+    except CgUnsupported:
+        if cg.mode == 0:
+            raise unsup(cg, cg.cur_why)
+        restore(cg, s)
+        cg.why.append(cg.cur_why)
+        # Zig bu öğeyi TANIMLAR: onu çağıran Nox işlevleri (LLVM) `declare` yazmamalı.
+        if kind == 1:
+            cg.defined.append(cg.cis[ci].name + "_release")
+        elif kind == 3:
+            cg.defined.append("nox_class_release_dispatch")
+        elif kind == 4:
+            cg.defined.append("nox_class_name_dispatch")
+        elif kind == 5:
+            cg.defined.append(nm + "_release")
+
+# Sınıf makinesi (`generateModule`: her sınıf için release + vtable, ardından dispatch'ler). LLVM: Zig'in TANIMLADIĞI ama Nox'un bu dilimde henüz
+# üretmediği ve bu öğelerin ÇAĞIRDIĞI semboller (`__del__` metodları) önceden "tanımlı" sayılır — aksi halde Zig'de olmayan `declare` yazılırdı.
+def gen_classes(cg: Cg, body: int) -> None:
+    order: list[int] = []
+    s: Snap = snap(cg)
+    try:
+        order = register_all_classes(cg, body)
+    except CgUnsupported:
+        if cg.mode == 0:
+            raise unsup(cg, cg.cur_why)
+        restore(cg, s)
+        cg.why.append(cg.cur_why)
+        return
+    for k in range(len(order)):
+        info: CI = cg.cis[order[k]]
+        if info.del_owner != "":
+            cg.defined.append(info.del_owner + "___del__")
+    for k in range(len(order)):
+        run_item(cg, 1, order[k], order, "", -1)
+        run_item(cg, 2, order[k], order, "", -1)
+    if len(order) > 0:
+        run_item(cg, 3, -1, order, "", -1)
+        run_item(cg, 4, -1, order, "", -1)
+
+# `list_release_queue` tüketimi (`$main`den sonra; Zig gibi sondan: üretim yeni ihtiyaç keşfedebilir).
+def drain_list_releases(cg: Cg) -> None:
+    empty: list[int] = []
+    while len(cg.lrq_name) > 0:
+        nm: str = cg.lrq_name.pop()
+        ehi: int = cg.lrq_eh.pop()
+        run_item(cg, 5, -1, empty, nm, ehi)
+
 # ---- `$main` (`registration.genMain`, eşzamanlı yol) ----
 def gen_main(cg: Cg, loose: list[int]) -> None:
     cg.tc = 0
@@ -1622,45 +3047,64 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     note_items(cg, body)
     if cg.mode == 0 and len(cg.why) > 0:
         raise unsup(cg, cg.why[0])
-    mark: int = len(cg.out)
-    m_sd: int = len(cg.sd_sym)
-    m_fd: int = len(cg.fd_sym)
-    m_decl: int = len(cg.decl_names)
-    m_def: int = len(cg.defined)
-    m_str: int = cg.str_n
-    m_fmt: int = cg.fmt_n
+    # 4.2a: sınıf makinesi `$main`den önce (Zig `generateModule` sırası). `mn_qbe` (M:N: atomik RC çağrıları) tüm modül için ÖNCE belirlenir.
+    # Zig `generateModule`: `mn_qbe = qbe and hosted and !library and (moduleUsesAsync or moduleUsesMulticorePool)`.
+    cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and (module_uses(cg, body, 0) or module_uses(cg, body, 1))
+    gen_classes(cg, body)
+    s: Snap = snap(cg)
     try:
         loose: list[int] = plan_main(cg, body, flags)
         gen_main(cg, loose)
     except CgUnsupported:
         if cg.mode == 0:
             raise unsup(cg, cg.cur_why)
-        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır. Gövde ayrı arabellekteyse modül arabelleğine dönülür.
-        if cg.hoist_active:
-            cg.out = cg.fn_saved
-            cg.hoist_active = False
-        while len(cg.out) > mark:
-            cg.out.pop()
-        while len(cg.sd_sym) > m_sd:
-            cg.sd_sym.pop()
-            cg.sd_off.pop()
-            cg.sd_len.pop()
-        while len(cg.fd_sym) > m_fd:
-            cg.fd_sym.pop()
-            cg.fd_off.pop()
-            cg.fd_len.pop()
-        while len(cg.decl_names) > m_decl:
-            cg.decl_names.pop()
-            cg.decl_lines.pop()
-        while len(cg.defined) > m_def:
-            cg.defined.pop()
-        cg.str_n = m_str
-        cg.fmt_n = m_fmt
+        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
+        restore(cg, s)
         cg.why.append(cg.cur_why)
+    drain_list_releases(cg)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:
         emit_llvm_tail(cg)
+    mangle_non_ascii(cg)
     return 0
+
+# `codegen.mangleNonAsciiSymbols`: tırnak DIŞINDAKİ her UTF-8 baytı `.xhh` (küçük harf); tırnak içi (kaçışlarıyla) aynen kalır. Salt ASCII çıktı değişmez.
+HEX_LOWER: str = "0123456789abcdef"
+
+def mangle_non_ascii(cg: Cg) -> None:
+    src: list[u8] = cg.out
+    n: int = len(src)
+    any_hi: bool = False
+    for k in range(n):
+        if int(src[k]) >= 128:
+            any_hi = True
+            break
+    if not any_hi:
+        return
+    dst: list[u8] = []
+    in_q: bool = False
+    i: int = 0
+    while i < n:
+        c: int = int(src[i])
+        if in_q:
+            dst.append(src[i])
+            if c == 92 and i + 1 < n:
+                i = i + 1
+                dst.append(src[i])
+            elif c == 34:
+                in_q = False
+        elif c == 34:
+            in_q = True
+            dst.append(src[i])
+        elif c >= 128:
+            dst.append(u8(46))
+            dst.append(u8(120))
+            dst.append(u8(ord(HEX_LOWER[c >> 4])))
+            dst.append(u8(ord(HEX_LOWER[c & 15])))
+        else:
+            dst.append(src[i])
+        i = i + 1
+    cg.out = dst
 
 # ---- `cg-diff seam` (4.1): dikiş farksal iş yükü. Zig `selfhost_cg_diff.seamZig` ile AYNI üreteç (aynı LCG, aynı seçim sırası; her seçim çağrıdan ÖNCE
 # yerele alınır — argüman değerlendirme sırasına güvenilmez). Kapsam dışı işlem iki tarafta da `<UNSUP>` satırı yazar (hata davranışı paritesi). ----

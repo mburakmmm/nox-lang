@@ -10,7 +10,9 @@
 | (ara) | v2.2.120 | Windows CI düzeltmesi, paralel `scripts/cg_mutate.py`, `-Dnightly-obj` |
 | 4.1a Dikiş | v2.2.121 | ✔ `qbe_emit`+`llvm_emit` dikişinin tamamı (wasm imza tablosu yolu hariç → 4.10) Nox'ta; `cg-diff seam` (Zig `Codegen.qbe*` ↔ Nox; QBE, QBE+M:N, LLVM) bayt-bayt; 22/22 mutant |
 | 4.1b Skaler ifadeler | v2.2.122 | ✔ `print(<ifade>)` genel dağıtımı (str/int/bool/float/None) + int/bool/str değişmezleri, tekli `-`/`not`/`~`, ikili `+ - * /`, sabit pozitif bölenli `// %`, float `// % **`, karşılaştırmalar, bitsel `& | ^`, kısa devre `and`/`or` (phi); `m_*` 11 dosya iki backend birebir; 33/33 mutant (`convert-w2d` 4.2ye ertelendi: yol yalnız sabit genişlikle erişilebilir) |
-| 4.3 Deyim/ifade | — | sıradaki (yerel değişkenler, `float` değişmezi, `mod_cache`) |
+| 4.2a Tip düzeni + release | v2.2.123 | ✔ `resolveType`, sınıf kaydı (`class_id` = Zig `swapRemove` sırası), alan düzeni (varsayılan/`@repr("C")`/`@packed`), kalıtım/vtable yuvaları, döngüsel sınıflar; `$X_release` (+`__del__`), `$X_vtable`, release/ad dispatch, `$List_*_release` kuyruğu, `mangleNonAsciiSymbols`; `cg_class/` 8 + `cg_main` iki backend birebir, `missing=0`; geniş korpus 761 dosya fark yok; 60/60 mutant |
+| 4.2b / 4.2c | — | sıradaki: `trace`/`gc_free` + dispatch'leri, jenerik sınıf tip ifadesi (`mangleGenericClassName`), nitelikli tip; sonra `eq` (sınıf/list/dict kuyrukları) + çoklu kalıtım (`mi_layout`) |
+| 4.3 Deyim/ifade | — | (yerel değişkenler, `float` değişmezi, `mod_cache`) |
 
 ## Mimari (4.0'da kurulan)
 
@@ -41,11 +43,18 @@
 - `cg-diff explain <dosya...>` — referans `noxc explain` metni; Nox tarafı 4.4'e dek `unsupported` (`explain:ownership-4.4`).
 - `sh scripts/cg_regress.sh [--quick]` — tüm işler paralel; kapı `diff=0 nox_err=0` (+ `--per-fn`: `fn_diff=0 fn_extra=0 header_diff=0 decl_diff=0`); `main m <bk>`: her `m_*.nox`
   için `$main` üretilip eşleşmeli, `main u <bk>`: `u_*.nox` kapsam dışı kalmalı. `CG_STRICT=1` `unsupported>0`ı da hata yapar (4.11'den sonra varsayılan).
-- Fixture: `tests/fixtures/cg_main/` (`m_*` = 4.0 kapısı, `u_*` = kapsam dışı kalması gerekenler).
-- Mutasyon turu (v2.2.120): `python3 scripts/cg_mutate.py [--jobs N] [--only a,b]`; mutantlar + kapılar `scripts/cg_mutants.py` (her dilim EKLER, eskiler kalır).
-  Depoya dokunmaz; taban önce yeşil olmalı. Süre: nesne derleme paralel (~25 sn/nesne), bağlama SIRALI (~13 sn/mutant; `zig build nightly -Dnightly-obj`
-  grafiği depo içine ortak `runtime/async_rt/*.o` yazdığı için paralel bağlama yarışır — hızlandırma adayı: o adımı önbellekli/çıktı-bildirimli yapmak).
-  Not: düz `zig build nightly` kaynak değişmese de ~50 sn (stage0 sistem komutu her seferinde koşar) — ayrı iyileştirme adayı.
+- Fixture: `tests/fixtures/cg_main/` (`m_*` = 4.0 kapısı, `u_*` = kapsam dışı kalması gerekenler), `tests/fixtures/cg_class/` (4.2 sınıf kapısı).
+- 4.2: `cg-diff --per-fn` adlandırılmış `data` tanımlarını da karşılaştırır (`data_diff`; `$strN`/`$fmt_litN` hariç). `--expect <kalıp>` (tam ad, `*sonek`, `önek*`;
+  tekrarlanabilir): kalıba uyan Zig işlev/verisi Nox'ta yoksa `missing`. `cg_regress.sh`: `main m` = `--expect main` + `missing=0`, `main u` = `missing`=dosya sayısı,
+  `class <bk>` = `CLASS_EXPECT` kalıpları + `missing=0` (her dilim kalıp ekler). `cg_mutate.py`: mutant yalnız TÜM özet satırları tabanla birebir aynıysa
+  "kaçtı" (üretilen işlev sayısındaki düşüş de yakalanır); kalıp argümanları glob'lanmaz (yalnız `tests/` yolları).
+- Mutasyon turu: `python3 scripts/cg_mutate.py [--jobs N] [--only a,b] [--opt -O0] [--slow-link] [--keep]`; mutantlar + kapılar `scripts/cg_mutants.py`
+  (her dilim EKLER, eskiler kalır). Depoya dokunmaz; taban önce yeşil olmalı. v2.2.123 hızlandırması (ölçüm: 60 mutant ~19 dk -> 4,5 dk (267 sn)):
+  eski yolda mutant başına `zig build nightly -Dnightly-obj` 13 sn sürüyordu ve 12 sn'si `compiler/main.zig`in (tüm Zig derleyicisi) YENİDEN derlenmesiydi
+  (nesne derleme adımının girdisi -> önbellek ıskası); üstüne SIRALIYDI (grafik depo içine ortak `.o` yazar). Şimdi taban bir kez `zig build` ile bağlanır,
+  `--verbose-link` satırından `noxc-nightly_zcu.o` + `noxrt-nightly.o` kopyalanır, her mutant `zig cc -o … mutant.o zcu.o noxrt.o` ile ~0.3 sn'de, PARALEL
+  bağlanır. Mutant nesneleri `NOX_CLANG_EXTRA=-O0` ile derlenir (`clang -O2` 26 sn'lik nesne süresinin 22.6 sn'siydi; -O0 6.6 sn; kapı sonucu ve süresi
+  aynı). Kapı komutlarının hepsi ~3 sn. `--slow-link` eski yol (hızlı bağlama kurulamazsa, ör. Zig bağlama satırı biçimi değişirse).
 
 ## Tuzaklar / dersler
 
@@ -78,8 +87,30 @@
   sayaç sıfırlama noktaları her işlev üreticisiyle birlikte gelir.
 - `cg_mutate.py` kapısı artık `m_*` dosyalarının HER birinde `$main` üretilmesini de şart koşar (Nox'u kapsam dışına düşüren mutant yakalanır).
 
-## Sıradaki (4.2 / 4.3) başlangıç notu
+## 4.2a'da kurulanlar (v2.2.123)
 
-- Plan sırası 4.2 (tip düzeni: `types`/`abi`/`layout`/`mi_layout`) → 4.3 (deyim/ifade). Prelude sınıflarının (Exception hiyerarşisi) `release/eq/trace/gc_free`
-  üretimi 4.2+4.6'dadır; modül bayt-paritesi ancak bunlarla mümkün.
+- Tip temsili: `TI` (`TypeInfo`), `EH` (`ElemHeapInfo`, `nested` = `Cg.ehs` indeksi), `DI` (`DictInfo`), `FS` (`FuncSigInfo`), `CI` (`ClassInfo` alt kümesi);
+  `HK_*` (`HeapKind`), depolama tipleri `QT_B/SB/H/SH`, `FIK_NAMES/BYTES` (`FixedIntKind`). Sınıf tablosu `cis` + `ci_map` (Map2, anahtar SymbolId).
+- Girdiler: `resolved_bases` = `ck.cls_base`, jenerik şablon adları = `ck.gcls`, `extra_classes` = `ck.inst_cds`, `from_imports` = `ck.fimp`.
+- Sıra: kayıt + release/vtable `$main`den önce, release/ad dispatch sınıflardan sonra, `List_*_release` kuyruğu `$main`den sonra sondan tüketilir (Zig'in aynısı).
+- Öğe düzeyi geri alma: `Snap`/`restore`/`run_item` (kip 1'de kapsam dışı öğe silinir, why yazılır, sembolü LLVM declare hesabında tanımlı sayılır).
+- `mn_qbe` artık modül başında (`async or multicore`) belirlenir: sınıf release'leri de M:N atomik çağrılarını kullanır.
+- Ertelenen (why): `type:generic-class` (`Box[int]` alan tipi), `type:qualified`, `class:mixin`, LLVM `seam:indirect-call` (kapanış alanı release'i; LLVM'de
+  geniş korpusta 45 işlev), `trace`/`gc_free`/`eq` ve dispatch'leri (4.2b/c). Metod imzaları, `init_params`, `simple_init` kurucu/metod dilimiyle (4.3/4.4).
+
+## Tuzaklar (4.2a)
+
+- `{{NONE}}` yalnız `opt(str)`/`opt(slice)` içindir; `opt(node)` alanlarında (ör. `Assign.ann`) "yok" = `-1`. Yanlış karşılaştırma `a.n[-1]` okur (son eleman!).
+- `typecheck.sym_to_str`/`sym_lit` bayt = karakter varsayar; ASCII dışı adlar çift kodlanır. Codegen `sym_str`/`str_sym` (UTF-8 çözme/kodlama) kullanır.
+- LLVM `declare`: Nox'un çağırdığı ama Zig'in TANIMLADIĞI sembol (henüz üretilmeyen `__del__` metodu, geri alınan öğe) `defined`e önceden eklenmeli.
+- LLVM `printf` declare imzası ilk çağrı sitesinden: Nox'un üretmediği bir metot gövdesinde `print` varsa `$main`in imzası farklı çıkar (metot gövdeleri
+  4.4'e dek fixture'larda `print` kullanmamalı).
+- zsh'ta `E="--expect a --expect b"; cmd $E` tek argüman geçer; kapı komutlarını `bash` dizisiyle ya da betik üzerinden çalıştır.
+
+## Sıradaki (4.2b) başlangıç notu
+
+- `genClassTrace`/`genClassGcFree` (+ `emitTraceCopyLoop`, `nestedClassListDepth`) ve `genTraceDispatch`/`genGcFreeDispatch`; `CLASS_EXPECT`e `*_trace`, `*_gc_free`,
+  `nox_trace_dispatch`, `nox_gc_free_dispatch` eklenir (o zaman `gen_classes`teki `_trace`/`_gc_free` ön-tanımı gerekmez — şu an yok, çünkü 4.2a öğeleri onları çağırmıyor).
+- `mangleGenericClassName` + `qualifiedGenericBase` + `mangledQualifiedClassName` (`resolve_type`in `type:generic-class`/`type:qualified` dalları).
+- 4.2c: `genClassEq` + `genEqCompareOrJump`/`emitNonNullEq`/`genNullSafeEq`, `list_eq_queue`/`dict_eq_queue`, `mi_layout.compute` (çoklu kalıtım).
 - Not: üst düzey `x: int = ...` modül globalidir (4.6); yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4/4.6) gerektirir.

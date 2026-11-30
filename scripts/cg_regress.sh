@@ -8,6 +8,8 @@
 #   `u_*.nox` kapsam dışı kalır (fn_nox=0) — yanlış üretim yerine `why` vermesi mutasyon güvencesidir.
 cd "$(dirname "$0")/.." || exit 1
 BIN=./zig-out/bin/noxc-nightly
+# 4.2a sınıf kapısının kalıpları (`cg-diff --expect`): her dilim kendi öğelerini ekler.
+CLASS_EXPECT="--expect '*_release' --expect '*_vtable' --expect '__nox_classname_*' --expect nox_class_release_dispatch --expect nox_class_name_dispatch"
 
 if [ "${1:-}" = "--job" ]; then
   no="$2"
@@ -56,7 +58,7 @@ check_out() {
   done
   case "$summ" in
     *fn_zig=*)
-      for k in fn_diff fn_extra header_diff decl_diff; do
+      for k in fn_diff fn_extra header_diff decl_diff data_diff; do
         v=$(field "$out" "$k")
         if [ "${v:-x}" != 0 ]; then rc=1; echo "  $k=$v"; fi
       done ;;
@@ -66,16 +68,17 @@ check_out() {
     echo "  unsupported>0 (CG_STRICT=1)"
   fi
   case "$label" in
-    "main m "*)
-      want=$(ls tests/fixtures/cg_main/m_*.nox | wc -l | tr -d ' ')
-      if [ "$(field "$out" fn_nox)" != "$want" ] || [ "$(field "$out" fn_matched)" != "$want" ]; then
+    "main m "*|"class "*)
+      # `--expect`: kalıba uyan Zig işlev/verilerinin HEPSİ Nox'ta üretilmeli (4.1: m_* dosyalarında `$main`; 4.2: sınıf makinesi).
+      if [ "$(field "$out" missing)" != 0 ]; then
         rc=1
-        echo "  4.0 kapısı: m_* dosyalarının hepsinde \$main üretilip eşleşmeli (beklenen $want)"
+        echo "  eksik öğe: missing=$(field "$out" missing) (--list ile adları görün)"
       fi ;;
     "main u "*)
-      if [ "$(field "$out" fn_nox)" != 0 ]; then
+      want=$(ls tests/fixtures/cg_main/u_*.nox | wc -l | tr -d ' ')
+      if [ "$(field "$out" missing)" != "$want" ]; then
         rc=1
-        echo "  u_* dosyaları kapsam dışı kalmalı (fn_nox=0)"
+        echo "  u_* dosyalarında \$main kapsam dışı kalmalı (missing=$want beklenir)"
       fi ;;
   esac
 }
@@ -96,8 +99,10 @@ for s in 1 2 3 4; do
   add_job "seam $s" "$BIN cg-diff seam $((N * 20)) $s"
 done
 for bk in qbe llvm; do
-  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/cg_main/m_*.nox"
-  add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/cg_main/u_*.nox"
+  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/m_*.nox"
+  add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/u_*.nox"
+  # 4.2a: sınıf makinesi (release + vtable + sınıf adı/release dispatch + List_*_release) — sınıf fixture'ları + prelude (her dosyada).
+  add_job "class $bk" "$BIN cg-diff ir --per-fn --summary $CLASS_EXPECT --backend $bk tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
   # Modül kipi (üretim yolu): kapsam dışı modül `unsupported` sayılır; fark ya da Nox iç hatası olmamalı.
   add_job "module $bk" "$BIN cg-diff ir --summary --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "fixtures $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/golden/codegen_cases/*.nox tests/golden/typecheck_cases/*.nox tests/fixtures/ck_close/*.nox"

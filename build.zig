@@ -803,6 +803,9 @@ pub fn build(b: *std.Build) void {
     nightly_options.addOption([]const u8, "commit", sourceCommit(b));
     nightly_options.addOption(bool, "nightly", true);
     nightly_options.addOption([]const u8, "optimize", @tagName(optimize)); // R1-P1.14: bench kapısı (Debug ile perf reddi) çalışma zamanı kipini buradan okur
+    // v2.2.123: `-Dnightly-nonce=<x>` (kullanılmayan değer) önbellek ıskalamasını zorlar: mutasyon turu (`scripts/cg_mutate.py`) tabanı bir kez GERÇEKTEN
+    // bağlatıp `--verbose-link` satırından `noxc-nightly_zcu.o`/`noxrt-nightly.o` yollarını okur, mutantları bunlarla `zig cc` ile bağlar.
+    nightly_options.addOption([]const u8, "nightly_nonce", b.option([]const u8, "nightly-nonce", "noxc-nightly: önbellek ıskalaması için kullanılmayan değer (mutasyon turu)") orelse "");
     const noxc_nightly_mod = b.createModule(.{
         .root_source_file = b.path("compiler/main.zig"),
         .target = target,
@@ -1696,8 +1699,9 @@ pub fn build(b: *std.Build) void {
         .aarch64 => .{ "runtime/async_rt/swap_aarch64.S", "runtime/async_rt/swap_aarch64_alloc_abi.o" },
         .x86_64 => .{ "runtime/async_rt/swap_x86_64.S", "runtime/async_rt/swap_x86_64_alloc_abi.o" },
     };
+    // v2.2.123: kök `lib_freestanding.zig` `runtime/host.zig`i içermez; Windows'ta UR-015 bariyeri (`nox_host_guarded`) bağlanamaz → bariyersiz derle.
     const compile_alloc_abi_swap_asm = b.addSystemCommand(&.{
-        "cc", "-c", "-o", alloc_abi_swap_o_path, alloc_abi_swap_src,
+        "cc", "-DNOX_NO_HOST_GUARD", "-c", "-o", alloc_abi_swap_o_path, alloc_abi_swap_src,
     });
     alloc_abi_test_mod.addObjectFile(b.path(alloc_abi_swap_o_path));
     addLibdeflate(b, alloc_abi_test_mod, alloc_abi_target.result.cpu.arch, alloc_abi_target.result.os.tag);

@@ -4,11 +4,16 @@ MUTANTS: (ad, selfhost/ içindeki ÜRETİLMİŞ dosya, eski, yeni) — `eski` do
 GATES: `{BIN}` = mutant noxc-nightly; `*` içeren argümanlar depo köküne göre genişletilir.
 """
 
+CLASS_EXPECT = ["--expect", "*_release", "--expect", "*_vtable", "--expect", "__nox_classname_*", "--expect", "nox_class_release_dispatch", "--expect", "nox_class_name_dispatch"]
+
 GATES = [
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
     # 4.1: dikiş farksalı (QBE, QBE+M:N, LLVM).
     ["{BIN}", "cg-diff", "seam", "3000", "5"],
+    # 4.2a: sınıf makinesi (`--expect`: kalıba uyan Zig öğelerinin hepsi Nox'ta üretilmeli; `cg_regress.sh` CLASS_EXPECT ile aynı).
+    ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary"] + CLASS_EXPECT + ["--backend", "qbe", "tests/fixtures/cg_main/*.nox", "tests/fixtures/cg_class/*.nox"],
+    ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary"] + CLASS_EXPECT + ["--backend", "llvm", "tests/fixtures/cg_main/*.nox", "tests/fixtures/cg_class/*.nox"],
 ]
 
 CG = "codegen.nox"
@@ -24,7 +29,7 @@ MUTANTS = [
     # `jnz` (düz `\n` sonlu, i32) bloğu tekildir; `jnz_cold` `!prof` ile, `jnz_l` i64 ile ayrılır.
     ("ll-icmp", CG, '" = icmp ne i32 " + cond + ", 0\\n")\n    w(cg, "    br i1 " + cmp + ", label %" + ll_label(t) + ", label %" + ll_label(f) + "\\n")', '" = icmp eq i32 " + cond + ", 0\\n")\n    w(cg, "    br i1 " + cmp + ", label %" + ll_label(t) + ", label %" + ll_label(f) + "\\n")'),
     ("os-init-args", CG, '["%argc", "%argv"])', '["%argv", "%argc"])'),
-    ("mn-branch", CG, "    if mn(cg):", "    if not mn(cg):"),
+    ("mn-branch", CG, "    if mn(cg):\n        call(cg, \"\", QT_NONE, \"$nox_println_str\"", "    if not mn(cg):\n        call(cg, \"\", QT_NONE, \"$nox_println_str\""),
     ("ll-declare", CG, '") nounwind\\n")', '")\\n")'),
     ("ll-strdata", CG, 'w(cg, "\\\\00\\" }\\n")', 'w(cg, "\\\\00\\"}\\n")'),
     ("qbe-op2imm", CG, '" " + mnemonic + " " + a + ", " + str(imm)', '"  " + mnemonic + " " + a + ", " + str(imm)'),
@@ -50,8 +55,36 @@ MUTANTS = [
     # ERTELENDİ (4.2): `convert` `w -> d` yolu yalnız sabit genişlikli tamsayılarla erişilebilir (checker bool aritmetiğini reddeder); 4.1b'de
     # erişilemez olduğundan şu mutant yakalanamaz — 4.2'de `u8`/`i32` fixture'ıyla geri ekle:
     # ("convert-w2d", CG, 'op1(cg, t, QT_L, "extsw", v.text)', 'op1(cg, t, QT_L, "extuw", v.text)'),
-    ("float-print-release", CG, '"$nox_str_release"', '"$nox_str_free"'),
+    ("float-print-release", CG, '"$nox_str_release", [QT_L, QT_L], ["%rt", s])', '"$nox_str_free", [QT_L, QT_L], ["%rt", s])'),
     ("not-xor", CG, 'op2imm(cg, t, QT_W, "xor", v.text, 1)', 'op2imm(cg, t, QT_W, "xor", v.text, 2)'),
     ("const-div-digits", CG, "if n == 0 or n > 18:", "if n == 0 or n > 1:"),
     ("floor-libm", CG, 'call_libm(cg, "floor", [dv])', 'call_libm(cg, "ceil", [dv])'),
+    # 4.2a (v2.2.123): tip düzeni — sınıf kaydı, release yolu, vtable, dispatch, döngüsel sınıflar.
+    ("pred-low32", CG, 'op2imm(cg, mk, QT_L, "and", rc2, LOW32_MASK)', 'op2imm(cg, mk, QT_L, "and", rc2, 65535)'),
+    ("pred-str-off", CG, "off = ARC_HEADER_SIZE + STR_HEADER_SIZE", "off = ARC_HEADER_SIZE"),
+    ("str-pinned-cmp", CG, 'op2imm(cg, ip, QT_W, "csgel", prc, STR_PINNED_THRESHOLD)', 'op2imm(cg, ip, QT_W, "csgtl", prc, STR_PINNED_THRESHOLD)'),
+    ("class-id-start", CG, "self.next_class_id = 1", "self.next_class_id = 0"),
+    ("order-swap-remove", CG, "rem[i] = rem[last]", "rem[i] = rem[i]"),
+    ("vtable-fbo", CG, "fbo = TAG_SIZE + VTABLE_PTR_SIZE", "fbo = TAG_SIZE"),
+    ("override-slot", CG, "slot = info.m_slot[j]", "slot = 0"),
+    ("inherit-base", CG, "set_add(cg, cg.inherit, b)", "pass"),
+    ("cyclic-mark", CG, "set_add(cg, cg.cyclic, cg.cis[r].name)", "found = False"),
+    ("cycle-forget", CG, "    if tracks:", "    if registers_root:"),
+    ("release-dynamic", CG, 'if ci >= 0 and cg.cis[ci].has_vtable:\n            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ptr])', 'if False:\n            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ptr])'),
+    ("in-class-release", CG, "cg.in_class_release = True", "cg.in_class_release = False"),
+    ("pool-idx", CG, "idx: int = bit_len(total - 1) - 4", "idx: int = bit_len(total - 1) - 3"),
+    ("list-prim-name", CG, 'inner = "prim" + qt_type_name(h.elem_qt)', 'inner = "prim" + qname(h.elem_qt)'),
+    ("bool-elem-storage", CG, "    if q == QT_W:\n        return QT_B", "    if q == QT_W:\n        return q"),
+    ("dict-val-arc", CG, "return d.val_is_class or d.val_heap == HK_LIST or d.val_heap == HK_DICT", "return d.val_is_class"),
+    ("boxed-free-size", CG, '["%rt", ptr, "8"]', '["%rt", ptr, "16"]'),
+    ("del-fin-bit", CG, 'atomic_rc(cg, hdr, min_i64(), "add")', 'atomic_rc(cg, hdr, 2, "add")'),
+    ("fik-u16-bytes", CG, "FIK_BYTES: list[int] = [1, 1, 2, 2, 4, 4, 8, 8, 8, 8]", "FIK_BYTES: list[int] = [1, 1, 4, 2, 4, 4, 8, 8, 8, 8]"),
+    ("packed-align", CG, "if layout == LM_REPR_C:", "if layout != LM_DEFAULT:"),
+    ("flat-enum-skip", CG, "if not set_has(cg, cg.flat, nm2):", "if True:"),
+    ("classname-unknown", CG, 'emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")', 'emit_cstr_data(cg, "__nox_classname_unknown", "unknown")'),
+    ("mn-async", CG, "(module_uses(cg, body, 0) or module_uses(cg, body, 1))", "module_uses(cg, body, 1)"),
+    ("del-owner", CG, "info.del_owner = info.m_owner[jd]", 'info.del_owner = ""'),
+    ("base-fields", CG, "add_field(info, bci.f_name[k], bci.f_ti[k], bci.f_off[k])", "pass"),
+    ("mangle-dot", CG, "dst.append(u8(46))", "dst.append(u8(95))"),
+    ("utf8-decode", CG, "cp = (cp << 6) | (cg.ck.tt.sb[o + i] & 63)", "cp = (cp << 6) | (cg.ck.tt.sb[o + i] & 31)"),
 ]

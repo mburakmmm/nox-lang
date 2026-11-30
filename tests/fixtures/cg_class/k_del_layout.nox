@@ -1,0 +1,39 @@
+# 4.2a: `__del__` kancası (gövdede `print` yok: LLVM `printf` declare imzası ilk çağrı sitesinden gelir, metod gövdeleri 4.4) (miras alınan sahip dahil), @repr("C") / @packed sabit genişlikli alan düzeni, düz enum (sınıf makinesi yok).
+class Res:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __del__(self) -> None:
+        self.name = ""
+
+class SubRes(Res):
+    def __init__(self, name: str, n: int) -> None:
+        self.name = name
+        self.n = n
+
+@repr("C")
+class Hdr:
+    def __init__(self, a: u8, b: u32, c: i16, d: int, e: u16) -> None:
+        self.a = a
+        self.b = b
+        self.c = c
+        self.d = d
+        self.e = e
+
+@packed
+class Packed:
+    def __init__(self, a: u8, b: u64, c: i32) -> None:
+        self.a = a
+        self.b = b
+        self.c = c
+
+enum Color:
+    Red
+    Green
+
+class Paint:
+    def __init__(self, c: Color, name: str) -> None:
+        self.c = c
+        self.name = name
+
+print(1)

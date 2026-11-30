@@ -1,0 +1,18 @@
+# 4.2a: async modül (QBE M:N: atomik RC çağrıları), Task/Channel alanları (ARC dışı yıkım).
+class Worker:
+    def __init__(self, ch: Channel[int], name: str) -> None:
+        self.ch = ch
+        self.name = name
+
+class Job:
+    def __init__(self, t: Task[int]) -> None:
+        self.t = t
+
+async def work(n: int) -> int:
+    return n + 1
+
+async def run() -> int:
+    t: Task[int] = spawn work(1)
+    return await t
+
+print(1)

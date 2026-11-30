@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.123] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.2a (yalnız `noxc-nightly`):** Nox kod üreteci sınıf düzenini ve sınıf makinesinin ilk yarısını üretir: `resolveType` (skaler/sabit genişlik/`str`/`bytes`/`ptr`, `list`/`ptr[T]`/`dict`/`Task`/`Channel`/`Thread*`/`TaskLocal`, işlev tipi, `T | None`, sınıf/düz enum/from-import/protokol tabanı), sınıf kaydı (Zig'in taban-önce iş listesi ve `swapRemove` sırasıyla `class_id`, alan düzeni — varsayılan yuva, `@repr("C")`, `@packed` —, `__init__`/`__nox_init_*` alan çıkarımı, açık alan bildirimi, miras alınan alan/metod/kurucu, vtable yuvaları, `__del__` sahibi), kalıtım kümesi ve döngüsel sınıflar; her sınıf için `$<Sınıf>_release` (satır içi predecrement, olası kök/döngü unutma, `__del__` kancası, alan başına `releaseValueIfSet` — sınıf/kapanış/str/dict/kutulu skaler/liste —, Task/Channel yıkımı, satır içi havuz iadesi), `$<Sınıf>_vtable`, `$nox_class_release_dispatch`, `$nox_class_name_dispatch` (+ `$__nox_classname_*`) ve tembel `$List_*_release` kuyruğu; ASCII dışı semboller (`mangleNonAsciiSymbols`). Kapı: `tests/fixtures/cg_class/` (8 dosya) + `cg_main` iki backend'de birebir, sınıf öğelerinin hepsi üretilir (`missing=0`); geniş korpus (761 dosya) iki backend'de `fn_diff=0 data_diff=0 decl_diff=0`; mutasyon turu 60/60.
+- **`cg-diff`:** işlev düzeyinde adlandırılmış `data` karşılaştırması (`data_diff`) ve `--expect <kalıp>` (tam ad / `*sonek` / `önek*`; kalıba uyan Zig işlev/verisi Nox'ta yoksa `missing`). `cg_regress.sh` `main m/u` kapıları `--expect main` kullanır, yeni `class <bk>` işi sınıf makinesini denetler; `cg_mutate.py` mutantı yalnız tüm özet satırları tabanla birebir aynıysa "kaçtı" sayar. **Mutasyon turu hızlandı (60 mutant ~19 dk -> 4,5 dk (267 sn)):** Zig tarafı bir kez derlenip mutantlar `zig cc` ile paralel bağlanır (eskiden her mutant `compiler/main.zig`i yeniden derleyen sıralı bir `zig build`du), mutant nesneleri `-O0` ile derlenir; eski yol `--slow-link`.
+
+### Düzeltilenler
+- **Windows CI (`zig build test`):** `alloc-abi-test` (kök `lib_freestanding.zig`, `runtime/host.zig` yok) kendi `swap_x86_64` nesnesini bariyerli derliyordu (`lld-link: undefined symbol nox_host_guard_push`); `-DNOX_NO_HOST_GUARD` ile derlenir (yedinci yalıtılmış test).
+
 ## [2.2.122] - 2026-11-30
 
 ### Eklenenler
