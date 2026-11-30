@@ -1,7 +1,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4b-1 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4a-1 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -5395,6 +5395,605 @@ def nox_cg_seam(backend: int, seed: int, ops: int, mn_qbe: int) -> int:
         return -1
     return 0
 
+# ---- 4.4a-1 çağrı analizi (`exceptions.zig` `buildFuncSafetyInfoMap`/`collectRaiseInfo*`/`computeMustNotRaise`/`markRecursiveFuncs`,
+# `inlining.zig` `isFuncInlineEligible`). `FuncSafetyInfo` haritası eklenme sıralıdır (Zig `StringArrayHashMap`, v2.2.129): aynı ad yeniden
+# konursa İLK konum, SON değer. Yerel tablolar (`var_types`/`list_elem_types`/`poisoned`) `sym_of` anahtarlı Map2; değer sınıf adının
+# `str_sym`i, -1 = silindi (silinen ad her zaman zehirlidir, sonraki her okuma önce zehiri denetler). ----
+class FI:
+    name: str
+    du: bool
+    dm: bool
+    init: bool
+    callees: list[str]
+
+    def __init__(self, name: str, init: bool) -> None:
+        self.name = name
+        self.du = False
+        self.dm = False
+        self.init = init
+        self.callees = []
+
+class Rc:
+    fi: FI
+    ctx: str
+    vt: Map2
+    le: Map2
+    po: Map2
+    fns: Map2
+    exts: Map2
+
+    def __init__(self, fi: FI, ctx: str, fns: Map2, exts: Map2) -> None:
+        self.fi = fi
+        self.ctx = ctx
+        self.vt = Map2()
+        self.le = Map2()
+        self.po = Map2()
+        self.fns = fns
+        self.exts = exts
+
+MAX_INLINE_TOP_STMTS: int = 8
+MAX_INLINE_TOTAL_STMTS: int = 20
+RAW_MEM_BUILTINS: list[str] = ["ptr_read", "ptr_write", "ptr_offset", "ptr_to_int", "ptr_from_int", "ptr_read_volatile", "ptr_write_volatile", "ptr_of", "sizeof", "alignof", "offsetof", "memory_fence", "compiler_fence"]
+PURE_BUILTIN_FUNCS: list[str] = ["int", "float", "bool", "abs", "min", "max", "round", "sum"]
+PURE_BUILTIN_METHODS: list[str] = ["keys", "values", "items", "get", "contains", "upper", "lower", "strip", "split", "join", "startswith", "endswith", "find", "count"]
+
+def str_in(xs: list[str], s: str) -> bool:
+    for i in range(len(xs)):
+        if xs[i] == s:
+            return True
+    return False
+
+def node_sym(cg: Cg, node: int, off: int) -> int:
+    a: Ast = cg.a
+    return sym_of(cg.ck, a, pk(a.n[node + off], a.n[node + off + 1]))
+
+# `self.classes.get(name)`: kayıtlı sınıfın `cis` indeksi ya da -1.
+def rc_cls(cg: Cg, name: str) -> int:
+    i: int = ci_find(cg, name)
+    if i >= 0 and cg.cis[i].registered:
+        return i
+    return -1
+
+def rc_get(m: Map2, k: int) -> int:
+    e: int = m2_get(m, 0, k)
+    if e < 0:
+        return -1
+    return m.vv[e]
+
+# `declareVarType`.
+def rc_declare(m: Map2, po: Map2, k: int, csym: int) -> None:
+    if m2_get(po, 0, k) >= 0:
+        return
+    if rc_get(m, k) >= 0:
+        m.vv[m2_get(m, 0, k)] = -1
+        m2_put(po, 0, k, 1)
+        return
+    if csym >= 0:
+        m2_put(m, 0, k, csym)
+
+# Tip ifadesi kayıtlı bir sınıf adıysa (`.simple`) onun `str_sym`i, değilse -1.
+def rc_simple_cls(cg: Cg, te: int) -> int:
+    if cg.a.n[te] != {{T:TypeExpr.simple}}:
+        return -1
+    nm: str = ast_name(cg, te, 1)
+    if rc_cls(cg, nm) < 0:
+        return -1
+    return str_sym(cg, nm)
+
+# `list[Sınıf]` ise sınıfın `str_sym`i, değilse -1.
+def rc_list_cls(cg: Cg, te: int) -> int:
+    a: Ast = cg.a
+    if a.n[te] != {{T:TypeExpr.generic}}:
+        return -1
+    g: int = a.n[te + 1]
+    gargs: int = sl_at(a, g, {{O:Generic.args}})
+    if ast_name(cg, g, {{O:Generic.name}}) != "list" or pky(gargs) != 1:
+        return -1
+    return rc_simple_cls(cg, stmt_at(a, gargs, 0))
+
+# `buildParamVarTypes` + `buildParamListElemTypes`.
+def rc_params(cg: Cg, rc: Rc, ps: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(ps)):
+        p: int = stmt_at(a, ps, i)
+        k: int = node_sym(cg, p, {{O:Param.name}})
+        te: int = a.n[p + {{O:Param.type_expr}}]
+        if ast_name(cg, p, {{O:Param.name}}) == "self":
+            if rc.ctx != "":
+                m2_put(rc.vt, 0, k, str_sym(cg, rc.ctx))
+        else:
+            c: int = rc_simple_cls(cg, te)
+            if c >= 0:
+                m2_put(rc.vt, 0, k, c)
+        lc: int = rc_list_cls(cg, te)
+        if lc >= 0:
+            m2_put(rc.le, 0, k, lc)
+
+def rc_stmts(cg: Cg, rc: Rc, s: int) -> None:
+    for i in range(pky(s)):
+        rc_stmt(cg, rc, stmt_at(cg.a, s, i))
+
+def rc_opt_stmts(cg: Cg, rc: Rc, node: int, off: int) -> None:
+    if cg.a.n[node + off] != {{NONE}}:
+        rc_stmts(cg, rc, sl_at(cg.a, node, off))
+
+# `assignTargetIsScalarField`.
+def rc_scalar_field(cg: Cg, rc: Rc, ta: int) -> bool:
+    a: Ast = cg.a
+    obj: int = a.n[ta + {{O:Attribute.obj}}]
+    if a.n[obj] != {{T:Expr.identifier}}:
+        return False
+    k: int = node_sym(cg, obj, 1)
+    if m2_get(rc.po, 0, k) >= 0:
+        return False
+    cn: str = ""
+    c: int = rc_get(rc.vt, k)
+    if c >= 0:
+        cn = sym_str(cg, c)
+    elif ast_name(cg, obj, 1) == "self" and rc.ctx != "":
+        cn = rc.ctx
+    else:
+        return False
+    ci: int = rc_cls(cg, cn)
+    if ci < 0:
+        return False
+    j: int = ci_field(cg.cis[ci], ast_name(cg, ta, {{O:Attribute.attr}}))
+    if j < 0:
+        return False
+    return cg.cis[ci].f_ti[j].heap == HK_NONE
+
+def rc_stmt(cg: Cg, rc: Rc, st: int) -> None:
+    a: Ast = cg.a
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    tag: int = a.n[kn]
+    if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+        return
+    pay: int = a.n[kn + 1]
+    if tag == {{T:StmtKind.expr_stmt}}:
+        rc_expr(cg, rc, pay)
+    elif tag == {{T:StmtKind.var_decl}}:
+        rc_expr(cg, rc, a.n[pay + {{O:VarDecl.value}}])
+        te: int = a.n[pay + {{O:VarDecl.type_expr}}]
+        k: int = node_sym(cg, pay, {{O:VarDecl.name}})
+        rc_declare(rc.vt, rc.po, k, rc_simple_cls(cg, te))
+        rc_declare(rc.le, rc.po, k, rc_list_cls(cg, te))
+    elif tag == {{T:StmtKind.assign}}:
+        tg: int = a.n[pay + {{O:Assign.target}}]
+        if a.n[tg] == {{T:Expr.attribute}}:
+            ta: int = a.n[tg + 1]
+            obj: int = a.n[ta + {{O:Attribute.obj}}]
+            into_self: bool = rc.fi.init and a.n[obj] == {{T:Expr.identifier}} and ast_name(cg, obj, 1) == "self"
+            if not into_self and not rc_scalar_field(cg, rc, ta):
+                rc.fi.dm = True
+        elif a.n[tg] == {{T:Expr.index}}:
+            rc.fi.dm = True
+        rc_expr(cg, rc, tg)
+        rc_expr(cg, rc, a.n[pay + {{O:Assign.value}}])
+    elif tag == {{T:StmtKind.if_stmt}}:
+        rc_expr(cg, rc, a.n[pay + {{O:IfStmt.cond}}])
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:IfStmt.then_body}}))
+        ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            rc_expr(cg, rc, a.n[ec + {{O:ElifClause.cond}}])
+            rc_stmts(cg, rc, sl_at(a, ec, {{O:ElifClause.body}}))
+        rc_opt_stmts(cg, rc, pay, {{O:IfStmt.else_body}})
+    elif tag == {{T:StmtKind.while_stmt}}:
+        rc_expr(cg, rc, a.n[pay + {{O:WhileStmt.cond}}])
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:WhileStmt.body}}))
+    elif tag == {{T:StmtKind.for_stmt}}:
+        it: int = a.n[pay + {{O:ForStmt.iterable}}]
+        rc_expr(cg, rc, it)
+        ec2: int = -1
+        if a.n[it] == {{T:Expr.identifier}}:
+            ik: int = node_sym(cg, it, 1)
+            if m2_get(rc.po, 0, ik) < 0:
+                ec2 = rc_get(rc.le, ik)
+        rc_declare(rc.vt, rc.po, node_sym(cg, pay, {{O:ForStmt.var_name}}), ec2)
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:ForStmt.body}}))
+    elif tag == {{T:StmtKind.return_stmt}}:
+        if pay >= 0:
+            rc_expr(cg, rc, pay)
+    elif tag == {{T:StmtKind.raise_stmt}}:
+        rc.fi.du = True
+        rc_expr(cg, rc, pay)
+    elif tag == {{T:StmtKind.del_stmt}}:
+        rc.fi.du = True
+        rc.fi.dm = True
+        rc_expr(cg, rc, pay)
+    elif tag == {{T:StmtKind.try_stmt}}:
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:TryStmt.try_body}}))
+        xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+        for x in range(pky(xcs)):
+            rc_stmts(cg, rc, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}}))
+        rc_opt_stmts(cg, rc, pay, {{O:TryStmt.finally_body}})
+    elif tag == {{T:StmtKind.lowlevel_stmt}}:
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:LowLevelStmt.body}}))
+    elif tag == {{T:StmtKind.with_stmt}}:
+        rc.fi.du = True
+        rc.fi.dm = True
+        rc_expr(cg, rc, a.n[pay + {{O:WithStmt.ctx_expr}}])
+        rc_stmts(cg, rc, sl_at(a, pay, {{O:WithStmt.body}}))
+    elif tag == {{T:StmtKind.defer_stmt}}:
+        rc.fi.du = True
+        rc.fi.dm = True
+        rc_call(cg, rc, a.n[pay + {{O:DeferStmt.call}}])
+
+# `collectRaiseInfoClauses`: döngü değişkeni koşulsuz zehirlenir; 3 argümanlı `range` (dinamik adım) fırlatabilir.
+def rc_clauses(cg: Cg, rc: Rc, cls: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            fc: int = a.n[cl + 1]
+            m2_put(rc.po, 0, node_sym(cg, fc, {{O:CompForClause.var_name}}), 1)
+            it: int = a.n[fc + {{O:CompForClause.iterable}}]
+            if a.n[it] == {{T:Expr.call}}:
+                c: int = a.n[it + 1]
+                ce: int = a.n[c + {{O:Call.callee}}]
+                if a.n[ce] == {{T:Expr.identifier}} and ast_name(cg, ce, 1) == "range" and pky(sl_at(a, c, {{O:Call.args}})) == 3:
+                    rc.fi.du = True
+            rc_expr(cg, rc, it)
+        else:
+            rc_expr(cg, rc, a.n[cl + 1])
+
+def rc_exprs(cg: Cg, rc: Rc, s: int) -> None:
+    for i in range(pky(s)):
+        rc_expr(cg, rc, stmt_at(cg.a, s, i))
+
+# `isPureBuiltinMethod`: bilinen salt-okunur yerleşik metod ve hiçbir kullanıcı sınıfı bu adı tanımlamıyor.
+def pure_builtin_method(cg: Cg, name: str) -> bool:
+    if not str_in(PURE_BUILTIN_METHODS, name):
+        return False
+    for i in range(len(cg.cis)):
+        if cg.cis[i].registered and ci_method(cg.cis[i], name) >= 0:
+            return False
+    return True
+
+def rc_call(cg: Cg, rc: Rc, c: int) -> None:
+    a: Ast = cg.a
+    fi: FI = rc.fi
+    ce: int = a.n[c + {{O:Call.callee}}]
+    ctag: int = a.n[ce]
+    if ctag == {{T:Expr.identifier}}:
+        name: str = ast_name(cg, ce, 1)
+        ci: int = rc_cls(cg, name)
+        if ci >= 0:
+            if cg.cis[ci].has_init:
+                fi.callees.append(name + "___init__")
+        elif m2_get(rc.fns, 0, str_sym(cg, name)) >= 0:
+            fi.callees.append(name)
+        elif m2_get(rc.exts, 0, str_sym(cg, name)) >= 0:
+            fi.dm = True
+        elif str_in(RAW_MEM_BUILTINS, name):
+            fi.dm = True
+        elif name == "print" or name == "len" or name == "str" or name == "wasm_call":
+            if name != "len" and name != "str":
+                fi.dm = True
+        else:
+            fi.du = True
+            if not str_in(PURE_BUILTIN_FUNCS, name):
+                fi.dm = True
+    elif ctag == {{T:Expr.attribute}}:
+        att: int = a.n[ce + 1]
+        obj: int = a.n[att + {{O:Attribute.obj}}]
+        attr: str = ast_name(cg, att, {{O:Attribute.attr}})
+        resolved: bool = False
+        if a.n[obj] == {{T:Expr.identifier}}:
+            k: int = node_sym(cg, obj, 1)
+            if m2_get(rc.po, 0, k) < 0:
+                cs: int = rc_get(rc.vt, k)
+                if cs >= 0:
+                    cn: str = sym_str(cg, cs)
+                    ci2: int = rc_cls(cg, cn)
+                    if ci2 >= 0 and ci_method(cg.cis[ci2], attr) >= 0:
+                        fi.callees.append(cn + "_" + attr)
+                        resolved = True
+                        if cg.cis[ci2].has_vtable:
+                            fi.dm = True
+        if not resolved:
+            fi.du = True
+            if not pure_builtin_method(cg, attr):
+                fi.dm = True
+    else:
+        fi.du = True
+        fi.dm = True
+    rc_exprs(cg, rc, sl_at(a, c, {{O:Call.args}}))
+
+def rc_expr(cg: Cg, rc: Rc, e: int) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.none_lit}} or tag == {{T:Expr.identifier}} or tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}} or tag == {{T:Expr.string_lit}} or tag == {{T:Expr.bytes_lit}} or tag == {{T:Expr.lambda}}:
+        return
+    p: int = a.n[e + 1]
+    if tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
+        rc.fi.du = True
+        rc.fi.dm = True
+    elif tag == {{T:Expr.generic_construct}}:
+        if a.n[p + {{O:GenericConstruct.resolved_class_name}}] == {{NONE}}:
+            return
+        mg: str = ast_name(cg, p, {{O:GenericConstruct.resolved_class_name}})
+        ci: int = rc_cls(cg, mg)
+        if ci >= 0:
+            if cg.cis[ci].has_init:
+                rc.fi.callees.append(mg + "___init__")
+        elif m2_get(rc.fns, 0, str_sym(cg, mg)) >= 0:
+            rc.fi.callees.append(mg)
+            rc_exprs(cg, rc, sl_at(a, p, {{O:GenericConstruct.args}}))
+        else:
+            raise unsup(cg, "analysis:generic-construct")
+    elif tag == {{T:Expr.unary}}:
+        rc_expr(cg, rc, a.n[p + {{O:Unary.operand}}])
+    elif tag == {{T:Expr.kwarg}}:
+        rc_expr(cg, rc, a.n[p + {{O:Kwarg.value}}])
+    elif tag == {{T:Expr.ternary}}:
+        rc_expr(cg, rc, a.n[p + {{O:Ternary.cond}}])
+        rc_expr(cg, rc, a.n[p + {{O:Ternary.then_expr}}])
+        rc_expr(cg, rc, a.n[p + {{O:Ternary.else_expr}}])
+    elif tag == {{T:Expr.binary}}:
+        op: int = a.n[p + {{O:Binary.op}}]
+        r: int = a.n[p + {{O:Binary.right}}]
+        if (op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}}) and a.n[r] != {{T:Expr.int_lit}}:
+            rc.fi.du = True
+        if (op == {{E:BinaryOp.floordiv}} or op == {{E:BinaryOp.mod}}) and not (a.n[r] == {{T:Expr.int_lit}} and a.n[r + 1] > 0):
+            rc.fi.du = True
+        rc_expr(cg, rc, a.n[p + {{O:Binary.left}}])
+        rc_expr(cg, rc, r)
+    elif tag == {{T:Expr.call}}:
+        rc_call(cg, rc, p)
+    elif tag == {{T:Expr.attribute}}:
+        rc_expr(cg, rc, a.n[p + {{O:Attribute.obj}}])
+    elif tag == {{T:Expr.list_comp}}:
+        rc_expr(cg, rc, a.n[p + {{O:ListComp.elem}}])
+        rc_clauses(cg, rc, sl_at(a, p, {{O:ListComp.clauses}}))
+    elif tag == {{T:Expr.dict_comp}}:
+        rc_expr(cg, rc, a.n[p + {{O:DictComp.key}}])
+        rc_expr(cg, rc, a.n[p + {{O:DictComp.value}}])
+        rc_clauses(cg, rc, sl_at(a, p, {{O:DictComp.clauses}}))
+    elif tag == {{T:Expr.slice}}:
+        step: int = a.n[p + {{O:Slice.step}}]
+        if step >= 0 and (a.n[step] != {{T:Expr.int_lit}} or a.n[step + 1] == 0):
+            rc.fi.du = True
+        rc_expr(cg, rc, a.n[p + {{O:Slice.obj}}])
+        lo: int = a.n[p + {{O:Slice.lo}}]
+        hi: int = a.n[p + {{O:Slice.hi}}]
+        if lo >= 0:
+            rc_expr(cg, rc, lo)
+        if hi >= 0:
+            rc_expr(cg, rc, hi)
+        if step >= 0:
+            rc_expr(cg, rc, step)
+    elif tag == {{T:Expr.index}}:
+        rc.fi.du = True
+        rc_expr(cg, rc, a.n[p + {{O:Index.obj}}])
+        rc_expr(cg, rc, a.n[p + {{O:Index.index}}])
+    elif tag == {{T:Expr.list_lit}} or tag == {{T:Expr.tuple_lit}}:
+        rc_exprs(cg, rc, pk(a.n[e + 1], a.n[e + 2]))
+    elif tag == {{T:Expr.dict_lit}}:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            rc_expr(cg, rc, a.n[dp + {{O:DictPair.key}}])
+            rc_expr(cg, rc, a.n[dp + {{O:DictPair.value}}])
+
+# Çağrı analizi sonucu: `FuncSafetyInfo` haritası (eklenme sıralı) + türetilen kümeler (`fis` indeksiyle).
+class CA:
+    fis: list[FI]
+    idx: Map2
+    mnr: list[bool]
+    ro: list[bool]
+    rec: list[bool]
+    inl: list[bool]
+
+    def __init__(self) -> None:
+        self.fis = []
+        self.idx = Map2()
+        self.mnr = []
+        self.ro = []
+        self.rec = []
+        self.inl = []
+
+def ca_find(cg: Cg, ca: CA, name: str) -> int:
+    return rc_get(ca.idx, str_sym(cg, name))
+
+def ca_put(cg: Cg, ca: CA, fi: FI) -> None:
+    j: int = ca_find(cg, ca, fi.name)
+    if j >= 0:
+        ca.fis[j] = fi
+        return
+    m2_put(ca.idx, 0, str_sym(cg, fi.name), len(ca.fis))
+    ca.fis.append(fi)
+
+def ca_func(cg: Cg, ca: CA, fd: int, sym: str, ctx: str, fns: Map2, exts: Map2) -> None:
+    fi: FI = FI(sym, ctx != "" and fd_name(cg, fd) == "__init__")
+    rc: Rc = Rc(fi, ctx, fns, exts)
+    rc_params(cg, rc, sl_at(cg.a, fd, {{O:FuncDef.params}}))
+    rc_stmts(cg, rc, sl_at(cg.a, fd, {{O:FuncDef.body}}))
+    ca_put(cg, ca, fi)
+
+def ca_class(cg: Cg, ca: CA, cd: int, fns: Map2, exts: Map2) -> None:
+    cn: str = cd_name(cg, cd)
+    ms: int = sl_at(cg.a, cd, {{O:ClassDef.methods}})
+    for i in range(pky(ms)):
+        m: int = stmt_at(cg.a, ms, i)
+        ca_func(cg, ca, m, cn + "_" + fd_name(cg, m), cn, fns, exts)
+
+def is_generic_fn(cg: Cg, fd: int) -> bool:
+    return pky(sl_at(cg.a, fd, {{O:FuncDef.type_params}})) != 0 or m2_get(cg.ck.gfn, 0, str_sym(cg, fd_name(cg, fd))) >= 0
+
+# Ters çağrı grafiği üzerinde tohumlardan yayılım (`computeMustNotRaise`in iki worklist'i): dönüş = yayılmış küme.
+def ca_spread(ca: CA, callers: list[list[int]], seed: list[bool]) -> list[bool]:
+    bad: list[bool] = []
+    work: list[int] = []
+    for i in range(len(ca.fis)):
+        bad.append(seed[i])
+        if seed[i]:
+            work.append(i)
+    while len(work) > 0:
+        x: int = work.pop()
+        for j in range(len(callers[x])):
+            c: int = callers[x][j]
+            if not bad[c]:
+                bad[c] = True
+                work.append(c)
+    return bad
+
+# `dfsMarkRecursive`: yığında hâlâ etkin bir ada geri kenar -> o noktadan sonraki tüm yığın özyinelemeli. Haritada olmayan çağrılan hiçbir zaman
+# döngüye giremez (çıkış kenarı yok): atlanır.
+def ca_dfs(ca: CA, cal: list[list[int]], x: int, visited: list[bool], stack: list[int]) -> None:
+    visited[x] = True
+    stack.append(x)
+    for j in range(len(cal[x])):
+        y: int = cal[x][j]
+        if y < 0:
+            continue
+        start: int = -1
+        for s in range(len(stack)):
+            if stack[s] == y:
+                start = s
+                break
+        if start >= 0:
+            for s2 in range(start, len(stack)):
+                ca.rec[stack[s2]] = True
+            continue
+        if not visited[y]:
+            ca_dfs(ca, cal, y, visited, stack)
+    stack.pop()
+
+# `inlineBodyStmtCount`: -1 = diskalifiye.
+def inline_body_count(cg: Cg, s: int) -> int:
+    a: Ast = cg.a
+    total: int = 0
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.var_decl}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.return_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            total = total + 1
+        elif tag == {{T:StmtKind.if_stmt}}:
+            pay: int = a.n[kn + 1]
+            total = total + 1
+            n: int = inline_body_count(cg, sl_at(a, pay, {{O:IfStmt.then_body}}))
+            if n < 0:
+                return -1
+            total = total + n
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                n2: int = inline_body_count(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}))
+                if n2 < 0:
+                    return -1
+                total = total + n2
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+                n3: int = inline_body_count(cg, sl_at(a, pay, {{O:IfStmt.else_body}}))
+                if n3 < 0:
+                    return -1
+                total = total + n3
+        else:
+            return -1
+    return total
+
+# `isFuncInlineEligible`.
+def inline_eligible(cg: Cg, ca: CA, fd: int) -> bool:
+    if cg.a.n[fd + {{O:FuncDef.is_async}}] != 0 or is_generic_fn(cg, fd):
+        return False
+    j: int = ca_find(cg, ca, fd_name(cg, fd))
+    if j < 0 or ca.rec[j] or not ca.mnr[j]:
+        return False
+    body: int = sl_at(cg.a, fd, {{O:FuncDef.body}})
+    if pky(body) > MAX_INLINE_TOP_STMTS:
+        return False
+    total: int = inline_body_count(cg, body)
+    return total >= 0 and total <= MAX_INLINE_TOTAL_STMTS
+
+# `buildFuncSafetyInfoMap` + `computeMustNotRaise` (`must_not_raise`, `heap_readonly`) + `markRecursiveFuncs` + `computeInlinableFunctions`.
+# Sınıflar kayıtlı olmalı (`register_all_classes`).
+def call_analysis(cg: Cg, body: int) -> CA:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    fns: Map2 = Map2()
+    exts: Map2 = Map2()
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.extern_def}}:
+            m2_put(exts, 0, str_sym(cg, ast_name(cg, a.n[kn + 1], {{O:ExternDef.name}})), 1)
+        elif a.n[kn] == {{T:StmtKind.func_def}} and not is_generic_fn(cg, a.n[kn + 1]):
+            m2_put(fns, 0, str_sym(cg, fd_name(cg, a.n[kn + 1])), 1)
+    for j in range(len(ck.inst_fds)):
+        m2_put(fns, 0, str_sym(cg, fd_name(cg, ck.inst_fds[j])), 1)
+    ca: CA = CA()
+    for i in range(pky(body)):
+        kn2: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        p: int = a.n[kn2 + 1]
+        if a.n[kn2] == {{T:StmtKind.func_def}}:
+            if a.n[p + {{O:FuncDef.is_async}}] == 0:
+                ca_func(cg, ca, p, fd_name(cg, p), "", fns, exts)
+        elif a.n[kn2] == {{T:StmtKind.class_def}}:
+            ca_class(cg, ca, p, fns, exts)
+    for j in range(len(ck.inst_fds)):
+        fd: int = ck.inst_fds[j]
+        if a.n[fd + {{O:FuncDef.is_async}}] == 0:
+            ca_func(cg, ca, fd, fd_name(cg, fd), "", fns, exts)
+    for j in range(len(ck.inst_cds)):
+        ca_class(cg, ca, ck.inst_cds[j], fns, exts)
+    n: int = len(ca.fis)
+    cal: list[list[int]] = []
+    callers: list[list[int]] = []
+    du: list[bool] = []
+    dm: list[bool] = []
+    for i in range(n):
+        no_callers: list[int] = []
+        callers.append(no_callers)
+        ca.rec.append(False)
+        du.append(ca.fis[i].du)
+        dm.append(ca.fis[i].dm)
+    for i in range(n):
+        ys: list[int] = []
+        for k in range(len(ca.fis[i].callees)):
+            y: int = ca_find(cg, ca, ca.fis[i].callees[k])
+            ys.append(y)
+            if y >= 0:
+                callers[y].append(i)
+        cal.append(ys)
+    unsafe: list[bool] = ca_spread(ca, callers, du)
+    mut: list[bool] = ca_spread(ca, callers, dm)
+    for i in range(n):
+        ca.mnr.append(not unsafe[i])
+        ca.ro.append(not mut[i])
+        ca.inl.append(False)
+    visited: list[bool] = []
+    for i in range(n):
+        visited.append(False)
+    for i in range(n):
+        if not visited[i]:
+            stack: list[int] = []
+            ca_dfs(ca, cal, i, visited, stack)
+    for i in range(pky(body)):
+        kn3: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn3] == {{T:StmtKind.func_def}} and inline_eligible(cg, ca, a.n[kn3 + 1]):
+            ca.inl[ca_find(cg, ca, fd_name(cg, a.n[kn3 + 1]))] = True
+    for j in range(len(ck.inst_fds)):
+        if inline_eligible(cg, ca, ck.inst_fds[j]):
+            ca.inl[ca_find(cg, ca, fd_name(cg, ck.inst_fds[j]))] = True
+    return ca
+
+# Kip 2 (`cg-diff analysis`): Zig `writeCallAnalysis` ile aynı metin.
+def cg_analysis(cg: Cg, body: int) -> int:
+    register_all_classes(cg, body)
+    ca: CA = call_analysis(cg, body)
+    out: list[u8] = []
+    for i in range(len(ca.fis)):
+        fi: FI = ca.fis[i]
+        line: str = fi.name + " " + b01(fi.du) + " " + b01(fi.dm) + " " + b01(ca.mnr[i]) + " " + b01(ca.ro[i]) + " " + b01(ca.rec[i]) + " " + b01(ca.inl[i]) + " |"
+        for k in range(len(fi.callees)):
+            if k == 0:
+                line = line + " "
+            else:
+                line = line + ","
+            line = line + fi.callees[k]
+        nox_u8list_extend_from_str(out, line)
+        out.append(u8(10))
+    cg.out = out
+    return 0
+
 # ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----
 G_CG: Cg = Cg(loaded_ast(), ck_current(), 0, 0)
 G_TXT: list[u8] = []
@@ -5406,6 +6005,8 @@ def nox_cg_emit(mode: int, body_start: int, body_len: int, flags: int) -> int:
     ck: Ck = ck_current()
     G_CG = Cg(loaded_ast(), ck, ck.cfg_backend, mode)
     try:
+        if mode == 2:
+            return cg_analysis(G_CG, pk(body_start, body_len))
         return cg_module(G_CG, pk(body_start, body_len), flags)
     except CgUnsupported:
         return 2
@@ -5420,7 +6021,7 @@ def nox_cg_text(which: int) -> int:
         return len(G_TXT)
     t: list[u8] = []
     G_TXT = t
-    if G_CG.mode == 0:
+    if G_CG.mode != 1:
         nox_u8list_extend_from_str(G_TXT, G_CG.cur_why)
         return len(G_TXT)
     for i in range(len(G_CG.why)):

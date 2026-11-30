@@ -80,6 +80,12 @@ check_out() {
         rc=1
         echo "  u_* dosyalarında \$main kapsam dışı kalmalı (missing=$want beklenir)"
       fi ;;
+    "analysis"*)
+      # 4.4a-1: analiz her modülde tam üretilmeli (kapsam dışı yok).
+      if [ "$(field "$out" unsupported)" != 0 ]; then
+        rc=1
+        echo "  analysis: unsupported=$(field "$out" unsupported)"
+      fi ;;
   esac
 }
 
@@ -115,6 +121,9 @@ done
 add_job "snap" "$BIN cg-diff snap --per-fn --summary tests/golden/codegen_cases/*.nox tests/golden/ownership_cases/*.nox"
 # K4: `explain` paritesi aracı (Nox sahiplik analizi 4.4'te; şimdilik referans hattı + Nox denetleyicisi koşar, sonuç `unsupported`).
 add_job "explain" "$BIN cg-diff explain --summary tests/golden/ownership_cases/*.nox"
+# 4.4a-1: çağrı analizi (`must_not_raise`/`heap_readonly`/özyineleme/satır içi) — dal fixture'ı + tüm depo korpusu (yalnız kurulum; ucuz).
+add_job "analysis" "$BIN cg-diff analysis --summary tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
+add_job "analysis repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff analysis --summary"
 # Üretilmiş programlar (`ck_gen.py` kipleri; tohumlar `ck_regress.sh`ten ayrı).
 seed=400
 for mode in "" --methods --closure --try --generic-fn; do

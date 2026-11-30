@@ -14,6 +14,8 @@ pub const Mode = enum(i64) {
     module = 0,
     /// İşlev düzeyi kısmi IR + why satırları (`cg-diff --per-fn`; yalnız ölçüm).
     per_fn = 1,
+    /// Çağrı analizi dökümü (`cg-diff analysis`, 4.4a; `codegen.writeCallAnalysis` ile aynı metin).
+    analysis = 2,
 };
 
 pub const Result = union(enum) {

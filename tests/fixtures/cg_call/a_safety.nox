@@ -1,0 +1,337 @@
+# Selfhost 4.4a-1 (`cg-diff analysis`): `must_not_raise` / `heap_readonly` / özyineleme / satır içi uygunluk kurallarının her dalı.
+extern def ext_tick(x: int) -> int from "fake_call.o"
+
+class Pt:
+    x: int
+    name: str
+
+    def __init__(self, x: int, name: str) -> None:
+        self.x = x
+        self.name = name
+
+    def norm(self) -> int:
+        return self.x * 2
+
+    def bump(self) -> None:
+        self.x = self.x + 1
+
+    def rename(self, s: str) -> None:
+        self.name = s
+
+    def twice(self) -> int:
+        return self.norm() * 2
+
+class Plain:
+    v: int
+
+    def __init__(self) -> None:
+        self.v = 0
+
+class Empty:
+    def tag(self) -> int:
+        return 1
+
+def use_empty() -> int:
+    e: Empty = Empty()
+    return e.tag()
+
+class Base:
+    def __init__(self) -> None:
+        pass
+
+    def area(self) -> int:
+        return 1
+
+class Sq(Base):
+    def area(self) -> int:
+        return 4
+
+class Res:
+    name: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __enter__(self) -> Res:
+        return self
+
+    def __exit__(self) -> None:
+        pass
+
+class Box[T]:
+    v: T
+
+    def __init__(self, v: T) -> None:
+        self.v = v
+
+    def get(self) -> T:
+        return self.v
+
+def ident[T](x: T) -> T:
+    return x
+
+def small(a: int, b: int) -> int:
+    return a + b
+
+def branchy(a: int) -> int:
+    if a > 0:
+        return a
+    elif a < -5:
+        return 0 - a
+    else:
+        return 0
+
+def loops(n: int) -> int:
+    t: int = 0
+    while t < n:
+        t = t + 1
+    return t
+
+def top8(a: int) -> int:
+    b: int = a + 1
+    c: int = b + 1
+    d: int = c + 1
+    e: int = d + 1
+    f: int = e + 1
+    g: int = f + 1
+    h: int = g + 1
+    return h
+
+def top9(a: int) -> int:
+    b: int = a + 1
+    c: int = b + 1
+    d: int = c + 1
+    e: int = d + 1
+    f: int = e + 1
+    g: int = f + 1
+    h: int = g + 1
+    i: int = h + 1
+    return i
+
+def total20(a: int) -> int:
+    if a > 0:
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+    return a
+
+def total21(a: int) -> int:
+    if a > 0:
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+        a = a + 1
+    return a
+
+def divs(a: int) -> int:
+    return a // 2 + a % 3 + (a << 2) + (a >> 1)
+
+def div_var(a: int, b: int) -> int:
+    return a // b
+
+def div_zero(a: int) -> int:
+    return a % 0
+
+def shl_var(a: int, b: int) -> int:
+    return a << b
+
+def shr_var(a: int, b: int) -> int:
+    return a >> b
+
+def slices(xs: list[int], k: int) -> int:
+    ys: list[int] = xs[1:3]
+    zs: list[int] = xs[::2]
+    return len(ys) + len(zs)
+
+def slice_dyn(xs: list[int], k: int) -> int:
+    return len(xs[::k])
+
+def indexed(xs: list[int]) -> int:
+    return xs[0]
+
+def store_index(xs: list[int]) -> None:
+    xs[0] = 1
+
+def make_pt(a: int) -> int:
+    p: Pt = Pt(a, "p")
+    p.bump()
+    return p.norm()
+
+def poisoned(a: int) -> int:
+    if a > 0:
+        q: Pt = Pt(1, "a")
+    else:
+        q: Pt = Pt(2, "b")
+    return q.norm()
+
+# Üçüncü bildirim: zehirli ad bir daha çözülmez.
+def poisoned3(a: int) -> int:
+    q: Pt = Pt(1, "a")
+    if a > 0:
+        q: Pt = Pt(2, "b")
+    q: Pt = Pt(3, "c")
+    return q.norm()
+
+# Comprehension döngü değişkeni dış yereli zehirler.
+def comp_shadow(ps: list[Pt]) -> int:
+    p: Pt = Pt(1, "a")
+    xs: list[int] = [p.norm() for p in ps]
+    return p.norm() + len(xs)
+
+def scalar_store(p: Pt) -> None:
+    p.x = 3
+
+def heap_store(p: Pt) -> None:
+    p.name = "z"
+
+def plain_store(c: Plain) -> None:
+    c.v = 2
+
+def over_list(ps: list[Pt]) -> int:
+    t: int = 0
+    for p in ps:
+        t = t + p.norm()
+    return t
+
+def comp(ps: list[Pt]) -> list[int]:
+    return [p.norm() for p in ps]
+
+def comp_range(n: int) -> list[int]:
+    return [i for i in range(0, n, 2)]
+
+def comp_range2(n: int) -> list[int]:
+    return [i * 2 for i in range(n) if i > 1]
+
+def virt() -> int:
+    s: Base = Sq()
+    return s.area()
+
+def externs(a: int) -> int:
+    return ext_tick(a)
+
+def builtins(xs: list[int]) -> str:
+    print(len(xs))
+    return str(abs(len(xs)))
+
+def parse(s: str) -> int:
+    return int(s)
+
+def unknown(xs: list[int]) -> list[int]:
+    return sorted(xs)
+
+def pure_method(d: dict[str, int]) -> int:
+    return len(d.keys())
+
+def impure_method(xs: list[int]) -> None:
+    xs.append(1)
+
+def generic_calls() -> int:
+    b: Box[int] = Box[int](3)
+    return ident[int](4) + ident(5) + b.get()
+
+def raiser(a: int) -> int:
+    if a < 0:
+        raise ValueError("neg")
+    return a
+
+def calls_raiser(a: int) -> int:
+    return raiser(a) + 1
+
+def calls_calls(a: int) -> int:
+    return calls_raiser(a) * 2
+
+# `Empty.tag` metodunun sembolüyle (`Empty_tag`) aynı adlı işlev: harita girdisi ilk konumda kalır, değer SONUNCUNUNdur.
+def Empty_tag() -> int:
+    raise ValueError("dup")
+
+def deleter(d: dict[str, int]) -> None:
+    del d["a"]
+
+def with_user() -> int:
+    with Res("a") as r:
+        return 7
+
+def cleanup() -> None:
+    print("c")
+
+def deferrer() -> None:
+    defer cleanup()
+    print("b")
+
+def tries(a: int) -> int:
+    try:
+        return small(a, 1)
+    except ValueError:
+        return 0
+    finally:
+        print("f")
+
+def fences() -> None:
+    lowlevel:
+        memory_fence()
+
+def fact(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+
+def ping(n: int) -> int:
+    if n <= 0:
+        return 0
+    return pong(n - 1)
+
+def pong(n: int) -> int:
+    return ping(n - 1)
+
+def scc_a(n: int) -> int:
+    if n <= 0:
+        return 0
+    return scc_b(n - 1) + scc_c(n - 1)
+
+def scc_b(n: int) -> int:
+    return scc_a(n - 1)
+
+def scc_c(n: int) -> int:
+    return scc_b(n - 1)
+
+async def worker() -> int:
+    return 1
+
+def redecl(xs: list[Pt]) -> int:
+    xs: list[Pt] = []
+    t: int = 0
+    for p in xs:
+        t = t + p.norm()
+    return t
+
+print(small(1, 2), branchy(3), top8(1), top9(1), total20(1), total21(1), divs(9), make_pt(2), virt(), calls_raiser(2), fact(5), ping(4), scc_a(3))

@@ -901,9 +901,9 @@ pub fn buildParamListElemTypes(self: *Codegen, params: []const ast.Param) Codege
 /// `self.functions`/`self.classes` dallarında zaten önce ele alınır; buraya yalnız çözülmemiş yerleşik adlar düşer.
 fn isRawMemoryBuiltin(name: []const u8) bool {
     const raw = [_][]const u8{
-        "ptr_read",         "ptr_write",         "ptr_offset", "ptr_to_int", "ptr_from_int",
-        "ptr_read_volatile", "ptr_write_volatile", "ptr_of",     "sizeof",     "alignof",
-        "offsetof",         "memory_fence",      "compiler_fence",
+        "ptr_read",          "ptr_write",          "ptr_offset",     "ptr_to_int", "ptr_from_int",
+        "ptr_read_volatile", "ptr_write_volatile", "ptr_of",         "sizeof",     "alignof",
+        "offsetof",          "memory_fence",       "compiler_fence",
     };
     for (raw) |n| if (std.mem.eql(u8, n, name)) return true;
     return false;
@@ -941,8 +941,10 @@ pub fn isPureBuiltinMethod(self: *Codegen, name: []const u8) bool {
 /// özyineleme-tespiti (`markRecursiveFuncs`) İçin AYNI çağrı-grafiği
 /// bilgisine (`callees` listeleri) İHTİYACI olduğundan buraya
 /// ÇIKARILDI (basit kod-taşıma, davranış DEĞİŞMEDİ).
-pub fn buildFuncSafetyInfoMap(self: *Codegen, module: ast.Module, extra_functions: []const ast.FuncDef, extra_classes: []const ast.ClassDef) CodegenError!std.StringHashMapUnmanaged(FuncSafetyInfo) {
-    var info_map: std.StringHashMapUnmanaged(FuncSafetyInfo) = .empty;
+/// v2.2.129: eklenme sıralı harita — `markRecursiveFuncs`in DFS'i başlangıç sırasına duyarlıdır (çok-düğümlü SCC'de geri kenarı görmeyen
+/// düğüm işaretlenmeyebilir); karma sırası yerine kaynak sırası deterministik ve selfhost codegen'le birebir aynıdır.
+pub fn buildFuncSafetyInfoMap(self: *Codegen, module: ast.Module, extra_functions: []const ast.FuncDef, extra_classes: []const ast.ClassDef) CodegenError!std.StringArrayHashMapUnmanaged(FuncSafetyInfo) {
+    var info_map: std.StringArrayHashMapUnmanaged(FuncSafetyInfo) = .empty;
 
     for (module.body) |stmt| {
         switch (stmt.kind) {
@@ -1110,7 +1112,7 @@ pub fn computeMustNotRaise(self: *Codegen, module: ast.Module, extra_functions: 
 /// (çalışma zamanı maliyeti YOK) olduğundan, `callers_of`in O(F+E)
 /// hassasiyeti BURADA GEREKMEZ — basit/okunabilir bir yığın-taraması
 /// tercih edildi.
-pub fn dfsMarkRecursive(self: *Codegen, name: []const u8, info_map: *const std.StringHashMapUnmanaged(FuncSafetyInfo), visited: *std.StringHashMapUnmanaged(void), stack: *std.ArrayListUnmanaged([]const u8)) CodegenError!void {
+pub fn dfsMarkRecursive(self: *Codegen, name: []const u8, info_map: *const std.StringArrayHashMapUnmanaged(FuncSafetyInfo), visited: *std.StringHashMapUnmanaged(void), stack: *std.ArrayListUnmanaged([]const u8)) CodegenError!void {
     try visited.put(self.allocator, name, {});
     try stack.append(self.allocator, name);
     if (info_map.get(name)) |info| {
@@ -1140,7 +1142,7 @@ pub fn dfsMarkRecursive(self: *Codegen, name: []const u8, info_map: *const std.S
 /// TARAFINDAN, `buildFuncSafetyInfoMap`in (transitif çağrı grafiği İçin,
 /// `computeMustNotRaise`in ZATEN inşa ettiğiyle AYNI YAPI) İKİNCİ, BAĞIMSIZ
 /// bir çağrısıyla BİRLİKTE kullanılır.
-pub fn markRecursiveFuncs(self: *Codegen, info_map: *const std.StringHashMapUnmanaged(FuncSafetyInfo)) CodegenError!void {
+pub fn markRecursiveFuncs(self: *Codegen, info_map: *const std.StringArrayHashMapUnmanaged(FuncSafetyInfo)) CodegenError!void {
     var visited: std.StringHashMapUnmanaged(void) = .empty;
     var it = info_map.iterator();
     while (it.next()) |entry| {

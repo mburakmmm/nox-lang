@@ -17,6 +17,8 @@ GATES = [
     # 4.2c: eşitlik (async modüller hariç; `cg_regress.sh` `classeq` işiyle aynı).
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--expect", "*_eq", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox", "tests/fixtures/cg_class/k_[!a]*.nox"],
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--expect", "*_eq", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox", "tests/fixtures/cg_class/k_[!a]*.nox"],
+    # 4.4a-1: çağrı analizi dökümü (`must_not_raise`/`heap_readonly`/özyineleme/satır içi; sembol başına satır + çağrılanlar).
+    ["{BIN}", "cg-diff", "analysis", "--summary", "tests/fixtures/cg_call/*.nox"],
 ]
 
 CG = "codegen.nox"
@@ -171,4 +173,47 @@ MUTANTS = [
     ("str-from-local-retain", CG, "        return retain_if_aliasing(cg, arg, v)", "        return v"),
     ("none-local", CG, 'return Val("0", cg.lv_qt[li], cg.lv_heap[li])', 'return Val("1", cg.lv_qt[li], cg.lv_heap[li])'),
     ("release-all-skip", CG, "    release_all_locals(cg)\n", "    pass\n"),
+    # 4.4a-1 (v2.2.129): çağrı analizi (`buildFuncSafetyInfoMap`/`collectRaiseInfo*`/`computeMustNotRaise`/`markRecursiveFuncs`/`isFuncInlineEligible`).
+    ("an-poison", CG, "        m2_put(po, 0, k, 1)\n        return\n    if csym", "        return\n    if csym"),
+    ("an-self-ctx", CG, "m2_put(rc.vt, 0, k, str_sym(cg, rc.ctx))", "pass"),
+    ("an-param-list", CG, "m2_put(rc.le, 0, k, lc)", "pass"),
+    ("an-scalar-heap", CG, "return cg.cis[ci].f_ti[j].heap == HK_NONE", "return cg.cis[ci].f_ti[j].heap != HK_NONE"),
+    ("an-into-self", CG, "into_self: bool = rc.fi.init and", "into_self: bool = False and rc.fi.init and"),
+    ("an-index-store", CG, "        elif a.n[tg] == 10:\n            rc.fi.dm = True", "        elif a.n[tg] == 10:\n            pass"),
+    ("an-for-elem", CG, "                ec2 = rc_get(rc.le, ik)", "                ec2 = -1"),
+    ("an-raise", CG, "    elif tag == 12:\n        rc.fi.du = True\n        rc_expr(cg, rc, pay)", "    elif tag == 12:\n        rc_expr(cg, rc, pay)"),
+    # an-del eşdeğer mutant (kaldırıldı): `del` hedefi her zaman indekstir (`d[k]`): indeks dalı zaten `du` kurar.
+    ("an-clause-poison", CG, "m2_put(rc.po, 0, node_sym(cg, fc,", "m2_put(rc.le, 0, node_sym(cg, fc,"),
+    # an-range3 eşdeğer mutant (kaldırıldı): `range` adı hiçbir özel çağrı listesinde değil: bilinmeyen çağrı dalı zaten `du` kurar (Zig'de de fazlalık).
+    ("an-ctor-init", CG, 'fi.callees.append(name + "___init__")', 'fi.callees.append(name + "__init__")'),
+    ("an-ext-mut", CG, "        elif m2_get(rc.exts, 0, str_sym(cg, name)) >= 0:\n            fi.dm = True", "        elif m2_get(rc.exts, 0, str_sym(cg, name)) >= 0:\n            fi.du = True"),
+    ("an-raw-mem", CG, "        elif str_in(RAW_MEM_BUILTINS, name):\n            fi.dm = True", "        elif str_in(RAW_MEM_BUILTINS, name):\n            fi.du = True"),
+    ("an-str-mut", CG, 'if name != "len" and name != "str":', 'if name != "len":'),
+    ("an-pure-func", CG, "if not str_in(PURE_BUILTIN_FUNCS, name):", "if True:"),
+    ("an-method-vtable", CG, "if cg.cis[ci2].has_vtable:", "if False:"),
+    ("an-method-callee", CG, 'fi.callees.append(cn + "_" + attr)', "fi.callees.append(attr)"),
+    ("an-pure-method", CG, "if not pure_builtin_method(cg, attr):", "if True:"),
+    ("an-method-shadow", CG, "if cg.cis[i].registered and ci_method(cg.cis[i], name) >= 0:", "if False and ci_method(cg.cis[i], name) >= 0:"),
+    ("an-gc-class", CG, 'rc.fi.callees.append(mg + "___init__")', 'rc.fi.callees.append(mg + "_init")'),
+    ("an-shift-lit", CG, "if (op == 18 or op == 19) and a.n[r] != 0:", "if (op == 18) and a.n[r] != 0:"),
+    ("an-div-pos", CG, "not (a.n[r] == 0 and a.n[r + 1] > 0)", "not (a.n[r] == 0 and a.n[r + 1] >= 0)"),
+    ("an-slice-step0", CG, "a.n[step + 1] == 0)", "a.n[step + 1] != 0)"),
+    ("an-index-du", CG, "    elif tag == 10:\n        rc.fi.du = True\n", "    elif tag == 10:\n        pass\n"),
+    ("an-spread-chain", CG, "                bad[c] = True\n                work.append(c)", "                bad[c] = True"),
+    ("an-mnr-src", CG, "ca.mnr.append(not unsafe[i])", "ca.mnr.append(not mut[i])"),
+    ("an-ro-src", CG, "ca.ro.append(not mut[i])", "ca.ro.append(not unsafe[i])"),
+    ("an-dfs-cycle", CG, "for s2 in range(start, len(stack)):", "for s2 in range(start + 1, len(stack)):"),
+    ("an-dfs-order", CG, "        if not visited[i]:\n            stack: list[int] = []\n            ca_dfs(ca, cal, i, visited, stack)", "        if not visited[n - 1 - i]:\n            stack: list[int] = []\n            ca_dfs(ca, cal, n - 1 - i, visited, stack)"),
+    ("an-inl-top", CG, "if pky(body) > MAX_INLINE_TOP_STMTS:", "if pky(body) >= MAX_INLINE_TOP_STMTS:"),
+    ("an-inl-total", CG, "total <= MAX_INLINE_TOTAL_STMTS", "total < MAX_INLINE_TOTAL_STMTS"),
+    ("an-inl-if-count", CG, "            pay: int = a.n[kn + 1]\n            total = total + 1\n", "            pay: int = a.n[kn + 1]\n"),
+    ("an-inl-loop", CG, "        else:\n            return -1\n    return total", "        else:\n            total = total + 1\n    return total"),
+    ("an-inl-mnr", CG, "if j < 0 or ca.rec[j] or not ca.mnr[j]:", "if j < 0 or ca.rec[j]:"),
+    ("an-inl-rec", CG, "if j < 0 or ca.rec[j] or not ca.mnr[j]:", "if j < 0 or not ca.mnr[j]:"),
+    ("an-fns-generic", CG, "and not is_generic_fn(cg, a.n[kn + 1]):", ":"),
+    ("an-inst-fns", CG, "        m2_put(fns, 0, str_sym(cg, fd_name(cg, ck.inst_fds[j])), 1)\n", "        pass\n"),
+    ("an-put-first", CG, "        ca.fis[j] = fi\n        return", "        return"),
+    ("an-init-flag", CG, 'FI(sym, ctx != "" and fd_name(cg, fd) == "__init__")', "FI(sym, False)"),
+    ("an-inl-generic", CG, "    if cg.a.n[fd + 10] != 0 or is_generic_fn(cg, fd):", "    if cg.a.n[fd + 10] != 0:"),
+    ("an-async-skip", CG, '            if a.n[p + 10] == 0:\n                ca_func(cg, ca, p, fd_name(cg, p), "", fns, exts)', '            if True:\n                ca_func(cg, ca, p, fd_name(cg, p), "", fns, exts)'),
 ]

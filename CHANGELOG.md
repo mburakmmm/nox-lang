@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.129] - 2026-11-30
+
+### Değişenler
+- **Codegen (Zig):** `buildFuncSafetyInfoMap` haritası eklenme sıralı (`StringArrayHashMapUnmanaged`). `markRecursiveFuncs`in DFS'i başlangıç sırasına duyarlıdır (çok düğümlü bir döngüde geri kenarı görmeyen düğüm "özyinelemeli" işaretlenmeyebilir); sıra artık hash yuva sırası değil kaynak sırasıdır, deterministiktir ve selfhost kod üreteciyle birebir aynıdır. Program anlamı değişmez (yalnız satır içi açma kararını etkiler).
+
+### Eklenenler
+- **Selfhost Aşama 4.4a-1 (yalnız `noxc-nightly`):** Nox kod üreteci çağrı analizlerini taşır: `FuncSafetyInfo` toplama (`collectRaiseInfo*`: raise/del/with/defer, dinamik kaydırma/bölme/dilim adımı, indeksleme, 3 argümanlı `range` kapsamı, kurucu/işlev/extern/ham bellek/yerleşik çağrıları, `var_types`/`list_elem_types`/zehirleme ile metod çağrısı çözümü, skaler alan yazımı), `must_not_raise` ve `heap_readonly` (ters çağrı grafiğinde yayılım), `markRecursiveFuncs`, `isFuncInlineEligible`. Yeni `noxc-nightly cg-diff analysis` alt komutu her sembol için `ad du dm mnr ro rec inl | çağrılanlar` satırını iki tarafta karşılaştırır. Kapı: `cg_call/a_safety` + depo korpusu (1216 modül) birebir; mutasyon turu.
+
 ## [2.2.128] - 2026-11-30
 
 ### Değişenler

@@ -1894,7 +1894,28 @@ pub const Codegen = struct {
 pub const ExplainOptions = struct {
     sink: *std.ArrayListUnmanaged(local_escape.ExplainRecord),
     user_stmt_start: usize,
+    /// Selfhost 4.4a (`cg-diff analysis`): doluysa explain kayıtları yerine çağrı analizi dökümü yazılır (`writeCallAnalysis`).
+    analysis: ?*std.ArrayListUnmanaged(u8) = null,
 };
+
+/// `cg-diff analysis` referansı: `buildFuncSafetyInfoMap` sırasıyla (eklenme sırası) sembol başına bir satır —
+/// `ad du dm mnr ro rec inl | callee,...` (bayraklar 0/1). Nox `nox_cg_emit` kip 2 aynı metni üretir.
+fn writeCallAnalysis(gen: *Codegen, module: ast.Module, extra_functions: []const ast.FuncDef, extra_classes: []const ast.ClassDef, out: *std.ArrayListUnmanaged(u8)) CodegenError!void {
+    const a = gen.allocator;
+    var info_map = try gen.buildFuncSafetyInfoMap(module, extra_functions, extra_classes);
+    var it = info_map.iterator();
+    while (it.next()) |e| {
+        const n = e.key_ptr.*;
+        const v = e.value_ptr.*;
+        const line = try std.fmt.allocPrint(a, "{s} {d} {d} {d} {d} {d} {d} |", .{ n, @intFromBool(v.direct_unsafe), @intFromBool(v.direct_mutates), @intFromBool(gen.must_not_raise.contains(n)), @intFromBool(gen.heap_readonly.contains(n)), @intFromBool(gen.recursive_funcs.contains(n)), @intFromBool(gen.inlinable_funcs.contains(n)) });
+        try out.appendSlice(a, line);
+        for (v.callees.items, 0..) |c, i| {
+            try out.append(a, if (i == 0) ' ' else ',');
+            try out.appendSlice(a, c);
+        }
+        try out.append(a, '\n');
+    }
+}
 
 /// `explain_opts != null` İKEN, satır 1420'nin (`computeInlinableFunctions`)
 /// HEMEN SONRASINDA, HERHANGİ bir emisyon BAŞLAMADAN ÖNCE çağırılan
@@ -2189,6 +2210,10 @@ pub fn generateModuleWithMetaSinkSplit(allocator: std.mem.Allocator, module: ast
     // İLE `module.body`nin BAŞINA BİRLEŞTİRİLEN core.nox/stdlib deyimleri
     // (bkz. `ExplainOptions`nin belge notu) ATLANIR.
     if (explain_opts) |opts| {
+        if (opts.analysis) |buf| {
+            try writeCallAnalysis(&gen, module, extra_functions, extra_classes, buf);
+            return try allocator.dupe(u8, "");
+        }
         const sink = opts.sink;
         var running_total: usize = 0;
         for (module.body[opts.user_stmt_start..]) |stmt| {

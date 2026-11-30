@@ -1250,7 +1250,7 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
     try sw.interface.flush();
 }
 
-/// `noxc-nightly cg-diff selftest` | `cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT] <dosya...>`
+/// `noxc-nightly cg-diff selftest` | `cg-diff ir|snap|explain|analysis [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT] <dosya...>`
 /// (Aşama 4.0, K3/K4/K7): referans hat (Zig checker + Zig codegen; `snap`ta çekili `tests/golden/ir_snapshots/**.ssa`, `explain`de `noxc explain` metni) ↔
 /// `--checker nox --codegen nox`. Modül kipi bayt-bayt; `--per-fn` işlev düzeyinde (dize sembolleri içeriğe normalleştirilir, bkz. `selfhost_cg_diff.zig`).
 /// Nox üretecinin kapsamadığı modül `unsupported` sayılır (hata değil; `cg_regress.sh` kapanış diliminden sonra hata yapar). Fark ya da Nox iç hatası: çıkış 1.
@@ -1265,7 +1265,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var stdout_buf: [4096]u8 = undefined;
     var sw = std.Io.File.stdout().writer(io, &stdout_buf);
     const out = &sw.interface;
-    const usage = "usage: noxc-nightly cg-diff selftest | cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT]... <file.nox...>\n";
+    const usage = "usage: noxc-nightly cg-diff selftest | cg-diff ir|snap|explain|analysis [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] [--expect PAT]... <file.nox...>\n";
     if (rest.len == 0) {
         printErr(usage, .{});
         std.process.exit(1);
@@ -1312,8 +1312,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         try out.flush();
         return;
     }
-    const Kind = enum { ir, snap, explain };
-    const kind: Kind = if (std.mem.eql(u8, sub, "ir")) .ir else if (std.mem.eql(u8, sub, "snap")) .snap else if (std.mem.eql(u8, sub, "explain")) .explain else {
+    const Kind = enum { ir, snap, explain, analysis };
+    const kind: Kind = if (std.mem.eql(u8, sub, "ir")) .ir else if (std.mem.eql(u8, sub, "snap")) .snap else if (std.mem.eql(u8, sub, "explain")) .explain else if (std.mem.eql(u8, sub, "analysis")) .analysis else {
         printErr("cg-diff: unknown subcommand '{s}'\n" ++ usage, .{sub});
         std.process.exit(1);
     };
@@ -1424,6 +1424,11 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
                 if (list) try out.print("ZIG_ERR {s}\n", .{path});
                 continue;
             },
+            .analysis => zigAnalysisText(aa, zmod, user_mod.body.len, backend) catch {
+                zig_err += 1;
+                if (list) try out.print("ZIG_ERR {s}\n", .{path});
+                continue;
+            },
         };
         total += 1;
         _ = bridge.analyzeNox(aa, nrt, flat, source, cfg, .{}) catch |err| {
@@ -1438,7 +1443,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             if (list) try out.print("UNSUPPORTED {s}: explain:ownership-4.4\n", .{path});
             continue;
         }
-        const res = cg_bridge.emit(aa, nrt, flat, if (per_fn) .per_fn else .module, .{}) catch |err| {
+        const res = cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, .{}) catch |err| {
             nox_err += 1;
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
             continue;
@@ -5545,6 +5550,15 @@ fn zigExplainText(a: std.mem.Allocator, module: ast.Module, user_body_len: usize
     var aw: std.Io.Writer.Allocating = .init(a);
     try writeExplainRecords(&aw.writer, path_arg, sink.items);
     return aw.written();
+}
+
+/// `cg-diff analysis`in Zig referansı (4.4a): kurulum sonrası çağrı analizi dökümü (`must_not_raise`/`heap_readonly`/özyineleme/satır içi).
+fn zigAnalysisText(a: std.mem.Allocator, module: ast.Module, user_body_len: usize, backend: codegen.Backend) ![]const u8 {
+    const an = try frontend.analyze(a, module, .{ .backend = backend, .profile = .hosted }, .{});
+    var sink: std.ArrayListUnmanaged(local_escape.ExplainRecord) = .empty;
+    var buf: std.ArrayListUnmanaged(u8) = .empty;
+    _ = try codegen.generateModuleWithMeta(a, module, an.instantiations(), an.generic_names, an.classInstantiations(), an.generic_class_names, null, an.closure_infos, an.state.defer_synthetic_names, an.state.from_imports, an.functions_used_as_value, an.state.module_aliases, an.state.decorated_functions.items, backend, .hosted, .{ .sink = &sink, .user_stmt_start = module.body.len - user_body_len, .analysis = &buf }, an.callback_targets, an.resolved_bases, an.state.class_ctors.items, false, "");
+    return buf.items;
 }
 
 /// Faz FFI.3 (bkz. nox-teknik-spesifikasyon.md §3.148) `-rdynamic` (POSIX/
