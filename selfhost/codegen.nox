@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4a-3 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern çağrıları + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-2a (`$main` skaler/str/sınıf yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -158,6 +158,13 @@ class CI:
     # Çoklu kalıtım tabanları (`ast.ClassDef.mixins`, ham adlar) ve kullanıcı `__eq__(self, other: <Sınıf>) -> bool` (`userEqMethod`; miras alınır).
     mixins: list[str]
     user_eq: bool
+    # 4.4b-2: `init_params` (`init_ok` = tipleri Nox'ta çözüldü) ve `simple_init` (`si_*`: alan, parametre indeksi -1 = yok, değişmez ifade -1 = yok).
+    init_params: list[TI]
+    init_ok: bool
+    si_ok: bool
+    si_field: list[str]
+    si_param: list[int]
+    si_lit: list[int]
 
     def __init__(self, name: str, node: int) -> None:
         self.name = name
@@ -180,6 +187,12 @@ class CI:
         self.m_slot = []
         self.mixins = []
         self.user_eq = False
+        self.init_params = []
+        self.init_ok = True
+        self.si_ok = False
+        self.si_field = []
+        self.si_param = []
+        self.si_lit = []
 
 class Cg:
     a: Ast
@@ -263,6 +276,7 @@ class Cg:
     lv_slot: list[str]
     lv_qt: list[int]
     lv_heap: list[int]
+    lv_cls: list[str]
     # 4.4a-3: `VarInfo.is_param` (satır içi açılan callee parametresi: kapsam sonunda bırakılmaz, `return p` retain ister) ve `is_pinned_str`.
     lv_param: list[bool]
     lv_pin: list[bool]
@@ -276,6 +290,8 @@ class Cg:
     inl_rti: TI
     inl_owned: list[str]
     blk_ret: bool
+    # 4.4b-2: modül eşzamanlılık kullanıyor (async ya da çoklu-işçi havuzu): paylaşım-yetenekli sınıf bariyerleri (`dyn_classes`) olası.
+    conc: bool
     loop_brk: list[str]
     loop_cont: list[str]
     mc_key: list[str]
@@ -357,6 +373,7 @@ class Cg:
         self.lv_slot = []
         self.lv_qt = []
         self.lv_heap = []
+        self.lv_cls = []
         self.lv_param = []
         self.lv_pin = []
         self.sites = []
@@ -367,6 +384,7 @@ class Cg:
         self.inl_rti = TI(0, 0)
         self.inl_owned = []
         self.blk_ret = False
+        self.conc = False
         self.loop_brk = []
         self.loop_cont = []
         self.mc_key = []
@@ -1209,6 +1227,8 @@ class Val:
     fixed: int
     # `Value.is_pinned`: sabitlenmiş dize değişmezi (asla bırakılmaz; `str(<değişmez>)` aynı değeri taşır).
     pinned: bool
+    # 4.4b-2: `heap` artık `HK_*` ile aynı kodlar (HEAP_NONE = HK_NONE, HEAP_STR = HK_STR; sınıf HK_CLASS); `cls` sınıf adı ("" = yok).
+    cls: str
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1216,6 +1236,18 @@ class Val:
         self.heap = heap
         self.fixed = -1
         self.pinned = False
+        self.cls = ""
+
+# Değerin release/retain için `TypeInfo`su.
+def val_ti(v: Val) -> TI:
+    t: TI = TI(QT_L, v.heap)
+    t.cls = v.cls
+    return t
+
+def val_of_ti(text: str, t: TI) -> Val:
+    v: Val = Val(text, t.qt, t.heap)
+    v.cls = t.cls
+    return v
 
 def val_s(text: str, qt: int) -> Val:
     return Val(text, qt, HEAP_NONE)
@@ -1303,7 +1335,11 @@ def gen_expr(cg: Cg, e: int) -> Val:
             raise unsup(cg, "expr:ident-nonlocal")
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
-        return Val(t, cg.lv_qt[li], cg.lv_heap[li])
+        lvv: Val = Val(t, cg.lv_qt[li], cg.lv_heap[li])
+        lvv.cls = cg.lv_cls[li]
+        return lvv
+    if tag == 9:
+        return gen_field_read(cg, a.n[e + 1])
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1348,6 +1384,11 @@ def prepare_calls(cg: Cg, body: int) -> None:
     for k in range(len(cg.cis)):
         if not cg.cis[k].registered:
             return
+    # Zig her sınıfın kendi metodlarını (`<Sınıf>_<metod>`, `__init__` dahil) tanımlar.
+    for k in range(len(cg.cis)):
+        ms: int = sl_at(a, cg.cis[k].node, 16)
+        for m in range(pky(ms)):
+            cg.defined.append(cg.cis[k].name + "_" + fd_name(cg, stmt_at(a, ms, m)))
     try:
         cg.ca = call_analysis(cg, body)
         cg.ca_ok = True
@@ -1372,7 +1413,7 @@ def gen_call(cg: Cg, c: int) -> Val:
     if is_call_builtin(name):
         raise unsup(cg, "call:builtin")
     if ci_find(cg, name) >= 0:
-        raise unsup(cg, "call:construct")
+        return gen_construct(cg, c, name)
     ed: int = rc_get(cg.ext_ed, str_sym(cg, name))
     if ed >= 0:
         return gen_extern_call(cg, c, ed)
@@ -1380,6 +1421,224 @@ def gen_call(cg: Cg, c: int) -> Val:
         # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
+
+# ---- 4.4b-2 kurucu (`calls.genConstruct`/`genConstructFromValues`, `ownership.emitClassAlloc`), alan okuma (`expr.genFieldRead`) ----
+def gen_construct(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    ci: int = ci_find(cg, name)
+    if not cg.cis[ci].registered:
+        raise unsup(cg, "ctor:class")
+    if cg.inl_on:
+        # Satır içi açılan gövdede B1/I6 taşıma noktaları (`markMoveSites`) kurucu argümanlarını etkiler: kapsam dışı.
+        raise unsup(cg, "ctor:in-inline")
+    args: int = call_args_plain(cg, c)
+    if set_has(cg, cg.flat, name):
+        # R2-C.1/C.2: düz enum `Ad(tag)` tahsissiz; değer etiketin kendisi.
+        if pky(args) != 1:
+            raise unsup(cg, "ctor:arity")
+        tg: Val = convert(cg, gen_expr(cg, stmt_at(a, args, 0)), QT_L)
+        return val_s(tg.text, QT_L)
+    info: CI = cg.cis[ci]
+    if not info.init_ok:
+        raise unsup(cg, "ctor:init-type")
+    if len(info.init_params) != pky(args):
+        raise unsup(cg, "ctor:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        ip: TI = info.init_params[i]
+        vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), ip), ip.qt))
+    return construct_from_values(cg, name, info, args, vals)
+
+def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val]) -> Val:
+    a: Ast = cg.a
+    # Zig: arena dalı için ayrılan geçici, ARC dalında kullanılmadan harcanır (numaralandırma paritesi).
+    new_temp(cg)
+    t: str = emit_class_alloc(cg, info.total_size)
+    store_imm_l(cg, info.class_id, t)
+    if info.has_vtable:
+        va: str = new_temp(cg)
+        op2imm(cg, va, QT_L, "add", t, TAG_SIZE)
+        if info.next_slot > 0:
+            store_l(cg, "$" + name + "_vtable", va)
+        else:
+            store_imm_l(cg, 0, va)
+    # Alanlar `__init__`ten önce sıfırlanır (varsayılan düzen 8 baytlık yuvalar; paketli/C düzende alanın kendi genişliği).
+    for k in range(len(info.f_name)):
+        addr: str = new_temp(cg)
+        op2imm(cg, addr, QT_L, "add", t, info.f_off[k])
+        if info.layout == LM_DEFAULT:
+            store_imm_l(cg, 0, addr)
+        else:
+            wd: int = storage_size(info.f_ti[k].qt, info.f_ti[k].fixed)
+            if wd == 1:
+                store_narrow(cg, "0", addr, False, False)
+            elif wd == 2:
+                store_narrow(cg, "0", addr, True, False)
+            elif wd == 4:
+                store(cg, QT_W, "0", addr)
+            else:
+                store_imm_l(cg, 0, addr)
+    if info.has_init and info.si_ok and info.init_owner == name:
+        # v1.142.15 basit `__init__` satır içi: alan depoları doğrudan; parametre argümanı `retainIfAliasing` ile alana devredilir.
+        consumed: list[bool] = []
+        for i in range(len(vals)):
+            consumed.append(False)
+        for k in range(len(info.si_field)):
+            fi: int = ci_field_last(info, info.si_field[k])
+            if fi < 0:
+                raise unsup(cg, "ctor:simple-field")
+            ft: TI = info.f_ti[fi]
+            fa: str = new_temp(cg)
+            op2imm(cg, fa, QT_L, "add", t, info.f_off[fi])
+            pi: int = info.si_param[k]
+            if pi >= 0:
+                rv: Val = convert(cg, retain_if_aliasing(cg, stmt_at(a, args, pi), vals[pi]), ft.qt)
+                store(cg, ft.qt, rv.text, fa)
+                consumed[pi] = True
+            elif info.si_lit[k] >= 0:
+                lv: Val = convert(cg, gen_arg_for_target(cg, info.si_lit[k], ft), ft.qt)
+                store(cg, ft.qt, lv.text, fa)
+        for i in range(len(vals)):
+            if not consumed[i]:
+                release_if_temporary(cg, stmt_at(a, args, i), vals[i])
+    elif info.has_init:
+        # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze yığın argümanında seçilebilir — 4.4b'nin tüketim dilimine dek kapsam dışı.
+        for i in range(len(vals)):
+            if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+                raise unsup(cg, "ctor:consume")
+        qs: list[int] = [QT_L, QT_L]
+        ts: list[str] = ["%rt", t]
+        for i in range(len(vals)):
+            qs.append(vals[i].qt)
+            ts.append(vals[i].text)
+        call(cg, "", QT_NONE, "$" + info.init_owner + "___init__", qs, ts)
+        release_temporary_args(cg, args, vals)
+        # `ClassInfo.init_is_safe`: `<Sınıf>___init__` (sınıfın KENDİ adıyla) `must_not_raise`te.
+        j: int = ca_find(cg, cg.ca, name + "___init__")
+        if j < 0 or not cg.ca.mnr[j]:
+            pend: str = new_temp(cg)
+            call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+            rl: str = new_label(cg, "ctor_init_failed")
+            cl: str = new_label(cg, "ctor_init_cont")
+            jnz(cg, pend, rl, cl)
+            label(cg, rl)
+            release_value_if_set(cg, t, class_ti(cg, name))
+            jmp(cg, cl)
+            label(cg, cl)
+            emit_exception_check(cg)
+    r: Val = Val(t, QT_L, HK_CLASS)
+    r.cls = name
+    return r
+
+# `emitClassAlloc` (barındırılan 64 bit: havuz sınıfına sığan boyutta serbest-liste başı satır içi çekilir, aksi halde `nox_rc_alloc`).
+def emit_class_alloc(cg: Cg, size: int) -> str:
+    idx: int = inline_pool_idx(size)
+    st: str = str(size)
+    if idx < 0:
+        t0: str = new_temp(cg)
+        call(cg, t0, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", st])
+        return t0
+    slot: str = new_temp(cg)
+    alloc(cg, slot, 8, 8)
+    off_addr: str = new_temp(cg)
+    op2imm(cg, off_addr, QT_L, "sub", "%rt", RT_HOT_FAST_OFF_BACK)
+    off: str = new_temp(cg)
+    load_l(cg, off, off_addr)
+    off_set: str = new_temp(cg)
+    op2imm(cg, off_set, QT_W, "ceql", off, 0)
+    slow_l: str = new_label(cg, "calloc_slow")
+    chk_l: str = new_label(cg, "calloc_chk")
+    pop_l: str = new_label(cg, "calloc_pop")
+    done_l: str = new_label(cg, "calloc_done")
+    jnz(cg, off_set, slow_l, chk_l)
+    label(cg, chk_l)
+    row_addr: str = new_temp(cg)
+    op2imm(cg, row_addr, QT_L, "sub", "%rt", RT_HOT_POOL_ROW_BACK)
+    row: str = new_temp(cg)
+    load_l(cg, row, row_addr)
+    head_addr: str = new_temp(cg)
+    op2imm(cg, head_addr, QT_L, "add", row, idx * 8)
+    head: str = new_temp(cg)
+    load_l(cg, head, head_addr)
+    has: str = new_temp(cg)
+    op2imm(cg, has, QT_W, "cnel", head, 0)
+    jnz(cg, has, pop_l, slow_l)
+    label(cg, pop_l)
+    nxt: str = new_temp(cg)
+    load_l(cg, nxt, head)
+    store_l(cg, nxt, head_addr)
+    store_imm_l(cg, 1, head)
+    payload: str = new_temp(cg)
+    op2imm(cg, payload, QT_L, "add", head, 8)
+    store_l(cg, payload, slot)
+    jmp(cg, done_l)
+    label(cg, slow_l)
+    sp: str = new_temp(cg)
+    call(cg, sp, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", st])
+    store_l(cg, sp, slot)
+    jmp(cg, done_l)
+    label(cg, done_l)
+    res: str = new_temp(cg)
+    load_l(cg, res, slot)
+    return res
+
+# `genFieldRead` (paylaşım-yetenekli sınıfların bariyerli okuması — eşzamanlı modüller — 4.6/4.7'de; liste/sözlük alanları sonraki dilimde).
+def gen_field_read(cg: Cg, att: int) -> Val:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "field:dyn-share")
+    oe: int = a.n[att + 0]
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap != HK_CLASS:
+        raise unsup(cg, "field:non-class")
+    ci: int = ci_find(cg, obj.cls)
+    info: CI = cg.cis[ci]
+    fi: int = ci_field(info, ast_name(cg, att, 1))
+    if fi < 0:
+        raise unsup(cg, "field:unknown")
+    ft: TI = info.f_ti[fi]
+    if ft.heap != HK_NONE and ft.heap != HK_STR and ft.heap != HK_CLASS:
+        raise unsup(cg, "field:heap-kind")
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", obj.text, info.f_off[fi])
+    res: str = new_temp(cg)
+    narrow_load(cg, res, ft, info.layout, addr)
+    if is_temporary_expr(cg, oe) and is_heap_managed(ft.heap):
+        emit_inline_retain(cg, res, ft.heap)
+    release_if_temporary(cg, oe, obj)
+    v: Val = val_of_ti(res, ft)
+    v.fixed = ft.fixed
+    return v
+
+# `local_escape.classSafeForStackAlloc`.
+def class_safe_for_stack(info: CI) -> bool:
+    if info.del_owner != "":
+        return False
+    for k in range(len(info.f_ti)):
+        h: int = info.f_ti[k].heap
+        if is_heap_managed(h) or h == HK_TASK or h == HK_CHANNEL or h == HK_THREAD_HANDLE or h == HK_THREAD_CHANNEL or h == HK_TASK_LOCAL:
+            return False
+    return True
+
+# `registerLocalStackSlots`/`classifyVarDecl` (GG.17/18/19): üst düzey `x: T = Sınıf(...)` örneği yığına/arenaya terfi edebilir (kaçış analizi 4.4c).
+# Zig'in kesin ARC kullandığı durum (sınıfın yığın yönetimli alanı ya da `__del__`i var) dışında kapsam dışı.
+def local_stack_guard(cg: Cg, stmts: list[int]) -> None:
+    a: Ast = cg.a
+    for i in range(len(stmts)):
+        kn: int = a.n[stmts[i] + 0]
+        if a.n[kn] != 1:
+            continue
+        ve: int = a.n[a.n[kn + 1] + 3]
+        if a.n[ve] != 8:
+            continue
+        ce: int = a.n[a.n[ve + 1] + 0]
+        if a.n[ce] != 5:
+            continue
+        ci: int = ci_find(cg, ast_name(cg, ce, 1))
+        if ci < 0:
+            continue
+        if not cg.cis[ci].registered or class_safe_for_stack(cg.cis[ci]):
+            raise unsup(cg, "local:stack-promote")
 
 # Argüman/dönüş tipi: 4.4a-2'de skaler (sabit genişlik hariç) ve `str`. `Val.heap` karşılığı.
 def call_val_heap(cg: Cg, t: TI) -> int:
@@ -1389,13 +1648,22 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HEAP_NONE
     if t.heap == HK_STR:
         return HEAP_STR
+    if t.heap == HK_CLASS:
+        return HK_CLASS
     raise unsup(cg, "call:heap-kind")
+
+# Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
+def inline_ty(cg: Cg, heap: int) -> None:
+    if heap != HK_NONE and heap != HK_STR:
+        raise unsup(cg, "inline:heap-kind")
 
 # `genExprForTarget` (4.4a-2 alt kümesi): yığın hedefe çıplak `None` -> `"0"`; aksi halde `genExpr`.
 def gen_arg_for_target(cg: Cg, e: int, t: TI) -> Val:
     hp: int = call_val_heap(cg, t)
     if cg.a.n[e] == 4 and t.heap != HK_NONE:
-        return Val("0", t.qt, hp)
+        nv: Val = Val("0", t.qt, hp)
+        nv.cls = t.cls
+        return nv
     return gen_expr(cg, e)
 
 # Çağrı argümanları: değerlendirme sırası permütasyonu (`eval_order`, anahtar sözcüklü argümanlar) ve `kwarg` düğümleri kapsam dışı.
@@ -1456,7 +1724,7 @@ def gen_user_call(cg: Cg, c: int, name: str) -> Val:
         emit_exception_check(cg)
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
-    return Val(res, rt.qt, rh)
+    return val_of_ti(res, rt)
 
 # `genCall` extern dalı + `genExternCallEmit` (`@ffi.callback`'siz; dar sabit genişlikli dönüş kapsam dışı). Extern çağrısı istisna denetimi üretmez.
 def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
@@ -1472,13 +1740,14 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     vals: list[Val] = []
     for i in range(pky(args)):
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
-        call_val_heap(cg, pt)
+        inline_ty(cg, call_val_heap(cg, pt))
         vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
     rt: TI = resolve_type(cg, a.n[ed + 4])
     rh: int = HEAP_NONE
     res: str = ""
     if rt.qt != QT_NONE:
         rh = call_val_heap(cg, rt)
+        inline_ty(cg, rh)
         res = new_temp(cg)
     qs: list[int] = []
     ts: list[str] = []
@@ -1770,7 +2039,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     for i in range(pky(ps)):
         p: int = stmt_at(a, ps, i)
         t: TI = resolve_type(cg, a.n[p + 6])
-        call_val_heap(cg, t)
+        inline_ty(cg, call_val_heap(cg, t))
         s.p_name.append(ast_name(cg, p, 0))
         s.p_slot.append(alloc_inline_slot(cg, t.qt, t.heap, True))
         s.p_qt.append(t.qt)
@@ -1779,6 +2048,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     ss: list[str] = cg.lv_slot
     sq: list[int] = cg.lv_qt
     sh: list[int] = cg.lv_heap
+    sc: list[str] = cg.lv_cls
     sp: list[bool] = cg.lv_param
     si: list[bool] = cg.lv_pin
     n1: list[str] = []
@@ -1791,6 +2061,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_slot = n2
     cg.lv_qt = n3
     cg.lv_heap = n4
+    n7: list[str] = []
+    cg.lv_cls = n7
     cg.lv_param = n5
     cg.lv_pin = n6
     collect_locals(cg, sl_at(a, fd, 8))
@@ -1801,9 +2073,11 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_slot = ss
     cg.lv_qt = sq
     cg.lv_heap = sh
+    cg.lv_cls = sc
     cg.lv_param = sp
     cg.lv_pin = si
     for i in range(len(cn)):
+        inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
         s.l_slot.append(alloc_inline_slot(cg, cq[i], ch[i], False))
         s.l_qt.append(cq[i])
@@ -1811,12 +2085,13 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     rt: TI = resolve_type(cg, a.n[fd + 6])
     s.r_qt = rt.qt
     if rt.qt != QT_NONE:
-        call_val_heap(cg, rt)
+        inline_ty(cg, call_val_heap(cg, rt))
         s.r_heap = rt.heap
         s.r_slot = alloc_inline_slot(cg, rt.qt, rt.heap, False)
     cg.sites.append(s)
 
 def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pin: bool) -> None:
+    cg.lv_cls.append("")
     cg.lv_name.append(name)
     cg.lv_slot.append(slot)
     cg.lv_qt.append(qt)
@@ -1830,6 +2105,7 @@ def lv_truncate(cg: Cg, n: int) -> None:
         cg.lv_slot.pop()
         cg.lv_qt.pop()
         cg.lv_heap.pop()
+        cg.lv_cls.pop()
         cg.lv_param.pop()
         cg.lv_pin.pop()
 
@@ -1900,7 +2176,7 @@ def release_named_locals_except(cg: Cg, names: list[str], exc: str) -> None:
         if cg.lv_param[li]:
             continue
         if is_heap_managed(cg.lv_heap[li]):
-            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])
+            release_local_slot(cg, li)
 
 # `returnNeedsRetain` (yerel tablosu: parametre ya da sabitlenmiş dize parametresi).
 def return_needs_retain(cg: Cg, e: int) -> bool:
@@ -2335,8 +2611,8 @@ def is_temporary_expr(cg: Cg, e: int) -> bool:
 
 # `releaseIfTemporary` (4.3b: yalnız `str` yığın değerleri; sabitlenmiş değişmez geçici ifade değildir).
 def release_if_temporary(cg: Cg, e: int, v: Val) -> None:
-    if v.heap == HEAP_STR and not v.pinned and is_temporary_expr(cg, e):
-        release_value_if_set(cg, v.text, TI(QT_L, HK_STR))
+    if is_heap_managed(v.heap) and not v.pinned and is_temporary_expr(cg, e):
+        release_value_if_set(cg, v.text, val_ti(v))
 
 def emit_string_literal_text(cg: Cg, text: str) -> str:
     sym: str = "$str" + str(cg.str_n)
@@ -2657,7 +2933,7 @@ def gen_stmt(cg: Cg, st: int) -> None:
         ve: int = a.n[pay + 3]
         v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_local(cg, ve, li)), cg.lv_qt[li])
         if is_heap_managed(cg.lv_heap[li]):
-            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])
+            release_local_slot(cg, li)
         store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
         mc_invalidate_slot(cg, cg.lv_slot[li])
         return
@@ -2674,7 +2950,7 @@ def gen_stmt(cg: Cg, st: int) -> None:
         ae: int = a.n[pay + 1]
         av: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_local(cg, ae, ti)), cg.lv_qt[ti])
         if is_heap_managed(cg.lv_heap[ti]):
-            release_slot_if_set(cg, cg.lv_slot[ti], cg.lv_heap[ti])
+            release_local_slot(cg, ti)
         store(cg, cg.lv_qt[ti], av.text, cg.lv_slot[ti])
         mc_invalidate_slot(cg, cg.lv_slot[ti])
         return
@@ -2695,7 +2971,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
 # `genExprForTarget` (yerel hedef): yığın hedefe `None` değişmezi null (0) değerdir; diğerleri `genExpr`.
 def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
     if cg.a.n[e] == 4 and cg.lv_heap[li] != HK_NONE:
-        return Val("0", cg.lv_qt[li], cg.lv_heap[li])
+        nv: Val = Val("0", cg.lv_qt[li], cg.lv_heap[li])
+        nv.cls = cg.lv_cls[li]
+        return nv
     return gen_expr(cg, e)
 
 def gen_stmts(cg: Cg, s: int) -> None:
@@ -2721,6 +2999,7 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_slot.append("")
     cg.lv_qt.append(qt)
     cg.lv_heap.append(heap)
+    cg.lv_cls.append("")
     cg.lv_param.append(False)
     cg.lv_pin.append(False)
 
@@ -2736,14 +3015,23 @@ def release_all_locals(cg: Cg) -> None:
             continue
         li: int = lv_find(cg, cg.lv_name[i])
         if is_heap_managed(cg.lv_heap[li]):
-            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])
+            release_local_slot(cg, li)
 
 # `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
 def release_slot_if_set(cg: Cg, slot: str, heap: int) -> None:
+    release_slot_ti(cg, slot, TI(QT_L, heap))
+
+def release_slot_ti(cg: Cg, slot: str, t: TI) -> None:
     p: str = new_temp(cg)
     load_l(cg, p, slot)
-    release_value_if_set(cg, p, TI(QT_L, heap))
+    release_value_if_set(cg, p, t)
     store_imm_l(cg, 0, slot)
+
+# Yerelin yuvası (`releaseSlotIfSet(entry)`: sınıf yerelinde `$Sınıf_release`).
+def release_local_slot(cg: Cg, li: int) -> None:
+    t: TI = TI(QT_L, cg.lv_heap[li])
+    t.cls = cg.lv_cls[li]
+    release_slot_ti(cg, cg.lv_slot[li], t)
 
 # `ownership.emitInlineRetain` (str: sabitlenmiş eşik üstünde artış atlanır).
 def emit_inline_retain(cg: Cg, ptr: str, heap: int) -> None:
@@ -2851,13 +3139,15 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
         if tag == 1:
             t: TI = resolve_type(cg, a.n[pay + 2])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
-            if t.heap != HK_NONE and t.heap != HK_STR:
+            # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS:
                 raise unsup(cg, "local:heap")
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
             if t.qt == QT_NONE:
                 raise unsup(cg, "local:none")
             lv_add(cg, ast_name(cg, pay, 0), t.qt, t.heap)
+            cg.lv_cls[len(cg.lv_cls) - 1] = t.cls
         elif tag == 6:
             if not is_range_call(cg, a.n[pay + 2]):
                 raise unsup(cg, "for:non-range")
@@ -4246,9 +4536,13 @@ def register_class(cg: Cg, cd: int) -> None:
     elif bi >= 0:
         info.has_init = cg.cis[bi].has_init
         info.init_owner = cg.cis[bi].init_owner
+        info.init_params = cg.cis[bi].init_params
+        info.init_ok = cg.cis[bi].init_ok
     else:
         info.has_init = False
     add_mixin_fields(cg, info, fbo)
+    if init_fd >= 0:
+        register_init_params(cg, info, init_fd)
     info.total_size = class_total_size(info, mi_c >= 0, fbo, cur[0])
     info.class_id = cg.next_class_id
     cg.next_class_id = cg.next_class_id + 1
@@ -4296,6 +4590,97 @@ def register_class(cg: Cg, cd: int) -> None:
         info.del_owner = info.m_owner[jd]
     info.registered = True
     cg.cis[ci_find(cg, cname)] = info
+
+# `registerClass`in `__init__` parametre tipleri (`init_params`) + `computeSimpleInit`. Zig bu tipleri çözemezse modül derlenmez; Nox `resolve_type`i
+# henüz desteklemediği bir tipte kapsam dışı kalırsa yalnız kurucu çağrıları kapsam dışıdır (`init_ok`; sınıf makinesi etkilenmez).
+def register_init_params(cg: Cg, info: CI, init_fd: int) -> None:
+    a: Ast = cg.a
+    ps: int = sl_at(a, init_fd, 4)
+    ips: list[TI] = []
+    try:
+        for i in range(1, pky(ps)):
+            ips.append(resolve_type(cg, a.n[stmt_at(a, ps, i) + 6]))
+    except CgUnsupported:
+        info.init_ok = False
+        return
+    info.init_params = ips
+    compute_simple_init(cg, info, init_fd)
+
+# `ClassInfo.fields`te ADA göre SON eşleşme (Zig döngüsü `break` etmez; mixin düzeninde aynı ad tekrar edebilir).
+def ci_field_last(info: CI, name: str) -> int:
+    r: int = -1
+    for i in range(len(info.f_name)):
+        if info.f_name[i] == name:
+            r = i
+    return r
+
+# `computeSimpleInit`: gövde yalnız `self.alan = parametre` (parametre en çok bir kez, alan tipiyle aynı; skaler ya da düz yığın tipi) ve
+# `self.alan = <int/bool/None değişmezi>` atamalarıysa (+ `pass`) satır içi kurulum listesi.
+def compute_simple_init(cg: Cg, info: CI, init_fd: int) -> None:
+    if info.layout != LM_DEFAULT:
+        return
+    a: Ast = cg.a
+    ps: int = sl_at(a, init_fd, 4)
+    used: list[bool] = []
+    for i in range(len(info.init_params)):
+        used.append(False)
+    fl: list[str] = []
+    pl: list[int] = []
+    ll: list[int] = []
+    body: int = sl_at(a, init_fd, 8)
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        if tag != 3:
+            return
+        pay: int = a.n[kn + 1]
+        tg: int = a.n[pay + 0]
+        if a.n[tg] != 9:
+            return
+        att: int = a.n[tg + 1]
+        obj: int = a.n[att + 0]
+        if a.n[obj] != 5 or ast_name(cg, obj, 1) != "self":
+            return
+        attr: str = ast_name(cg, att, 1)
+        fi: int = ci_field_last(info, attr)
+        if fi < 0:
+            return
+        ft: TI = info.f_ti[fi]
+        val: int = a.n[pay + 1]
+        vt: int = a.n[val]
+        if vt == 5:
+            pn: str = ast_name(cg, val, 1)
+            idx: int = -1
+            for k in range(1, pky(ps)):
+                if ast_name(cg, stmt_at(a, ps, k), 0) == pn:
+                    idx = k - 1
+            if idx < 0 or used[idx]:
+                return
+            pt: TI = info.init_params[idx]
+            if pt.qt != ft.qt or pt.heap != ft.heap or pt.fixed != ft.fixed or pt.cls != ft.cls:
+                return
+            if pt.eh >= 0 or pt.di >= 0 or pt.fs >= 0:
+                return
+            used[idx] = True
+            fl.append(attr)
+            pl.append(idx)
+            ll.append(-1)
+        elif vt == 0 or vt == 2 or vt == 4:
+            if ft.heap != HK_NONE and vt != 4:
+                return
+            if ft.qt == QT_D or ft.fixed >= 0:
+                return
+            fl.append(attr)
+            pl.append(-1)
+            ll.append(val)
+        else:
+            return
+    info.si_field = fl
+    info.si_param = pl
+    info.si_lit = ll
+    info.si_ok = True
 
 # `registerClassesInOrder`: taban önce; Zig iş listesinin `swapRemove` sırası birebir korunur (`class_id` ataması buna bağlıdır).
 def register_in_order(cg: Cg, cds: list[int]) -> None:
@@ -5767,6 +6152,8 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     cg.lv_slot = ls
     cg.lv_qt = lq
     cg.lv_heap = lh
+    lcl: list[str] = []
+    cg.lv_cls = lcl
     lpa: list[bool] = []
     lpi: list[bool] = []
     cg.lv_param = lpa
@@ -5795,6 +6182,7 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     call(cg, "%rt", QT_L, init_sym, none_q, none_t)
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    local_stack_guard(cg, loose)
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
     for i in range(len(loose)):
@@ -5880,6 +6268,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     # 4.2a: sınıf makinesi `$main`den önce (Zig `generateModule` sırası). `mn_qbe` (M:N: atomik RC çağrıları) tüm modül için ÖNCE belirlenir.
     # Zig `generateModule`: `mn_qbe = qbe and hosted and !library and (moduleUsesAsync or moduleUsesMulticorePool)`.
     cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and (module_uses(cg, body, 0) or module_uses(cg, body, 1))
+    cg.conc = module_uses(cg, body, 0) or module_uses(cg, body, 1)
     gen_classes(cg, body)
     prepare_calls(cg, body)
     s: Snap = snap(cg)

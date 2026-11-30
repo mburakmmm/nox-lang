@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.132] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2a (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de sınıf kurucularını, sınıf yerellerini ve alan okumayı üretir: `genConstructFromValues` (satır içi havuz tahsisi `emitClassAlloc`, sınıf kimliği, vtable işaretçisi, alan sıfırlama), basit `__init__` satır içi kurulumu (`computeSimpleInit`: parametre devri `retainIfAliasing` ile, değişmez alanlar), gerçek `__init__` çağrısı (kalıtılan sahip, `init_is_safe` değilse başarısız örneğin bırakılması + istisna denetimi), sınıf tipli yerellerin kapsam sonu / yeniden atama bırakması (`$Sınıf_release`), takma ad retain'i, `genFieldRead` (geçici tabanda alan retain'i + taban bırakma), sınıf tipli işlev argüman/dönüşü. Kapsam dışı (why): Zig'in yığına/arenaya terfi edebileceği üst düzey sınıf yerelleri (`local:stack-promote`, kaçış analizi 4.4c), tüketen `__init___c` klonu (`ctor:consume`), satır içi gövdede kurucu, eşzamanlı modüllerde alan okuma (`field:dyn-share`), metod çağrıları ve liste/sözlük yerelleri (4.4b-2b). Kapı: `cg_main/m_ctor` iki backend'de birebir, `u_stack_promote` kapsam dışı; 23 yeni + 6 güncellenen mutant yakalandı.
+
 ## [2.2.131] - 2026-11-30
 
 ### Eklenenler

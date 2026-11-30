@@ -1,0 +1,111 @@
+# Selfhost 4.4b-2: `$main`de kurucu çağrıları + sınıf yerelleri + alan okuma. Üst düzey sınıf yerelleri yığın yönetimli alanlı sınıflardır
+# (Zig'in kesin ARC kullandığı durum; yığın/arena terfisi 4.4c). Basit `__init__` satır içi kurulumu, gerçek `__init__` çağrısı + fırlatabilir
+# kurucu (başarısız örneğin bırakılması), kalıtılan kurucu + vtable, `__del__`li sınıf, takma ad retain'i, yeniden atamada eski değerin
+# bırakılması, geçici örnekten alan okuma, iç blokta (terfi taranmayan) skaler sınıf yereli.
+class Tag:
+    name: str
+    n: int
+
+    def __init__(self, name: str, n: int) -> None:
+        self.name = name
+        self.n = n
+
+class Calc:
+    label: str
+    total: int
+
+    def __init__(self, label: str, a: int, b: int) -> None:
+        self.label = label
+        self.total = a // b
+
+class Base:
+    title: str
+
+    def __init__(self, title: str) -> None:
+        self.title = title
+
+    def kind(self) -> int:
+        return 1
+
+class Child(Base):
+    def kind(self) -> int:
+        return 2
+
+class Noisy:
+    who: str
+
+    def __init__(self, who: str) -> None:
+        self.who = who
+
+    def __del__(self) -> None:
+        pass
+
+class Pair:
+    left: Tag
+    count: int
+
+    def __init__(self, left: Tag, count: int) -> None:
+        self.left = left
+        self.count = count
+
+class Point:
+    x: int
+    y: int
+
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+class Closer:
+    v: int
+
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def __del__(self) -> None:
+        pass
+
+class Counter:
+    label: str
+    count: int
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.count = 0
+
+def make_tag(k: int) -> Tag:
+    i: int = 0
+    while i < 1:
+        i = i + 1
+    return Tag("made", k)
+
+ct_a: Tag = Tag("alpha", 1)
+print(ct_a.name)
+print(ct_a.n)
+ct_b: Tag = ct_a
+print(ct_b.name)
+ct_a = Tag("beta", 2)
+print(ct_a.name)
+ct_c: Calc = Calc("sum", 9, 3)
+print(ct_c.total)
+print(ct_c.label)
+ct_d: Base = Child("kid")
+print(ct_d.title)
+ct_e: Noisy = Noisy("n")
+print(ct_e.who)
+print(Tag("temp", 5).name)
+print(Tag("temp2", 6).n)
+ct_p: Pair = Pair(ct_a, 3)
+print(ct_p.left.name)
+print(ct_p.count)
+ct_m: Tag = make_tag(4)
+print(ct_m.n)
+if ct_m.n > 0:
+    ct_q: Point = Point(1, 2)
+    print(ct_q.x + ct_q.y)
+ct_f: Tag = Tag("x" + "y", 7)
+print(ct_f.name)
+ct_g: Closer = Closer(5)
+print(ct_g.v)
+ct_h: Counter = Counter("c")
+print(ct_h.count)
