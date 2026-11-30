@@ -9,7 +9,7 @@
 cd "$(dirname "$0")/.." || exit 1
 BIN=./zig-out/bin/noxc-nightly
 # 4.2a sınıf kapısının kalıpları (`cg-diff --expect`): her dilim kendi öğelerini ekler.
-CLASS_EXPECT="--expect '*_release' --expect '*_vtable' --expect '__nox_classname_*' --expect nox_class_release_dispatch --expect nox_class_name_dispatch"
+CLASS_EXPECT="--expect '*_release' --expect '*_vtable' --expect '*_trace' --expect '*_gc_free' --expect '__nox_classname_*' --expect nox_class_release_dispatch --expect nox_class_name_dispatch --expect nox_trace_dispatch --expect nox_gc_free_dispatch"
 
 if [ "${1:-}" = "--job" ]; then
   no="$2"

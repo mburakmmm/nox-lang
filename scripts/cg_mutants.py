@@ -4,7 +4,7 @@ MUTANTS: (ad, selfhost/ içindeki ÜRETİLMİŞ dosya, eski, yeni) — `eski` do
 GATES: `{BIN}` = mutant noxc-nightly; `*` içeren argümanlar depo köküne göre genişletilir.
 """
 
-CLASS_EXPECT = ["--expect", "*_release", "--expect", "*_vtable", "--expect", "__nox_classname_*", "--expect", "nox_class_release_dispatch", "--expect", "nox_class_name_dispatch"]
+CLASS_EXPECT = ["--expect", "*_release", "--expect", "*_vtable", "--expect", "*_trace", "--expect", "*_gc_free", "--expect", "__nox_classname_*", "--expect", "nox_class_release_dispatch", "--expect", "nox_class_name_dispatch", "--expect", "nox_trace_dispatch", "--expect", "nox_gc_free_dispatch"]
 
 GATES = [
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
@@ -87,4 +87,19 @@ MUTANTS = [
     ("base-fields", CG, "add_field(info, bci.f_name[k], bci.f_ti[k], bci.f_off[k])", "pass"),
     ("mangle-dot", CG, "dst.append(u8(46))", "dst.append(u8(95))"),
     ("utf8-decode", CG, "cp = (cp << 6) | (cg.ck.tt.sb[o + i] & 63)", "cp = (cp << 6) | (cg.ck.tt.sb[o + i] & 31)"),
+    # 4.2b (v2.2.124): trace/gc_free + dispatch'leri, jenerik/nitelikli/from-import sınıf tip adları.
+    ("trace-fast-size", CG, "str(TRACE_BUF_LEN_SIZE + len(cf) * TRACE_BUF_SLOT_SIZE)", "str(len(cf) * TRACE_BUF_SLOT_SIZE)"),
+    ("trace-nested-class", CG, "if nested_class_list_depth(cg, t) >= 0:\n            nlf.append(k)", "if False:\n            nlf.append(k)"),
+    ("trace-dict-len", CG, '"$nox_dict_len", [QT_L], [ptr])', '"$nox_dict_size", [QT_L], [ptr])'),
+    ("trace-copy-slot", CG, 'op2imm(cg, wo2, QT_L, "add", wo, TRACE_BUF_LEN_SIZE)', 'op2imm(cg, wo2, QT_L, "add", wo, 0)'),
+    ("trace-wi-inc", CG, 'op2imm(cg, wn, QT_L, "add", wi, 1)', 'op2imm(cg, wn, QT_L, "add", wi, 2)'),
+    ("nested-depth", CG, "depth = depth + 1", "depth = depth + 2"),
+    ("gcfree-class-skip", CG, "if t.heap == HK_CLASS:\n            continue", "if t.heap == HK_STR:\n            continue"),
+    ("gcfree-dict-key", CG, "[b01(cg.dis[t.di].key_is_str)]", '["1"]'),
+    ("gcfree-payload", CG, '["%rt", "%p", str(info.total_size)]', '["%rt", "%p", str(info.total_size + 8)]'),
+    ("trace-dispatch-empty", CG, '"$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", "8"])', '"$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", "16"])'),
+    ("gcfree-dispatch-label", CG, 'new_label(cg, "gc_free_case")', 'new_label(cg, "gcfree_case")'),
+    ("mangle-generic-sep", CG, 'out: str = base + "__"', 'out: str = base + "_"'),
+    ("qualified-join", CG, "        out = out + sym_str(cg, full[i])", '        out = out + sym_str(cg, full[i]) + "x"'),
+    ("from-import-generic", CG, "fgb: str = from_import_of(cg, gn)", 'fgb: str = ""'),
 ]

@@ -3,8 +3,9 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.2a. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
-# sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
+# Durum: dilim 4.2b. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
+# sınıf tip adları (4.2b); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
 # Kip (K3/K7): 0 = modül (tam üretim; kapsam dışı yapı varsa durum 2 + why, çağıran modülü BÜTÜNÜYLE Zig codegen'e düşürür, karışık çıktı yok);
 #              1 = işlev düzeyi (`cg-diff --per-fn`: üretilebilen işlevler + kapsam dışı öğelerin why listesi; yalnız farksal ölçüm içindir).
@@ -12,7 +13,7 @@ from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list
-from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx
+from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
 
@@ -1903,7 +1904,99 @@ def b01(v: bool) -> str:
         return "1"
     return "0"
 
-# `registration.resolveType`. Kapsam dışı (4.2b): kullanıcı jenerik sınıf tip ifadesi (`Box[int]`, `mangleGenericClassName`), nitelikli ad (`pkg.mod.Sınıf`).
+# `from X import Y` ile bağlanan çıplak adın mangled karşılığı ("" = yok).
+def from_import_of(cg: Cg, nm: str) -> str:
+    fe: int = m2_get(cg.ck.fimp, 0, str_sym(cg, nm))
+    if fe < 0:
+        return ""
+    return sym_str(cg, cg.ck.fimp.vv[fe])
+
+def has_dot(s: str) -> bool:
+    for i in range(len(s)):
+        if s[i] == ".":
+            return True
+    return False
+
+# `mangledQualifiedClassName`: ilk segment modül takma adıysa ikame edilir, segmentler `_` ile birleşir.
+def mangled_qualified(cg: Cg, segs: list[int]) -> str:
+    full: list[int] = subst_alias(cg.ck, segs)
+    out: str = ""
+    for i in range(len(full)):
+        if i != 0:
+            out = out + "_"
+        out = out + sym_str(cg, full[i])
+    return out
+
+# `qualifiedGenericBase`: noktalı jenerik ad (`m.Box`) -> takma ad ikamesi + `_`; noktasız ad aynen.
+def qualified_generic_base(cg: Cg, name: str) -> str:
+    if not has_dot(name):
+        return name
+    segs: list[int] = []
+    cur: str = ""
+    for i in range(len(name)):
+        if name[i] == ".":
+            segs.append(str_sym(cg, cur))
+            cur = ""
+        else:
+            cur = cur + name[i]
+    segs.append(str_sym(cg, cur))
+    return mangled_qualified(cg, segs)
+
+# `mangleGenericClassName`: `<taban>__<arg1>_<arg2>...` (denetleyicinin `mangleName`i ile SENKRON).
+def mangle_generic_class(cg: Cg, base: str, gargs: int) -> str:
+    a: Ast = cg.a
+    out: str = base + "__"
+    for i in range(pky(gargs)):
+        if i != 0:
+            out = out + "_"
+        out = out + mangled_te_name(cg, stmt_at(a, gargs, i))
+    return out
+
+# `appendMangledTypeExprName`
+def mangled_te_name(cg: Cg, te: int) -> str:
+    a: Ast = cg.a
+    tag: int = a.n[te]
+    if tag == 0:
+        nm: str = ast_name(cg, te, 1)
+        fi: str = from_import_of(cg, nm)
+        if fi != "":
+            return fi
+        return nm
+    if tag == 1:
+        g: int = a.n[te + 1]
+        gn: str = ast_name(cg, g, 0)
+        gargs: int = sl_at(a, g, 2)
+        na: int = pky(gargs)
+        if gn == "dict" and na == 2:
+            return "dict_" + mangled_te_name(cg, stmt_at(a, gargs, 0)) + "_" + mangled_te_name(cg, stmt_at(a, gargs, 1))
+        if gn == "tuple" and na >= 1:
+            tu: str = "tuple__"
+            for i in range(na):
+                if i != 0:
+                    tu = tu + "_"
+                tu = tu + mangled_te_name(cg, stmt_at(a, gargs, i))
+            return tu
+        if na == 0:
+            raise unsup(cg, "type:mangle-generic")
+        base: str = from_import_of(cg, gn)
+        if base == "":
+            base = qualified_generic_base(cg, gn)
+        cand: str = mangle_generic_class(cg, base, gargs)
+        if ci_find(cg, cand) >= 0:
+            return cand
+        return gn + "_" + mangled_te_name(cg, stmt_at(a, gargs, 0))
+    if tag == 2:
+        fp: int = a.n[te + 1]
+        ps: int = sl_at(a, fp, 0)
+        fo: str = "func_"
+        for i in range(pky(ps)):
+            fo = fo + mangled_te_name(cg, stmt_at(a, ps, i)) + "_"
+        return fo + mangled_te_name(cg, a.n[fp + 2])
+    if tag == 4:
+        return mangled_qualified(cg, seg_syms(cg.ck, a, te, 1))
+    raise unsup(cg, "type:mangle-optional")
+
+# `registration.resolveType`.
 def resolve_type(cg: Cg, te: int) -> TI:
     a: Ast = cg.a
     tag: int = a.n[te]
@@ -1928,11 +2021,9 @@ def resolve_type(cg: Cg, te: int) -> TI:
             return ft
         if ci_find(cg, nm) >= 0:
             return class_ti(cg, nm)
-        fe: int = m2_get(cg.ck.fimp, 0, str_sym(cg, nm))
-        if fe >= 0:
-            mangled: str = sym_str(cg, cg.ck.fimp.vv[fe])
-            if ci_find(cg, mangled) >= 0:
-                return class_ti(cg, mangled)
+        mangled: str = from_import_of(cg, nm)
+        if mangled != "" and ci_find(cg, mangled) >= 0:
+            return class_ti(cg, mangled)
         if ci_find(cg, nm + "__Base") >= 0:
             return class_ti(cg, nm + "__Base")
         raise unsup(cg, "type:unknown")
@@ -1980,6 +2071,19 @@ def resolve_type(cg: Cg, te: int) -> TI:
         elif gn == "TaskLocal":
             hk = HK_TASK_LOCAL
         if hk < 0:
+            # Kullanıcı jenerik sınıfı (`Box[int]`): denetleyicinin örneklediği mangled ad (`Box__int`); from-import tabanı; noktalı ad (`m.Box`).
+            cand: str = mangle_generic_class(cg, gn, gargs)
+            if ci_find(cg, cand) >= 0:
+                return class_ti(cg, cand)
+            fgb: str = from_import_of(cg, gn)
+            if fgb != "":
+                cand2: str = mangle_generic_class(cg, fgb, gargs)
+                if ci_find(cg, cand2) >= 0:
+                    return class_ti(cg, cand2)
+            if has_dot(gn):
+                cand3: str = mangle_generic_class(cg, qualified_generic_base(cg, gn), gargs)
+                if ci_find(cg, cand3) >= 0:
+                    return class_ti(cg, cand3)
             raise unsup(cg, "type:generic-class")
         if na != 1:
             raise unsup(cg, "type:generic-arity")
@@ -2018,7 +2122,12 @@ def resolve_type(cg: Cg, te: int) -> TI:
             bt.elem_qt = inner.qt
             return bt
         raise unsup(cg, "type:optional")
-    raise unsup(cg, "type:qualified")
+    if tag == 4:
+        qn: str = mangled_qualified(cg, seg_syms(cg.ck, a, te, 1))
+        if ci_find(cg, qn) >= 0:
+            return class_ti(cg, qn)
+        raise unsup(cg, "type:qualified")
+    raise unsup(cg, "type:tag")
 
 # ---- sınıf kaydı (`registration.registerClassesInOrder`/`registerClass`/`registerInitFields`/`inferFieldType`, `computeInheritingClasses`) ----
 def cd_name(cg: Cg, cd: int) -> str:
@@ -2800,6 +2909,310 @@ def gen_class_vtable(cg: Cg, ci: int) -> None:
             items = items + "i64 ptrtoint (ptr @" + syms[i] + " to i64)"
     w(cg, "@" + info.name + "_vtable = private unnamed_addr constant [" + str(len(syms)) + " x i64] [" + items + "]\n")
 
+# ---- döngü çözücü (`layout.genClassTrace`/`emitTraceCopyLoop`/`genClassGcFree`/`genTraceDispatch`/`genGcFreeDispatch`) ----
+TRACE_BUF_LEN_SIZE: int = 8
+TRACE_BUF_SLOT_SIZE: int = 8
+
+# `nestedClassListDepth`: `list[list[...Sınıf]]` alanının liste seviye sayısı (>= 2); aksi halde -1.
+def nested_class_list_depth(cg: Cg, t: TI) -> int:
+    if t.heap != HK_LIST:
+        return -1
+    e: int = t.eh
+    depth: int = 1
+    while e >= 0:
+        h: EH = cg.ehs[e]
+        if h.heap == HK_LIST:
+            depth = depth + 1
+            e = h.nested
+            continue
+        if h.heap == HK_CLASS and depth >= 2:
+            return depth
+        return -1
+    return -1
+
+def is_list_of_class(cg: Cg, t: TI) -> bool:
+    return t.heap == HK_LIST and t.eh >= 0 and cg.ehs[t.eh].heap == HK_CLASS
+
+def is_dict_of_class(cg: Cg, t: TI) -> bool:
+    return t.heap == HK_DICT and t.di >= 0 and cg.dis[t.di].val_is_class
+
+def load_field(cg: Cg, off: int) -> str:
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", "%p", off)
+    fv: str = new_temp(cg)
+    load_l(cg, fv, addr)
+    return fv
+
+# Doğrudan sınıf alanları: arabelleğin sabit yuvaları (0..n-1).
+def trace_store_class_fields(cg: Cg, info: CI, cf: list[int], buf: str) -> None:
+    for i in range(len(cf)):
+        fv: str = load_field(cg, info.f_off[cf[i]])
+        slot: str = new_temp(cg)
+        op2imm(cg, slot, QT_L, "add", buf, TRACE_BUF_LEN_SIZE + i * TRACE_BUF_SLOT_SIZE)
+        store_l(cg, fv, slot)
+
+# `emitTraceCopyLoop`: listenin tüm elemanlarını `buf`a, `wslot`taki çalışma zamanı yazma indeksinden başlayarak kopyalar.
+def emit_trace_copy_loop(cg: Cg, list_ptr: str, len_v: str, buf: str, wslot: str, prefix: str) -> None:
+    i_slot: str = new_temp(cg)
+    alloc(cg, i_slot, 8, 8)
+    store_imm_l(cg, 0, i_slot)
+    cond_l: str = new_label(cg, prefix + "_cond")
+    body_l: str = new_label(cg, prefix + "_body")
+    end_l: str = new_label(cg, prefix + "_loopend")
+    jmp(cg, cond_l)
+    label(cg, cond_l)
+    cur_i: str = new_temp(cg)
+    load_l(cg, cur_i, i_slot)
+    cmp: str = new_temp(cg)
+    op2(cg, cmp, QT_W, "csltl", cur_i, len_v)
+    jnz(cg, cmp, body_l, end_l)
+    label(cg, body_l)
+    eo: str = new_temp(cg)
+    op2imm(cg, eo, QT_L, "mul", cur_i, 8)
+    data_t: str = emit_list_data(cg, list_ptr)
+    ea: str = new_temp(cg)
+    op2(cg, ea, QT_L, "add", data_t, eo)
+    ev: str = new_temp(cg)
+    load_l(cg, ev, ea)
+    wi: str = new_temp(cg)
+    load_l(cg, wi, wslot)
+    wo: str = new_temp(cg)
+    op2imm(cg, wo, QT_L, "mul", wi, TRACE_BUF_SLOT_SIZE)
+    wo2: str = new_temp(cg)
+    op2imm(cg, wo2, QT_L, "add", wo, TRACE_BUF_LEN_SIZE)
+    sa: str = new_temp(cg)
+    op2(cg, sa, QT_L, "add", buf, wo2)
+    store_l(cg, ev, sa)
+    wn: str = new_temp(cg)
+    op2imm(cg, wn, QT_L, "add", wi, 1)
+    store_l(cg, wn, wslot)
+    inx: str = new_temp(cg)
+    op2imm(cg, inx, QT_L, "add", cur_i, 1)
+    store_l(cg, inx, i_slot)
+    jmp(cg, cond_l)
+    label(cg, end_l)
+
+# Sayım geçişi: boş değilse `count_slot += <uzunluk>` (`kind` 0 liste, 1 sözlük).
+def trace_count_len(cg: Cg, off: int, count_slot: str, kind: int) -> None:
+    ptr: str = load_field(cg, off)
+    is_null: str = new_temp(cg)
+    op2imm(cg, is_null, QT_W, "ceql", ptr, 0)
+    pre: str = "trace_list_len"
+    if kind == 1:
+        pre = "trace_dict_len"
+    skip_l: str = new_label(cg, pre + "_skip")
+    have_l: str = new_label(cg, pre + "_have")
+    after_l: str = new_label(cg, pre + "_after")
+    jnz(cg, is_null, skip_l, have_l)
+    label(cg, have_l)
+    len_v: str = new_temp(cg)
+    if kind == 1:
+        call(cg, len_v, QT_L, "$nox_dict_len", [QT_L], [ptr])
+    else:
+        load_l(cg, len_v, ptr)
+    cur: str = new_temp(cg)
+    load_l(cg, cur, count_slot)
+    nw: str = new_temp(cg)
+    op2(cg, nw, QT_L, "add", cur, len_v)
+    store_l(cg, nw, count_slot)
+    jmp(cg, after_l)
+    label(cg, skip_l)
+    jmp(cg, after_l)
+    label(cg, after_l)
+
+# `genClassTrace`: sınıf tipli çocukları `nox_trace_buf_alloc` arabelleğine yazar (uzunluk ön eki + yuvalar). Liste/sözlük/iç içe liste alanı yoksa sabit boyutlu hızlı yol.
+def gen_class_trace(cg: Cg, ci: int) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    info: CI = cg.cis[ci]
+    cf: list[int] = []
+    lcf: list[int] = []
+    dcf: list[int] = []
+    nlf: list[int] = []
+    for k in range(len(info.f_ti)):
+        t: TI = info.f_ti[k]
+        if nested_class_list_depth(cg, t) >= 0:
+            nlf.append(k)
+        elif t.heap == HK_CLASS:
+            cf.append(k)
+        elif is_list_of_class(cg, t):
+            lcf.append(k)
+        elif is_dict_of_class(cg, t):
+            dcf.append(k)
+    func_header_start(cg, QT_L, "$" + info.name + "_trace")
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+    if len(lcf) == 0 and len(dcf) == 0 and len(nlf) == 0:
+        fb: str = new_temp(cg)
+        call(cg, fb, QT_L, "$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", str(TRACE_BUF_LEN_SIZE + len(cf) * TRACE_BUF_SLOT_SIZE)])
+        store_imm_l(cg, len(cf), fb)
+        trace_store_class_fields(cg, info, cf, fb)
+        ret(cg, True, fb)
+        func_end(cg)
+        return
+    count_slot: str = new_temp(cg)
+    alloc(cg, count_slot, 8, 8)
+    store_imm_l(cg, len(cf), count_slot)
+    for k in range(len(lcf)):
+        trace_count_len(cg, info.f_off[lcf[k]], count_slot, 0)
+    for k in range(len(dcf)):
+        trace_count_len(cg, info.f_off[dcf[k]], count_slot, 1)
+    for k in range(len(nlf)):
+        lp: str = load_field(cg, info.f_off[nlf[k]])
+        n_leaf: str = new_temp(cg)
+        call(cg, n_leaf, QT_L, "$nox_list_nested_count", [QT_L, QT_L], [lp, str(nested_class_list_depth(cg, info.f_ti[nlf[k]]))])
+        cur: str = new_temp(cg)
+        load_l(cg, cur, count_slot)
+        nw: str = new_temp(cg)
+        op2(cg, nw, QT_L, "add", cur, n_leaf)
+        store_l(cg, nw, count_slot)
+    total: str = new_temp(cg)
+    load_l(cg, total, count_slot)
+    sz_a: str = new_temp(cg)
+    op2imm(cg, sz_a, QT_L, "mul", total, TRACE_BUF_SLOT_SIZE)
+    sz: str = new_temp(cg)
+    op2imm(cg, sz, QT_L, "add", sz_a, TRACE_BUF_LEN_SIZE)
+    buf: str = new_temp(cg)
+    call(cg, buf, QT_L, "$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", sz])
+    store_l(cg, total, buf)
+    wslot: str = new_temp(cg)
+    alloc(cg, wslot, 8, 8)
+    store_imm_l(cg, len(cf), wslot)
+    trace_store_class_fields(cg, info, cf, buf)
+    for k in range(len(lcf)):
+        lp2: str = load_field(cg, info.f_off[lcf[k]])
+        isn: str = new_temp(cg)
+        op2imm(cg, isn, QT_W, "ceql", lp2, 0)
+        skip_l: str = new_label(cg, "trace_list_fill_skip")
+        have_l: str = new_label(cg, "trace_list_fill_have")
+        after_l: str = new_label(cg, "trace_list_fill_after")
+        jnz(cg, isn, skip_l, have_l)
+        label(cg, have_l)
+        len_v: str = new_temp(cg)
+        load_l(cg, len_v, lp2)
+        emit_trace_copy_loop(cg, lp2, len_v, buf, wslot, "trace_list_fill")
+        jmp(cg, after_l)
+        label(cg, skip_l)
+        jmp(cg, after_l)
+        label(cg, after_l)
+    for k in range(len(dcf)):
+        dp: str = load_field(cg, info.f_off[dcf[k]])
+        isn2: str = new_temp(cg)
+        op2imm(cg, isn2, QT_W, "ceql", dp, 0)
+        skip2: str = new_label(cg, "trace_dict_fill_skip")
+        have2: str = new_label(cg, "trace_dict_fill_have")
+        after2: str = new_label(cg, "trace_dict_fill_after")
+        jnz(cg, isn2, skip2, have2)
+        label(cg, have2)
+        wi: str = new_temp(cg)
+        load_l(cg, wi, wslot)
+        wn: str = new_temp(cg)
+        call(cg, wn, QT_L, "$nox_dict_trace_fill", [QT_L, QT_L, QT_L], [dp, buf, wi])
+        store_l(cg, wn, wslot)
+        jmp(cg, after2)
+        label(cg, skip2)
+        jmp(cg, after2)
+        label(cg, after2)
+    for k in range(len(nlf)):
+        lp3: str = load_field(cg, info.f_off[nlf[k]])
+        wi2: str = new_temp(cg)
+        load_l(cg, wi2, wslot)
+        wn2: str = new_temp(cg)
+        call(cg, wn2, QT_L, "$nox_list_nested_fill", [QT_L, QT_L, QT_L, QT_L], [lp3, str(nested_class_list_depth(cg, info.f_ti[nlf[k]])), buf, wi2])
+        store_l(cg, wn2, wslot)
+    ret(cg, True, buf)
+    func_end(cg)
+
+# Boş değilse çalışma zamanı sığ serbest bırakma çağrısı (`gcfree_<tür>_skip/have/after`).
+def gc_free_shallow(cg: Cg, off: int, kind: str, fn: str, qts: list[int], extra: list[str]) -> None:
+    fv: str = load_field(cg, off)
+    isn: str = new_temp(cg)
+    op2imm(cg, isn, QT_W, "ceql", fv, 0)
+    skip_l: str = new_label(cg, "gcfree_" + kind + "_skip")
+    have_l: str = new_label(cg, "gcfree_" + kind + "_have")
+    after_l: str = new_label(cg, "gcfree_" + kind + "_after")
+    jnz(cg, isn, skip_l, have_l)
+    label(cg, have_l)
+    args: list[str] = ["%rt", fv]
+    for i in range(len(extra)):
+        args.append(extra[i])
+    call(cg, "", QT_NONE, fn, qts, args)
+    jmp(cg, after_l)
+    label(cg, skip_l)
+    jmp(cg, after_l)
+    label(cg, after_l)
+
+# `genClassGcFree`: döngü çözücünün çöp nesneyi koşulsuz serbest bırakması; sınıf tipli çocuklara DOKUNMAZ (liste/sözlük sığ), diğer alanlar normal release.
+def gen_class_gc_free(cg: Cg, ci: int) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    info: CI = cg.cis[ci]
+    func_header_start(cg, QT_NONE, "$" + info.name + "_gc_free")
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+    for k in range(len(info.f_ti)):
+        t: TI = info.f_ti[k]
+        off: int = info.f_off[k]
+        if t.heap == HK_CLASS:
+            continue
+        depth: int = nested_class_list_depth(cg, t)
+        if depth >= 0:
+            fv: str = load_field(cg, off)
+            call(cg, "", QT_NONE, "$nox_list_nested_shallow_gc_free", [QT_L, QT_L, QT_L], ["%rt", fv, str(depth)])
+        elif is_list_of_class(cg, t):
+            gc_free_shallow(cg, off, "list", "$nox_list_shallow_gc_free", [QT_L, QT_L], [])
+        elif is_dict_of_class(cg, t):
+            gc_free_shallow(cg, off, "dict", "$nox_dict_shallow_gc_free_class_values", [QT_L, QT_L, QT_W], [b01(cg.dis[t.di].key_is_str)])
+        elif is_heap_managed(t.heap):
+            fv2: str = load_field(cg, off)
+            release_value_if_set(cg, fv2, t)
+        elif t.heap == HK_TASK or t.heap == HK_CHANNEL or t.heap == HK_THREAD_HANDLE or t.heap == HK_THREAD_CHANNEL or t.heap == HK_TASK_LOCAL:
+            fv3: str = load_field(cg, off)
+            destroy_non_arc(cg, fv3, t.heap)
+    call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", "%p", str(info.total_size)])
+    ret(cg, False, "")
+    func_end(cg)
+
+# `genTraceDispatch`: etikete göre `$X_trace`; eşleşme yoksa boş (uzunluk 0) arabellek.
+def gen_trace_dispatch(cg: Cg, order: list[int]) -> None:
+    dispatch_header(cg, QT_L, "$nox_trace_dispatch")
+    for k in range(len(order)):
+        info: CI = cg.cis[order[k]]
+        eq: str = new_temp(cg)
+        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
+        case_l: str = new_label(cg, "trace_case")
+        next_l: str = new_label(cg, "trace_next")
+        jnz(cg, eq, case_l, next_l)
+        label(cg, case_l)
+        r: str = new_temp(cg)
+        call(cg, r, QT_L, "$" + info.name + "_trace", [QT_L, QT_L], ["%rt", "%p"])
+        ret(cg, True, r)
+        label(cg, next_l)
+    empty: str = new_temp(cg)
+    call(cg, empty, QT_L, "$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", "8"])
+    store_imm_l(cg, 0, empty)
+    ret(cg, True, empty)
+    func_end(cg)
+
+# `genGcFreeDispatch`
+def gen_gc_free_dispatch(cg: Cg, order: list[int]) -> None:
+    dispatch_header(cg, QT_NONE, "$nox_gc_free_dispatch")
+    for k in range(len(order)):
+        info: CI = cg.cis[order[k]]
+        eq: str = new_temp(cg)
+        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
+        case_l: str = new_label(cg, "gc_free_case")
+        next_l: str = new_label(cg, "gc_free_next")
+        jnz(cg, eq, case_l, next_l)
+        label(cg, case_l)
+        call(cg, "", QT_NONE, "$" + info.name + "_gc_free", [QT_L, QT_L], ["%rt", "%p"])
+        ret(cg, False, "")
+        label(cg, next_l)
+    ret(cg, False, "")
+    func_end(cg)
+
 # Düz (ARC başlıksız, NUL sonlu) C dizesi verisi: QBE `data $ad = { b "...", b 0 }` / `llvm_emit.llvmCStringConstant`.
 def emit_cstr_data(cg: Cg, name: str, text: str) -> None:
     bs: list[u8] = []
@@ -2910,7 +3323,7 @@ def restore(cg: Cg, s: Snap) -> None:
     cg.fmt_n = s.fmt_n
     cg.in_class_release = False
 
-# Öğe türleri: 1 sınıf release, 2 vtable, 3 release dispatch, 4 ad dispatch, 5 `List_*_release` (ad/eh).
+# Öğe türleri: 1 sınıf release, 2 vtable, 3 release dispatch, 4 ad dispatch, 5 `List_*_release` (ad/eh), 6 trace, 7 gc_free, 8 trace dispatch, 9 gc_free dispatch.
 def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) -> None:
     s: Snap = snap(cg)
     try:
@@ -2922,6 +3335,14 @@ def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) ->
             gen_class_release_dispatch(cg, order)
         elif kind == 4:
             gen_class_name_dispatch(cg, order)
+        elif kind == 6:
+            gen_class_trace(cg, ci)
+        elif kind == 7:
+            gen_class_gc_free(cg, ci)
+        elif kind == 8:
+            gen_trace_dispatch(cg, order)
+        elif kind == 9:
+            gen_gc_free_dispatch(cg, order)
         else:
             gen_list_elem_release(cg, nm, ehi)
     except CgUnsupported:
@@ -2938,6 +3359,14 @@ def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) ->
             cg.defined.append("nox_class_name_dispatch")
         elif kind == 5:
             cg.defined.append(nm + "_release")
+        elif kind == 6:
+            cg.defined.append(cg.cis[ci].name + "_trace")
+        elif kind == 7:
+            cg.defined.append(cg.cis[ci].name + "_gc_free")
+        elif kind == 8:
+            cg.defined.append("nox_trace_dispatch")
+        elif kind == 9:
+            cg.defined.append("nox_gc_free_dispatch")
 
 # Sınıf makinesi (`generateModule`: her sınıf için release + vtable, ardından dispatch'ler). LLVM: Zig'in TANIMLADIĞI ama Nox'un bu dilimde henüz
 # üretmediği ve bu öğelerin ÇAĞIRDIĞI semboller (`__del__` metodları) önceden "tanımlı" sayılır — aksi halde Zig'de olmayan `declare` yazılırdı.
@@ -2956,10 +3385,15 @@ def gen_classes(cg: Cg, body: int) -> None:
         info: CI = cg.cis[order[k]]
         if info.del_owner != "":
             cg.defined.append(info.del_owner + "___del__")
+    # Zig sırası: sınıf başına release, (eq: 4.2c), trace, gc_free, vtable; sonra trace, gc_free, release, ad dispatch'leri.
     for k in range(len(order)):
         run_item(cg, 1, order[k], order, "", -1)
+        run_item(cg, 6, order[k], order, "", -1)
+        run_item(cg, 7, order[k], order, "", -1)
         run_item(cg, 2, order[k], order, "", -1)
     if len(order) > 0:
+        run_item(cg, 8, -1, order, "", -1)
+        run_item(cg, 9, -1, order, "", -1)
         run_item(cg, 3, -1, order, "", -1)
         run_item(cg, 4, -1, order, "", -1)
 

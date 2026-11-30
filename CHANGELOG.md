@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.124] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.2b (yalnız `noxc-nightly`):** Nox kod üreteci döngü çözücü makinesini üretir: her sınıf için `$<Sınıf>_trace` (sabit boyutlu hızlı yol; `list[Sınıf]`, `dict[K, Sınıf]`, `list[list[...Sınıf]]` alanlarında iki geçişli sayım/doldurma) ve `$<Sınıf>_gc_free` (sınıf çocuklarına dokunmadan sığ liste/sözlük serbest bırakma, diğer alanlar normal release), `$nox_trace_dispatch` ve `$nox_gc_free_dispatch`. `resolveType` kullanıcı jenerik sınıf tiplerini (`Box[int]`, iç içe `Box[Box[str]]`, from-import `Stack[int]`, noktalı `m.Box[...]`) ve nitelikli tip adlarını (`pkg.mod.Sınıf`, takma ad ikamesiyle) çözer. Kapı: `cg_class/` 9 + `cg_main` iki backend'de birebir (`missing=0`, trace/gc_free kalıpları eklendi); geniş korpus 761 dosya iki backend'de fark yok, Nox'un ürettiği işlev sayısı 12 628 → 34 222; mutasyon turu 74/74 (6 dk).
+
 ## [2.2.123] - 2026-11-30
 
 ### Eklenenler

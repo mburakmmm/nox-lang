@@ -1,0 +1,32 @@
+# 4.2b: kullanıcı jenerik sınıf tipli alanlar (`Box[int]`, iç içe `Box[Box[str]]`, `list[Box[int]]`), nitelikli (`nox.argparse.Namespace`) ve
+# from-import (`Stack[int]`) sınıf tipleri; trace/gc_free'nin sınıf, list[Sınıf], dict[K, Sınıf] (str ve int anahtar) ve list[list[Sınıf]] dalları.
+import nox.argparse
+from nox.collections import Stack
+
+class Box[T]:
+    def __init__(self, v: T) -> None:
+        self.v = v
+
+class Holder:
+    def __init__(self, b: Box[int], bb: Box[Box[str]], bs: list[Box[int]], ns: nox.argparse.Namespace, st: Stack[int]) -> None:
+        self.b = b
+        self.bb = bb
+        self.bs = bs
+        self.ns = ns
+        self.st = st
+
+class Web:
+    def __init__(self, peer: Web | None, peers: list[Web], index: dict[str, Web], by_id: dict[int, Web], grid: list[list[Web]], name: str) -> None:
+        self.peer = peer
+        self.peers = peers
+        self.index = index
+        self.by_id = by_id
+        self.grid = grid
+        self.name = name
+
+def mk() -> int:
+    b: Box[int] = Box[int](1)
+    bb: Box[Box[str]] = Box[Box[str]](Box[str]("a"))
+    return b.v + len(bb.v.v)
+
+print(mk())

@@ -11,7 +11,8 @@
 | 4.1a Dikiş | v2.2.121 | ✔ `qbe_emit`+`llvm_emit` dikişinin tamamı (wasm imza tablosu yolu hariç → 4.10) Nox'ta; `cg-diff seam` (Zig `Codegen.qbe*` ↔ Nox; QBE, QBE+M:N, LLVM) bayt-bayt; 22/22 mutant |
 | 4.1b Skaler ifadeler | v2.2.122 | ✔ `print(<ifade>)` genel dağıtımı (str/int/bool/float/None) + int/bool/str değişmezleri, tekli `-`/`not`/`~`, ikili `+ - * /`, sabit pozitif bölenli `// %`, float `// % **`, karşılaştırmalar, bitsel `& | ^`, kısa devre `and`/`or` (phi); `m_*` 11 dosya iki backend birebir; 33/33 mutant (`convert-w2d` 4.2ye ertelendi: yol yalnız sabit genişlikle erişilebilir) |
 | 4.2a Tip düzeni + release | v2.2.123 | ✔ `resolveType`, sınıf kaydı (`class_id` = Zig `swapRemove` sırası), alan düzeni (varsayılan/`@repr("C")`/`@packed`), kalıtım/vtable yuvaları, döngüsel sınıflar; `$X_release` (+`__del__`), `$X_vtable`, release/ad dispatch, `$List_*_release` kuyruğu, `mangleNonAsciiSymbols`; `cg_class/` 8 + `cg_main` iki backend birebir, `missing=0`; geniş korpus 761 dosya fark yok; 60/60 mutant |
-| 4.2b / 4.2c | — | sıradaki: `trace`/`gc_free` + dispatch'leri, jenerik sınıf tip ifadesi (`mangleGenericClassName`), nitelikli tip; sonra `eq` (sınıf/list/dict kuyrukları) + çoklu kalıtım (`mi_layout`) |
+| 4.2b Döngü çözücü + jenerik tipler | v2.2.124 | ✔ `$X_trace` (hızlı yol + list/dict/iç içe liste iki geçişli), `$X_gc_free`, trace/gc_free dispatch'leri; jenerik (`Box[int]`, iç içe, from-import, noktalı) ve nitelikli sınıf tipleri; `cg_class/` 9 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 34 222); 74/74 mutant |
+| 4.2c | — | sıradaki: `eq` (sınıf/list/dict kuyrukları: `genClassEq`, `genEqCompareOrJump`, `emitNonNullEq`, `genNullSafeEq`, `genListEq`, `genDictEq`) + çoklu kalıtım (`mi_layout.compute`, mixin alanları) |
 | 4.3 Deyim/ifade | — | (yerel değişkenler, `float` değişmezi, `mod_cache`) |
 
 ## Mimari (4.0'da kurulan)
@@ -107,10 +108,11 @@
   4.4'e dek fixture'larda `print` kullanmamalı).
 - zsh'ta `E="--expect a --expect b"; cmd $E` tek argüman geçer; kapı komutlarını `bash` dizisiyle ya da betik üzerinden çalıştır.
 
-## Sıradaki (4.2b) başlangıç notu
+## Sıradaki (4.2c) başlangıç notu
 
-- `genClassTrace`/`genClassGcFree` (+ `emitTraceCopyLoop`, `nestedClassListDepth`) ve `genTraceDispatch`/`genGcFreeDispatch`; `CLASS_EXPECT`e `*_trace`, `*_gc_free`,
-  `nox_trace_dispatch`, `nox_gc_free_dispatch` eklenir (o zaman `gen_classes`teki `_trace`/`_gc_free` ön-tanımı gerekmez — şu an yok, çünkü 4.2a öğeleri onları çağırmıyor).
-- `mangleGenericClassName` + `qualifiedGenericBase` + `mangledQualifiedClassName` (`resolve_type`in `type:generic-class`/`type:qualified` dalları).
-- 4.2c: `genClassEq` + `genEqCompareOrJump`/`emitNonNullEq`/`genNullSafeEq`, `list_eq_queue`/`dict_eq_queue`, `mi_layout.compute` (çoklu kalıtım).
+- `genClassEq` (+ `classEqInlineEligible`/`userEqMethod`/`anyClassHasUserEq`, `genEqCompareOrJump`, `emitNonNullEq`, `genNullSafeEq`), `eqMangleFor`/`dictEqMangle`,
+  `list_eq_queue`/`dict_eq_queue` (`$main`den sonra birlikte tüketilir; `genListEq`/`genDictEq`). `CLASS_EXPECT`e `*_eq` eklenir. Kullanıcı `__eq__` metodu
+  çağrısı Zig'in tanımladığı ama Nox'un üretmediği bir sembolse LLVM declare hesabında önceden tanımlı sayılmalı (4.2a `__del__` deseni).
+- `mi_layout.compute` (renklendirme: alan/metod yuvaları), `addMixinFields`, `miFieldOffset`, `classTotalSize`in MI dalı; `register_all_classes`taki
+  `class:mixin` why'ı kalkar (geniş korpusta 5 dosya), `computeCyclicClasses` mixin tabanlarını da alt ağaca katar.
 - Not: üst düzey `x: int = ...` modül globalidir (4.6); yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4/4.6) gerektirir.

@@ -30569,3 +30569,7 @@ Kullanıcı onayıyla (`project/selfhost-typecheck-devir-notu-2026-11-26.md` §8
 - **Ölçüm:** `cg-diff` işlev düzeyinde adlandırılmış `data` tanımlarını karşılaştırır (`data_diff`) ve `--expect` kalıplarıyla "bu öğelerin hepsi üretilir" iddiasını denetler (`missing`). Geri alınan bir öğenin sembolü LLVM `declare` hesabında tanımlı sayılır (Zig onu tanımlar).
 - **Derleme (Windows):** `alloc-abi-test`in fiber nesnesi `-DNOX_NO_HOST_GUARD` ile derlenir (§3.552'nin yedinci yalıtılmış testi).
 
+### 3.556 v2.2.124 — Selfhost Aşama 4.2b: Nox kod üretecinde döngü çözücü makinesi ve jenerik/nitelikli sınıf tipleri (2026-11-30)
+- **Kapsam:** yalnız `noxc-nightly`; Zig codegen değişmedi. `selfhost/codegen.nox.in` `layout.genClassTrace`/`emitTraceCopyLoop`/`nestedClassListDepth`/`genClassGcFree`/`genTraceDispatch`/`genGcFreeDispatch` ve `registration.mangleGenericClassName`/`appendMangledTypeExprName`/`qualifiedGenericBase`/`mangledQualifiedClassName` (`resolveType`in jenerik sınıf ve `.qualified` dalları) yüzeyini taşır; takma adlar `ck.alias` (`subst_alias`) üzerinden.
+- **Kapsam dışı (why; 4.2c):** çoklu kalıtım (mixin düzeni), `eq` ve list/dict eşitlik kuyrukları; LLVM'de kapanış alanının dolaylı release çağrısı (4.4). Kip 0 hâlâ her zaman Zig'e düşer.
+
