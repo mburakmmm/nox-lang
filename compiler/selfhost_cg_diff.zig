@@ -279,3 +279,234 @@ pub fn selftest(a: std.mem.Allocator) !void {
     if (st4.decl_diff != 1) return error.SelftestFailed;
     if (compareModule(zig_ir, zig_ir) != null or compareModule(zig_ir, nox_ir) == null) return error.SelftestFailed;
 }
+
+// ---- `cg-diff seam` (4.1): dikiş farksal iş yükü — `selfhost/codegen.nox.in` `nox_cg_seam` ile AYNI üreteç (aynı LCG, aynı seçim sırası) ----
+
+const codegen = @import("codegen_qbe/codegen.zig");
+const qtypes = @import("codegen_qbe/types.zig");
+const qbe_emit = @import("codegen_qbe/qbe_emit.zig");
+const QT = qtypes.QbeType;
+
+const Sg = struct {
+    x: i64,
+    fn pick(self: *Sg, n: usize) usize {
+        self.x = (self.x *% 1103515245 +% 12345) & 2147483647;
+        return @intCast(@mod(self.x >> 8, @as(i64, @intCast(n))));
+    }
+};
+
+const SG_QT = [_]QT{ .w, .l, .d };
+const SG_VAL = [_][]const u8{ "%a0", "%a1", "%a2", "7", "-3", "0", "$sym", "d_1.5", "d_2" };
+const SG_ADDR = [_][]const u8{ "%p0", "%p1", "$g0" };
+const SG_OP1 = [_][]const u8{ "copy", "neg", "extuw", "extsw", "extub", "extsb", "extuh", "extsh", "sltof", "ultof", "uwtof", "dtosi", "cast", "bogus" };
+const SG_ARITH = [_][]const u8{ "add", "sub", "mul", "div", "rem", "udiv", "urem", "or", "and", "xor", "shl", "sar", "shr", "bogus" };
+const CMP_MN = [_][]const u8{ "ceqd", "cned", "cltd", "cled", "cgtd", "cged", "ceqw", "cnew", "ceql", "cnel", "csltl", "cslel", "csgtl", "csgel", "csltw", "cslew", "csgtw", "csgew", "cultw", "culew", "cugtw", "cugew", "cultl", "culel", "cugtl", "cugel" };
+const SG_DST = [_][]const u8{ "%a0", "%a1", "%a2", "%r" };
+const SG_LBL = [_][]const u8{ "@L0", "@L1", "@L2", "@L3" };
+const SG_FN = [_][]const u8{ "$f0", "$printf", "$nox_x" };
+const SG_RET = [_]?QT{ null, .w, .l, .d };
+
+const SeamCtx = struct {
+    g: Sg,
+    allocs: std.ArrayListUnmanaged([]const u8) = .empty,
+    mark: ?usize = null,
+    a: std.mem.Allocator,
+
+    fn val(self: *SeamCtx) []const u8 {
+        const i = self.g.pick(SG_VAL.len + self.allocs.items.len);
+        return if (i < SG_VAL.len) SG_VAL[i] else self.allocs.items[i - SG_VAL.len];
+    }
+    fn addr(self: *SeamCtx) []const u8 {
+        const i = self.g.pick(SG_ADDR.len + self.allocs.items.len);
+        return if (i < SG_ADDR.len) SG_ADDR[i] else self.allocs.items[i - SG_ADDR.len];
+    }
+    fn mn2(self: *SeamCtx) []const u8 {
+        const i = self.g.pick(CMP_MN.len + SG_ARITH.len);
+        return if (i < CMP_MN.len) CMP_MN[i] else SG_ARITH[i - CMP_MN.len];
+    }
+    fn args(self: *SeamCtx, out: *std.ArrayListUnmanaged(qbe_emit.QbeArg)) !void {
+        const n = self.g.pick(3);
+        for (0..n) |_| {
+            const q = SG_QT[self.g.pick(3)];
+            const v = self.val();
+            try out.append(self.a, .{ .ty = q, .text = v });
+        }
+    }
+};
+
+fn seamOp(gen: *codegen.Codegen, c: *SeamCtx) !void {
+    const g = &c.g;
+    const k = g.pick(43);
+    switch (k) {
+        0 => {
+            const d = SG_DST[g.pick(4)];
+            const q = SG_QT[g.pick(3)];
+            const m = SG_OP1[g.pick(SG_OP1.len)];
+            const av = c.val();
+            try gen.qbeOp1(d, q, m, av);
+        },
+        1, 2 => {
+            const d = SG_DST[g.pick(4)];
+            const q = SG_QT[g.pick(3)];
+            const m = c.mn2();
+            const av = c.val();
+            if (k == 1) {
+                const bv = c.val();
+                try gen.qbeOp2(d, q, m, av, bv);
+            } else {
+                const imm: i64 = @as(i64, @intCast(g.pick(100))) - 50;
+                try gen.qbeOp2Imm(d, q, m, av, imm);
+            }
+        },
+        3, 18, 20 => {
+            const d = SG_DST[g.pick(4)];
+            const dq = SG_QT[g.pick(3)];
+            const mq = SG_QT[g.pick(3)];
+            const ad = c.addr();
+            switch (k) {
+                3 => try gen.qbeLoad(d, dq, mq, ad),
+                18 => try gen.qbeLoadUnaligned(d, dq, mq, ad),
+                else => try gen.qbeLoadVolatile(d, dq, mq, ad),
+            }
+        },
+        4, 8 => {
+            const d = SG_DST[g.pick(4)];
+            const ad = c.addr();
+            if (k == 4) try gen.qbeLoadL(d, ad) else try gen.qbeLoadAtomicL(d, ad);
+        },
+        5, 19, 21 => {
+            const q = SG_QT[g.pick(3)];
+            const v = c.val();
+            const ad = c.addr();
+            switch (k) {
+                5 => try gen.qbeStore(q, v, ad),
+                19 => try gen.qbeStoreUnaligned(q, v, ad),
+                else => try gen.qbeStoreVolatile(q, v, ad),
+            }
+        },
+        6, 9, 16, 17, 26, 27 => {
+            const v = c.val();
+            const ad = c.addr();
+            switch (k) {
+                6 => try gen.qbeStoreL(v, ad),
+                9 => try gen.qbeStoreAtomicL(v, ad),
+                16 => try gen.qbeStoreB(v, ad),
+                17 => try gen.qbeStoreH(v, ad),
+                26 => try gen.qbeStoreBVolatile(v, ad),
+                else => try gen.qbeStoreHVolatile(v, ad),
+            }
+        },
+        7 => {
+            const imm: i64 = @as(i64, @intCast(g.pick(100))) - 50;
+            const ad = c.addr();
+            try gen.qbeStoreImmL(imm, ad);
+        },
+        10, 11 => {
+            const ad = c.addr();
+            const imm: i64 = @intCast(g.pick(8) + 1);
+            if (k == 10) _ = try gen.qbeAtomicAdd(ad, imm) else _ = try gen.qbeAtomicSub(ad, imm);
+        },
+        12, 13, 14, 15, 22, 23, 24, 25 => {
+            const d = SG_DST[g.pick(4)];
+            const ad = c.addr();
+            switch (k) {
+                12 => try gen.qbeLoadUB(d, ad),
+                13 => try gen.qbeLoadSB(d, ad),
+                14 => try gen.qbeLoadUH(d, ad),
+                15 => try gen.qbeLoadSH(d, ad),
+                22 => try gen.qbeLoadUBVolatile(d, ad),
+                23 => try gen.qbeLoadSBVolatile(d, ad),
+                24 => try gen.qbeLoadUHVolatile(d, ad),
+                else => try gen.qbeLoadSHVolatile(d, ad),
+            }
+        },
+        28 => try gen.qbeMemoryFence(),
+        29 => try gen.qbeCompilerFence(),
+        30 => {
+            const nm = try std.fmt.allocPrint(c.a, "%s{d}", .{c.allocs.items.len});
+            const sz: qbe_emit.QbeAllocSize = if (g.pick(2) == 1) .eight else .four;
+            const n: usize = (g.pick(4) + 1) * 8;
+            try gen.qbeAlloc(nm, sz, n);
+            try c.allocs.append(c.a, nm);
+        },
+        31 => {
+            const d = SG_DST[g.pick(4)];
+            const q = SG_QT[g.pick(3)];
+            const l1 = SG_LBL[g.pick(4)];
+            const v1 = c.val();
+            const l2 = SG_LBL[g.pick(4)];
+            const v2 = c.val();
+            try gen.qbePhi(d, q, l1, v1, l2, v2);
+        },
+        32, 33, 34 => {
+            const cv = c.val();
+            const t = SG_LBL[g.pick(4)];
+            const f = SG_LBL[g.pick(4)];
+            switch (k) {
+                32 => try gen.qbeJnz(cv, t, f),
+                33 => try gen.qbeJnzCold(cv, t, f),
+                else => try gen.qbeJnzL(cv, t, f),
+            }
+        },
+        35 => try gen.qbeJmp(SG_LBL[g.pick(4)]),
+        36 => try gen.qbeLabel(SG_LBL[g.pick(4)]),
+        37, 38 => {
+            const has = g.pick(2);
+            const dq = SG_QT[g.pick(3)];
+            const fname = SG_FN[g.pick(3)];
+            var qs: std.ArrayListUnmanaged(qbe_emit.QbeArg) = .empty;
+            try c.args(&qs);
+            const dst: ?qbe_emit.QbeCallDst = if (has == 1) .{ .name = "%c", .ty = dq } else null;
+            if (k == 37) {
+                try gen.qbeCall(dst, fname, qs.items);
+            } else {
+                var vs: std.ArrayListUnmanaged(qbe_emit.QbeArg) = .empty;
+                try c.args(&vs);
+                try gen.qbeCallVariadic(dst, fname, qs.items, vs.items);
+            }
+        },
+        39 => {
+            const hv = g.pick(2);
+            const v = c.val();
+            try gen.qbeRet(if (hv == 1) v else null);
+        },
+        40 => c.mark = gen.beginCold(),
+        41 => if (c.mark) |m| {
+            try gen.stashCold(m);
+            c.mark = null;
+        },
+        else => gen.setMemTag(@enumFromInt(g.pick(4))),
+    }
+}
+
+/// Zig dikişi üzerinde `nox_cg_seam` ile aynı iş yükü; çıktı = `gen.out` + (LLVM) biriken `declare` satırları.
+pub fn seamZig(a: std.mem.Allocator, backend: codegen.Backend, seed: i64, ops: usize, mn_qbe: bool) ![]const u8 {
+    var gen: codegen.Codegen = .{ .diag_sink = .{}, .allocator = a, .out = .init(a), .closure_infos = .empty, .defer_synthetic_names = .empty, .from_imports = .empty, .module_aliases = .empty, .backend = backend, .profile = .hosted, .resolved_bases = .empty, .library_mode = false, .lib_split = false, .host_abi = null, .llvm_triple = "" };
+    gen.mn_qbe = mn_qbe;
+    var c: SeamCtx = .{ .g = .{ .x = seed & 2147483647 }, .a = a };
+    const nf = ops / 20 + 1;
+    for (0..nf) |f| {
+        gen.temp_counter = 0;
+        gen.label_counter = 0;
+        const rq = SG_RET[c.g.pick(4)];
+        try gen.qbeFuncHeaderStart(rq, try std.fmt.allocPrint(a, "$fn{d}", .{f}));
+        const np = c.g.pick(3);
+        for (0..np) |p| {
+            const pq = SG_QT[c.g.pick(3)];
+            try gen.qbeFuncParam(pq, try std.fmt.allocPrint(a, "%p{d}", .{p}), p == 0);
+        }
+        try gen.qbeFuncHeaderEnd();
+        c.allocs = .empty;
+        c.mark = null;
+        for (0..20) |_| {
+            seamOp(&gen, &c) catch |e| switch (e) {
+                error.Unsupported => try gen.out.writer.writeAll("<UNSUP>\n"),
+                else => return e,
+            };
+        }
+        gen.setMemTag(.none);
+        try gen.qbeFuncEnd();
+    }
+    for (gen.llvm_pending_declares.items) |d| try gen.out.writer.writeAll(d.line);
+    return gen.out.written();
+}

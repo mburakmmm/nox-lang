@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.121] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.1a (yalnız `noxc-nightly`):** `qbe_emit.zig` + `llvm_emit.zig` dikişinin tamamı Nox kod üretecinde (`selfhost/codegen.nox.in`): tek/iki işlenenli işlemler (LLVM karşılaştırma ve aritmetik tabloları), yükle/sakla ailesi (atomik, dar, hizasız, volatile; TBAA eki), atomik ARC (QBE, M:N çağrısı, LLVM `atomicrmw`), alloc taşıma ve soğuk bloklar, LLVM alloca kaydı, phi, `jnz_cold`/`jnz_l`, fence'ler; wasm dalları 4.10'a bırakıldı. Yeni `noxc-nightly cg-diff seam [işlem] [tohum]`: aynı tohumlu işlem dizisi Zig `Codegen.qbe*` ve Nox dikişine uygulanır, QBE / QBE+M:N / LLVM metni bayt-bayt aynı (kapsam dışı işlemlerde hata paritesi dahil); `cg_regress.sh` ve `frontend-diff-test`e eklendi. Mutasyon turu 22/22.
+
 ## [2.2.120] - 2026-11-30
 
 ### Düzeltilenler

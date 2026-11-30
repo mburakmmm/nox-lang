@@ -1282,6 +1282,36 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         try out.flush();
         return;
     }
+    // 4.1: `cg-diff seam [işlem=4000] [tohum=1]` — aynı tohumlu işlem dizisi Zig `Codegen.qbe*` dikişine ve Nox dikişine (QBE, QBE+M:N, LLVM) uygulanır; metin bayt-bayt aynı olmalı.
+    if (std.mem.eql(u8, sub, "seam")) {
+        const ops: usize = if (rest.len > 1) std.fmt.parseInt(usize, rest[1], 10) catch 4000 else 4000;
+        const seed: i64 = if (rest.len > 2) std.fmt.parseInt(i64, rest[2], 10) catch 1 else 1;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        const Run = struct { bk: codegen.Backend, mn: bool };
+        const runs = [_]Run{ .{ .bk = .qbe, .mn = false }, .{ .bk = .qbe, .mn = true }, .{ .bk = .llvm, .mn = false } };
+        var bytes: usize = 0;
+        var unsup: usize = 0;
+        for (runs) |r| {
+            const z = try cgd.seamZig(aa, r.bk, seed, ops, r.mn);
+            const api = nrt.codegen();
+            if (api.seam(if (r.bk == .llvm) 1 else 0, seed, @intCast(ops), r.mn) != 0) {
+                printErr("cg-diff seam: Nox internal error (backend={t} mn={})\n", .{ r.bk, r.mn });
+                std.process.exit(1);
+            }
+            const n = try api.text(aa, 0);
+            if (cgd.compareModule(z, n)) |m| {
+                printErr("cg-diff seam: backend={t} mn={} seed={d}: line {d} mismatch\n  zig: {s}\n  nox: {s}\n", .{ r.bk, r.mn, seed, m.line, m.zig, m.nox });
+                std.process.exit(1);
+            }
+            bytes += z.len;
+            unsup += std.mem.count(u8, z, "<UNSUP>");
+        }
+        try out.print("cg-diff: OK seam ops={d} seed={d} runs={d} bytes={d} unsupported_ops={d}\n", .{ ops, seed, runs.len, bytes, unsup });
+        try out.flush();
+        return;
+    }
     const Kind = enum { ir, snap, explain };
     const kind: Kind = if (std.mem.eql(u8, sub, "ir")) .ir else if (std.mem.eql(u8, sub, "snap")) .snap else if (std.mem.eql(u8, sub, "explain")) .explain else {
         printErr("cg-diff: unknown subcommand '{s}'\n" ++ usage, .{sub});

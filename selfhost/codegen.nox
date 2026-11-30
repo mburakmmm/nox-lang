@@ -13,7 +13,7 @@ from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte
 from typecheck import Ck, Map2, ck_current, m2_get, sl_at, stmt_at
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
-from formatter import nox_u8list_extend_from_str
+from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
 
 # QBE tipleri (`abi.QbeType` alt kümesi): yok / w / l / d.
 QT_NONE: int = 0
@@ -46,6 +46,18 @@ class Cg:
     block_open: bool
     ret_qt: int
     mn_qbe: bool
+    # Alloc taşıma (`alloc_hoist_active`/`hoisted_allocs`) ve soğuk bloklar (`cold_blocks`): Zig işlev sonunda taşınan satırları `alloc_insert_pos`a döndürerek
+    # yerleştirir; burada işlev gövdesi `func_header_end`den itibaren AYRI bir arabelleğe (`out`) yazılır, `fn_saved` modül arabelleğidir; `func_end`
+    # sırayla taşınanları ve gövdeyi modüle ekler (aynı metin, O(n)).
+    hoist_active: bool
+    hoisted: list[u8]
+    cold: list[u8]
+    fn_saved: list[u8]
+    # LLVM `llvm_alloca_ptrs` (dst -> alloca ptr kaydı; işlev başına sıfırlanır).
+    alloca_k: list[str]
+    alloca_v: list[str]
+    # `Codegen.mem_tag` (LLVM TBAA eki): 0 yok, 1 list_len, 2 list_elem, 3 list_data.
+    mem_tag: int
     # `string_data` (pinned `str` değişmezleri) ve `fmt_data` (düz printf biçim dizeleri): sembol + bayt havuzunda (başlangıç, uzunluk).
     sd_sym: list[str]
     sd_off: list[int]
@@ -74,6 +86,13 @@ class Cg:
         self.block_open = False
         self.ret_qt = 0
         self.mn_qbe = False
+        self.hoist_active = False
+        self.hoisted = []
+        self.cold = []
+        self.fn_saved = []
+        self.alloca_k = []
+        self.alloca_v = []
+        self.mem_tag = 0
         self.sd_sym = []
         self.sd_off = []
         self.sd_len = []
@@ -193,8 +212,21 @@ def is_wasm(cg: Cg) -> bool:
 def mn(cg: Cg) -> bool:
     return cg.backend == BK_LLVM or cg.mn_qbe
 
-# `llvm_emit.renderOperand` (alloca yolu henüz yok): `$sym` -> bağlama-zamanı sabit ifadesi; `d_<sayı>` -> LLVM ondalık değişmezi.
-def ll_operand(t: str) -> str:
+def alloca_ptr(cg: Cg, name: str) -> str:
+    i: int = len(cg.alloca_k) - 1
+    while i >= 0:
+        if cg.alloca_k[i] == name:
+            return cg.alloca_v[i]
+        i = i - 1
+    return ""
+
+# `llvm_emit.renderOperand`: kayıtlı alloca -> talep üzerine `ptrtoint` komutu; `$sym` -> bağlama-zamanı sabit ifadesi; `d_<sayı>` -> LLVM ondalık değişmezi.
+def ll_operand(cg: Cg, t: str) -> str:
+    p: str = alloca_ptr(cg, t)
+    if p != "":
+        iv: str = new_temp(cg)
+        w(cg, "    " + iv + " = ptrtoint ptr " + p + " to i64\n")
+        return iv
     if len(t) > 0 and t[0] == "$":
         return "ptrtoint (ptr @" + t[1:] + " to i64)"
     if len(t) > 2 and t[0] == "d" and t[1] == "_":
@@ -213,6 +245,10 @@ def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
             w(cg, qname(ret_qt) + " ")
         w(cg, name_text + "(")
         return
+    alk: list[str] = []
+    alv: list[str] = []
+    cg.alloca_k = alk
+    cg.alloca_v = alv
     cg.ret_qt = ret_qt
     name: str = ll_global(name_text)
     cg.defined.append(name)
@@ -229,9 +265,61 @@ def func_param(cg: Cg, qt: int, text: str, first: bool) -> None:
 def func_header_end(cg: Cg) -> None:
     if cg.backend == BK_QBE:
         w(cg, ") {\n@start\n")
+    else:
+        w(cg, ") nounwind {\nstart:\n")
+        cg.block_open = True
+    # `alloc_insert_pos` = gövdenin başı: gövde ayrı arabelleğe yazılır.
+    body: list[u8] = []
+    hz: list[u8] = []
+    cd: list[u8] = []
+    cg.fn_saved = cg.out
+    cg.out = body
+    cg.hoisted = hz
+    cg.cold = cd
+    cg.hoist_active = True
+
+# `Codegen.flushHoistedAllocs`: soğuk bloklar kapanış `}`ten önce, taşınan alloc satırları gövdenin başına.
+def flush_hoisted(cg: Cg) -> None:
+    if not cg.hoist_active:
         return
-    w(cg, ") nounwind {\nstart:\n")
-    cg.block_open = True
+    if len(cg.cold) > 0:
+        cg.out.pop()
+        cg.out.pop()
+        u8_extend(cg.out, cg.cold)
+        w(cg, "}\n")
+    body: list[u8] = cg.out
+    cg.out = cg.fn_saved
+    u8_extend(cg.out, cg.hoisted)
+    u8_extend(cg.out, body)
+    hz: list[u8] = []
+    cd: list[u8] = []
+    cg.hoisted = hz
+    cg.cold = cd
+    cg.hoist_active = False
+
+def u8_extend(dst: list[u8], src: list[u8]) -> None:
+    n: int = len(src)
+    if n == 0:
+        return
+    q: int = 0
+    lowlevel:
+        q = ptr_to_int(ptr_of(src))
+    nox_u8list_extend_from_bytes(dst, q, n)
+
+# `beginCold`/`stashCold`: `begin`den şimdiki konuma kadarki metin (hata bloğu) soğuk bloklara taşınır (işlev dışında yerinde kalır).
+def begin_cold(cg: Cg) -> int:
+    return len(cg.out)
+
+def stash_cold(cg: Cg, begin: int) -> None:
+    if not cg.hoist_active:
+        return
+    n: int = len(cg.out)
+    if n <= begin:
+        return
+    for i in range(begin, n):
+        cg.cold.append(cg.out[i])
+    while len(cg.out) > begin:
+        cg.out.pop()
 
 def label(cg: Cg, lb: str) -> None:
     if cg.backend == BK_QBE:
@@ -266,7 +354,8 @@ def ret(cg: Cg, has_value: bool, v: str) -> None:
             w(cg, "    ret\n")
         return
     if has_value:
-        w(cg, "    ret " + lname(cg.ret_qt) + " " + ll_operand(v) + "\n")
+        rv: str = ll_operand(cg, v)
+        w(cg, "    ret " + lname(cg.ret_qt) + " " + rv + "\n")
     else:
         w(cg, "    ret void\n")
     cg.block_open = False
@@ -276,38 +365,344 @@ def func_end(cg: Cg) -> None:
         w(cg, "    unreachable\n")
         cg.block_open = False
     w(cg, "}\n")
+    flush_hoisted(cg)
 
 # `qbeOp2Imm`: QBE `dst =ty op a, imm`; LLVM karşılaştırma -> `icmp` + `zext i1`, aritmetik -> `op ty a, imm`.
 def op2imm(cg: Cg, dst: str, qt: int, mnemonic: str, a: str, imm: int) -> None:
     if cg.backend == BK_QBE:
         w(cg, "    " + dst + " =" + qname(qt) + " " + mnemonic + " " + a + ", " + str(imm) + "\n")
         return
-    ra: str = ll_operand(a)
-    pred: str = ""
-    oty: str = ""
-    if mnemonic == "ceqw":
-        pred = "eq"
-        oty = "i32"
-    elif mnemonic == "cnew":
-        pred = "ne"
-        oty = "i32"
-    elif mnemonic == "ceql":
-        pred = "eq"
-        oty = "i64"
-    elif mnemonic == "cnel":
-        pred = "ne"
-        oty = "i64"
-    if pred != "":
-        i1: str = new_temp(cg)
-        w(cg, "    " + i1 + " = icmp " + pred + " " + oty + " " + ra + ", " + str(imm) + "\n")
-        w(cg, "    " + dst + " = zext i1 " + i1 + " to i32\n")
+    ra: str = ll_operand(cg, a)
+    ci: int = ll_cmp_index(mnemonic)
+    if ci >= 0:
+        ll_cmp_line(cg, dst, ci, ra, str(imm))
         return
-    if mnemonic == "add" or mnemonic == "sub":
-        if qt != QT_W and qt != QT_L:
-            raise unsup(cg, "seam:op2imm-" + mnemonic)
-        w(cg, "    " + dst + " = " + mnemonic + " " + lname(qt) + " " + ra + ", " + str(imm) + "\n")
+    op: str = ll_arith(mnemonic, qt)
+    if op == "":
+        raise unsup(cg, "seam:op2imm-" + mnemonic)
+    w(cg, "    " + dst + " = " + op + " " + lname(qt) + " " + ra + ", " + str(imm) + "\n")
+
+# `llvm_emit.cmpSpecFor` tablosu (sıra Zig'deki gibi; ilk eşleşme).
+CMP_MN: list[str] = ["ceqd", "cned", "cltd", "cled", "cgtd", "cged", "ceqw", "cnew", "ceql", "cnel", "csltl", "cslel", "csgtl", "csgel", "csltw", "cslew", "csgtw", "csgew", "cultw", "culew", "cugtw", "cugew", "cultl", "culel", "cugtl", "cugel"]
+CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge", "eq", "ne", "eq", "ne", "slt", "sle", "sgt", "sge", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge", "ult", "ule", "ugt", "uge"]
+CMP_TY: list[str] = ["double", "double", "double", "double", "double", "double", "i32", "i32", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i64", "i64", "i64", "i64"]
+
+def ll_cmp_index(mnemonic: str) -> int:
+    for i in range(len(CMP_MN)):
+        if CMP_MN[i] == mnemonic:
+            return i
+    return -1
+
+def ll_cmp_line(cg: Cg, dst: str, ci: int, a: str, b: str) -> None:
+    i1: str = new_temp(cg)
+    kind: str = "icmp"
+    if CMP_TY[ci] == "double":
+        kind = "fcmp"
+    w(cg, "    " + i1 + " = " + kind + " " + CMP_PRED[ci] + " " + CMP_TY[ci] + " " + a + ", " + b + "\n")
+    w(cg, "    " + dst + " = zext i1 " + i1 + " to i32\n")
+
+# `llvm_emit.arithOpFor`: "" = desteklenmiyor.
+def ll_arith(mnemonic: str, qt: int) -> str:
+    fl: bool = qt == QT_D
+    if mnemonic == "add":
+        return "fadd" if fl else "add"
+    if mnemonic == "sub":
+        return "fsub" if fl else "sub"
+    if mnemonic == "mul":
+        return "fmul" if fl else "mul"
+    if mnemonic == "div":
+        return "fdiv" if fl else "sdiv"
+    if mnemonic == "rem":
+        return "frem" if fl else "srem"
+    if mnemonic == "udiv" or mnemonic == "urem" or mnemonic == "or" or mnemonic == "and" or mnemonic == "xor" or mnemonic == "shl":
+        return mnemonic
+    if mnemonic == "sar":
+        return "ashr"
+    if mnemonic == "shr":
+        return "lshr"
+    return ""
+
+# `qbeOp1`: QBE tek satır; LLVM `copy`/`neg`/genişletme/dönüşüm/`cast` çevirisi.
+def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =" + qname(qt) + " " + mnemonic + " " + a_raw + "\n")
         return
-    raise unsup(cg, "seam:op2imm-" + mnemonic)
+    a: str = ll_operand(cg, a_raw)
+    if mnemonic == "copy":
+        if qt == QT_D:
+            w(cg, "    " + dst + " = fadd double " + a + ", 0.0\n")
+        elif qt == QT_W:
+            w(cg, "    " + dst + " = trunc i64 " + a + " to i32\n")
+        else:
+            w(cg, "    " + dst + " = add " + lname(qt) + " " + a + ", 0\n")
+        return
+    if mnemonic == "neg":
+        if qt == QT_D:
+            w(cg, "    " + dst + " = fneg double " + a + "\n")
+        else:
+            w(cg, "    " + dst + " = sub " + lname(qt) + " 0, " + a + "\n")
+        return
+    if mnemonic == "extuw":
+        w(cg, "    " + dst + " = zext i32 " + a + " to i64\n")
+        return
+    if mnemonic == "extsw":
+        w(cg, "    " + dst + " = sext i32 " + a + " to i64\n")
+        return
+    if mnemonic == "extub" or mnemonic == "extsb" or mnemonic == "extuh" or mnemonic == "extsh":
+        bits: str = "16"
+        if mnemonic == "extub" or mnemonic == "extsb":
+            bits = "8"
+        ext: str = "zext"
+        if mnemonic == "extsb" or mnemonic == "extsh":
+            ext = "sext"
+        tr: str = new_temp(cg)
+        w(cg, "    " + tr + " = trunc i32 " + a + " to i" + bits + "\n")
+        dbits: str = "32"
+        if qt == QT_L:
+            dbits = "64"
+        w(cg, "    " + dst + " = " + ext + " i" + bits + " " + tr + " to i" + dbits + "\n")
+        return
+    if mnemonic == "sltof":
+        w(cg, "    " + dst + " = sitofp i64 " + a + " to double\n")
+        return
+    if mnemonic == "ultof":
+        w(cg, "    " + dst + " = uitofp i64 " + a + " to double\n")
+        return
+    if mnemonic == "uwtof":
+        w(cg, "    " + dst + " = uitofp i32 " + a + " to double\n")
+        return
+    if mnemonic == "dtosi":
+        w(cg, "    " + dst + " = fptosi double " + a + " to i64\n")
+        return
+    if mnemonic == "cast":
+        if qt == QT_D:
+            w(cg, "    " + dst + " = bitcast i64 " + a + " to double\n")
+        else:
+            w(cg, "    " + dst + " = bitcast double " + a + " to i64\n")
+        return
+    raise unsup(cg, "seam:op1-" + mnemonic)
+
+def op2(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str, b_raw: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =" + qname(qt) + " " + mnemonic + " " + a_raw + ", " + b_raw + "\n")
+        return
+    a: str = ll_operand(cg, a_raw)
+    b: str = ll_operand(cg, b_raw)
+    ci: int = ll_cmp_index(mnemonic)
+    if ci >= 0:
+        ll_cmp_line(cg, dst, ci, a, b)
+        return
+    op: str = ll_arith(mnemonic, qt)
+    if op == "":
+        raise unsup(cg, "seam:op2-" + mnemonic)
+    w(cg, "    " + dst + " = " + op + " " + lname(qt) + " " + a + ", " + b + "\n")
+
+def jnz_cold(cg: Cg, cond: str, t: str, f: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    jnz " + cond + ", " + t + ", " + f + "\n")
+        return
+    cmp: str = new_temp(cg)
+    w(cg, "    " + cmp + " = icmp ne i32 " + cond + ", 0\n")
+    w(cg, "    br i1 " + cmp + ", label %" + ll_label(t) + ", label %" + ll_label(f) + ", !prof !0\n")
+    cg.block_open = False
+
+def jnz_l(cg: Cg, cond: str, t: str, f: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    jnz " + cond + ", " + t + ", " + f + "\n")
+        return
+    cmp: str = new_temp(cg)
+    w(cg, "    " + cmp + " = icmp ne i64 " + cond + ", 0\n")
+    w(cg, "    br i1 " + cmp + ", label %" + ll_label(t) + ", label %" + ll_label(f) + "\n")
+    cg.block_open = False
+
+def phi(cg: Cg, dst: str, qt: int, l1: str, v1: str, l2: str, v2: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =" + qname(qt) + " phi " + l1 + " " + v1 + ", " + l2 + " " + v2 + "\n")
+        return
+    r1: str = ll_operand(cg, v1)
+    r2: str = ll_operand(cg, v2)
+    w(cg, "    " + dst + " = phi " + lname(qt) + " [ " + r1 + ", %" + ll_label(l1) + " ], [ " + r2 + ", %" + ll_label(l2) + " ]\n")
+
+# ---- bellek: yükle / sakla / tahsis / atomik (`qbe_emit.zig` + `llvm_emit.zig`) ----
+def tbaa(cg: Cg) -> str:
+    if cg.mem_tag == 1:
+        return ", !tbaa !1"
+    if cg.mem_tag == 2:
+        return ", !tbaa !2"
+    if cg.mem_tag == 3:
+        return ", !tbaa !6"
+    return ""
+
+# `resolveAddrPtr`: kayıtlı alloca ptr'ı doğrudan; değilse `inttoptr`.
+def ll_addr(cg: Cg, addr: str) -> str:
+    p: str = alloca_ptr(cg, addr)
+    if p != "":
+        return p
+    r: str = new_temp(cg)
+    w(cg, "    " + r + " = inttoptr i64 " + addr + " to ptr\n")
+    return r
+
+def load(cg: Cg, dst: str, dst_qt: int, mem_qt: int, addr: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =" + qname(dst_qt) + " load" + qname(mem_qt) + " " + addr + "\n")
+        return
+    if dst_qt != mem_qt:
+        raise unsup(cg, "seam:load-widen")
+    p: str = ll_addr(cg, addr)
+    w(cg, "    " + dst + " = load " + lname(dst_qt) + ", ptr " + p + tbaa(cg) + "\n")
+
+def load_l(cg: Cg, dst: str, addr: str) -> None:
+    load(cg, dst, QT_L, QT_L, addr)
+
+def store(cg: Cg, qt: int, value: str, addr: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    store" + qname(qt) + " " + value + ", " + addr + "\n")
+        return
+    v: str = ll_operand(cg, value)
+    p: str = ll_addr(cg, addr)
+    w(cg, "    store " + lname(qt) + " " + v + ", ptr " + p + tbaa(cg) + "\n")
+
+def store_l(cg: Cg, value: str, addr: str) -> None:
+    store(cg, QT_L, value, addr)
+
+def store_imm_l(cg: Cg, imm: int, addr: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    storel " + str(imm) + ", " + addr + "\n")
+        return
+    store(cg, QT_L, str(imm), addr)
+
+def load_atomic_l(cg: Cg, dst: str, addr: str) -> None:
+    if cg.backend == BK_QBE:
+        load_l(cg, dst, addr)
+        return
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-atomic")
+    p: str = ll_addr(cg, addr)
+    w(cg, "    " + dst + " = load atomic i64, ptr " + p + " monotonic, align 8\n")
+
+def store_atomic_l(cg: Cg, value: str, addr: str) -> None:
+    if cg.backend == BK_QBE:
+        store_l(cg, value, addr)
+        return
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-atomic")
+    v: str = ll_operand(cg, value)
+    p: str = ll_addr(cg, addr)
+    w(cg, "    store atomic i64 " + v + ", ptr " + p + " monotonic, align 8\n")
+
+# `qbeAtomicAdd`/`qbeAtomicSub` (op "add"/"sub"): işlem-SONRASI değeri döner. QBE: M:N'de `$nox_atomic_rc_<op>` çağrısı, aksi halde load/op/store.
+def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
+    if cg.backend == BK_QBE:
+        if cg.mn_qbe:
+            nw: str = new_temp(cg)
+            call(cg, nw, QT_L, "$nox_atomic_rc_" + op, [QT_L, QT_L], [addr, str(imm)])
+            return nw
+        old: str = new_temp(cg)
+        load_l(cg, old, addr)
+        nw2: str = new_temp(cg)
+        op2imm(cg, nw2, QT_L, op, old, imm)
+        store_l(cg, nw2, addr)
+        return nw2
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-atomic")
+    p: str = ll_addr(cg, addr)
+    o: str = new_temp(cg)
+    w(cg, "    " + o + " = atomicrmw " + op + " ptr " + p + ", i64 " + str(imm) + " acq_rel\n")
+    n: str = new_temp(cg)
+    w(cg, "    " + n + " = " + op + " i64 " + o + ", " + str(imm) + "\n")
+    return n
+
+# Dar yükleme/saklama: kind "ub"/"sb" (i8), "uh"/"sh" (i16); `vol` = volatile varyantları (QBE'de aynı metin, LLVM'de `volatile` ve TBAA eki yok).
+def load_narrow(cg: Cg, dst: str, addr: str, kind: str, vol: bool) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =w load" + kind + " " + addr + "\n")
+        return
+    p: str = ll_addr(cg, addr)
+    r: str = new_temp(cg)
+    bits: str = "i8"
+    if kind == "uh" or kind == "sh":
+        bits = "i16"
+    ext: str = "zext"
+    if kind == "sb" or kind == "sh":
+        ext = "sext"
+    if vol:
+        w(cg, "    " + r + " = load volatile " + bits + ", ptr " + p + "\n")
+    else:
+        w(cg, "    " + r + " = load " + bits + ", ptr " + p + tbaa(cg) + "\n")
+    w(cg, "    " + dst + " = " + ext + " " + bits + " " + r + " to i32\n")
+
+def store_narrow(cg: Cg, value: str, addr: str, half: bool, vol: bool) -> None:
+    if cg.backend == BK_QBE:
+        if half:
+            w(cg, "    storeh " + value + ", " + addr + "\n")
+        else:
+            w(cg, "    storeb " + value + ", " + addr + "\n")
+        return
+    v: str = ll_operand(cg, value)
+    p: str = ll_addr(cg, addr)
+    r: str = new_temp(cg)
+    bits: str = "i8"
+    if half:
+        bits = "i16"
+    w(cg, "    " + r + " = trunc i32 " + v + " to " + bits + "\n")
+    if vol:
+        w(cg, "    store volatile " + bits + " " + r + ", ptr " + p + "\n")
+    else:
+        w(cg, "    store " + bits + " " + r + ", ptr " + p + tbaa(cg) + "\n")
+
+# `qbeLoadUnaligned`/`qbeLoadVolatile` (mode 1 = hizasız, 2 = volatile): QBE'de düz yükleme; LLVM `align 1` (+ `volatile`).
+def load_special(cg: Cg, dst: str, dst_qt: int, mem_qt: int, addr: str, mode: int) -> None:
+    if cg.backend == BK_QBE:
+        load(cg, dst, dst_qt, mem_qt, addr)
+        return
+    if dst_qt != mem_qt:
+        raise unsup(cg, "seam:load-widen")
+    p: str = ll_addr(cg, addr)
+    vol: str = ""
+    if mode == 2:
+        vol = "volatile "
+    w(cg, "    " + dst + " = load " + vol + lname(dst_qt) + ", ptr " + p + ", align 1\n")
+
+def store_special(cg: Cg, qt: int, value: str, addr: str, mode: int) -> None:
+    if cg.backend == BK_QBE:
+        store(cg, qt, value, addr)
+        return
+    v: str = ll_operand(cg, value)
+    p: str = ll_addr(cg, addr)
+    vol: str = ""
+    if mode == 2:
+        vol = "volatile "
+    w(cg, "    store " + vol + lname(qt) + " " + v + ", ptr " + p + ", align 1\n")
+
+def memory_fence(cg: Cg) -> None:
+    if cg.backend == BK_QBE:
+        nq: list[int] = []
+        nt: list[str] = []
+        call(cg, "", QT_NONE, "$nox_memory_fence", nq, nt)
+        return
+    w(cg, "    fence seq_cst\n")
+
+def compiler_fence(cg: Cg) -> None:
+    if cg.backend == BK_LLVM:
+        w(cg, "    fence syncscope(\"singlethread\") seq_cst\n")
+
+# `qbeAlloc` (size 4/8): işlev içinde taşınır. LLVM: `dst` SSA değeri değildir, alloca ptr'ı kaydedilir.
+def alloc(cg: Cg, dst: str, size: int, n: int) -> None:
+    if cg.backend == BK_QBE:
+        line: str = "    " + dst + " =l alloc" + str(size) + " " + str(n) + "\n"
+        if cg.hoist_active:
+            nox_u8list_extend_from_str(cg.hoisted, line)
+        else:
+            w(cg, line)
+        return
+    p: str = new_temp(cg)
+    l2: str = "    " + p + " = alloca [" + str(n) + " x i8], align " + str(size) + "\n"
+    if cg.hoist_active:
+        nox_u8list_extend_from_str(cg.hoisted, l2)
+    else:
+        w(cg, l2)
+    cg.alloca_k.append(dst)
+    cg.alloca_v.append(p)
 
 def ll_declared(cg: Cg, name: str) -> bool:
     for i in range(len(cg.decl_names)):
@@ -356,7 +751,8 @@ def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]
     for i in range(len(qts)):
         if i != 0:
             args = args + ", "
-        args = args + lname(qts[i]) + " " + ll_operand(txts[i])
+        ra: str = ll_operand(cg, txts[i])
+        args = args + lname(qts[i]) + " " + ra
     if dst != "":
         w(cg, "    " + dst + " = call " + lname(dst_qt) + " @" + fn[1:] + "(" + args + ")\n")
     else:
@@ -395,12 +791,14 @@ def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts
         if not first:
             args = args + ", "
         first = False
-        args = args + lname(fqts[i2]) + " " + ll_operand(ftxts[i2])
+        rf: str = ll_operand(cg, ftxts[i2])
+        args = args + lname(fqts[i2]) + " " + rf
     for j2 in range(len(vqts)):
         if not first:
             args = args + ", "
         first = False
-        args = args + lname(vqts[j2]) + " " + ll_operand(vtxts[j2])
+        rv: str = ll_operand(cg, vtxts[j2])
+        args = args + lname(vqts[j2]) + " " + rv
     if dst != "":
         w(cg, "    " + dst + " = call " + ret_str + " (" + ftys + ", ...) @" + fn[1:] + "(" + args + ")\n")
     else:
@@ -881,7 +1279,10 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     except CgUnsupported:
         if cg.mode == 0:
             raise unsup(cg, cg.cur_why)
-        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
+        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır. Gövde ayrı arabellekteyse modül arabelleğine dönülür.
+        if cg.hoist_active:
+            cg.out = cg.fn_saved
+            cg.hoist_active = False
         while len(cg.out) > mark:
             cg.out.pop()
         while len(cg.sd_sym) > m_sd:
@@ -903,6 +1304,227 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     emit_data_section(cg)
     if cg.backend == BK_LLVM:
         emit_llvm_tail(cg)
+    return 0
+
+# ---- `cg-diff seam` (4.1): dikiş farksal iş yükü. Zig `selfhost_cg_diff.seamZig` ile AYNI üreteç (aynı LCG, aynı seçim sırası; her seçim çağrıdan ÖNCE
+# yerele alınır — argüman değerlendirme sırasına güvenilmez). Kapsam dışı işlem iki tarafta da `<UNSUP>` satırı yazar (hata davranışı paritesi). ----
+class Sg:
+    x: int
+
+    def __init__(self, seed: int) -> None:
+        self.x = seed & 2147483647
+
+def sg_pick(g: Sg, n: int) -> int:
+    g.x = (g.x * 1103515245 + 12345) & 2147483647
+    return (g.x >> 8) % n
+
+SG_QT: list[int] = [QT_W, QT_L, QT_D]
+SG_VAL: list[str] = ["%a0", "%a1", "%a2", "7", "-3", "0", "$sym", "d_1.5", "d_2"]
+SG_ADDR: list[str] = ["%p0", "%p1", "$g0"]
+SG_OP1: list[str] = ["copy", "neg", "extuw", "extsw", "extub", "extsb", "extuh", "extsh", "sltof", "ultof", "uwtof", "dtosi", "cast", "bogus"]
+SG_ARITH: list[str] = ["add", "sub", "mul", "div", "rem", "udiv", "urem", "or", "and", "xor", "shl", "sar", "shr", "bogus"]
+SG_DST: list[str] = ["%a0", "%a1", "%a2", "%r"]
+SG_LBL: list[str] = ["@L0", "@L1", "@L2", "@L3"]
+SG_FN: list[str] = ["$f0", "$printf", "$nox_x"]
+SG_RET: list[int] = [QT_NONE, QT_W, QT_L, QT_D]
+
+def sg_val(g: Sg, allocs: list[str]) -> str:
+    i: int = sg_pick(g, len(SG_VAL) + len(allocs))
+    if i < len(SG_VAL):
+        return SG_VAL[i]
+    return allocs[i - len(SG_VAL)]
+
+def sg_addr(g: Sg, allocs: list[str]) -> str:
+    i: int = sg_pick(g, len(SG_ADDR) + len(allocs))
+    if i < len(SG_ADDR):
+        return SG_ADDR[i]
+    return allocs[i - len(SG_ADDR)]
+
+def sg_mn2(g: Sg) -> str:
+    i: int = sg_pick(g, len(CMP_MN) + len(SG_ARITH))
+    if i < len(CMP_MN):
+        return CMP_MN[i]
+    return SG_ARITH[i - len(CMP_MN)]
+
+def sg_args(g: Sg, allocs: list[str], qs: list[int], ts: list[str]) -> None:
+    n: int = sg_pick(g, 3)
+    for i in range(n):
+        q: int = SG_QT[sg_pick(g, 3)]
+        v: str = sg_val(g, allocs)
+        qs.append(q)
+        ts.append(v)
+
+NARROW: list[str] = ["ub", "sb", "uh", "sh"]
+
+def sg_op(cg: Cg, g: Sg, allocs: list[str], mark: list[int]) -> None:
+    k: int = sg_pick(g, 43)
+    if k == 0:
+        d: str = SG_DST[sg_pick(g, 4)]
+        q: int = SG_QT[sg_pick(g, 3)]
+        m: str = SG_OP1[sg_pick(g, len(SG_OP1))]
+        a: str = sg_val(g, allocs)
+        op1(cg, d, q, m, a)
+    elif k == 1 or k == 2:
+        d1: str = SG_DST[sg_pick(g, 4)]
+        q1: int = SG_QT[sg_pick(g, 3)]
+        m1: str = sg_mn2(g)
+        a1: str = sg_val(g, allocs)
+        if k == 1:
+            b1: str = sg_val(g, allocs)
+            op2(cg, d1, q1, m1, a1, b1)
+        else:
+            imm: int = sg_pick(g, 100) - 50
+            op2imm(cg, d1, q1, m1, a1, imm)
+    elif k == 3 or k == 18 or k == 20:
+        d2: str = SG_DST[sg_pick(g, 4)]
+        dq: int = SG_QT[sg_pick(g, 3)]
+        mq: int = SG_QT[sg_pick(g, 3)]
+        ad: str = sg_addr(g, allocs)
+        if k == 3:
+            load(cg, d2, dq, mq, ad)
+        elif k == 18:
+            load_special(cg, d2, dq, mq, ad, 1)
+        else:
+            load_special(cg, d2, dq, mq, ad, 2)
+    elif k == 4 or k == 8:
+        d3: str = SG_DST[sg_pick(g, 4)]
+        ad3: str = sg_addr(g, allocs)
+        if k == 4:
+            load_l(cg, d3, ad3)
+        else:
+            load_atomic_l(cg, d3, ad3)
+    elif k == 5 or k == 19 or k == 21:
+        q5: int = SG_QT[sg_pick(g, 3)]
+        v5: str = sg_val(g, allocs)
+        ad5: str = sg_addr(g, allocs)
+        if k == 5:
+            store(cg, q5, v5, ad5)
+        elif k == 19:
+            store_special(cg, q5, v5, ad5, 1)
+        else:
+            store_special(cg, q5, v5, ad5, 2)
+    elif k == 6 or k == 9 or k == 16 or k == 17 or k == 26 or k == 27:
+        v6: str = sg_val(g, allocs)
+        ad6: str = sg_addr(g, allocs)
+        if k == 6:
+            store_l(cg, v6, ad6)
+        elif k == 9:
+            store_atomic_l(cg, v6, ad6)
+        else:
+            store_narrow(cg, v6, ad6, k == 17 or k == 27, k >= 26)
+    elif k == 7:
+        imm7: int = sg_pick(g, 100) - 50
+        ad7: str = sg_addr(g, allocs)
+        store_imm_l(cg, imm7, ad7)
+    elif k == 10 or k == 11:
+        ad10: str = sg_addr(g, allocs)
+        imm10: int = sg_pick(g, 8) + 1
+        if k == 10:
+            atomic_rc(cg, ad10, imm10, "add")
+        else:
+            atomic_rc(cg, ad10, imm10, "sub")
+    elif (k >= 12 and k <= 15) or (k >= 22 and k <= 25):
+        d12: str = SG_DST[sg_pick(g, 4)]
+        ad12: str = sg_addr(g, allocs)
+        if k <= 15:
+            load_narrow(cg, d12, ad12, NARROW[k - 12], False)
+        else:
+            load_narrow(cg, d12, ad12, NARROW[k - 22], True)
+    elif k == 28:
+        memory_fence(cg)
+    elif k == 29:
+        compiler_fence(cg)
+    elif k == 30:
+        nm: str = "%s" + str(len(allocs))
+        sz: int = 4
+        if sg_pick(g, 2) == 1:
+            sz = 8
+        n30: int = (sg_pick(g, 4) + 1) * 8
+        alloc(cg, nm, sz, n30)
+        allocs.append(nm)
+    elif k == 31:
+        d31: str = SG_DST[sg_pick(g, 4)]
+        q31: int = SG_QT[sg_pick(g, 3)]
+        l1: str = SG_LBL[sg_pick(g, 4)]
+        v1: str = sg_val(g, allocs)
+        l2: str = SG_LBL[sg_pick(g, 4)]
+        v2: str = sg_val(g, allocs)
+        phi(cg, d31, q31, l1, v1, l2, v2)
+    elif k == 32 or k == 33 or k == 34:
+        c32: str = sg_val(g, allocs)
+        t32: str = SG_LBL[sg_pick(g, 4)]
+        fl32: str = SG_LBL[sg_pick(g, 4)]
+        if k == 32:
+            jnz(cg, c32, t32, fl32)
+        elif k == 33:
+            jnz_cold(cg, c32, t32, fl32)
+        else:
+            jnz_l(cg, c32, t32, fl32)
+    elif k == 35:
+        jmp(cg, SG_LBL[sg_pick(g, 4)])
+    elif k == 36:
+        label(cg, SG_LBL[sg_pick(g, 4)])
+    elif k == 37 or k == 38:
+        has: int = sg_pick(g, 2)
+        dq37: int = SG_QT[sg_pick(g, 3)]
+        fn: str = SG_FN[sg_pick(g, 3)]
+        qs: list[int] = []
+        ts: list[str] = []
+        sg_args(g, allocs, qs, ts)
+        dst37: str = ""
+        if has == 1:
+            dst37 = "%c"
+        if k == 37:
+            call(cg, dst37, dq37, fn, qs, ts)
+        else:
+            vq: list[int] = []
+            vt: list[str] = []
+            sg_args(g, allocs, vq, vt)
+            call_variadic(cg, dst37, dq37, fn, qs, ts, vq, vt)
+    elif k == 39:
+        hv: int = sg_pick(g, 2)
+        v39: str = sg_val(g, allocs)
+        ret(cg, hv == 1, v39)
+    elif k == 40:
+        mark[0] = begin_cold(cg)
+    elif k == 41:
+        if mark[0] >= 0:
+            stash_cold(cg, mark[0])
+            mark[0] = -1
+    else:
+        cg.mem_tag = sg_pick(g, 4)
+
+def nox_cg_seam(backend: int, seed: int, ops: int, mn_qbe: int) -> int:
+    global G_CG
+    G_CG = Cg(loaded_ast(), ck_current(), backend, 1)
+    cg: Cg = G_CG
+    cg.mn_qbe = mn_qbe != 0
+    g: Sg = Sg(seed)
+    nf: int = ops // 20 + 1
+    try:
+        for f in range(nf):
+            cg.tc = 0
+            cg.lc = 0
+            rq: int = SG_RET[sg_pick(g, 4)]
+            func_header_start(cg, rq, "$fn" + str(f))
+            np: int = sg_pick(g, 3)
+            for p in range(np):
+                pq: int = SG_QT[sg_pick(g, 3)]
+                func_param(cg, pq, "%p" + str(p), p == 0)
+            func_header_end(cg)
+            allocs: list[str] = []
+            mark: list[int] = [-1]
+            for i in range(20):
+                try:
+                    sg_op(cg, g, allocs, mark)
+                except CgUnsupported:
+                    w(cg, "<UNSUP>\n")
+            cg.mem_tag = 0
+            func_end(cg)
+        for j in range(len(cg.decl_lines)):
+            w(cg, cg.decl_lines[j])
+    except Exception:
+        return -1
     return 0
 
 # ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----

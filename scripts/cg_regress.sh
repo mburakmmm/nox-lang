@@ -48,7 +48,7 @@ check_out() {
     return
   fi
   case "$summ" in
-    "cg-diff: OK selftest") return ;;
+    "cg-diff: OK "*) return ;;
   esac
   for k in diff nox_err; do
     v=$(field "$out" "$k")
@@ -91,6 +91,10 @@ add_job() {
 }
 
 add_job "selftest" "$BIN cg-diff selftest"
+# 4.1: dikiş farksalı (Zig `Codegen.qbe*` ↔ Nox dikişi; QBE, QBE+M:N, LLVM) — birkaç tohum.
+for s in 1 2 3 4; do
+  add_job "seam $s" "$BIN cg-diff seam $((N * 20)) $s"
+done
 for bk in qbe llvm; do
   add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/cg_main/m_*.nox"
   add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/cg_main/u_*.nox"

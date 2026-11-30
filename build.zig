@@ -896,7 +896,7 @@ pub fn build(b: *std.Build) void {
     frontend_diff_check.step.dependOn(&ck_diff_gen_cmd.step);
     // Aşama 4.0: Nox kod üreteci farksalı — `cg-diff` sözleşme selftest'i + 4.0 kapısı (`tests/fixtures/cg_main/m_*` her dosyada `$main` iki backend'de Zig ile birebir).
     // Tam regresyon (depo, snapshot, üretilmiş programlar, uçtan uca): `sh scripts/cg_regress.sh`.
-    const cg_diff_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly cg-diff selftest && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary tests/fixtures/cg_main/m_*.nox && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary --backend llvm tests/fixtures/cg_main/m_*.nox" });
+    const cg_diff_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly cg-diff selftest && zig-out/bin/noxc-nightly cg-diff seam 20000 1 && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary tests/fixtures/cg_main/m_*.nox && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary --backend llvm tests/fixtures/cg_main/m_*.nox" });
     cg_diff_cmd.step.dependOn(&install_nightly.step);
     frontend_diff_check.step.dependOn(&cg_diff_cmd.step);
     frontend_diff_check.step.dependOn(&frontend_diff_fmt.step);

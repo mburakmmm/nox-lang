@@ -8,7 +8,8 @@
 |---|---|---|
 | 4.0 Altyapı | v2.2.119 | ✔ `--codegen zig\|nox`, `cg-diff ir\|snap\|explain\|selftest` (`--per-fn`), `scripts/cg_regress.sh`, Nox iskeleti (`selfhost/codegen.nox.in`) |
 | (ara) | v2.2.120 | Windows CI düzeltmesi, paralel `scripts/cg_mutate.py`, `-Dnightly-obj` |
-| 4.1 Dikiş + metin | — | sıradaki |
+| 4.1a Dikiş | v2.2.121 | ✔ `qbe_emit`+`llvm_emit` dikişinin tamamı (wasm imza tablosu yolu hariç → 4.10) Nox'ta; `cg-diff seam` (Zig `Codegen.qbe*` ↔ Nox; QBE, QBE+M:N, LLVM) bayt-bayt; 22/22 mutant |
+| 4.1b Çekirdek + skaler kapı | — | sıradaki: `codegen.zig` çekirdeği + ifade alt kümesi |
 
 ## Mimari (4.0'da kurulan)
 
@@ -54,9 +55,20 @@
 - LLVM'de `printf` ilk çağrı sitesinin imzasıyla bir kez declare edilir (`declare void @printf(i64)`; sonraki variadic çağrılar yeniden declare etmez) — Zig'in aynısı, korunmalı.
 - Her `print(str)` kendi `"None"` `$fmt_litN`ını üretir (interning yok) — sayı modül geneli olduğundan işlev düzeyinde içerik normalleştirmesi şart.
 
-## Sıradaki dilim (4.1) başlangıç listesi
+## 4.1a'da kurulanlar (v2.2.121)
 
-1. `qbe_emit.zig` (395) + `llvm_emit.zig` (1174) dikişinin KALANI: load/store/alloc + alloca hoist (`alloc_insert_pos`, `flushHoistedAllocs`, `llvm_alloca_ptrs`), atomik ARC
-   (`qbeAtomicAdd*`), `qbeJnzCold/L`, `qbePhi`, tüm aritmetik/karşılaştırma tablosu (`cmpSpecFor`, `arithOpFor`), dönüşümler, wasm imza tablosu yolu (4.10'a bırakılabilir — karar yaz).
-2. `codegen.zig` çekirdeği: `mod_cache`, `internFmtString`/`emitStringLiteral` tam kullanım, `mangleNonAsciiSymbols` (kip 0 çıktısının son adımı!), sayaç sıfırlama noktaları.
-3. Kapı: skaler aritmetik/print fixture'ları (yerel değişkenli `$main`) işlev düzeyinde iki backend; mutasyon turu.
+- Nox dikişi tam: `op1`/`op2`/`op2imm` (LLVM `cmpSpecFor` 26 girdi + `arithOpFor`), `load`/`store` (+`_l`, `_imm_l`, atomik `_atomic_l`, dar `load_narrow`/`store_narrow`,
+  hizasız/volatile `load_special`/`store_special`), `atomic_rc` (QBE load/op/store ya da M:N `$nox_atomic_rc_*`, LLVM `atomicrmw acq_rel`), `alloc` (taşıma),
+  `phi`, `jnz_cold`/`jnz_l`, fence'ler, TBAA eki (`mem_tag`), LLVM alloca kaydı (`ll_operand`'da talep üzerine `ptrtoint`, `ll_addr` = `resolveAddrPtr`).
+- Taşıma/soğuk blok: Zig `flushHoistedAllocs` döndürmesinin yerine işlev gövdesi ayrı arabelleğe yazılır (`func_header_end` → `fn_saved`), `func_end` taşınanlar + gövdeyi ekler.
+  `begin_cold`/`stash_cold` gövde arabelleğine göreli konum kullanır (Zig mutlak; aynı metin).
+- Wasm dalları (`isWasm`: düz atomik, imza uyarlaması) `seam:wasm-*` kapsam dışı — 4.10.
+- `cg-diff seam [işlem] [tohum]`: aynı LCG/seçim sırası iki tarafta (`selfhost_cg_diff.seamZig` ↔ `nox_cg_seam`); kapsam dışı işlemler `<UNSUP>` (hata paritesi).
+  Üreteç değişirse İKİ tarafı birlikte değiştir.
+
+## Sıradaki (4.1b) başlangıç listesi
+
+1. `codegen.zig` çekirdeği: `mod_cache`, sayaç sıfırlama noktaları, `mangleNonAsciiSymbols` (kip 0 çıktısının son adımı!), `internFmtString`/`emitStringLiteral` tüm kullanımları.
+2. İfade alt kümesi (4.3'ün başı): int/bool/float değişmezleri, ikili aritmetik/karşılaştırma (taşma denetimleri dahil — `expr.zig` `genBinary`), `print(<ifade>)`.
+   Kapı: `tests/fixtures/cg_main/` skaler aritmetik fixture'ları işlev düzeyinde iki backend + mutasyon turu.
+3. Not: üst düzey `x: int = ...` modül globalidir (4.6); 4.1b kapısı yerel gerektirmeyen ifadelerle (`print(1 + 2 * 3)`) kurulmalı.
