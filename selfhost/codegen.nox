@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.2c. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.3a (`$main` skaler yerelleri + kontrol akışı). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -257,6 +257,17 @@ class Cg:
     lq_qt: int
     lq_eh: int
     lq_str: bool
+    # 4.3a: işlev yerelleri (`Codegen.vars`; aynı ad tekrar bildirilirse SONUNCUSU geçerli — Zig `vars.put`), döngü yığını (`loop_stack`: break/continue
+    # etiketleri), `mod_cache` (`slot#bölen` -> sonuç; anlık görüntüler liste kopyası), `expr_uses` k = 2 için aranan ad.
+    lv_name: list[str]
+    lv_slot: list[str]
+    lv_qt: list[int]
+    loop_brk: list[str]
+    loop_cont: list[str]
+    mc_key: list[str]
+    mc_text: list[str]
+    mc_qt: list[int]
+    scan_b: list[int]
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -322,6 +333,15 @@ class Cg:
         self.lq_qt = 0
         self.lq_eh = -1
         self.lq_str = False
+        self.lv_name = []
+        self.lv_slot = []
+        self.lv_qt = []
+        self.loop_brk = []
+        self.loop_cont = []
+        self.mc_key = []
+        self.mc_text = []
+        self.mc_qt = []
+        self.scan_b = []
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -1231,6 +1251,16 @@ def gen_expr(cg: Cg, e: int) -> Val:
         return val_s("0", QT_W)
     if tag == 3:
         return Val(emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2])), QT_L, HEAP_STR)
+    if tag == 1:
+        return val_s("d_" + zig_float_dec(bits_float(a.n[e + 1])), QT_D)
+    if tag == 5:
+        # Yerel: yuvadan yükleme (modül globali 4.6, işlev değeri 4.4, kutulu daraltma 4.3c).
+        li: int = lv_find(cg, ast_name(cg, e, 1))
+        if li < 0:
+            raise unsup(cg, "expr:ident-nonlocal")
+        t: str = new_temp(cg)
+        load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
+        return val_s(t, cg.lv_qt[li])
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1438,6 +1468,12 @@ def gen_binary(cg: Cg, b: int) -> Val:
     re: int = a.n[b + 2]
     if op == 0 and (a.n[b + 4] != 0 or a.n[le] == 3 or a.n[re] == 3):
         raise unsup(cg, "expr:str-chain")
+    # `mod_cache`: `<yerel> % <tam sayı sabiti>` önceki sonucu yeniden kullanır (işlenenler hiç üretilmez).
+    mck: str = mod_cache_key(cg, op, le, re)
+    if mck != "":
+        hit: int = mc_find(cg, mck)
+        if hit >= 0:
+            return val_s(cg.mc_text[hit], cg.mc_qt[hit])
     if op == 13 or op == 14:
         l: Val = gen_expr(cg, le)
         rhs_l: str = new_label(cg, "logic_rhs")
@@ -1495,7 +1531,10 @@ def gen_binary(cg: Cg, b: int) -> Val:
             raise unsup(cg, "expr:zerodiv-check")
         if op == 4:
             return gen_floor_div(cg, lc, rc, common)
-        return gen_mod(cg, lc, rc, common)
+        mr: Val = gen_mod(cg, lc, rc, common)
+        if mck != "":
+            mc_put(cg, mck, mr.text, mr.qt)
+        return mr
     if op == 6:
         if common == QT_L and lc.qt == QT_L and rc.qt == QT_L:
             raise unsup(cg, "expr:int-pow-check")
@@ -1576,7 +1615,423 @@ def gen_stmt(cg: Cg, st: int) -> None:
         return
     if tag == 17:
         return
+    pay: int = a.n[kn + 1]
+    if tag == 1:
+        li: int = lv_find(cg, ast_name(cg, pay, 0))
+        v: Val = convert(cg, gen_expr(cg, a.n[pay + 3]), cg.lv_qt[li])
+        store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
+        mc_invalidate_slot(cg, cg.lv_slot[li])
+        return
+    if tag == 3:
+        tg: int = a.n[pay + 0]
+        if a.n[tg] != 5:
+            raise unsup(cg, "assign:target")
+        ti: int = lv_find(cg, ast_name(cg, tg, 1))
+        if ti < 0:
+            raise unsup(cg, "assign:nonlocal")
+        av: Val = convert(cg, gen_expr(cg, a.n[pay + 1]), cg.lv_qt[ti])
+        store(cg, cg.lv_qt[ti], av.text, cg.lv_slot[ti])
+        mc_invalidate_slot(cg, cg.lv_slot[ti])
+        return
+    if tag == 4:
+        gen_if(cg, pay)
+        return
+    if tag == 5:
+        gen_while(cg, pay)
+        return
+    if tag == 6:
+        gen_for_range(cg, pay)
+        return
+    if tag == 18 or tag == 19:
+        gen_loop_jump(cg, tag == 18)
+        return
     raise unsup(cg, "stmt:" + str(tag))
+
+def gen_stmts(cg: Cg, s: int) -> None:
+    for i in range(pky(s)):
+        gen_stmt(cg, stmt_at(cg.a, s, i))
+
+# ---- 4.3a: yereller + kontrol akışı (`registration.collectLocals`/`allocSlot`, `stmt.genIf`/`genWhile`/`genForRange`/`genLoopJump`, `optimizations` mod_cache) ----
+# Yerel: SONUNCU kayıt (tekrar bildirilen ad için Zig `vars.put` sonuncuyu tutar; tüm yuvalar işlev girişinde ayrılır).
+def lv_find(cg: Cg, name: str) -> int:
+    i: int = len(cg.lv_name) - 1
+    while i >= 0:
+        if cg.lv_name[i] == name:
+            return i
+        i = i - 1
+    return -1
+
+def lv_add(cg: Cg, name: str, qt: int) -> None:
+    cg.lv_name.append(name)
+    cg.lv_slot.append("")
+    cg.lv_qt.append(qt)
+
+# `collectLocals` (skaler alt küme): yığın tipli / sabit genişlikli yerel, liste üzerinden `for`, `try`/`with`/`lowlevel`/iç içe `def` kapsam dışı.
+def collect_locals(cg: Cg, s: int) -> None:
+    for i in range(pky(s)):
+        collect_local_stmt(cg, stmt_at(cg.a, s, i))
+
+def collect_local_stmt(cg: Cg, st: int) -> None:
+    a: Ast = cg.a
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag != 17 and tag != 18 and tag != 19:
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            t: TI = resolve_type(cg, a.n[pay + 2])
+            if t.heap != HK_NONE:
+                raise unsup(cg, "local:heap")
+            if t.fixed >= 0:
+                raise unsup(cg, "local:fixed-int")
+            if t.qt == QT_NONE:
+                raise unsup(cg, "local:none")
+            lv_add(cg, ast_name(cg, pay, 0), t.qt)
+        elif tag == 6:
+            if not is_range_call(cg, a.n[pay + 2]):
+                raise unsup(cg, "for:non-range")
+            lv_add(cg, ast_name(cg, pay, 0), QT_L)
+            collect_locals(cg, sl_at(a, pay, 3))
+        elif tag == 4:
+            collect_locals(cg, sl_at(a, pay, 1))
+            ecs: int = sl_at(a, pay, 3)
+            for j in range(pky(ecs)):
+                collect_locals(cg, sl_at(a, stmt_at(a, ecs, j), 1))
+            if a.n[pay + 5] != -4611686018427387904:
+                collect_locals(cg, sl_at(a, pay, 5))
+        elif tag == 5:
+            collect_locals(cg, sl_at(a, pay, 1))
+        elif tag != 0 and tag != 3:
+            raise unsup(cg, "local:stmt-" + str(tag))
+
+# `allocSlot`: `w` -> `alloc4 4`, diğerleri `alloc8 8` (skaler yuva sıfırlanmaz).
+def alloc_local_slots(cg: Cg) -> None:
+    for i in range(len(cg.lv_name)):
+        slot: str = new_temp(cg)
+        if cg.lv_qt[i] == QT_W:
+            alloc(cg, slot, 4, 4)
+        else:
+            alloc(cg, slot, 8, 8)
+        cg.lv_slot[i] = slot
+
+def is_range_call(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    if a.n[e] != 8:
+        return False
+    c: int = a.n[e + 1]
+    callee: int = a.n[c + 0]
+    n: int = pky(sl_at(a, c, 1))
+    return a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "range") and n >= 1 and n <= 3
+
+# `collectReassignedNames` (4.3a deyimleri).
+def collect_reassigned(cg: Cg, s: int, out: list[str]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == 3:
+            tg: int = a.n[pay + 0]
+            if a.n[tg] == 5:
+                name_add(out, ast_name(cg, tg, 1))
+        elif tag == 1:
+            name_add(out, ast_name(cg, pay, 0))
+        elif tag == 4:
+            collect_reassigned(cg, sl_at(a, pay, 1), out)
+            ecs: int = sl_at(a, pay, 3)
+            for j in range(pky(ecs)):
+                collect_reassigned(cg, sl_at(a, stmt_at(a, ecs, j), 1), out)
+            if a.n[pay + 5] != -4611686018427387904:
+                collect_reassigned(cg, sl_at(a, pay, 5), out)
+        elif tag == 5:
+            collect_reassigned(cg, sl_at(a, pay, 1), out)
+        elif tag == 6:
+            name_add(out, ast_name(cg, pay, 0))
+            collect_reassigned(cg, sl_at(a, pay, 3), out)
+
+# ---- `mod_cache` (`optimizations.modCacheKey`/`Invalidate*`/`snapshot`/`restore`/`enterModCacheLoopScope`) ----
+def mod_cache_key(cg: Cg, op: int, le: int, re: int) -> str:
+    a: Ast = cg.a
+    if op != 5 or a.n[le] != 5 or a.n[re] != 0:
+        return ""
+    li: int = lv_find(cg, ast_name(cg, le, 1))
+    if li < 0 or cg.lv_qt[li] == QT_D:
+        return ""
+    return cg.lv_slot[li] + "#" + str(a.n[re + 1])
+
+def mc_find(cg: Cg, key: str) -> int:
+    for i in range(len(cg.mc_key)):
+        if cg.mc_key[i] == key:
+            return i
+    return -1
+
+def mc_put(cg: Cg, key: str, text: str, qt: int) -> None:
+    i: int = mc_find(cg, key)
+    if i >= 0:
+        cg.mc_text[i] = text
+        cg.mc_qt[i] = qt
+        return
+    cg.mc_key.append(key)
+    cg.mc_text.append(text)
+    cg.mc_qt.append(qt)
+
+def mc_invalidate_slot(cg: Cg, slot: str) -> None:
+    p: str = slot + "#"
+    i: int = len(cg.mc_key) - 1
+    while i >= 0:
+        if str_starts(cg.mc_key[i], p):
+            last: int = len(cg.mc_key) - 1
+            cg.mc_key[i] = cg.mc_key[last]
+            cg.mc_text[i] = cg.mc_text[last]
+            cg.mc_qt[i] = cg.mc_qt[last]
+            cg.mc_key.pop()
+            cg.mc_text.pop()
+            cg.mc_qt.pop()
+        i = i - 1
+
+def mc_invalidate_names(cg: Cg, names: list[str]) -> None:
+    for i in range(len(names)):
+        li: int = lv_find(cg, names[i])
+        if li >= 0:
+            mc_invalidate_slot(cg, cg.lv_slot[li])
+
+# Anlık görüntü: anahtar/metin/tip listelerinin kopyası (Zig `mod_cache.clone`); `restore` listeleri geri koyar.
+class McSnap:
+    k: list[str]
+    t: list[str]
+    q: list[int]
+
+    def __init__(self) -> None:
+        self.k = []
+        self.t = []
+        self.q = []
+
+def mc_snapshot(cg: Cg) -> McSnap:
+    s: McSnap = McSnap()
+    for i in range(len(cg.mc_key)):
+        s.k.append(cg.mc_key[i])
+        s.t.append(cg.mc_text[i])
+        s.q.append(cg.mc_qt[i])
+    return s
+
+def mc_restore(cg: Cg, s: McSnap) -> None:
+    cg.mc_key = s.k
+    cg.mc_text = s.t
+    cg.mc_qt = s.q
+
+def mc_loop_scope(cg: Cg, body: int) -> McSnap:
+    names: list[str] = []
+    collect_reassigned(cg, body, names)
+    mc_invalidate_names(cg, names)
+    return mc_snapshot(cg)
+
+# ---- kontrol akışı ----
+def gen_if(cg: Cg, f: int) -> None:
+    a: Ast = cg.a
+    end_l: str = new_label(cg, "if_end")
+    ecs: int = sl_at(a, f, 3)
+    has_else: bool = a.n[f + 5] != -4611686018427387904
+    names: list[str] = []
+    collect_reassigned(cg, sl_at(a, f, 1), names)
+    for j in range(pky(ecs)):
+        collect_reassigned(cg, sl_at(a, stmt_at(a, ecs, j), 1), names)
+    if has_else:
+        collect_reassigned(cg, sl_at(a, f, 5), names)
+    mc_invalidate_names(cg, names)
+    cond0: Val = gen_expr(cg, a.n[f + 0])
+    then_l: str = new_label(cg, "if_then")
+    next_l: str = end_l
+    if pky(ecs) > 0:
+        next_l = new_label(cg, "if_elif")
+    elif has_else:
+        next_l = new_label(cg, "if_else")
+    jnz(cg, cond0.text, then_l, next_l)
+    label(cg, then_l)
+    s0: McSnap = mc_snapshot(cg)
+    gen_stmts(cg, sl_at(a, f, 1))
+    mc_restore(cg, s0)
+    jmp(cg, end_l)
+    for j in range(pky(ecs)):
+        ec: int = stmt_at(a, ecs, j)
+        label(cg, next_l)
+        cond_i: Val = gen_expr(cg, a.n[ec + 0])
+        body_l: str = new_label(cg, "if_elif_body")
+        following: str = end_l
+        if j < pky(ecs) - 1:
+            following = new_label(cg, "if_elif")
+        elif has_else:
+            following = new_label(cg, "if_else")
+        jnz(cg, cond_i.text, body_l, following)
+        label(cg, body_l)
+        s1: McSnap = mc_snapshot(cg)
+        gen_stmts(cg, sl_at(a, ec, 1))
+        mc_restore(cg, s1)
+        jmp(cg, end_l)
+        next_l = following
+    if has_else:
+        label(cg, next_l)
+        s2: McSnap = mc_snapshot(cg)
+        gen_stmts(cg, sl_at(a, f, 5))
+        mc_restore(cg, s2)
+        jmp(cg, end_l)
+    label(cg, end_l)
+
+# `genWhile` (satır taşıma planı ve str uzunluk önbelleği yalnız indeksleme içeren gövdelerde devreye girer: 4.3c — burada indeksleme zaten kapsam dışı).
+def gen_while(cg: Cg, w: int) -> None:
+    a: Ast = cg.a
+    cond_l: str = new_label(cg, "while_cond")
+    body_l: str = new_label(cg, "while_body")
+    end_l: str = new_label(cg, "while_end")
+    body: int = sl_at(a, w, 1)
+    scope: McSnap = mc_loop_scope(cg, body)
+    jmp(cg, cond_l)
+    label(cg, cond_l)
+    cv: Val = gen_expr(cg, a.n[w + 0])
+    jnz(cg, cv.text, body_l, end_l)
+    label(cg, body_l)
+    cg.loop_brk.append(end_l)
+    cg.loop_cont.append(cond_l)
+    gen_stmts(cg, body)
+    cg.loop_brk.pop()
+    cg.loop_cont.pop()
+    jmp(cg, cond_l)
+    label(cg, end_l)
+    mc_restore(cg, scope)
+
+# `rangeStepLiteral`: argüman yok -> 1; int / negatif int değişmezi -> değeri; çalışma zamanı adımı (sıfır denetimi `ValueError`: 4.5) kapsam dışı.
+def range_step(cg: Cg, args: int) -> int:
+    a: Ast = cg.a
+    if pky(args) < 3:
+        return 1
+    e: int = stmt_at(a, args, 2)
+    if a.n[e] == 0:
+        return a.n[e + 1]
+    if a.n[e] == 6:
+        u: int = a.n[e + 1]
+        o: int = a.n[u + 1]
+        if a.n[u + 0] == 0 and a.n[o] == 0:
+            return 0 - a.n[o + 1]
+    raise unsup(cg, "for:dyn-step")
+
+def gen_for_range(cg: Cg, f: int) -> None:
+    a: Ast = cg.a
+    c: int = a.n[a.n[f + 2] + 1]
+    args: int = sl_at(a, c, 1)
+    li: int = lv_find(cg, ast_name(cg, f, 0))
+    slot: str = cg.lv_slot[li]
+    limit: Val = val_s("0", QT_L)
+    if pky(args) >= 2:
+        start: Val = gen_expr(cg, stmt_at(a, args, 0))
+        store_l(cg, start.text, slot)
+        limit = gen_expr(cg, stmt_at(a, args, 1))
+    else:
+        limit = gen_expr(cg, stmt_at(a, args, 0))
+        store_imm_l(cg, 0, slot)
+    step: int = range_step(cg, args)
+    cond_l: str = new_label(cg, "for_cond")
+    body_l: str = new_label(cg, "for_body")
+    end_l: str = new_label(cg, "for_end")
+    step_l: str = new_label(cg, "for_step")
+    mc_invalidate_slot(cg, slot)
+    body: int = sl_at(a, f, 3)
+    scope: McSnap = mc_loop_scope(cg, body)
+    jmp(cg, cond_l)
+    label(cg, cond_l)
+    cur: str = new_temp(cg)
+    load_l(cg, cur, slot)
+    cmp: str = new_temp(cg)
+    if step > 0:
+        op2(cg, cmp, QT_W, "csltl", cur, limit.text)
+    else:
+        op2(cg, cmp, QT_W, "csgtl", cur, limit.text)
+    jnz(cg, cmp, body_l, end_l)
+    label(cg, body_l)
+    cg.loop_brk.append(end_l)
+    cg.loop_cont.append(step_l)
+    gen_stmts(cg, body)
+    cg.loop_brk.pop()
+    cg.loop_cont.pop()
+    jmp(cg, step_l)
+    label(cg, step_l)
+    cur2: str = new_temp(cg)
+    load_l(cg, cur2, slot)
+    nx: str = new_temp(cg)
+    op2imm(cg, nx, QT_L, "add", cur2, step)
+    store_l(cg, nx, slot)
+    jmp(cg, cond_l)
+    label(cg, end_l)
+    mc_restore(cg, scope)
+
+def gen_loop_jump(cg: Cg, is_break: bool) -> None:
+    if len(cg.loop_brk) == 0:
+        raise unsup(cg, "loop:outside")
+    if is_break:
+        jmp(cg, cg.loop_brk[len(cg.loop_brk) - 1])
+        label(cg, new_label(cg, "after_break"))
+    else:
+        jmp(cg, cg.loop_cont[len(cg.loop_cont) - 1])
+        label(cg, new_label(cg, "after_continue"))
+
+# ---- `float` değişmezi: IEEE bitleri -> değer -> Zig `{d}` (üssüz en kısa ondalık; Nox `str(float)` en kısa gidiş-dönüş, üslü olabilir) ----
+def bits_float(b: int) -> float:
+    tmp: list[int] = [b]
+    out: float = 0.0
+    lowlevel:
+        pp: ptr[float] = ptr[float](ptr_to_int(ptr_of(tmp)))
+        out = ptr_read(pp)
+    return out
+
+def zig_float_dec(f: float) -> str:
+    s: str = str(f)
+    neg: bool = len(s) > 0 and s[0] == "-"
+    if neg:
+        s = s[1:]
+    mant: str = s
+    ex: int = 0
+    for i in range(len(s)):
+        if s[i] == "e" or s[i] == "E":
+            mant = s[:i]
+            es: str = s[i + 1:]
+            eneg: bool = len(es) > 0 and es[0] == "-"
+            if len(es) > 0 and (es[0] == "-" or es[0] == "+"):
+                es = es[1:]
+            for j in range(len(es)):
+                ex = ex * 10 + (ord(es[j]) - 48)
+            if eneg:
+                ex = 0 - ex
+            break
+    ip: str = mant
+    fp: str = ""
+    for i in range(len(mant)):
+        if mant[i] == ".":
+            ip = mant[:i]
+            fp = mant[i + 1:]
+            break
+    digits: str = ip + fp
+    point: int = len(ip) + ex
+    while len(digits) > 1 and digits[0] == "0":
+        digits = digits[1:]
+        point = point - 1
+    while len(digits) > 1 and digits[len(digits) - 1] == "0":
+        digits = digits[:len(digits) - 1]
+    res: str = ""
+    if digits == "0":
+        res = "0"
+    elif point <= 0:
+        res = "0."
+        for i in range(0 - point):
+            res = res + "0"
+        res = res + digits
+    elif point >= len(digits):
+        res = digits
+        for i in range(point - len(digits)):
+            res = res + "0"
+    else:
+        res = digits[:point] + "." + digits[point:]
+    if neg:
+        return "-" + res
+    return res
 
 # ---- `async_thread.moduleUsesAsync` (k = 0) / `moduleUsesMulticorePool` (k = 1): iki AYRI tam geçiş (kısa devreleri farklı; Zig'deki gibi tek yürüyüşte birleştirilmez) ----
 # Farklar (Zig'in aynısı): k = 0'da `async def`/`await`/`spawn`/`Channel[...]`/her stdlib intrinsic'i doğrudan doğru; k = 1'de yalnız `serve_multicore*`/`pool_run`
@@ -1653,6 +2108,17 @@ def expr_uses(cg: Cg, e: int, k: int) -> bool:
     # Boş varyantın (`none_lit`) düğümünde yük kelimesi YOKTUR (dizinin son düğümüyse `e + 1` sınır dışıdır).
     if tag == 4:
         return False
+    # k = 2 (4.3a): `cg.scan_b` (UTF-8 baytları) adı bir tanımlayıcı olarak anılıyor mu (Zig'in serbest ad kümesinin muhafazakâr üst kümesi).
+    if tag == 5:
+        if k != 2:
+            return False
+        sv: int = pk(a.n[e + 1], a.n[e + 2])
+        if sref_len(sv) != len(cg.scan_b):
+            return False
+        for i in range(len(cg.scan_b)):
+            if sref_byte(a, sv, i) != cg.scan_b[i]:
+                return False
+        return True
     p: int = a.n[e + 1]
     if tag == 13 or tag == 14:
         if k == 0:
@@ -3998,6 +4464,10 @@ def restore(cg: Cg, s: Snap) -> None:
     cg.str_n = s.str_n
     cg.fmt_n = s.fmt_n
     cg.in_class_release = False
+    lb: list[str] = []
+    lc2: list[str] = []
+    cg.loop_brk = lb
+    cg.loop_cont = lc2
 
 # Öğe türleri: 1 sınıf release, 2 vtable, 3 release dispatch, 4 ad dispatch, 5 `List_*_release` (ad/eh), 6 trace, 7 gc_free, 8 trace dispatch, 9 gc_free dispatch, 10 sınıf eq, 11 `List_*_eq` (çekilen öğe
 # `lq_*`), 12 `Dict_*_eq` (ehi = `dis` indeksi).
@@ -4113,6 +4583,21 @@ def drain_list_releases(cg: Cg) -> None:
 
 # ---- `$main` (`registration.genMain`, eşzamanlı yol) ----
 def gen_main(cg: Cg, loose: list[int]) -> None:
+    # `collectLocals` başlıktan ÖNCE (yerel tablosu `vars` gibi yeniden kurulur), yuvalar dispatch kaydından SONRA (`allocLocalSlots`).
+    ln: list[str] = []
+    ls: list[str] = []
+    lq: list[int] = []
+    cg.lv_name = ln
+    cg.lv_slot = ls
+    cg.lv_qt = lq
+    mk: list[str] = []
+    mt: list[str] = []
+    mq: list[int] = []
+    cg.mc_key = mk
+    cg.mc_text = mt
+    cg.mc_qt = mq
+    for i in range(len(loose)):
+        collect_local_stmt(cg, loose[i])
     cg.tc = 0
     cg.lc = 0
     func_header_start(cg, QT_W, "$main")
@@ -4127,6 +4612,7 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     call(cg, "%rt", QT_L, init_sym, none_q, none_t)
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    alloc_local_slots(cg)
     for i in range(len(loose)):
         gen_stmt(cg, loose[i])
     call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
@@ -4150,11 +4636,30 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
         tag: int = a.n[kn]
         if tag == 7 or tag == 8 or tag == 9 or tag == 10 or tag == 15 or tag == 16 or tag == 2:
             pass
-        elif tag == 0 or tag == 17:
+        elif tag == 1:
+            # Bir işlev/metod gövdesi bu adı anıyorsa Zig onu modül globaline terfi ettirebilir (`collectModuleGlobals`, 4.6): `$main` kapsam dışı.
+            if name_in_functions(cg, body, ast_name(cg, a.n[kn + 1], 0)):
+                raise unsup(cg, "main:module-global")
+            loose.append(st)
+        elif tag == 0 or tag == 17 or tag == 3 or tag == 4 or tag == 5 or tag == 6:
             loose.append(st)
         else:
             raise unsup(cg, "main:stmt-" + str(tag))
     return loose
+
+# Modül işlevleri/metodları (+ denetleyici örneklemeleri) `name`i bir tanımlayıcı olarak anıyor mu (`expr_uses` k = 2).
+def name_in_functions(cg: Cg, body: int, name: str) -> bool:
+    a: Ast = cg.a
+    cg.scan_b = utf8_bytes(name)
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        tag: int = a.n[a.n[st + 0]]
+        if (tag == 7 or tag == 8) and stmt_uses(cg, st, 2):
+            return True
+    for j in range(len(cg.ck.inst_fds)):
+        if func_uses(cg, cg.ck.inst_fds[j], 2):
+            return True
+    return False
 
 # Modül düzeyinde Zig codegen'in ürettiği işlev öğeleri (sınıf yardımcıları, işlevler, kuyruk sentetikleri): 4.0'da hiçbiri üretilmez.
 def note_items(cg: Cg, body: int) -> None:

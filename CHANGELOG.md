@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.126] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.3a (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de skaler yerelleri ve kontrol akışını üretir: `collectLocals`/`allocSlot` (int/float/bool; yığın tipli ve sabit genişlikli yereller 4.4), `var_decl`, yerel atama (artırımlı atama dahil — ayrıştırıcı `x = x OP y`ye indirger), yerel okuma, `float` değişmezi (IEEE bitleri -> Zig `{d}`: üssüz en kısa ondalık), `if`/`elif`/`else`, `while`, `for … in range(…)` (1–3 argüman, sabit/negatif adım; çalışma zamanı adımının sıfır denetimi 4.5), `break`/`continue`, `mod_cache` (`<yerel> % <sabit>` sonucu; dal/döngü anlık görüntüleri ve yeniden atama geçersiz kılması). Bir işlevin/metodun andığı üst düzey değişken modül globali olabileceğinden (`collectModuleGlobals`, 4.6) o modüllerde `$main` kapsam dışıdır (muhafazakâr: `main:module-global`). Kapı: `cg_main` `m_locals`/`m_control`/`m_float_lit` iki backend'de birebir, `u_module_global` kapsam dışı; mutasyon turu 107/107 (11 dk).
+
 ## [2.2.125] - 2026-11-30
 
 ### Eklenenler

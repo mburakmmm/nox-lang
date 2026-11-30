@@ -13,7 +13,8 @@
 | 4.2a Tip düzeni + release | v2.2.123 | ✔ `resolveType`, sınıf kaydı (`class_id` = Zig `swapRemove` sırası), alan düzeni (varsayılan/`@repr("C")`/`@packed`), kalıtım/vtable yuvaları, döngüsel sınıflar; `$X_release` (+`__del__`), `$X_vtable`, release/ad dispatch, `$List_*_release` kuyruğu, `mangleNonAsciiSymbols`; `cg_class/` 8 + `cg_main` iki backend birebir, `missing=0`; geniş korpus 761 dosya fark yok; 60/60 mutant |
 | 4.2b Döngü çözücü + jenerik tipler | v2.2.124 | ✔ `$X_trace` (hızlı yol + list/dict/iç içe liste iki geçişli), `$X_gc_free`, trace/gc_free dispatch'leri; jenerik (`Box[int]`, iç içe, from-import, noktalı) ve nitelikli sınıf tipleri; `cg_class/` 9 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 34 222); 74/74 mutant |
 | 4.2c Eşitlik + çoklu kalıtım | v2.2.125 | ✔ `$X_eq` (kullanıcı `__eq__` doğrudan/vtable, alan alana + dar yükleme), `List_*_eq`/`Dict_*_eq` kuyrukları, `mi_layout` renklendirmesi + mixin alanları/boyutu/yuvaları, LLVM dolaylı çağrı; `cg_class/` 11 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 44 452, LLVM = QBE); 92/92 mutant. 4.2 TAMAM |
-| 4.3 Deyim/ifade | — | sıradaki (yerel değişkenler, `float` değişmezi, `mod_cache`, str birleştirme/karşılaştırma, `genNullSafeEq`) |
+| 4.3a Skaler yereller + kontrol akışı | v2.2.126 | ✔ `$main` skaler yerelleri (`collectLocals`/`allocSlot`), atama, okuma, `float` değişmezi, `if`/`while`/`for range`/`break`/`continue`, `mod_cache`; muhafazakâr modül globali denetimi; `m_locals`/`m_control`/`m_float_lit` iki backend birebir; 107/107 mutant |
+| 4.3b / 4.3c | — | sıradaki: str birleştirme/karşılaştırma + f-string + `==` siteleri (`genNullSafeEq`, `genClassEqInline`); sonra indeks/dilim, `in`, Optional daraltma (`narrowed_unbox`, `top_guards`) |
 
 ## Mimari (4.0'da kurulan)
 
@@ -119,9 +120,22 @@
 - `genNullSafeEq`/`genClassEqInline`/`anyClassHasUserEq` `==` ifade sitelerine aittir (4.3).
 - LLVM dikişi: dolaylı çağrı `inttoptr` (callee temp argüman `ptrtoint`lerinden önce); `call_variadic`in dolaylı dalı Zig'de de kullanılmadığı için `why` kalır.
 
-## Sıradaki (4.3) başlangıç notu
+## 4.3a'da kurulanlar (v2.2.126) ve bulgular
 
-- Plan: deyim/ifade (`stmt.zig`/`expr.zig` gövdesi): yerel değişkenler (`VarInfo`, alloc yuvaları), `float` değişmezi (`d_<en kısa ondalık>`), `mod_cache`,
-  str birleştirme/karşılaştırma ve f-string, `==` siteleri (`genNullSafeEq`, `genClassEqInline`). Yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4) ister:
-  4.3 kapısı `$main` içindeki gevşek deyimlerle (`x: int = ...` modül düzeyinde global = 4.6!) sınırlı kalır — önce hangi yerel/deyimlerin `$main`de
-  global olmadığını (`stmtRunsInGlobalInit`, `collectModuleGlobals`) netleştir.
+- Üst düzey `var_decl` YALNIZ bir işlev/metod gövdesinden (ya da terfi etmiş bir globalin ilk değerinden, geçişli) serbest ad olarak okunursa modül globalidir
+  (`registration.collectModuleGlobals`); aksi halde sıradan `$main` yerelidir. Nox muhafazakâr üst küme kullanır: bir işlev/metod gövdesi adı ANIYORSA
+  (`expr_uses` k = 2, UTF-8 bayt karşılaştırması) `$main` kapsam dışı (`main:module-global`). Kesin port 4.6. Fixture adları prelude yerelleriyle
+  çakışmayacak biçimde seçilir (`qq_*`, `zz_*`).
+- `genMain` sırası: `collectLocals` (başlıktan önce) -> başlık + çalışma zamanı kurulumu + dispatch kaydı -> `allocLocalSlots` (`w` `alloc4 4`, diğer `alloc8 8`;
+  skaler yuva sıfırlanmaz) -> deyimler -> `releaseAllLocals` (skalerde boş). Yeniden bildirilen adın SONUNCU kaydı geçerlidir (`vars.put`).
+- `mod_cache`: anahtar `slot#bölen`; isabet varsa işlenenler hiç üretilmez. `if` öncesi tüm dallarda yeniden atanan adlar geçersiz, her dal anlık görüntü
+  içinde; döngüde önce gövdede yeniden atananlar geçersiz, SONRA anlık görüntü (sıra kritik). `for` değişkeni ayrıca geçersiz kılınır.
+- `float` değişmezi: AST IEEE bitlerini tutar (`parser.float_bits`); Nox `str(float)` (en kısa gidiş-dönüş, üslü olabilir) -> Zig `{d}` (üssüz).
+- Dikkat (4.4): `releaseAllLocals` Zig'de `vars` HASH sırasıyla gezer — yığın yerellerinin bırakılma sırası hash sırasına bağlı; port edilirken aynı sıra üretilmeli.
+- Kapsam dışı (why): `local:heap`, `local:fixed-int`, `for:non-range`, `for:dyn-step`, `expr:ident-nonlocal`, `assign:target`, `main:module-global`.
+
+## Sıradaki (4.3b) başlangıç notu
+
+- str: `genFStringChain`, `emitStrConcat`, str karşılaştırma (`nox_str_eq`/`cmp`), `tryGenStrAppendAssign`; str yerelleri retain/release ister (4.4b) — kapı
+  sırası netleştirilmeli (önce yığın yerelsiz str ifadeleri: `print("a" + "b")`, f-string değişmezleri).
+- `==` siteleri: `genNullSafeEq`, `genClassEqInline` (`anyClassHasUserEq` istisna denetimi).
