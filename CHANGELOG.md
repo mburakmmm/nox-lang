@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.131] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.4a-3 (yalnız `noxc-nightly`):** Nox kod üreteci GG.2 satır içi açmayı üretir: `prepareInlineSites` (gövde başına site tablosu, argümanlar önce taranır, yerel ada bağlı çağrı site olmaz), `registerInlineSite` (parametre/yerel/sonuç yuvaları giriş bloğunda ön-tahsisli; yığın yuvası 0 ile başlar), `genInlinedCall` (argüman yuvalarına yazma, callee adlarının gölgelenmesi, `return` -> sonuç yuvası + `jmp inline_done` ve bloğun kalanının kesilmesi, callee yerellerinin bırakılması / döndürülen yerelin yuvasının sıfırlanması, str parametre geçişinde retain, GG.14 sabitlenmiş dize argümanı, `%` önbelleğinin argüman yuvasına kopyalanması, geçici argüman bırakma). Callee gövdesindeki çağrılar gerçek çağrı kalır (iç içe açma yok). Kapsam: parametre/yerel/dönüş skaler ve `str`; GG.16 liste yığın yuvası ve `lowlevel` taraması kapsam dışı (why). Kapı: `cg_main/m_inline` + `m_func` (eski `u_func`) iki backend'de birebir; 20/20 yeni mutant.
+
 ## [2.2.130] - 2026-11-30
 
 ### Değişenler

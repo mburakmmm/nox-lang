@@ -1,0 +1,87 @@
+# Selfhost 4.4a-3: GG.2 satır içi açma (`$main`): ön-tahsisli parametre/yerel/sonuç yuvaları, `return` -> sonuç yuvası + `jmp inline_done`,
+# `return` sonrası ölü deyimler, str parametre geçişi (retain) / sabitlenmiş dize argümanı (retain yok), callee str yerelinin bırakılması,
+# döndürülen yerelin yuvasının sıfırlanması, geçici argüman bırakma, `None` dönüşlü callee, aynı callee'nin iki sitesi, callee içindeki çağrıların
+# gerçek çağrı kalması (iç içe açma yok), `%` önbelleğinin argüman yuvasına kopyalanması.
+def add_one(n: int) -> int:
+    return n + 1
+
+def sign_of(n: int) -> int:
+    if n > 0:
+        return 1
+    elif n < 0:
+        return -1
+    return 0
+
+def early(n: int) -> int:
+    if n > 100:
+        return 0
+        n = n + 5
+    return n * 2
+
+def passthrough(s: str) -> str:
+    return s
+
+def label_for(n: int) -> str:
+    if n > 1:
+        return "many"
+    return "one"
+
+def build(s: str) -> str:
+    t: str = s + "!"
+    return t
+
+def keep_local(s: str) -> int:
+    t: str = s + "?"
+    k: int = 3
+    return k
+
+def side(n: int) -> None:
+    k: int = n + 1
+    t: str = "x" + str(k)
+
+def is_pos(n: int) -> bool:
+    return n > 0
+
+def half(x: float) -> float:
+    return x / 2.0
+
+def alias_it(s: str) -> int:
+    t: str = s
+    return 1
+
+def heavy(n: int) -> int:
+    t: int = 0
+    while t < n:
+        t = t + 1
+    return t
+
+def wraps(n: int) -> int:
+    return heavy(n) + add_one(n)
+
+def rem3(n: int) -> int:
+    return n % 3
+
+ix_a: int = add_one(41)
+print(ix_a)
+print(add_one(ix_a))
+print(sign_of(5))
+print(sign_of(-5))
+print(sign_of(0))
+print(early(4))
+ix_s: str = "abc"
+print(passthrough(ix_s))
+print(passthrough("lit"))
+print(label_for(3))
+print(build(ix_s))
+print(build(ix_s + "x"))
+print(keep_local(ix_s))
+side(2)
+print(wraps(3))
+ix_k: int = 10
+print(rem3(ix_k))
+print(ix_k % 3)
+print(is_pos(3))
+print(half(3))
+print(passthrough(label_for(3)))
+print(alias_it("lit"))
+print(alias_it(ix_s))
