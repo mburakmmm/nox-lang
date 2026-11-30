@@ -3899,7 +3899,7 @@ export function w $main(w %argc, l %argv) {
     jmp @try_after51
 @try_after51
 @try_end52
-    %t139 =l loadl %t3
+    %t139 =l loadl %t0
     %t140 =w ceql %t139, 0
     jnz %t140, @release_skip94, @release93
 @release93
@@ -3924,8 +3924,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip94
     jmp @release_done95
 @release_done95
-    storel 0, %t3
-    %t148 =l loadl %t0
+    storel 0, %t0
+    %t148 =l loadl %t1
     %t149 =w ceql %t148, 0
     jnz %t149, @release_skip101, @release100
 @release100
@@ -3950,8 +3950,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip101
     jmp @release_done102
 @release_done102
-    storel 0, %t0
-    %t157 =l loadl %t4
+    storel 0, %t1
+    %t157 =l loadl %t2
     %t158 =w ceql %t157, 0
     jnz %t158, @release_skip108, @release107
 @release107
@@ -3960,43 +3960,43 @@ export function w $main(w %argc, l %argv) {
 @release_skip108
     jmp @release_done109
 @release_done109
-    storel 0, %t4
-    %t159 =l loadl %t2
+    storel 0, %t2
+    %t159 =l loadl %t3
     %t160 =w ceql %t159, 0
     jnz %t160, @release_skip111, @release110
 @release110
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t159)
+    %t161 =l sub %t159, 16
+    %t162 =l loadl %t161
+    %t163 =w csgel %t162, 536870912
+    jnz %t163, @str_free_done115, @str_rel_atomic116
+@str_rel_atomic116
+    %t164 =l sub %t159, 16
+    %t165 =l loadl %t164
+    %t166 =l sub %t165, 1
+    storel %t166, %t164
+    %t167 =w cslel %t166, 0
+    jnz %t167, @str_free113, @str_free_skip114
+@str_free113
+    call $nox_str_free_now(l %rt, l %t159)
+    jmp @str_free_done115
+@str_free_skip114
+    jmp @str_free_done115
+@str_free_done115
     jmp @release_done112
 @release_skip111
     jmp @release_done112
 @release_done112
-    storel 0, %t2
-    %t161 =l loadl %t1
-    %t162 =w ceql %t161, 0
-    jnz %t162, @release_skip114, @release113
-@release113
-    %t163 =l sub %t161, 16
-    %t164 =l loadl %t163
-    %t165 =w csgel %t164, 536870912
-    jnz %t165, @str_free_done118, @str_rel_atomic119
-@str_rel_atomic119
-    %t166 =l sub %t161, 16
-    %t167 =l loadl %t166
-    %t168 =l sub %t167, 1
-    storel %t168, %t166
-    %t169 =w cslel %t168, 0
-    jnz %t169, @str_free116, @str_free_skip117
-@str_free116
-    call $nox_str_free_now(l %rt, l %t161)
-    jmp @str_free_done118
-@str_free_skip117
-    jmp @str_free_done118
-@str_free_done118
-    jmp @release_done115
-@release_skip114
-    jmp @release_done115
-@release_done115
-    storel 0, %t1
+    storel 0, %t3
+    %t168 =l loadl %t4
+    %t169 =w ceql %t168, 0
+    jnz %t169, @release_skip118, @release117
+@release117
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t168)
+    jmp @release_done119
+@release_skip118
+    jmp @release_done119
+@release_done119
+    storel 0, %t4
     call $nox_runtime_deinit(l %rt)
 @fn_end120
     ret 0

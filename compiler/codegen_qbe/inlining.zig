@@ -1748,7 +1748,7 @@ pub fn genInlinedCall(self: *Codegen, c: ast.Call, site: InlineSiteInfo) Codegen
         if (saved[i]) |old| {
             try self.vars.put(self.allocator, name, old);
         } else {
-            _ = self.vars.remove(name);
+            _ = self.vars.orderedRemove(name);
         }
     }
 

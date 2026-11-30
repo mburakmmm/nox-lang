@@ -4826,7 +4826,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done232
 @release_done232
     storel 0, %t0
-    %t517 =l loadl %t10
+    %t517 =l loadl %t1
     %t518 =w ceql %t517, 0
     jnz %t518, @release_skip238, @release237
 @release237
@@ -4851,8 +4851,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip238
     jmp @release_done239
 @release_done239
-    storel 0, %t10
-    %t526 =l loadl %t3
+    storel 0, %t1
+    %t526 =l loadl %t2
     %t527 =w ceql %t526, 0
     jnz %t527, @release_skip245, @release244
 @release244
@@ -4877,8 +4877,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip245
     jmp @release_done246
 @release_done246
-    storel 0, %t3
-    %t535 =l loadl %t1
+    storel 0, %t2
+    %t535 =l loadl %t3
     %t536 =w ceql %t535, 0
     jnz %t536, @release_skip252, @release251
 @release251
@@ -4903,70 +4903,70 @@ export function w $main(w %argc, l %argv) {
 @release_skip252
     jmp @release_done253
 @release_done253
-    storel 0, %t1
-    %t544 =l loadl %t6
+    storel 0, %t3
+    %t544 =l loadl %t4
     %t545 =w ceql %t544, 0
     jnz %t545, @release_skip259, @release258
 @release258
-    call $List_str_release(l %rt, l %t544)
+    %t546 =l sub %t544, 16
+    %t547 =l loadl %t546
+    %t548 =w csgel %t547, 536870912
+    jnz %t548, @str_free_done263, @str_rel_atomic264
+@str_rel_atomic264
+    %t549 =l sub %t544, 16
+    %t550 =l loadl %t549
+    %t551 =l sub %t550, 1
+    storel %t551, %t549
+    %t552 =w cslel %t551, 0
+    jnz %t552, @str_free261, @str_free_skip262
+@str_free261
+    call $nox_str_free_now(l %rt, l %t544)
+    jmp @str_free_done263
+@str_free_skip262
+    jmp @str_free_done263
+@str_free_done263
     jmp @release_done260
 @release_skip259
     jmp @release_done260
 @release_done260
-    storel 0, %t6
-    %t546 =l loadl %t2
-    %t547 =w ceql %t546, 0
-    jnz %t547, @release_skip262, @release261
-@release261
-    %t548 =l sub %t546, 16
-    %t549 =l loadl %t548
-    %t550 =w csgel %t549, 536870912
-    jnz %t550, @str_free_done266, @str_rel_atomic267
-@str_rel_atomic267
-    %t551 =l sub %t546, 16
-    %t552 =l loadl %t551
-    %t553 =l sub %t552, 1
-    storel %t553, %t551
-    %t554 =w cslel %t553, 0
-    jnz %t554, @str_free264, @str_free_skip265
-@str_free264
-    call $nox_str_free_now(l %rt, l %t546)
-    jmp @str_free_done266
-@str_free_skip265
-    jmp @str_free_done266
-@str_free_done266
-    jmp @release_done263
-@release_skip262
-    jmp @release_done263
-@release_done263
-    storel 0, %t2
-    %t555 =l loadl %t4
-    %t556 =w ceql %t555, 0
-    jnz %t556, @release_skip269, @release268
-@release268
-    %t557 =l sub %t555, 16
-    %t558 =l loadl %t557
-    %t559 =w csgel %t558, 536870912
-    jnz %t559, @str_free_done273, @str_rel_atomic274
-@str_rel_atomic274
-    %t560 =l sub %t555, 16
-    %t561 =l loadl %t560
-    %t562 =l sub %t561, 1
-    storel %t562, %t560
-    %t563 =w cslel %t562, 0
-    jnz %t563, @str_free271, @str_free_skip272
-@str_free271
-    call $nox_str_free_now(l %rt, l %t555)
-    jmp @str_free_done273
-@str_free_skip272
-    jmp @str_free_done273
-@str_free_done273
-    jmp @release_done270
-@release_skip269
-    jmp @release_done270
-@release_done270
     storel 0, %t4
-    %t564 =l loadl %t5
+    %t553 =l loadl %t5
+    %t554 =w ceql %t553, 0
+    jnz %t554, @release_skip266, @release265
+@release265
+    %t555 =l sub %t553, 16
+    %t556 =l loadl %t555
+    %t557 =w csgel %t556, 536870912
+    jnz %t557, @str_free_done270, @str_rel_atomic271
+@str_rel_atomic271
+    %t558 =l sub %t553, 16
+    %t559 =l loadl %t558
+    %t560 =l sub %t559, 1
+    storel %t560, %t558
+    %t561 =w cslel %t560, 0
+    jnz %t561, @str_free268, @str_free_skip269
+@str_free268
+    call $nox_str_free_now(l %rt, l %t553)
+    jmp @str_free_done270
+@str_free_skip269
+    jmp @str_free_done270
+@str_free_done270
+    jmp @release_done267
+@release_skip266
+    jmp @release_done267
+@release_done267
+    storel 0, %t5
+    %t562 =l loadl %t6
+    %t563 =w ceql %t562, 0
+    jnz %t563, @release_skip273, @release272
+@release272
+    call $List_str_release(l %rt, l %t562)
+    jmp @release_done274
+@release_skip273
+    jmp @release_done274
+@release_done274
+    storel 0, %t6
+    %t564 =l loadl %t10
     %t565 =w ceql %t564, 0
     jnz %t565, @release_skip276, @release275
 @release275
@@ -4991,7 +4991,7 @@ export function w $main(w %argc, l %argv) {
 @release_skip276
     jmp @release_done277
 @release_done277
-    storel 0, %t5
+    storel 0, %t10
     call $nox_runtime_deinit(l %rt)
 @fn_end282
     ret 0

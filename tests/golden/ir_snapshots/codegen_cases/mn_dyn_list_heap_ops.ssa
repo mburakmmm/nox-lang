@@ -3435,7 +3435,7 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
     %t426 =w phi @exc_fast281 %t424, @exc_slow280 %t425
     jnz %t426, @exc_propagate283, @exc_continue284
 @exc_propagate283
-    %t427 =l loadl %t6
+    %t427 =l loadl %t4
     %t428 =w ceql %t427, 0
     jnz %t428, @release_skip286, @release285
 @release285
@@ -3444,8 +3444,8 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip286
     jmp @release_done287
 @release_done287
-    storel 0, %t6
-    %t429 =l loadl %t4
+    storel 0, %t4
+    %t429 =l loadl %t5
     %t430 =w ceql %t429, 0
     jnz %t430, @release_skip289, @release288
 @release288
@@ -3454,37 +3454,37 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip289
     jmp @release_done290
 @release_done290
-    storel 0, %t4
-    %t431 =l loadl %t7
+    storel 0, %t5
+    %t431 =l loadl %t6
     %t432 =w ceql %t431, 0
     jnz %t432, @release_skip292, @release291
 @release291
-    %t433 =l sub %t431, 8
-    %t434 =l call $nox_atomic_rc_sub(l %t433, l 1)
-    %t436 =l and %t434, 4294967295
-    %t435 =w ceql %t436, 0
-    jnz %t435, @list_free294, @list_free_skip295
-@list_free294
-    call $nox_list_free_payload(l %rt, l %t431, l 8)
-    jmp @list_free_done296
-@list_free_skip295
-    jmp @list_free_done296
-@list_free_done296
+    call $List_str_release(l %rt, l %t431)
     jmp @release_done293
 @release_skip292
     jmp @release_done293
 @release_done293
+    storel 0, %t6
+    %t433 =l loadl %t7
+    %t434 =w ceql %t433, 0
+    jnz %t434, @release_skip295, @release294
+@release294
+    %t435 =l sub %t433, 8
+    %t436 =l call $nox_atomic_rc_sub(l %t435, l 1)
+    %t438 =l and %t436, 4294967295
+    %t437 =w ceql %t438, 0
+    jnz %t437, @list_free297, @list_free_skip298
+@list_free297
+    call $nox_list_free_payload(l %rt, l %t433, l 8)
+    jmp @list_free_done299
+@list_free_skip298
+    jmp @list_free_done299
+@list_free_done299
+    jmp @release_done296
+@release_skip295
+    jmp @release_done296
+@release_done296
     storel 0, %t7
-    %t437 =l loadl %t5
-    %t438 =w ceql %t437, 0
-    jnz %t438, @release_skip298, @release297
-@release297
-    call $List_str_release(l %rt, l %t437)
-    jmp @release_done299
-@release_skip298
-    jmp @release_done299
-@release_done299
-    storel 0, %t5
     ret 0
 @exc_continue284
     jmp @try_after124
@@ -4316,7 +4316,7 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
     jmp @if_end448
 @if_end448
     %t772 =l loadl %t3
-    %t773 =l loadl %t6
+    %t773 =l loadl %t4
     %t774 =w ceql %t773, 0
     jnz %t774, @release_skip500, @release499
 @release499
@@ -4325,8 +4325,8 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip500
     jmp @release_done501
 @release_done501
-    storel 0, %t6
-    %t775 =l loadl %t4
+    storel 0, %t4
+    %t775 =l loadl %t5
     %t776 =w ceql %t775, 0
     jnz %t776, @release_skip503, @release502
 @release502
@@ -4335,40 +4335,40 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip503
     jmp @release_done504
 @release_done504
-    storel 0, %t4
-    %t777 =l loadl %t7
+    storel 0, %t5
+    %t777 =l loadl %t6
     %t778 =w ceql %t777, 0
     jnz %t778, @release_skip506, @release505
 @release505
-    %t779 =l sub %t777, 8
-    %t780 =l call $nox_atomic_rc_sub(l %t779, l 1)
-    %t782 =l and %t780, 4294967295
-    %t781 =w ceql %t782, 0
-    jnz %t781, @list_free508, @list_free_skip509
-@list_free508
-    call $nox_list_free_payload(l %rt, l %t777, l 8)
-    jmp @list_free_done510
-@list_free_skip509
-    jmp @list_free_done510
-@list_free_done510
+    call $List_str_release(l %rt, l %t777)
     jmp @release_done507
 @release_skip506
     jmp @release_done507
 @release_done507
+    storel 0, %t6
+    %t779 =l loadl %t7
+    %t780 =w ceql %t779, 0
+    jnz %t780, @release_skip509, @release508
+@release508
+    %t781 =l sub %t779, 8
+    %t782 =l call $nox_atomic_rc_sub(l %t781, l 1)
+    %t784 =l and %t782, 4294967295
+    %t783 =w ceql %t784, 0
+    jnz %t783, @list_free511, @list_free_skip512
+@list_free511
+    call $nox_list_free_payload(l %rt, l %t779, l 8)
+    jmp @list_free_done513
+@list_free_skip512
+    jmp @list_free_done513
+@list_free_done513
+    jmp @release_done510
+@release_skip509
+    jmp @release_done510
+@release_done510
     storel 0, %t7
-    %t783 =l loadl %t5
-    %t784 =w ceql %t783, 0
-    jnz %t784, @release_skip512, @release511
-@release511
-    call $List_str_release(l %rt, l %t783)
-    jmp @release_done513
-@release_skip512
-    jmp @release_done513
-@release_done513
-    storel 0, %t5
     ret %t772
 @after_return514
-    %t785 =l loadl %t6
+    %t785 =l loadl %t4
     %t786 =w ceql %t785, 0
     jnz %t786, @release_skip516, @release515
 @release515
@@ -4377,8 +4377,8 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip516
     jmp @release_done517
 @release_done517
-    storel 0, %t6
-    %t787 =l loadl %t4
+    storel 0, %t4
+    %t787 =l loadl %t5
     %t788 =w ceql %t787, 0
     jnz %t788, @release_skip519, @release518
 @release518
@@ -4387,37 +4387,37 @@ export function l $Box_churn(l %rt, l %p_self, l %p_tag, l %p_j) {
 @release_skip519
     jmp @release_done520
 @release_done520
-    storel 0, %t4
-    %t789 =l loadl %t7
+    storel 0, %t5
+    %t789 =l loadl %t6
     %t790 =w ceql %t789, 0
     jnz %t790, @release_skip522, @release521
 @release521
-    %t791 =l sub %t789, 8
-    %t792 =l call $nox_atomic_rc_sub(l %t791, l 1)
-    %t794 =l and %t792, 4294967295
-    %t793 =w ceql %t794, 0
-    jnz %t793, @list_free524, @list_free_skip525
-@list_free524
-    call $nox_list_free_payload(l %rt, l %t789, l 8)
-    jmp @list_free_done526
-@list_free_skip525
-    jmp @list_free_done526
-@list_free_done526
+    call $List_str_release(l %rt, l %t789)
     jmp @release_done523
 @release_skip522
     jmp @release_done523
 @release_done523
+    storel 0, %t6
+    %t791 =l loadl %t7
+    %t792 =w ceql %t791, 0
+    jnz %t792, @release_skip525, @release524
+@release524
+    %t793 =l sub %t791, 8
+    %t794 =l call $nox_atomic_rc_sub(l %t793, l 1)
+    %t796 =l and %t794, 4294967295
+    %t795 =w ceql %t796, 0
+    jnz %t795, @list_free527, @list_free_skip528
+@list_free527
+    call $nox_list_free_payload(l %rt, l %t791, l 8)
+    jmp @list_free_done529
+@list_free_skip528
+    jmp @list_free_done529
+@list_free_done529
+    jmp @release_done526
+@release_skip525
+    jmp @release_done526
+@release_done526
     storel 0, %t7
-    %t795 =l loadl %t5
-    %t796 =w ceql %t795, 0
-    jnz %t796, @release_skip528, @release527
-@release527
-    call $List_str_release(l %rt, l %t795)
-    jmp @release_done529
-@release_skip528
-    jmp @release_done529
-@release_done529
-    storel 0, %t5
 @fn_end530
     ret 0
 @append_grow15

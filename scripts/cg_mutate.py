@@ -96,6 +96,10 @@ def setup_fast_link(work, base_obj):
         q = os.path.join(dst, os.path.basename(p))
         shutil.copy(src, q)
         objs.append(q)
+        # Nonce derlemesinin `noxc-nightly` önbellek dizini (zcu.o + ikili, yüzlerce MB) yalnız bu tura özgüdür: her tur yeni bir tane bırakıyordu
+        # (`.zig-cache` 13 GB'a ulaştı, 2026-11-30). Paylaşılan `noxrt-nightly.o` dizinine dokunulmaz.
+        if p.endswith("_zcu.o"):
+            shutil.rmtree(os.path.dirname(src), ignore_errors=True)
     shutil.rmtree(os.path.join(work, "_link_out"), ignore_errors=True)
     return objs, None
 

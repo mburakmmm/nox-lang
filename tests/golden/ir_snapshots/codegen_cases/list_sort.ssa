@@ -3875,38 +3875,38 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done29
 @release_done29
     storel 0, %t0
-    %t106 =l loadl %t3
+    %t106 =l loadl %t2
     %t107 =w ceql %t106, 0
     jnz %t107, @release_skip34, @release33
 @release33
-    %t108 =l sub %t106, 8
-    %t109 =l loadl %t108
-    %t110 =l sub %t109, 1
-    storel %t110, %t108
-    %t112 =l and %t110, 4294967295
-    %t111 =w ceql %t112, 0
-    jnz %t111, @list_free36, @list_free_skip37
-@list_free36
-    call $nox_list_free_payload(l %rt, l %t106, l 8)
-    jmp @list_free_done38
-@list_free_skip37
-    jmp @list_free_done38
-@list_free_done38
+    call $List_str_release(l %rt, l %t106)
     jmp @release_done35
 @release_skip34
     jmp @release_done35
 @release_done35
-    storel 0, %t3
-    %t113 =l loadl %t2
-    %t114 =w ceql %t113, 0
-    jnz %t114, @release_skip40, @release39
-@release39
-    call $List_str_release(l %rt, l %t113)
-    jmp @release_done41
-@release_skip40
-    jmp @release_done41
-@release_done41
     storel 0, %t2
+    %t108 =l loadl %t3
+    %t109 =w ceql %t108, 0
+    jnz %t109, @release_skip37, @release36
+@release36
+    %t110 =l sub %t108, 8
+    %t111 =l loadl %t110
+    %t112 =l sub %t111, 1
+    storel %t112, %t110
+    %t114 =l and %t112, 4294967295
+    %t113 =w ceql %t114, 0
+    jnz %t113, @list_free39, @list_free_skip40
+@list_free39
+    call $nox_list_free_payload(l %rt, l %t108, l 8)
+    jmp @list_free_done41
+@list_free_skip40
+    jmp @list_free_done41
+@list_free_done41
+    jmp @release_done38
+@release_skip37
+    jmp @release_done38
+@release_done38
+    storel 0, %t3
     call $nox_runtime_deinit(l %rt)
 @fn_end42
     ret 0

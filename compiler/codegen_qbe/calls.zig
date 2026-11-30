@@ -2979,7 +2979,7 @@ fn genCompFor(self: *Codegen, clauses: []const ast.CompClause, i: usize, fc: ast
     if (saved) |sv| {
         try self.vars.put(self.allocator, fc.var_name, sv);
     } else {
-        _ = self.vars.remove(fc.var_name);
+        _ = self.vars.orderedRemove(fc.var_name);
     }
 }
 

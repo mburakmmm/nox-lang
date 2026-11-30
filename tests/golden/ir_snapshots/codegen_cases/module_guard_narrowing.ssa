@@ -4335,42 +4335,42 @@ export function w $main(w %argc, l %argv) {
 @release_skip88
     jmp @release_done89
 @release_done89
-    %t197 =l loadl %t1
+    %t197 =l loadl %t0
     %t198 =w ceql %t197, 0
     jnz %t198, @release_skip94, @release93
 @release93
-    %t199 =l sub %t197, 16
-    %t200 =l loadl %t199
-    %t201 =w csgel %t200, 536870912
-    jnz %t201, @str_free_done98, @str_rel_atomic99
-@str_rel_atomic99
-    %t202 =l sub %t197, 16
-    %t203 =l loadl %t202
-    %t204 =l sub %t203, 1
-    storel %t204, %t202
-    %t205 =w cslel %t204, 0
-    jnz %t205, @str_free96, @str_free_skip97
-@str_free96
-    call $nox_str_free_now(l %rt, l %t197)
-    jmp @str_free_done98
-@str_free_skip97
-    jmp @str_free_done98
-@str_free_done98
+    call $Value_release(l %rt, l %t197)
     jmp @release_done95
 @release_skip94
     jmp @release_done95
 @release_done95
-    storel 0, %t1
-    %t206 =l loadl %t0
-    %t207 =w ceql %t206, 0
-    jnz %t207, @release_skip101, @release100
-@release100
-    call $Value_release(l %rt, l %t206)
-    jmp @release_done102
-@release_skip101
-    jmp @release_done102
-@release_done102
     storel 0, %t0
+    %t199 =l loadl %t1
+    %t200 =w ceql %t199, 0
+    jnz %t200, @release_skip97, @release96
+@release96
+    %t201 =l sub %t199, 16
+    %t202 =l loadl %t201
+    %t203 =w csgel %t202, 536870912
+    jnz %t203, @str_free_done101, @str_rel_atomic102
+@str_rel_atomic102
+    %t204 =l sub %t199, 16
+    %t205 =l loadl %t204
+    %t206 =l sub %t205, 1
+    storel %t206, %t204
+    %t207 =w cslel %t206, 0
+    jnz %t207, @str_free99, @str_free_skip100
+@str_free99
+    call $nox_str_free_now(l %rt, l %t199)
+    jmp @str_free_done101
+@str_free_skip100
+    jmp @str_free_done101
+@str_free_done101
+    jmp @release_done98
+@release_skip97
+    jmp @release_done98
+@release_done98
+    storel 0, %t1
     call $nox_deinit_globals(l %rt)
     call $nox_runtime_deinit(l %rt)
 @fn_end103

@@ -4460,68 +4460,68 @@ export function w $main(w %argc, l %argv) {
     jmp @try_after130
 @try_after130
 @try_end131
-    %t276 =l loadl %t1
+    %t276 =l loadl %t4
     %t277 =w ceql %t276, 0
     jnz %t277, @release_skip156, @release155
 @release155
-    %t278 =l sub %t276, 8
-    %t279 =l loadl %t278
-    %t280 =l sub %t279, 1
-    storel %t280, %t278
-    %t282 =l and %t280, 4294967295
-    %t281 =w ceql %t282, 0
-    jnz %t281, @list_free158, @list_free_skip159
-@list_free158
-    call $nox_list_free_payload(l %rt, l %t276, l 8)
-    jmp @list_free_done160
-@list_free_skip159
-    jmp @list_free_done160
-@list_free_done160
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t276)
     jmp @release_done157
 @release_skip156
     jmp @release_done157
 @release_done157
+    storel 0, %t4
+    %t278 =l loadl %t1
+    %t279 =w ceql %t278, 0
+    jnz %t279, @release_skip159, @release158
+@release158
+    %t280 =l sub %t278, 8
+    %t281 =l loadl %t280
+    %t282 =l sub %t281, 1
+    storel %t282, %t280
+    %t284 =l and %t282, 4294967295
+    %t283 =w ceql %t284, 0
+    jnz %t283, @list_free161, @list_free_skip162
+@list_free161
+    call $nox_list_free_payload(l %rt, l %t278, l 8)
+    jmp @list_free_done163
+@list_free_skip162
+    jmp @list_free_done163
+@list_free_done163
+    jmp @release_done160
+@release_skip159
+    jmp @release_done160
+@release_done160
     storel 0, %t1
-    %t283 =l loadl %t6
-    %t284 =w ceql %t283, 0
-    jnz %t284, @release_skip162, @release161
-@release161
-    call $PlainError_release(l %rt, l %t283)
-    jmp @release_done163
-@release_skip162
-    jmp @release_done163
-@release_done163
-    storel 0, %t6
-    %t285 =l loadl %t5
+    %t285 =l loadl %t3
     %t286 =w ceql %t285, 0
     jnz %t286, @release_skip165, @release164
 @release164
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t285)
+    call $nox_dict_release(l %rt, l %t285, w 1, w 0, w 0)
     jmp @release_done166
 @release_skip165
     jmp @release_done166
 @release_done166
-    storel 0, %t5
-    %t287 =l loadl %t3
+    storel 0, %t3
+    %t287 =l loadl %t5
     %t288 =w ceql %t287, 0
     jnz %t288, @release_skip168, @release167
 @release167
-    call $nox_dict_release(l %rt, l %t287, w 1, w 0, w 0)
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t287)
     jmp @release_done169
 @release_skip168
     jmp @release_done169
 @release_done169
-    storel 0, %t3
-    %t289 =l loadl %t4
+    storel 0, %t5
+    %t289 =l loadl %t6
     %t290 =w ceql %t289, 0
     jnz %t290, @release_skip171, @release170
 @release170
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t289)
+    call $PlainError_release(l %rt, l %t289)
     jmp @release_done172
 @release_skip171
     jmp @release_done172
 @release_done172
-    storel 0, %t4
+    storel 0, %t6
     call $nox_runtime_deinit(l %rt)
 @fn_end173
     ret 0

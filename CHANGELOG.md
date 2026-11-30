@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.128] - 2026-11-30
+
+### Değişenler
+- **Codegen (Zig, kullanıcı kararı):** işlev yerellerinin kapsam sonu bırakma sırası artık BİLDİRİM sırasıdır (`Codegen.vars` eklenme sıralı `StringArrayHashMapUnmanaged`; önceden hash yuva sırasıydı — tanımsız ve önceki işlevlerin tablo kapasitesine bağlı). Program anlamı değişmez; birden fazla `__del__`'li yerel aynı kapsamda biterse kancaların çalışma sırası artık deterministik bildirim sırasıdır. 356 IR anlık görüntüsü yeniden üretildi (yalnız bırakma satırlarının sırası değişti).
+
+### Eklenenler
+- **Selfhost Aşama 4.4b (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de `str` (ve `str | None`) yerellerini üretir: sıfırla başlayan yuva, `var_decl`/atama (`retainIfAliasing`: takma ad satır içi retain, sabitlenmiş değişmez ve geçici değer sahiplik devri; eski değerin bırakılması), `s = s + …`/`s += …` (`nox_str_append`), `str(<yerel>)` retain'i, `None` ataması, kapsam sonu `releaseAllLocals` (bildirim sırası; yeniden bildirilen ad ilk konumunda, son yuvasıyla). Kapı: `cg_main/m_str_locals` iki backend'de birebir; mutasyon turu 134/134 (14 dk).
+- **`cg_mutate.py`:** önbellek ıskalaması zorlanan taban derlemesinin `noxc-nightly` önbellek dizini kopyalandıktan sonra silinir (her tur yüzlerce MB bırakıyordu; `.zig-cache` 13 GB'a ulaştı).
+
 ## [2.2.127] - 2026-11-30
 
 ### Eklenenler

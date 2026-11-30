@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.3b (`$main` skaler yerelleri + kontrol akışı + str ifadeleri). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-1 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -262,6 +262,7 @@ class Cg:
     lv_name: list[str]
     lv_slot: list[str]
     lv_qt: list[int]
+    lv_heap: list[int]
     loop_brk: list[str]
     loop_cont: list[str]
     mc_key: list[str]
@@ -336,6 +337,7 @@ class Cg:
         self.lv_name = []
         self.lv_slot = []
         self.lv_qt = []
+        self.lv_heap = []
         self.loop_brk = []
         self.loop_cont = []
         self.mc_key = []
@@ -1267,7 +1269,7 @@ def gen_expr(cg: Cg, e: int) -> Val:
             raise unsup(cg, "expr:ident-nonlocal")
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
-        return val_s(t, cg.lv_qt[li])
+        return Val(t, cg.lv_qt[li], cg.lv_heap[li])
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1611,7 +1613,7 @@ def emit_string_literal_text(cg: Cg, text: str) -> str:
 # `genStrFromValue`: str kimlik (yerel takma adı retain ister: str yerelleri 4.4), bool -> "True"/"False" `phi`, float/int -> çalışma zamanı dönüşümü.
 def gen_str_from_value(cg: Cg, arg: int, v: Val) -> Val:
     if v.heap == HEAP_STR:
-        return v
+        return retain_if_aliasing(cg, arg, v)
     if v.heap != HEAP_NONE or v.fixed >= 0:
         raise unsup(cg, "str:value-kind")
     if v.qt == QT_W:
@@ -1909,7 +1911,10 @@ def gen_stmt(cg: Cg, st: int) -> None:
     pay: int = a.n[kn + 1]
     if tag == 1:
         li: int = lv_find(cg, ast_name(cg, pay, 0))
-        v: Val = convert(cg, gen_expr(cg, a.n[pay + 3]), cg.lv_qt[li])
+        ve: int = a.n[pay + 3]
+        v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_local(cg, ve, li)), cg.lv_qt[li])
+        if is_heap_managed(cg.lv_heap[li]):
+            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])
         store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
         mc_invalidate_slot(cg, cg.lv_slot[li])
         return
@@ -1920,7 +1925,13 @@ def gen_stmt(cg: Cg, st: int) -> None:
         ti: int = lv_find(cg, ast_name(cg, tg, 1))
         if ti < 0:
             raise unsup(cg, "assign:nonlocal")
-        av: Val = convert(cg, gen_expr(cg, a.n[pay + 1]), cg.lv_qt[ti])
+        if try_str_append(cg, ti, pay):
+            mc_invalidate_slot(cg, cg.lv_slot[ti])
+            return
+        ae: int = a.n[pay + 1]
+        av: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_local(cg, ae, ti)), cg.lv_qt[ti])
+        if is_heap_managed(cg.lv_heap[ti]):
+            release_slot_if_set(cg, cg.lv_slot[ti], cg.lv_heap[ti])
         store(cg, cg.lv_qt[ti], av.text, cg.lv_slot[ti])
         mc_invalidate_slot(cg, cg.lv_slot[ti])
         return
@@ -1938,6 +1949,12 @@ def gen_stmt(cg: Cg, st: int) -> None:
         return
     raise unsup(cg, "stmt:" + str(tag))
 
+# `genExprForTarget` (yerel hedef): yığın hedefe `None` değişmezi null (0) değerdir; diğerleri `genExpr`.
+def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
+    if cg.a.n[e] == 4 and cg.lv_heap[li] != HK_NONE:
+        return Val("0", cg.lv_qt[li], cg.lv_heap[li])
+    return gen_expr(cg, e)
+
 def gen_stmts(cg: Cg, s: int) -> None:
     for i in range(pky(s)):
         gen_stmt(cg, stmt_at(cg.a, s, i))
@@ -1952,10 +1969,120 @@ def lv_find(cg: Cg, name: str) -> int:
         i = i - 1
     return -1
 
-def lv_add(cg: Cg, name: str, qt: int) -> None:
+def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_name.append(name)
     cg.lv_slot.append("")
     cg.lv_qt.append(qt)
+    cg.lv_heap.append(heap)
+
+# `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
+# (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
+def release_all_locals(cg: Cg) -> None:
+    for i in range(len(cg.lv_name)):
+        first: bool = True
+        for j in range(i):
+            if cg.lv_name[j] == cg.lv_name[i]:
+                first = False
+        if not first:
+            continue
+        li: int = lv_find(cg, cg.lv_name[i])
+        if is_heap_managed(cg.lv_heap[li]):
+            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])
+
+# `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
+def release_slot_if_set(cg: Cg, slot: str, heap: int) -> None:
+    p: str = new_temp(cg)
+    load_l(cg, p, slot)
+    release_value_if_set(cg, p, TI(QT_L, heap))
+    store_imm_l(cg, 0, slot)
+
+# `ownership.emitInlineRetain` (str: sabitlenmiş eşik üstünde artış atlanır).
+def emit_inline_retain(cg: Cg, ptr: str, heap: int) -> None:
+    is_null: str = new_temp(cg)
+    op2imm(cg, is_null, QT_W, "ceql", ptr, 0)
+    rl: str = new_label(cg, "retain")
+    sk: str = new_label(cg, "retain_skip")
+    dn: str = new_label(cg, "retain_done")
+    jnz(cg, is_null, sk, rl)
+    label(cg, rl)
+    hdr: str = new_temp(cg)
+    off: int = ARC_HEADER_SIZE
+    if heap == HK_STR:
+        off = ARC_HEADER_SIZE + STR_HEADER_SIZE
+    op2imm(cg, hdr, QT_L, "sub", ptr, off)
+    if heap == HK_STR:
+        rc_now: str = new_temp(cg)
+        load_atomic_l(cg, rc_now, hdr)
+        ip: str = new_temp(cg)
+        op2imm(cg, ip, QT_W, "csgel", rc_now, STR_PINNED_THRESHOLD)
+        bl: str = new_label(cg, "retain_bump")
+        jnz(cg, ip, dn, bl)
+        label(cg, bl)
+    atomic_rc(cg, hdr, 1, "add")
+    jmp(cg, dn)
+    label(cg, sk)
+    jmp(cg, dn)
+    label(cg, dn)
+
+# `ownership.isAliasingExpr`: başka bir sahibi olan ödünç değer (tanımlayıcı; geçici olmayan tabanlı alan/indeks).
+def is_aliasing_expr(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 5:
+        return True
+    if tag == 9:
+        return not is_temporary_expr(cg, a.n[a.n[e + 1] + 0])
+    if tag == 10:
+        return not is_temporary_expr(cg, a.n[a.n[e + 1] + 0])
+    return False
+
+# `retainIfAliasing` (4.4b: taşıma noktaları yalnız kurucu argümanlarında — kurucu çağrısı 4.4a; sabitlenmiş değer atlanır).
+def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
+    if v.pinned:
+        return v
+    if is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
+        emit_inline_retain(cg, v.text, v.heap)
+    return v
+
+# `tryGenStrAppendAssign`: `s = s + a + b ...` (sağ parçalar `s`yi anmıyorsa) -> `nox_str_append` zinciri yuvada.
+def try_str_append(cg: Cg, li: int, pay: int) -> bool:
+    a: Ast = cg.a
+    if cg.lv_heap[li] != HK_STR:
+        return False
+    val: int = a.n[pay + 1]
+    rights: list[int] = []
+    cur: int = val
+    while a.n[cur] == 7 and a.n[a.n[cur + 1] + 0] == 0:
+        rights.append(a.n[a.n[cur + 1] + 2])
+        cur = a.n[a.n[cur + 1] + 1]
+    if len(rights) == 0:
+        return False
+    if a.n[cur] != 5 or ast_name(cg, cur, 1) != cg.lv_name[li]:
+        return False
+    cg.scan_b = utf8_bytes(cg.lv_name[li])
+    for i in range(len(rights)):
+        if expr_uses(cg, rights[i], 2):
+            return False
+    n: int = len(rights)
+    vals: list[Val] = []
+    exprs: list[int] = []
+    for k in range(n):
+        ex: int = rights[n - 1 - k]
+        v: Val = gen_expr(cg, ex)
+        if v.heap != HEAP_STR:
+            raise unsup(cg, "str-append:piece")
+        vals.append(v)
+        exprs.append(ex)
+    acc: str = new_temp(cg)
+    load_l(cg, acc, cg.lv_slot[li])
+    for k in range(n):
+        res: str = new_temp(cg)
+        call(cg, res, QT_L, "$nox_str_append", [QT_L, QT_L, QT_L], ["%rt", acc, vals[k].text])
+        acc = res
+    store_l(cg, acc, cg.lv_slot[li])
+    for k in range(n):
+        release_if_temporary(cg, exprs[k], vals[k])
+    return True
 
 # `collectLocals` (skaler alt küme): yığın tipli / sabit genişlikli yerel, liste üzerinden `for`, `try`/`with`/`lowlevel`/iç içe `def` kapsam dışı.
 def collect_locals(cg: Cg, s: int) -> None:
@@ -1970,17 +2097,18 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
         pay: int = a.n[kn + 1]
         if tag == 1:
             t: TI = resolve_type(cg, a.n[pay + 2])
-            if t.heap != HK_NONE:
+            # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
+            if t.heap != HK_NONE and t.heap != HK_STR:
                 raise unsup(cg, "local:heap")
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
             if t.qt == QT_NONE:
                 raise unsup(cg, "local:none")
-            lv_add(cg, ast_name(cg, pay, 0), t.qt)
+            lv_add(cg, ast_name(cg, pay, 0), t.qt, t.heap)
         elif tag == 6:
             if not is_range_call(cg, a.n[pay + 2]):
                 raise unsup(cg, "for:non-range")
-            lv_add(cg, ast_name(cg, pay, 0), QT_L)
+            lv_add(cg, ast_name(cg, pay, 0), QT_L, HK_NONE)
             collect_locals(cg, sl_at(a, pay, 3))
         elif tag == 4:
             collect_locals(cg, sl_at(a, pay, 1))
@@ -2002,6 +2130,9 @@ def alloc_local_slots(cg: Cg) -> None:
             alloc(cg, slot, 4, 4)
         else:
             alloc(cg, slot, 8, 8)
+        # Yığın yönetimli yuva "henüz atanmadı" (0) ile başlar (ilk atamadaki eski-değer bırakması null-güvenli).
+        if is_heap_managed(cg.lv_heap[i]):
+            store_l(cg, "0", slot)
         cg.lv_slot[i] = slot
 
 def is_range_call(cg: Cg, e: int) -> bool:
@@ -2047,7 +2178,7 @@ def mod_cache_key(cg: Cg, op: int, le: int, re: int) -> str:
     if op != 5 or a.n[le] != 5 or a.n[re] != 0:
         return ""
     li: int = lv_find(cg, ast_name(cg, le, 1))
-    if li < 0 or cg.lv_qt[li] == QT_D:
+    if li < 0 or cg.lv_qt[li] == QT_D or cg.lv_heap[li] != HK_NONE:
         return ""
     return cg.lv_slot[li] + "#" + str(a.n[re + 1])
 
@@ -4878,9 +5009,11 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     ln: list[str] = []
     ls: list[str] = []
     lq: list[int] = []
+    lh: list[int] = []
     cg.lv_name = ln
     cg.lv_slot = ls
     cg.lv_qt = lq
+    cg.lv_heap = lh
     mk: list[str] = []
     mt: list[str] = []
     mq: list[int] = []
@@ -4906,6 +5039,7 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     alloc_local_slots(cg)
     for i in range(len(loose)):
         gen_stmt(cg, loose[i])
+    release_all_locals(cg)
     call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
     end_label: str = new_label(cg, "fn_end")
     label(cg, end_label)

@@ -5949,38 +5949,38 @@ export function w $main(w %argc, l %argv) {
     jmp @try_after431
 @try_after431
 @try_end432
-    %t967 =l loadl %t1
+    %t967 =l loadl %t0
     %t968 =w ceql %t967, 0
     jnz %t968, @release_skip466, @release465
 @release465
-    %t969 =l sub %t967, 8
-    %t970 =l loadl %t969
-    %t971 =l sub %t970, 1
-    storel %t971, %t969
-    %t973 =l and %t971, 4294967295
-    %t972 =w ceql %t973, 0
-    jnz %t972, @list_free468, @list_free_skip469
-@list_free468
-    call $nox_list_free_payload(l %rt, l %t967, l 8)
-    jmp @list_free_done470
-@list_free_skip469
-    jmp @list_free_done470
-@list_free_done470
+    call $Counter_release(l %rt, l %t967)
     jmp @release_done467
 @release_skip466
     jmp @release_done467
 @release_done467
+    storel 0, %t0
+    %t969 =l loadl %t1
+    %t970 =w ceql %t969, 0
+    jnz %t970, @release_skip469, @release468
+@release468
+    %t971 =l sub %t969, 8
+    %t972 =l loadl %t971
+    %t973 =l sub %t972, 1
+    storel %t973, %t971
+    %t975 =l and %t973, 4294967295
+    %t974 =w ceql %t975, 0
+    jnz %t974, @list_free471, @list_free_skip472
+@list_free471
+    call $nox_list_free_payload(l %rt, l %t969, l 8)
+    jmp @list_free_done473
+@list_free_skip472
+    jmp @list_free_done473
+@list_free_done473
+    jmp @release_done470
+@release_skip469
+    jmp @release_done470
+@release_done470
     storel 0, %t1
-    %t974 =l loadl %t3
-    %t975 =w ceql %t974, 0
-    jnz %t975, @release_skip472, @release471
-@release471
-    call $List_List_priml_release(l %rt, l %t974)
-    jmp @release_done473
-@release_skip472
-    jmp @release_done473
-@release_done473
-    storel 0, %t3
     %t976 =l loadl %t2
     %t977 =w ceql %t976, 0
     jnz %t977, @release_skip475, @release474
@@ -5991,16 +5991,16 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done476
 @release_done476
     storel 0, %t2
-    %t978 =l loadl %t0
+    %t978 =l loadl %t3
     %t979 =w ceql %t978, 0
     jnz %t979, @release_skip478, @release477
 @release477
-    call $Counter_release(l %rt, l %t978)
+    call $List_List_priml_release(l %rt, l %t978)
     jmp @release_done479
 @release_skip478
     jmp @release_done479
 @release_done479
-    storel 0, %t0
+    storel 0, %t3
     %t980 =l loadl %t5
     %t981 =w ceql %t980, 0
     jnz %t981, @release_skip481, @release480

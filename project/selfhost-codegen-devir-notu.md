@@ -15,6 +15,7 @@
 | 4.2c Eşitlik + çoklu kalıtım | v2.2.125 | ✔ `$X_eq` (kullanıcı `__eq__` doğrudan/vtable, alan alana + dar yükleme), `List_*_eq`/`Dict_*_eq` kuyrukları, `mi_layout` renklendirmesi + mixin alanları/boyutu/yuvaları, LLVM dolaylı çağrı; `cg_class/` 11 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 44 452, LLVM = QBE); 92/92 mutant. 4.2 TAMAM |
 | 4.3a Skaler yereller + kontrol akışı | v2.2.126 | ✔ `$main` skaler yerelleri (`collectLocals`/`allocSlot`), atama, okuma, `float` değişmezi, `if`/`while`/`for range`/`break`/`continue`, `mod_cache`; muhafazakâr modül globali denetimi; `m_locals`/`m_control`/`m_float_lit` iki backend birebir; 107/107 mutant |
 | 4.3b str ifadeleri | v2.2.127 | ✔ `+`/f-string/`str(x)`/`==`/`!=` (değişmez hızlı yolu)/sıralama/`str * n`, geçici bırakma (`is_pinned`), `print` geçici bırakma; `m_strings` iki backend birebir; 121/121 mutant |
+| 4.4b-1 str yerelleri | v2.2.128 | ✔ Zig `vars` eklenme sıralı (bırakma sırası = bildirim sırası; 356 IR anlık görüntüsü yeniden üretildi); `$main` str yerelleri: yuva sıfırlama, retain/eski değer bırakma, `nox_str_append`, `str(<yerel>)` retain, kapsam sonu bırakma; `m_str_locals` iki backend birebir; 134/134 mutant |
 | 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
 ## Mimari (4.0'da kurulan)

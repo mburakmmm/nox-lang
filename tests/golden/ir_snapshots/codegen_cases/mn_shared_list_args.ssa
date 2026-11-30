@@ -3937,39 +3937,39 @@ export function $main_task(l %rt) {
     %t61 =l loadl %t0
     call $nox_channel_destroy(l %rt, l %t61)
     storel 0, %t0
-    %t62 =l loadl %t9
-    %t63 =w ceql %t62, 0
-    jnz %t63, @release_skip23, @release22
+    %t62 =l loadl %t2
+    call $nox_async_destroy_task(l %rt, l %t62)
+    storel 0, %t2
+    %t63 =l loadl %t5
+    %t64 =w ceql %t63, 0
+    jnz %t64, @release_skip23, @release22
 @release22
-    call $List_str_release(l %rt, l %t62)
+    %t65 =l sub %t63, 8
+    %t66 =l call $nox_atomic_rc_sub(l %t65, l 1)
+    %t68 =l and %t66, 4294967295
+    %t67 =w ceql %t68, 0
+    jnz %t67, @list_free25, @list_free_skip26
+@list_free25
+    call $nox_list_free_payload(l %rt, l %t63, l 8)
+    jmp @list_free_done27
+@list_free_skip26
+    jmp @list_free_done27
+@list_free_done27
     jmp @release_done24
 @release_skip23
     jmp @release_done24
 @release_done24
-    storel 0, %t9
-    %t64 =l loadl %t2
-    call $nox_async_destroy_task(l %rt, l %t64)
-    storel 0, %t2
-    %t65 =l loadl %t5
-    %t66 =w ceql %t65, 0
-    jnz %t66, @release_skip26, @release25
-@release25
-    %t67 =l sub %t65, 8
-    %t68 =l call $nox_atomic_rc_sub(l %t67, l 1)
-    %t70 =l and %t68, 4294967295
-    %t69 =w ceql %t70, 0
-    jnz %t69, @list_free28, @list_free_skip29
-@list_free28
-    call $nox_list_free_payload(l %rt, l %t65, l 8)
-    jmp @list_free_done30
-@list_free_skip29
-    jmp @list_free_done30
-@list_free_done30
-    jmp @release_done27
-@release_skip26
-    jmp @release_done27
-@release_done27
     storel 0, %t5
+    %t69 =l loadl %t9
+    %t70 =w ceql %t69, 0
+    jnz %t70, @release_skip29, @release28
+@release28
+    call $List_str_release(l %rt, l %t69)
+    jmp @release_done30
+@release_skip29
+    jmp @release_done30
+@release_done30
+    storel 0, %t9
     ret
 @exc_continue21
     %t71 =l add %t47, 24
@@ -3993,39 +3993,39 @@ export function $main_task(l %rt) {
     %t79 =l loadl %t0
     call $nox_channel_destroy(l %rt, l %t79)
     storel 0, %t0
-    %t80 =l loadl %t9
-    %t81 =w ceql %t80, 0
-    jnz %t81, @release_skip37, @release36
+    %t80 =l loadl %t2
+    call $nox_async_destroy_task(l %rt, l %t80)
+    storel 0, %t2
+    %t81 =l loadl %t5
+    %t82 =w ceql %t81, 0
+    jnz %t82, @release_skip37, @release36
 @release36
-    call $List_str_release(l %rt, l %t80)
+    %t83 =l sub %t81, 8
+    %t84 =l call $nox_atomic_rc_sub(l %t83, l 1)
+    %t86 =l and %t84, 4294967295
+    %t85 =w ceql %t86, 0
+    jnz %t85, @list_free39, @list_free_skip40
+@list_free39
+    call $nox_list_free_payload(l %rt, l %t81, l 8)
+    jmp @list_free_done41
+@list_free_skip40
+    jmp @list_free_done41
+@list_free_done41
     jmp @release_done38
 @release_skip37
     jmp @release_done38
 @release_done38
-    storel 0, %t9
-    %t82 =l loadl %t2
-    call $nox_async_destroy_task(l %rt, l %t82)
-    storel 0, %t2
-    %t83 =l loadl %t5
-    %t84 =w ceql %t83, 0
-    jnz %t84, @release_skip40, @release39
-@release39
-    %t85 =l sub %t83, 8
-    %t86 =l call $nox_atomic_rc_sub(l %t85, l 1)
-    %t88 =l and %t86, 4294967295
-    %t87 =w ceql %t88, 0
-    jnz %t87, @list_free42, @list_free_skip43
-@list_free42
-    call $nox_list_free_payload(l %rt, l %t83, l 8)
-    jmp @list_free_done44
-@list_free_skip43
-    jmp @list_free_done44
-@list_free_done44
-    jmp @release_done41
-@release_skip40
-    jmp @release_done41
-@release_done41
     storel 0, %t5
+    %t87 =l loadl %t9
+    %t88 =w ceql %t87, 0
+    jnz %t88, @release_skip43, @release42
+@release42
+    call $List_str_release(l %rt, l %t87)
+    jmp @release_done44
+@release_skip43
+    jmp @release_done44
+@release_done44
+    storel 0, %t9
     ret
 @exc_continue35
 @wait_not_cancelled7
@@ -4125,42 +4125,42 @@ export function $main_task(l %rt) {
     %t130 =w phi @exc_fast63 %t128, @exc_slow62 %t129
     jnz %t130, @exc_propagate65, @exc_continue66
 @exc_propagate65
-    %t131 =l loadl %t2
-    call $nox_async_destroy_task(l %rt, l %t131)
-    storel 0, %t2
-    %t132 =l loadl %t0
-    call $nox_channel_destroy(l %rt, l %t132)
+    %t131 =l loadl %t0
+    call $nox_channel_destroy(l %rt, l %t131)
     storel 0, %t0
-    %t133 =l loadl %t9
+    %t132 =l loadl %t2
+    call $nox_async_destroy_task(l %rt, l %t132)
+    storel 0, %t2
+    %t133 =l loadl %t5
     %t134 =w ceql %t133, 0
     jnz %t134, @release_skip68, @release67
 @release67
-    call $List_str_release(l %rt, l %t133)
+    %t135 =l sub %t133, 8
+    %t136 =l call $nox_atomic_rc_sub(l %t135, l 1)
+    %t138 =l and %t136, 4294967295
+    %t137 =w ceql %t138, 0
+    jnz %t137, @list_free70, @list_free_skip71
+@list_free70
+    call $nox_list_free_payload(l %rt, l %t133, l 8)
+    jmp @list_free_done72
+@list_free_skip71
+    jmp @list_free_done72
+@list_free_done72
     jmp @release_done69
 @release_skip68
     jmp @release_done69
 @release_done69
-    storel 0, %t9
-    %t135 =l loadl %t5
-    %t136 =w ceql %t135, 0
-    jnz %t136, @release_skip71, @release70
-@release70
-    %t137 =l sub %t135, 8
-    %t138 =l call $nox_atomic_rc_sub(l %t137, l 1)
-    %t140 =l and %t138, 4294967295
-    %t139 =w ceql %t140, 0
-    jnz %t139, @list_free73, @list_free_skip74
-@list_free73
-    call $nox_list_free_payload(l %rt, l %t135, l 8)
-    jmp @list_free_done75
-@list_free_skip74
-    jmp @list_free_done75
-@list_free_done75
-    jmp @release_done72
-@release_skip71
-    jmp @release_done72
-@release_done72
     storel 0, %t5
+    %t139 =l loadl %t9
+    %t140 =w ceql %t139, 0
+    jnz %t140, @release_skip74, @release73
+@release73
+    call $List_str_release(l %rt, l %t139)
+    jmp @release_done75
+@release_skip74
+    jmp @release_done75
+@release_done75
+    storel 0, %t9
     ret
 @exc_continue66
     call $printf(l $fmt_int, ..., l %t122)
@@ -4285,42 +4285,42 @@ export function $main_task(l %rt) {
 @forlist_end91
     %t197 =l loadl %t8
     call $printf(l $fmt_int, ..., l %t197)
-    %t198 =l loadl %t2
-    call $nox_async_destroy_task(l %rt, l %t198)
-    storel 0, %t2
-    %t199 =l loadl %t0
-    call $nox_channel_destroy(l %rt, l %t199)
+    %t198 =l loadl %t0
+    call $nox_channel_destroy(l %rt, l %t198)
     storel 0, %t0
-    %t200 =l loadl %t9
+    %t199 =l loadl %t2
+    call $nox_async_destroy_task(l %rt, l %t199)
+    storel 0, %t2
+    %t200 =l loadl %t5
     %t201 =w ceql %t200, 0
     jnz %t201, @release_skip100, @release99
 @release99
-    call $List_str_release(l %rt, l %t200)
+    %t202 =l sub %t200, 8
+    %t203 =l call $nox_atomic_rc_sub(l %t202, l 1)
+    %t205 =l and %t203, 4294967295
+    %t204 =w ceql %t205, 0
+    jnz %t204, @list_free102, @list_free_skip103
+@list_free102
+    call $nox_list_free_payload(l %rt, l %t200, l 8)
+    jmp @list_free_done104
+@list_free_skip103
+    jmp @list_free_done104
+@list_free_done104
     jmp @release_done101
 @release_skip100
     jmp @release_done101
 @release_done101
-    storel 0, %t9
-    %t202 =l loadl %t5
-    %t203 =w ceql %t202, 0
-    jnz %t203, @release_skip103, @release102
-@release102
-    %t204 =l sub %t202, 8
-    %t205 =l call $nox_atomic_rc_sub(l %t204, l 1)
-    %t207 =l and %t205, 4294967295
-    %t206 =w ceql %t207, 0
-    jnz %t206, @list_free105, @list_free_skip106
-@list_free105
-    call $nox_list_free_payload(l %rt, l %t202, l 8)
-    jmp @list_free_done107
-@list_free_skip106
-    jmp @list_free_done107
-@list_free_done107
-    jmp @release_done104
-@release_skip103
-    jmp @release_done104
-@release_done104
     storel 0, %t5
+    %t206 =l loadl %t9
+    %t207 =w ceql %t206, 0
+    jnz %t207, @release_skip106, @release105
+@release105
+    call $List_str_release(l %rt, l %t206)
+    jmp @release_done107
+@release_skip106
+    jmp @release_done107
+@release_done107
+    storel 0, %t9
 @fn_end108
     ret
 }

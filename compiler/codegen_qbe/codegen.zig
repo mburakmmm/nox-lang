@@ -1305,7 +1305,10 @@ pub const Codegen = struct {
     /// (bkz. nox-teknik-spesifikasyon.md §3.20).
     extern_functions: std.StringHashMapUnmanaged(FuncSig) = .empty,
     classes: std.StringHashMapUnmanaged(ClassInfo) = .empty,
-    vars: std.StringHashMapUnmanaged(VarInfo) = .empty,
+    /// v2.2.128 (kullanıcı kararı, 2026-11-30): EKLENME sıralı harita — `releaseAllLocals` kapsam sonu bırakma sırası bildirim sırasıdır (önceden hash
+    /// yuva sırasıydı: tanımsız, önceki işlevlerin kapasite geçmişine bağlı; Nox kod üreteci bu sırayı üretemiyordu). Yeniden bildirilen ad ilk
+    /// konumunda kalır (değer güncellenir); silme `orderedRemove` (sıra korunur).
+    vars: std.StringArrayHashMapUnmanaged(VarInfo) = .empty,
     /// Bulundu (bkz. proje belleği "modül-seviyesi global durum" planı):
     /// üst-düzey `var_decl`ların adı → (tip, opak globals-bloğundaki
     /// ofset) eşlemesi — `registration.zig`nin `collectModuleGlobals`ı

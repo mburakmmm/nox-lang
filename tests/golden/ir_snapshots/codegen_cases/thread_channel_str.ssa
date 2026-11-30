@@ -3609,21 +3609,24 @@ export function l $main_body(l %argp) {
     %t29 =l loadl %t0
     call $nox_channel_destroy(l %rt, l %t29)
     storel 0, %t0
-    %t30 =l loadl %t3
-    %t31 =w ceql %t30, 0
-    jnz %t31, @release_skip14, @release13
+    %t30 =l loadl %t1
+    call $nox_async_destroy_task(l %rt, l %t30)
+    storel 0, %t1
+    %t31 =l loadl %t3
+    %t32 =w ceql %t31, 0
+    jnz %t32, @release_skip14, @release13
 @release13
-    %t32 =l sub %t30, 16
-    %t33 =l loadl %t32
-    %t34 =w csgel %t33, 536870912
-    jnz %t34, @str_free_done18, @str_rel_atomic19
+    %t33 =l sub %t31, 16
+    %t34 =l loadl %t33
+    %t35 =w csgel %t34, 536870912
+    jnz %t35, @str_free_done18, @str_rel_atomic19
 @str_rel_atomic19
-    %t35 =l sub %t30, 16
-    %t36 =l call $nox_atomic_rc_sub(l %t35, l 1)
-    %t37 =w cslel %t36, 0
-    jnz %t37, @str_free16, @str_free_skip17
+    %t36 =l sub %t31, 16
+    %t37 =l call $nox_atomic_rc_sub(l %t36, l 1)
+    %t38 =w cslel %t37, 0
+    jnz %t38, @str_free16, @str_free_skip17
 @str_free16
-    call $nox_str_free_now(l %rt, l %t30)
+    call $nox_str_free_now(l %rt, l %t31)
     jmp @str_free_done18
 @str_free_skip17
     jmp @str_free_done18
@@ -3633,9 +3636,6 @@ export function l $main_body(l %argp) {
     jmp @release_done15
 @release_done15
     storel 0, %t3
-    %t38 =l loadl %t1
-    call $nox_async_destroy_task(l %rt, l %t38)
-    storel 0, %t1
     call $nox_free(l %rt, l %argp, l 8)
 @fn_end20
     ret 0

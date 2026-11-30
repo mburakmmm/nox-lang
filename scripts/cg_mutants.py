@@ -64,7 +64,7 @@ MUTANTS = [
     ("floor-libm", CG, 'call_libm(cg, "floor", [dv])', 'call_libm(cg, "ceil", [dv])'),
     # 4.2a (v2.2.123): tip düzeni — sınıf kaydı, release yolu, vtable, dispatch, döngüsel sınıflar.
     ("pred-low32", CG, 'op2imm(cg, mk, QT_L, "and", rc2, LOW32_MASK)', 'op2imm(cg, mk, QT_L, "and", rc2, 65535)'),
-    ("pred-str-off", CG, "off = ARC_HEADER_SIZE + STR_HEADER_SIZE", "off = ARC_HEADER_SIZE"),
+    ("pred-str-off", CG, 'off = ARC_HEADER_SIZE + STR_HEADER_SIZE\n    op2imm(cg, hdr, QT_L, "sub", ptr, off)\n    rc2', 'off = ARC_HEADER_SIZE\n    op2imm(cg, hdr, QT_L, "sub", ptr, off)\n    rc2'),
     ("str-pinned-cmp", CG, 'op2imm(cg, ip, QT_W, "csgel", prc, STR_PINNED_THRESHOLD)', 'op2imm(cg, ip, QT_W, "csgtl", prc, STR_PINNED_THRESHOLD)'),
     ("class-id-start", CG, "self.next_class_id = 1", "self.next_class_id = 0"),
     ("order-swap-remove", CG, "rem[i] = rem[last]", "rem[i] = rem[i]"),
@@ -157,4 +157,18 @@ MUTANTS = [
     ("print-release", CG, "    release_if_temporary(cg, e, v)", "    pass"),
     ("repeat-release-expr", CG, "            sv = r0\n            se = re", "            sv = r0\n            se = le"),
     ("literal-chain-count", CG, "return has_lit and count >= 2", "return has_lit and count >= 3"),
+    # 4.4b (v2.2.128): `$main` str yerelleri — yuva sıfırlama, retain (takma ad), eski değer bırakma, `nox_str_append`, kapsam sonu bırakma (eklenme sırası).
+    ("slot-zero-init", CG, '            store_l(cg, "0", slot)', "            pass"),
+    ("release-dup-name", CG, "            if cg.lv_name[j] == cg.lv_name[i]:\n                first = False", "            if cg.lv_name[j] == cg.lv_name[i]:\n                first = True"),
+    ("release-last-slot", CG, "        li: int = lv_find(cg, cg.lv_name[i])", "        li: int = i"),
+    ("retain-str-threshold", CG, 'op2imm(cg, ip, QT_W, "csgel", rc_now, STR_PINNED_THRESHOLD)', 'op2imm(cg, ip, QT_W, "csgtl", rc_now, STR_PINNED_THRESHOLD)'),
+    ("retain-alias", CG, "    if is_aliasing_expr(cg, e) and is_heap_managed(v.heap):", "    if False and is_heap_managed(v.heap):"),
+    ("assign-release-old", CG, "            release_slot_if_set(cg, cg.lv_slot[ti], cg.lv_heap[ti])", "            pass"),
+    ("decl-release-old", CG, "            release_slot_if_set(cg, cg.lv_slot[li], cg.lv_heap[li])\n        store(cg, cg.lv_qt[li], v.text", "            pass\n        store(cg, cg.lv_qt[li], v.text"),
+    ("str-append-order", CG, "        ex: int = rights[n - 1 - k]", "        ex: int = rights[k]"),
+    ("str-append-mention", CG, "        if expr_uses(cg, rights[i], 2):\n            return False", "        if False:\n            return False"),
+    ("release-slot-zero", CG, "release_value_if_set(cg, p, TI(QT_L, heap))\n    store_imm_l(cg, 0, slot)", "release_value_if_set(cg, p, TI(QT_L, heap))\n    store_imm_l(cg, 1, slot)"),
+    ("str-from-local-retain", CG, "        return retain_if_aliasing(cg, arg, v)", "        return v"),
+    ("none-local", CG, 'return Val("0", cg.lv_qt[li], cg.lv_heap[li])', 'return Val("1", cg.lv_qt[li], cg.lv_heap[li])'),
+    ("release-all-skip", CG, "    release_all_locals(cg)\n", "    pass\n"),
 ]

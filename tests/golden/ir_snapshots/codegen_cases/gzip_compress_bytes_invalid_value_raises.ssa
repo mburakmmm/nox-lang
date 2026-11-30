@@ -4807,38 +4807,38 @@ export function w $main(w %argc, l %argv) {
     jmp @try_after1
 @try_after1
 @try_end2
-    %t48 =l loadl %t1
+    %t48 =l loadl %t0
     %t49 =w ceql %t48, 0
     jnz %t49, @release_skip38, @release37
 @release37
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t48)
+    %t50 =l sub %t48, 8
+    %t51 =l loadl %t50
+    %t52 =l sub %t51, 1
+    storel %t52, %t50
+    %t54 =l and %t52, 4294967295
+    %t53 =w ceql %t54, 0
+    jnz %t53, @list_free40, @list_free_skip41
+@list_free40
+    call $nox_list_free_payload(l %rt, l %t48, l 8)
+    jmp @list_free_done42
+@list_free_skip41
+    jmp @list_free_done42
+@list_free_done42
     jmp @release_done39
 @release_skip38
     jmp @release_done39
 @release_done39
-    storel 0, %t1
-    %t50 =l loadl %t0
-    %t51 =w ceql %t50, 0
-    jnz %t51, @release_skip41, @release40
-@release40
-    %t52 =l sub %t50, 8
-    %t53 =l loadl %t52
-    %t54 =l sub %t53, 1
-    storel %t54, %t52
-    %t56 =l and %t54, 4294967295
-    %t55 =w ceql %t56, 0
-    jnz %t55, @list_free43, @list_free_skip44
-@list_free43
-    call $nox_list_free_payload(l %rt, l %t50, l 8)
-    jmp @list_free_done45
-@list_free_skip44
-    jmp @list_free_done45
-@list_free_done45
-    jmp @release_done42
-@release_skip41
-    jmp @release_done42
-@release_done42
     storel 0, %t0
+    %t55 =l loadl %t1
+    %t56 =w ceql %t55, 0
+    jnz %t56, @release_skip44, @release43
+@release43
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t55)
+    jmp @release_done45
+@release_skip44
+    jmp @release_done45
+@release_done45
+    storel 0, %t1
     call $nox_runtime_deinit(l %rt)
 @fn_end46
     ret 0

@@ -4805,39 +4805,39 @@ export function l $main_body(l %argp) {
     %t447 =l loadl %t13
     call $printf(l $fmt_int, ..., l %t447)
     call $nox_arena_destroy(l %rt, l %t0)
-    %t448 =l loadl %t12
+    %t448 =l loadl %t7
     %t449 =w ceql %t448, 0
     jnz %t449, @release_skip225, @release224
 @release224
-    call $List_str_release(l %rt, l %t448)
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t448)
     jmp @release_done226
 @release_skip225
     jmp @release_done226
 @release_done226
-    storel 0, %t12
-    %t450 =l loadl %t7
+    storel 0, %t7
+    %t450 =l loadl %t10
     %t451 =w ceql %t450, 0
     jnz %t451, @release_skip228, @release227
 @release227
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t450)
+    call $nox_dict_release(l %rt, l %t450, w 1, w 0, w 0)
     jmp @release_done229
 @release_skip228
     jmp @release_done229
 @release_done229
-    storel 0, %t7
+    storel 0, %t10
     %t452 =l loadl %t11
     call $nox_async_destroy_task(l %rt, l %t452)
     storel 0, %t11
-    %t453 =l loadl %t10
+    %t453 =l loadl %t12
     %t454 =w ceql %t453, 0
     jnz %t454, @release_skip231, @release230
 @release230
-    call $nox_dict_release(l %rt, l %t453, w 1, w 0, w 0)
+    call $List_str_release(l %rt, l %t453)
     jmp @release_done232
 @release_skip231
     jmp @release_done232
 @release_done232
-    storel 0, %t10
+    storel 0, %t12
     call $nox_free(l %rt, l %argp, l 8)
 @fn_end233
     ret 0

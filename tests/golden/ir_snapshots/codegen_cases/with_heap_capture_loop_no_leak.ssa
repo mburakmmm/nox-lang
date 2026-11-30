@@ -4076,42 +4076,42 @@ export function w $main(w %argc, l %argv) {
     call $printf(l $fmt_newline)
     jmp @print_opt_done43
 @print_opt_done43
-    %t81 =l loadl %t2
+    %t81 =l loadl %t1
     %t82 =w ceql %t81, 0
     jnz %t82, @release_skip45, @release44
 @release44
-    call $Resource_release(l %rt, l %t81)
+    %t83 =l sub %t81, 16
+    %t84 =l loadl %t83
+    %t85 =w csgel %t84, 536870912
+    jnz %t85, @str_free_done49, @str_rel_atomic50
+@str_rel_atomic50
+    %t86 =l sub %t81, 16
+    %t87 =l loadl %t86
+    %t88 =l sub %t87, 1
+    storel %t88, %t86
+    %t89 =w cslel %t88, 0
+    jnz %t89, @str_free47, @str_free_skip48
+@str_free47
+    call $nox_str_free_now(l %rt, l %t81)
+    jmp @str_free_done49
+@str_free_skip48
+    jmp @str_free_done49
+@str_free_done49
     jmp @release_done46
 @release_skip45
     jmp @release_done46
 @release_done46
-    storel 0, %t2
-    %t83 =l loadl %t1
-    %t84 =w ceql %t83, 0
-    jnz %t84, @release_skip48, @release47
-@release47
-    %t85 =l sub %t83, 16
-    %t86 =l loadl %t85
-    %t87 =w csgel %t86, 536870912
-    jnz %t87, @str_free_done52, @str_rel_atomic53
-@str_rel_atomic53
-    %t88 =l sub %t83, 16
-    %t89 =l loadl %t88
-    %t90 =l sub %t89, 1
-    storel %t90, %t88
-    %t91 =w cslel %t90, 0
-    jnz %t91, @str_free50, @str_free_skip51
-@str_free50
-    call $nox_str_free_now(l %rt, l %t83)
-    jmp @str_free_done52
-@str_free_skip51
-    jmp @str_free_done52
-@str_free_done52
-    jmp @release_done49
-@release_skip48
-    jmp @release_done49
-@release_done49
     storel 0, %t1
+    %t90 =l loadl %t2
+    %t91 =w ceql %t90, 0
+    jnz %t91, @release_skip52, @release51
+@release51
+    call $Resource_release(l %rt, l %t90)
+    jmp @release_done53
+@release_skip52
+    jmp @release_done53
+@release_done53
+    storel 0, %t2
     %t92 =l loadl %t3
     %t93 =w ceql %t92, 0
     jnz %t93, @release_skip55, @release54

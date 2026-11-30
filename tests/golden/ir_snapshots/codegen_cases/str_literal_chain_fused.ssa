@@ -4864,54 +4864,54 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done233
 @release_done233
     storel 0, %t1
-    %t465 =l loadl %t3
+    %t465 =l loadl %t2
     %t466 =w ceql %t465, 0
     jnz %t466, @release_skip239, @release238
 @release238
-    %t467 =l sub %t465, 8
+    %t467 =l sub %t465, 16
     %t468 =l loadl %t467
-    %t469 =l sub %t468, 1
-    storel %t469, %t467
-    %t471 =l and %t469, 4294967295
-    %t470 =w ceql %t471, 0
-    jnz %t470, @list_free241, @list_free_skip242
-@list_free241
-    call $nox_list_free_payload(l %rt, l %t465, l 8)
-    jmp @list_free_done243
-@list_free_skip242
-    jmp @list_free_done243
-@list_free_done243
+    %t469 =w csgel %t468, 536870912
+    jnz %t469, @str_free_done243, @str_rel_atomic244
+@str_rel_atomic244
+    %t470 =l sub %t465, 16
+    %t471 =l loadl %t470
+    %t472 =l sub %t471, 1
+    storel %t472, %t470
+    %t473 =w cslel %t472, 0
+    jnz %t473, @str_free241, @str_free_skip242
+@str_free241
+    call $nox_str_free_now(l %rt, l %t465)
+    jmp @str_free_done243
+@str_free_skip242
+    jmp @str_free_done243
+@str_free_done243
     jmp @release_done240
 @release_skip239
     jmp @release_done240
 @release_done240
-    storel 0, %t3
-    %t472 =l loadl %t2
-    %t473 =w ceql %t472, 0
-    jnz %t473, @release_skip245, @release244
-@release244
-    %t474 =l sub %t472, 16
-    %t475 =l loadl %t474
-    %t476 =w csgel %t475, 536870912
-    jnz %t476, @str_free_done249, @str_rel_atomic250
-@str_rel_atomic250
-    %t477 =l sub %t472, 16
-    %t478 =l loadl %t477
-    %t479 =l sub %t478, 1
-    storel %t479, %t477
-    %t480 =w cslel %t479, 0
-    jnz %t480, @str_free247, @str_free_skip248
-@str_free247
-    call $nox_str_free_now(l %rt, l %t472)
-    jmp @str_free_done249
-@str_free_skip248
-    jmp @str_free_done249
-@str_free_done249
-    jmp @release_done246
-@release_skip245
-    jmp @release_done246
-@release_done246
     storel 0, %t2
+    %t474 =l loadl %t3
+    %t475 =w ceql %t474, 0
+    jnz %t475, @release_skip246, @release245
+@release245
+    %t476 =l sub %t474, 8
+    %t477 =l loadl %t476
+    %t478 =l sub %t477, 1
+    storel %t478, %t476
+    %t480 =l and %t478, 4294967295
+    %t479 =w ceql %t480, 0
+    jnz %t479, @list_free248, @list_free_skip249
+@list_free248
+    call $nox_list_free_payload(l %rt, l %t474, l 8)
+    jmp @list_free_done250
+@list_free_skip249
+    jmp @list_free_done250
+@list_free_done250
+    jmp @release_done247
+@release_skip246
+    jmp @release_done247
+@release_done247
+    storel 0, %t3
     %t481 =l loadl %t4
     %t482 =w ceql %t481, 0
     jnz %t482, @release_skip252, @release251

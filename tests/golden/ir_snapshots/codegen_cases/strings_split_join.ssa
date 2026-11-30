@@ -4410,7 +4410,7 @@ export function w $main(w %argc, l %argv) {
     call $printf(l $fmt_newline)
     jmp @print_opt_done97
 @print_opt_done97
-    %t197 =l loadl %t2
+    %t197 =l loadl %t0
     %t198 =w ceql %t197, 0
     jnz %t198, @release_skip99, @release98
 @release98
@@ -4419,43 +4419,43 @@ export function w $main(w %argc, l %argv) {
 @release_skip99
     jmp @release_done100
 @release_done100
-    storel 0, %t2
-    %t199 =l loadl %t0
+    storel 0, %t0
+    %t199 =l loadl %t1
     %t200 =w ceql %t199, 0
     jnz %t200, @release_skip102, @release101
 @release101
-    call $List_str_release(l %rt, l %t199)
+    %t201 =l sub %t199, 16
+    %t202 =l loadl %t201
+    %t203 =w csgel %t202, 536870912
+    jnz %t203, @str_free_done106, @str_rel_atomic107
+@str_rel_atomic107
+    %t204 =l sub %t199, 16
+    %t205 =l loadl %t204
+    %t206 =l sub %t205, 1
+    storel %t206, %t204
+    %t207 =w cslel %t206, 0
+    jnz %t207, @str_free104, @str_free_skip105
+@str_free104
+    call $nox_str_free_now(l %rt, l %t199)
+    jmp @str_free_done106
+@str_free_skip105
+    jmp @str_free_done106
+@str_free_done106
     jmp @release_done103
 @release_skip102
     jmp @release_done103
 @release_done103
-    storel 0, %t0
-    %t201 =l loadl %t1
-    %t202 =w ceql %t201, 0
-    jnz %t202, @release_skip105, @release104
-@release104
-    %t203 =l sub %t201, 16
-    %t204 =l loadl %t203
-    %t205 =w csgel %t204, 536870912
-    jnz %t205, @str_free_done109, @str_rel_atomic110
-@str_rel_atomic110
-    %t206 =l sub %t201, 16
-    %t207 =l loadl %t206
-    %t208 =l sub %t207, 1
-    storel %t208, %t206
-    %t209 =w cslel %t208, 0
-    jnz %t209, @str_free107, @str_free_skip108
-@str_free107
-    call $nox_str_free_now(l %rt, l %t201)
-    jmp @str_free_done109
-@str_free_skip108
-    jmp @str_free_done109
-@str_free_done109
-    jmp @release_done106
-@release_skip105
-    jmp @release_done106
-@release_done106
     storel 0, %t1
+    %t208 =l loadl %t2
+    %t209 =w ceql %t208, 0
+    jnz %t209, @release_skip109, @release108
+@release108
+    call $List_str_release(l %rt, l %t208)
+    jmp @release_done110
+@release_skip109
+    jmp @release_done110
+@release_done110
+    storel 0, %t2
     call $nox_runtime_deinit(l %rt)
 @fn_end111
     ret 0

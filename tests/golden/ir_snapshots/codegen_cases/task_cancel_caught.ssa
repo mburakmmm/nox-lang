@@ -4034,19 +4034,19 @@ export function l $main_body(l %argp) {
     jmp @try_after1
 @try_after1
 @try_end2
-    %t107 =l loadl %t2
-    %t108 =w ceql %t107, 0
-    jnz %t108, @release_skip65, @release64
+    %t107 =l loadl %t0
+    call $nox_async_destroy_task(l %rt, l %t107)
+    storel 0, %t0
+    %t108 =l loadl %t2
+    %t109 =w ceql %t108, 0
+    jnz %t109, @release_skip65, @release64
 @release64
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t107)
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t108)
     jmp @release_done66
 @release_skip65
     jmp @release_done66
 @release_done66
     storel 0, %t2
-    %t109 =l loadl %t0
-    call $nox_async_destroy_task(l %rt, l %t109)
-    storel 0, %t0
     call $nox_free(l %rt, l %argp, l 8)
 @fn_end67
     ret 0

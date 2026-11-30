@@ -4085,19 +4085,19 @@ export function l $main_body(l %argp) {
     storel %t145, %t3
     %t190 =l loadl %t3
     call $printf(l $fmt_int, ..., l %t190)
-    %t191 =l loadl %t2
-    %t192 =w ceql %t191, 0
-    jnz %t192, @release_skip112, @release111
+    %t191 =l loadl %t0
+    call $nox_async_destroy_task(l %rt, l %t191)
+    storel 0, %t0
+    %t192 =l loadl %t2
+    %t193 =w ceql %t192, 0
+    jnz %t193, @release_skip112, @release111
 @release111
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t191)
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t192)
     jmp @release_done113
 @release_skip112
     jmp @release_done113
 @release_done113
     storel 0, %t2
-    %t193 =l loadl %t0
-    call $nox_async_destroy_task(l %rt, l %t193)
-    storel 0, %t0
     call $nox_free(l %rt, l %argp, l 8)
 @fn_end114
     ret 0

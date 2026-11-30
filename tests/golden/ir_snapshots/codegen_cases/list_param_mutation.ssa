@@ -5901,17 +5901,17 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done290
 @release_done290
     storel 0, %t0
-    %t585 =l loadl %t5
+    %t585 =l loadl %t1
     %t586 =w ceql %t585, 0
     jnz %t586, @release_skip295, @release294
 @release294
-    call $List_List_priml_release(l %rt, l %t585)
+    call $Bag_release(l %rt, l %t585)
     jmp @release_done296
 @release_skip295
     jmp @release_done296
 @release_done296
-    storel 0, %t5
-    %t587 =l loadl %t7
+    storel 0, %t1
+    %t587 =l loadl %t2
     %t588 =w ceql %t587, 0
     jnz %t588, @release_skip298, @release297
 @release297
@@ -5932,50 +5932,50 @@ export function w $main(w %argc, l %argv) {
 @release_skip298
     jmp @release_done299
 @release_done299
-    storel 0, %t7
-    %t594 =l loadl %t1
+    storel 0, %t2
+    %t594 =l loadl %t3
     %t595 =w ceql %t594, 0
     jnz %t595, @release_skip304, @release303
 @release303
-    call $Bag_release(l %rt, l %t594)
+    call $List_str_release(l %rt, l %t594)
     jmp @release_done305
 @release_skip304
     jmp @release_done305
 @release_done305
-    storel 0, %t1
-    %t596 =l loadl %t3
+    storel 0, %t3
+    %t596 =l loadl %t4
     %t597 =w ceql %t596, 0
     jnz %t597, @release_skip307, @release306
 @release306
-    call $List_str_release(l %rt, l %t596)
+    %t598 =l sub %t596, 8
+    %t599 =l loadl %t598
+    %t600 =l sub %t599, 1
+    storel %t600, %t598
+    %t602 =l and %t600, 4294967295
+    %t601 =w ceql %t602, 0
+    jnz %t601, @list_free309, @list_free_skip310
+@list_free309
+    call $nox_list_free_payload(l %rt, l %t596, l 8)
+    jmp @list_free_done311
+@list_free_skip310
+    jmp @list_free_done311
+@list_free_done311
     jmp @release_done308
 @release_skip307
     jmp @release_done308
 @release_done308
-    storel 0, %t3
-    %t598 =l loadl %t8
-    %t599 =w ceql %t598, 0
-    jnz %t599, @release_skip310, @release309
-@release309
-    %t600 =l sub %t598, 8
-    %t601 =l loadl %t600
-    %t602 =l sub %t601, 1
-    storel %t602, %t600
-    %t604 =l and %t602, 4294967295
-    %t603 =w ceql %t604, 0
-    jnz %t603, @list_free312, @list_free_skip313
-@list_free312
-    call $nox_list_free_payload(l %rt, l %t598, l 8)
-    jmp @list_free_done314
-@list_free_skip313
-    jmp @list_free_done314
-@list_free_done314
-    jmp @release_done311
-@release_skip310
-    jmp @release_done311
-@release_done311
-    storel 0, %t8
-    %t605 =l loadl %t2
+    storel 0, %t4
+    %t603 =l loadl %t5
+    %t604 =w ceql %t603, 0
+    jnz %t604, @release_skip313, @release312
+@release312
+    call $List_List_priml_release(l %rt, l %t603)
+    jmp @release_done314
+@release_skip313
+    jmp @release_done314
+@release_done314
+    storel 0, %t5
+    %t605 =l loadl %t6
     %t606 =w ceql %t605, 0
     jnz %t606, @release_skip316, @release315
 @release315
@@ -5996,8 +5996,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip316
     jmp @release_done317
 @release_done317
-    storel 0, %t2
-    %t612 =l loadl %t4
+    storel 0, %t6
+    %t612 =l loadl %t7
     %t613 =w ceql %t612, 0
     jnz %t613, @release_skip322, @release321
 @release321
@@ -6018,8 +6018,8 @@ export function w $main(w %argc, l %argv) {
 @release_skip322
     jmp @release_done323
 @release_done323
-    storel 0, %t4
-    %t619 =l loadl %t6
+    storel 0, %t7
+    %t619 =l loadl %t8
     %t620 =w ceql %t619, 0
     jnz %t620, @release_skip328, @release327
 @release327
@@ -6040,7 +6040,7 @@ export function w $main(w %argc, l %argv) {
 @release_skip328
     jmp @release_done329
 @release_done329
-    storel 0, %t6
+    storel 0, %t8
     call $nox_runtime_deinit(l %rt)
 @fn_end333
     ret 0
