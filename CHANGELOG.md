@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.133] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2b (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de sınıf metod çağrılarını üretir (`genMethodCall`): kalıtıma katılmayan sınıfta doğrudan `$Sahip_metod` çağrısı (`must_not_raise` ise istisna denetimi atlanır), vtable'lı sınıfta tag sonrası vtable işaretçisi + yuva üzerinden dolaylı çağrı (her zaman istisna denetimi), metod imzası sahip sınıfın tanımından, geçici alıcı ve geçici argümanların bırakılması, skaler/str/sınıf argüman ve dönüşü. Kapsam dışı (why): `super()`, düz enum alıcısı, str/liste/sözlük/görev metodları (`method:recv-kind`), işlev tipli alan çağrısı, tüketen `_c` klonu (`call:consume`), eşzamanlı modüller. Kapı: `cg_main/m_methods` iki backend'de birebir; 8 yeni mutant (1 eşdeğer kaldırıldı).
+
 ## [2.2.132] - 2026-12-01
 
 ### Eklenenler

@@ -1,0 +1,84 @@
+# Selfhost 4.4b-2b: `$main`de sınıf metod çağrıları — doğrudan (`$Sahip_metod`, `must_not_raise` ise denetimsiz), kalıtılan metod (sahip sembolü),
+# vtable üzerinden dolaylı çağrı (her zaman istisna denetimi), str/int/sınıf argüman ve dönüşü, `None` dönüşlü metod deyim olarak, geçici alıcının
+# ve geçici dönüşün bırakılması, fırlatabilen metod.
+class Box:
+    label: str
+    n: int
+
+    def __init__(self, label: str, n: int) -> None:
+        self.label = label
+        self.n = n
+
+    def size(self) -> int:
+        return self.n
+
+    def tagged(self, suffix: str) -> str:
+        return self.label + suffix
+
+    def bump(self, k: int) -> None:
+        self.n = self.n + k
+
+    def split(self, d: int) -> int:
+        return self.n // d
+
+    def twin(self) -> Box:
+        return Box(self.label + "2", self.n)
+
+    def scale(self, f: float) -> float:
+        return f * 2.0
+
+class Plain:
+    tag: str
+    v: int
+
+    def __init__(self, tag: str, v: int) -> None:
+        self.tag = tag
+        self.v = v
+
+    def get(self) -> int:
+        return self.v
+
+    def div(self, d: int) -> int:
+        return self.v // d
+
+class Shape:
+    name: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def area(self) -> int:
+        return 0
+
+    def describe(self) -> str:
+        return self.name
+
+class Sq(Shape):
+    def area(self) -> int:
+        return 4
+
+class Sub(Box):
+    def extra(self) -> int:
+        return 7
+
+mb_b: Box = Box("b", 3)
+print(mb_b.size())
+print(mb_b.tagged("!"))
+print(mb_b.tagged(mb_b.label))
+mb_b.bump(2)
+print(mb_b.size())
+print(mb_b.split(2))
+mb_t: Box = mb_b.twin()
+print(mb_t.label)
+print(mb_b.twin().size())
+print(Box("tmp", 9).size())
+print(mb_b.scale(3))
+mb_s: Shape = Sq("sq")
+print(mb_s.area())
+print(mb_s.describe())
+mb_u: Sub = Sub("u", 1)
+print(mb_u.size())
+print(mb_u.extra())
+mb_p: Plain = Plain("p", 8)
+print(mb_p.get())
+print(mb_p.div(2))

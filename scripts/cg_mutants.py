@@ -275,4 +275,14 @@ MUTANTS = [
     ("release-temp-class", CG, "    if is_heap_managed(v.heap) and not v.pinned and is_temporary_expr(cg, e):", "    if v.heap == HEAP_STR and not v.pinned and is_temporary_expr(cg, e):"),
     ("defined-methods", CG, '            cg.defined.append(cg.cis[k].name + "_" + fd_name(cg, stmt_at(a, ms, m)))', "            pass"),
     ("local-class-cls", CG, "            cg.lv_cls[len(cg.lv_cls) - 1] = t.cls", "            pass"),
+    # 4.4b-2b (v2.2.133): sınıf metod çağrıları (`genMethodCall`: doğrudan / vtable).
+    # meth-owner eşdeğer mutant (kaldırıldı): tekli/çoklu kalıtıma katılan her sınıf vtable'lıdır; doğrudan yolda sahip = alıcının sınıfı.
+    ("meth-vt-off", CG, "        op2imm(cg, va, QT_L, \"add\", obj.text, TAG_SIZE)\n        vp: str", "        op2imm(cg, va, QT_L, \"add\", obj.text, 0)\n        vp: str"),
+    ("meth-vt-slot", CG, "op2imm(cg, sa, QT_L, \"add\", vp, info.m_slot[mj] * 8)", "op2imm(cg, sa, QT_L, \"add\", vp, info.m_slot[mj] * 4)"),
+    ("meth-vt-check", CG, "    if info.has_vtable:\n        emit_exception_check(cg)\n    else:", "    if False:\n        emit_exception_check(cg)\n    else:"),
+    ("meth-mnr", CG, '        j: int = ca_find(cg, cg.ca, owner + "_" + attr)\n        if j < 0 or not cg.ca.mnr[j]:', '        j: int = ca_find(cg, cg.ca, owner + "_" + attr)\n        if j < 0:'),
+    ("meth-recv-release", CG, "    release_if_temporary(cg, oe, obj)\n    release_temporary_args(cg, args, vals)\n    if info.has_vtable:", "    release_temporary_args(cg, args, vals)\n    if info.has_vtable:"),
+    ("meth-arg-convert", CG, "        vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt))\n    rt: TI = resolve_type(cg, a.n[fd + ", "        vals.append(gen_arg_for_target(cg, stmt_at(a, args, i), pt))\n    rt: TI = resolve_type(cg, a.n[fd + "),
+    ("meth-self-arg", CG, '    ts: list[str] = ["%rt", obj.text]', '    ts: list[str] = ["%rt", "0"]'),
+    ("meth-ret-cls", CG, "        return val_s(\"0\", QT_W)\n    return val_of_ti(res, rt)\n\n# `local_escape", "        return val_s(\"0\", QT_W)\n    return Val(res, rt.qt, rt.heap)\n\n# `local_escape"),
 ]

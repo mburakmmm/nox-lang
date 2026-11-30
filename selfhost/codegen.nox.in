@@ -1,7 +1,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4b-2a (`$main` skaler/str/sınıf yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-2b (`$main` skaler/str/sınıf yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -1405,6 +1405,10 @@ def user_fn_name(cg: Cg, name: str) -> str:
 def gen_call(cg: Cg, c: int) -> Val:
     a: Ast = cg.a
     callee: int = a.n[c + {{O:Call.callee}}]
+    if a.n[callee] == {{T:Expr.attribute}}:
+        if nox_attr_intrinsic(cg, callee) >= 0:
+            raise unsup(cg, "call:intrinsic")
+        return gen_method_call(cg, c, a.n[callee + 1])
     if a.n[callee] != {{T:Expr.identifier}}:
         raise unsup(cg, "call:callee")
     name: str = ast_name(cg, callee, 1)
@@ -1607,6 +1611,94 @@ def gen_field_read(cg: Cg, att: int) -> Val:
     v: Val = val_of_ti(res, ft)
     v.fixed = ft.fixed
     return v
+
+# ---- 4.4b-2b metod çağrıları (`calls.genMethodCall`: sınıf alıcısı; str/liste/sözlük/görev metodları, `super()`, düz enum alıcısı, işlev tipli alan
+# çağrısı sonraki dilimlerde) ----
+# Metodun `<sahip>` sınıfındaki tanımı (FuncDef düğümü) ya da -1.
+def method_fd(cg: Cg, owner: str, mname: str) -> int:
+    a: Ast = cg.a
+    oi: int = ci_find(cg, owner)
+    if oi < 0:
+        return -1
+    ms: int = sl_at(a, cg.cis[oi].node, {{O:ClassDef.methods}})
+    r: int = -1
+    for i in range(pky(ms)):
+        if fd_name(cg, stmt_at(a, ms, i)) == mname:
+            r = stmt_at(a, ms, i)
+    return r
+
+def gen_method_call(cg: Cg, c: int, att: int) -> Val:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "method:dyn-share")
+    if not cg.ca_ok:
+        raise unsup(cg, "call:analysis")
+    oe: int = a.n[att + {{O:Attribute.obj}}]
+    if a.n[oe] == {{T:Expr.call}}:
+        rce: int = a.n[a.n[oe + 1] + {{O:Call.callee}}]
+        if a.n[rce] == {{T:Expr.identifier}}:
+            rn: str = ast_name(cg, rce, 1)
+            if rn == "super" or rn == "__nox_flat":
+                raise unsup(cg, "method:" + rn)
+    args: int = call_args_plain(cg, c)
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap != HK_CLASS:
+        raise unsup(cg, "method:recv-kind")
+    ci: int = ci_find(cg, obj.cls)
+    info: CI = cg.cis[ci]
+    attr: str = ast_name(cg, att, {{O:Attribute.attr}})
+    mj: int = ci_method(info, attr)
+    if mj < 0:
+        raise unsup(cg, "method:field-call")
+    owner: str = info.m_owner[mj]
+    fd: int = method_fd(cg, owner, attr)
+    if fd < 0:
+        raise unsup(cg, "method:def")
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if pky(ps) - 1 != pky(args):
+        raise unsup(cg, "method:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i + 1) + {{O:Param.type_expr}}])
+        vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt))
+    rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+    res: str = ""
+    if rt.qt != QT_NONE:
+        call_val_heap(cg, rt)
+        res = new_temp(cg)
+    if not info.has_vtable:
+        # `consumeCallArgs(<sahip>_<metod>)`: taze yığın argümanında tüketen `_c` klonu seçilebilir (`func_consumed`) — kapsam dışı.
+        for i in range(len(vals)):
+            if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+                raise unsup(cg, "call:consume")
+    qs: list[int] = [QT_L, QT_L]
+    ts: list[str] = ["%rt", obj.text]
+    for i in range(len(vals)):
+        qs.append(vals[i].qt)
+        ts.append(vals[i].text)
+    if info.has_vtable:
+        va: str = new_temp(cg)
+        op2imm(cg, va, QT_L, "add", obj.text, TAG_SIZE)
+        vp: str = new_temp(cg)
+        load_l(cg, vp, va)
+        sa: str = new_temp(cg)
+        op2imm(cg, sa, QT_L, "add", vp, info.m_slot[mj] * 8)
+        fp: str = new_temp(cg)
+        load_l(cg, fp, sa)
+        call(cg, res, rt.qt, fp, qs, ts)
+    else:
+        call(cg, res, rt.qt, "$" + owner + "_" + attr, qs, ts)
+    release_if_temporary(cg, oe, obj)
+    release_temporary_args(cg, args, vals)
+    if info.has_vtable:
+        emit_exception_check(cg)
+    else:
+        j: int = ca_find(cg, cg.ca, owner + "_" + attr)
+        if j < 0 or not cg.ca.mnr[j]:
+            emit_exception_check(cg)
+    if rt.qt == QT_NONE:
+        return val_s("0", QT_W)
+    return val_of_ti(res, rt)
 
 # `local_escape.classSafeForStackAlloc`.
 def class_safe_for_stack(info: CI) -> bool:
