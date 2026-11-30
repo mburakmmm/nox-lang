@@ -68,7 +68,7 @@ check_out() {
     echo "  unsupported>0 (CG_STRICT=1)"
   fi
   case "$label" in
-    "main m "*|"class "*)
+    "main m "*|"class "*|"classeq "*)
       # `--expect`: kalıba uyan Zig işlev/verilerinin HEPSİ Nox'ta üretilmeli (4.1: m_* dosyalarında `$main`; 4.2: sınıf makinesi).
       if [ "$(field "$out" missing)" != 0 ]; then
         rc=1
@@ -103,6 +103,8 @@ for bk in qbe llvm; do
   add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/u_*.nox"
   # 4.2a: sınıf makinesi (release + vtable + sınıf adı/release dispatch + List_*_release) — sınıf fixture'ları + prelude (her dosyada).
   add_job "class $bk" "$BIN cg-diff ir --per-fn --summary $CLASS_EXPECT --backend $bk tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
+  # 4.2c: `$X_eq` + `List_*_eq`/`Dict_*_eq` — async modüller hariç (paylaşımlı kilit analizi 4.7: `eq:dyn-share`).
+  add_job "classeq $bk" "$BIN cg-diff ir --per-fn --summary --expect '*_eq' --backend $bk tests/fixtures/cg_main/m_*.nox tests/fixtures/cg_class/k_[!a]*.nox"
   # Modül kipi (üretim yolu): kapsam dışı modül `unsupported` sayılır; fark ya da Nox iç hatası olmamalı.
   add_job "module $bk" "$BIN cg-diff ir --summary --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "fixtures $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/golden/codegen_cases/*.nox tests/golden/typecheck_cases/*.nox tests/fixtures/ck_close/*.nox"

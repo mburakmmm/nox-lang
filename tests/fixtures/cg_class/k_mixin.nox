@@ -1,0 +1,55 @@
+# 4.2c: çoklu kalıtım — bileşen geneli alan/metod yuvası renklendirmesi (aynı ad aynı yuva), mixin alanlarının alt sınıfa eklenmesi,
+# elmas (ortak taban tek kopya), bileşen dışı sınıf (eski düzen), mixin tipli alan (dinamik release) ve trace/gc_free/eq.
+class Named:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def label(self) -> str:
+        return self.name
+
+class Sized:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def big(self) -> bool:
+        return self.size > 10
+
+class Base:
+    def __init__(self, id: int) -> None:
+        self.id = id
+
+    def label(self) -> str:
+        return "base"
+
+class Item(Base, Named, Sized):
+    def __init__(self, id: int, name: str, size: int) -> None:
+        self.id = id
+        self.name = name
+        self.size = size
+        self.tags: list[str] = []
+
+class Box(Named, Sized):
+    def __init__(self, name: str, size: int) -> None:
+        self.name = name
+        self.size = size
+
+    def label(self) -> str:
+        return "box"
+
+class Shelf:
+    def __init__(self, n: Named, items: list[Item]) -> None:
+        self.n = n
+        self.items = items
+
+print(1)
+
+# Mixin, onu kullanan sınıftan SONRA tanımlı: kayıt mixin'in hazır olmasını beklemeli (alanları `addMixinFields` ile gelir).
+class Late(Base, Tagged):
+    def __init__(self, id: int, tag: str) -> None:
+        self.id = id
+        self.tag = tag
+
+class Tagged:
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+        self.hits = 0

@@ -12,8 +12,8 @@
 | 4.1b Skaler ifadeler | v2.2.122 | ✔ `print(<ifade>)` genel dağıtımı (str/int/bool/float/None) + int/bool/str değişmezleri, tekli `-`/`not`/`~`, ikili `+ - * /`, sabit pozitif bölenli `// %`, float `// % **`, karşılaştırmalar, bitsel `& | ^`, kısa devre `and`/`or` (phi); `m_*` 11 dosya iki backend birebir; 33/33 mutant (`convert-w2d` 4.2ye ertelendi: yol yalnız sabit genişlikle erişilebilir) |
 | 4.2a Tip düzeni + release | v2.2.123 | ✔ `resolveType`, sınıf kaydı (`class_id` = Zig `swapRemove` sırası), alan düzeni (varsayılan/`@repr("C")`/`@packed`), kalıtım/vtable yuvaları, döngüsel sınıflar; `$X_release` (+`__del__`), `$X_vtable`, release/ad dispatch, `$List_*_release` kuyruğu, `mangleNonAsciiSymbols`; `cg_class/` 8 + `cg_main` iki backend birebir, `missing=0`; geniş korpus 761 dosya fark yok; 60/60 mutant |
 | 4.2b Döngü çözücü + jenerik tipler | v2.2.124 | ✔ `$X_trace` (hızlı yol + list/dict/iç içe liste iki geçişli), `$X_gc_free`, trace/gc_free dispatch'leri; jenerik (`Box[int]`, iç içe, from-import, noktalı) ve nitelikli sınıf tipleri; `cg_class/` 9 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 34 222); 74/74 mutant |
-| 4.2c | — | sıradaki: `eq` (sınıf/list/dict kuyrukları: `genClassEq`, `genEqCompareOrJump`, `emitNonNullEq`, `genNullSafeEq`, `genListEq`, `genDictEq`) + çoklu kalıtım (`mi_layout.compute`, mixin alanları) |
-| 4.3 Deyim/ifade | — | (yerel değişkenler, `float` değişmezi, `mod_cache`) |
+| 4.2c Eşitlik + çoklu kalıtım | v2.2.125 | ✔ `$X_eq` (kullanıcı `__eq__` doğrudan/vtable, alan alana + dar yükleme), `List_*_eq`/`Dict_*_eq` kuyrukları, `mi_layout` renklendirmesi + mixin alanları/boyutu/yuvaları, LLVM dolaylı çağrı; `cg_class/` 11 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 44 452, LLVM = QBE); 92/92 mutant. 4.2 TAMAM |
+| 4.3 Deyim/ifade | — | sıradaki (yerel değişkenler, `float` değişmezi, `mod_cache`, str birleştirme/karşılaştırma, `genNullSafeEq`) |
 
 ## Mimari (4.0'da kurulan)
 
@@ -108,11 +108,20 @@
   4.4'e dek fixture'larda `print` kullanmamalı).
 - zsh'ta `E="--expect a --expect b"; cmd $E` tek argüman geçer; kapı komutlarını `bash` dizisiyle ya da betik üzerinden çalıştır.
 
-## Sıradaki (4.2c) başlangıç notu
+## 4.2c'da kurulanlar (v2.2.125) ve bilinçli olarak sonraya kalanlar
 
-- `genClassEq` (+ `classEqInlineEligible`/`userEqMethod`/`anyClassHasUserEq`, `genEqCompareOrJump`, `emitNonNullEq`, `genNullSafeEq`), `eqMangleFor`/`dictEqMangle`,
-  `list_eq_queue`/`dict_eq_queue` (`$main`den sonra birlikte tüketilir; `genListEq`/`genDictEq`). `CLASS_EXPECT`e `*_eq` eklenir. Kullanıcı `__eq__` metodu
-  çağrısı Zig'in tanımladığı ama Nox'un üretmediği bir sembolse LLVM declare hesabında önceden tanımlı sayılmalı (4.2a `__del__` deseni).
-- `mi_layout.compute` (renklendirme: alan/metod yuvaları), `addMixinFields`, `miFieldOffset`, `classTotalSize`in MI dalı; `register_all_classes`taki
-  `class:mixin` why'ı kalkar (geniş korpusta 5 dosya), `computeCyclicClasses` mixin tabanlarını da alt ağaca katar.
-- Not: üst düzey `x: int = ...` modül globalidir (4.6); yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4/4.6) gerektirir.
+- `user_eq` (CI): `__eq__(self, other: <Sınıf>) -> bool` imzası yalnız `__eq__` için çözülür (`user_eq_sig`), tabandan miras alınır; düz sınıfta `$Sahip___eq__`
+  doğrudan çağrılır (LLVM declare hesabında önceden tanımlı sayılır), kalıtımlıda vtable yuvasından dolaylı çağrı.
+- Eşitlik kuyrukları `$main`den sonra, `List_*_release` kuyruğundan sonra; Zig gibi önce ÇEK sonra ÜRET (üretim kuyruğa yeni öğe ekleyebilir).
+- `eq_dyn_risk`: async ve havuzsuz modülde eşitlik öğeleri kapsam dışı (`eq:dyn-share`; geniş korpusta 1545 öğe) — Zig'in paylaşımlı kilit kümelerini
+  belirleyen analiz (`sharedGlobalsKind`/`crossingSafe`/`makeAllClassesDyn`) 4.6/4.7'de taşınınca kalkar. `classeq` kapısı bu yüzden `k_async` ve `u_*`
+  dosyalarını içermez (`k_[!a]*`).
+- `genNullSafeEq`/`genClassEqInline`/`anyClassHasUserEq` `==` ifade sitelerine aittir (4.3).
+- LLVM dikişi: dolaylı çağrı `inttoptr` (callee temp argüman `ptrtoint`lerinden önce); `call_variadic`in dolaylı dalı Zig'de de kullanılmadığı için `why` kalır.
+
+## Sıradaki (4.3) başlangıç notu
+
+- Plan: deyim/ifade (`stmt.zig`/`expr.zig` gövdesi): yerel değişkenler (`VarInfo`, alloc yuvaları), `float` değişmezi (`d_<en kısa ondalık>`), `mod_cache`,
+  str birleştirme/karşılaştırma ve f-string, `==` siteleri (`genNullSafeEq`, `genClassEqInline`). Yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4) ister:
+  4.3 kapısı `$main` içindeki gevşek deyimlerle (`x: int = ...` modül düzeyinde global = 4.6!) sınırlı kalır — önce hangi yerel/deyimlerin `$main`de
+  global olmadığını (`stmtRunsInGlobalInit`, `collectModuleGlobals`) netleştir.

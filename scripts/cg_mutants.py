@@ -14,6 +14,9 @@ GATES = [
     # 4.2a: sınıf makinesi (`--expect`: kalıba uyan Zig öğelerinin hepsi Nox'ta üretilmeli; `cg_regress.sh` CLASS_EXPECT ile aynı).
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary"] + CLASS_EXPECT + ["--backend", "qbe", "tests/fixtures/cg_main/*.nox", "tests/fixtures/cg_class/*.nox"],
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary"] + CLASS_EXPECT + ["--backend", "llvm", "tests/fixtures/cg_main/*.nox", "tests/fixtures/cg_class/*.nox"],
+    # 4.2c: eşitlik (async modüller hariç; `cg_regress.sh` `classeq` işiyle aynı).
+    ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--expect", "*_eq", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox", "tests/fixtures/cg_class/k_[!a]*.nox"],
+    ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--expect", "*_eq", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox", "tests/fixtures/cg_class/k_[!a]*.nox"],
 ]
 
 CG = "codegen.nox"
@@ -102,4 +105,25 @@ MUTANTS = [
     ("mangle-generic-sep", CG, 'out: str = base + "__"', 'out: str = base + "_"'),
     ("qualified-join", CG, "        out = out + sym_str(cg, full[i])", '        out = out + sym_str(cg, full[i]) + "x"'),
     ("from-import-generic", CG, "fgb: str = from_import_of(cg, gn)", 'fgb: str = ""'),
+    # 4.2c (v2.2.125): yapısal eşitlik (sınıf/list/dict kuyrukları), çoklu kalıtım düzeni, LLVM dolaylı çağrı.
+    ("mi-color-first", CG, "c: int = 0\n        busy: bool = True", "c: int = 1\n        busy: bool = True"),
+    ("mi-parent-mixin", CG, "ps.append(idx.vv[em])", "pass"),
+    ("mi-total-size", CG, "if info.f_off[k] + FIELD_SLOT_SIZE > end:", "if info.f_off[k] > end:"),
+    ("mixin-inherit", CG, "set_add(cg, cg.inherit, mxi[k])", "pass"),
+    # EŞDEĞER (çıkarıldı): mixin hazır olma koşulu — denetleyici sınıfları kod üretecine zaten mixin önce sırasıyla verir; geç tanımlı mixin
+    # (`k_mixin.nox` `Late`/`Tagged`) ile de çıktı değişmez: ("mixin-ready", CG, "                    ready = False", "                    ready = ready"),
+    ("eq-user-sym", CG, '"$" + info.m_owner[j] + "___eq__"', '"$" + info.m_owner[j] + "__eq"'),
+    ("eq-vtable-slot", CG, 'op2imm(cg, sa, QT_L, "add", vtp, info.m_slot[j] * 8)', 'op2imm(cg, sa, QT_L, "add", vtp, info.m_slot[j] * 16)'),
+    ("eq-null-both", CG, 'op2(cg, both, QT_W, "and", a_null, b_null)', 'op2(cg, both, QT_W, "or", a_null, b_null)'),
+    ("eq-boxed-float", CG, 'elif elem_qt == QT_D:\n            mnem = "ceqd"', 'elif elem_qt == QT_D:\n            mnem = "ceql"'),
+    ("eq-str-call", CG, '"$nox_str_eq"', '"$nox_str_cmp"'),
+    ("list-eq-stride", CG, 'op2imm(cg, off, QT_L, "mul", idx_cur, qt_size(elem_qt))', 'op2imm(cg, off, QT_L, "mul", idx_cur, 8)'),
+    ("list-eq-phi", CG, 'phi(cg, idx_cur, QT_L, init_l, "0", back_l, idx_next)', 'phi(cg, idx_cur, QT_L, init_l, "1", back_l, idx_next)'),
+    ("dict-eq-float", CG, 'vkind = "1"', 'vkind = "0"'),
+    ("dict-mangle-float", CG, 'return "float"', 'return "int"'),
+    ("narrow-u16", CG, 'if nm == "u16":\n            load_narrow(cg, dst, addr, "uh", False)', 'if nm == "u16":\n            load_narrow(cg, dst, addr, "sh", False)'),
+    ("list-elem-bool", CG, 'if eq_t == QT_B:\n        load_narrow(cg, dst, addr, "ub", False)', 'if eq_t == QT_B:\n        load_narrow(cg, dst, addr, "sb", False)'),
+    ("eq-dyn-risk", CG, "cg.eq_dyn_risk = module_uses(cg, body, 0) and not module_uses(cg, body, 1)", "cg.eq_dyn_risk = False"),
+    ("indirect-callee", CG, '" = inttoptr i64 " + fn + " to ptr', '" = bitcast i64 " + fn + " to ptr'),
+    ("classeq-mismatch", CG, 'label(cg, mismatch)\n    ret(cg, True, "0")', 'label(cg, mismatch)\n    ret(cg, True, "2")'),
 ]

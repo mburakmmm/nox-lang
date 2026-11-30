@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.125] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.2c (yalnız `noxc-nightly`) — 4.2 tamamlandı:** Nox kod üreteci yapısal eşitliği ve çoklu kalıtım düzenini üretir: her sınıf için `$<Sınıf>_eq` (kullanıcı `__eq__(self, other: <Sınıf>) -> bool` varsa ona devreder — düz sınıfta doğrudan, kalıtımlıda vtable üzerinden; yoksa alan alana, `@repr("C")`/`@packed` dar yüklemeleriyle), tembel `$List_*_eq` (döngü sayacı `phi`) ve `$Dict_*_eq` (`nox_dict_eq` değer türü) kuyrukları; `mi_layout` (mixin içeren kalıtım bileşenlerinde alan/metod adlarının açgözlü renklendirmesi), mixin alanları, MI toplam boyutu ve vtable yuvaları, döngüsel sınıf analizinde mixin tabanları. LLVM dikişi dolaylı çağrıyı (`inttoptr`) üretir: kapanış alanı release'i ve vtable `__eq__` artık iki backend'de. Kapı: `cg_class/` 11 + `cg_main` iki backend'de birebir (`class` ve yeni `classeq` işleri, `missing=0`); geniş korpus 761 dosya iki backend'de fark yok, Nox işlevleri 34 222 → 44 452 (LLVM = QBE); mutasyon turu 92/92 (10 dk; 1 eşdeğer mutant — mixin hazır olma koşulu, denetleyici sırası — çıkarıldı). Kapsam dışı (4.7): async ve havuzsuz modüllerde eşitlik (paylaşımlı kilit analizi, `eq:dyn-share`).
+
 ## [2.2.124] - 2026-11-30
 
 ### Eklenenler
