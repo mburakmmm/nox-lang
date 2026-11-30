@@ -9,6 +9,7 @@ Tek kaynaktan türetilenler (elle çoğaltılmaz; ast.zig/token.zig değişince 
   {{SZ:Yapi}}       yapı düğümünün sözcük sayısı (kopyalama için)
   {{FROM_AST}}      şablonda kullanılan `mk_*`/`Ast`/yazıcı adlarının `from ast_schema import ...` satırı
   {{NONE}}          `opt(str)`/`opt(slice)` "yok" işareti
+  {{RESERVED_SYMBOLS}} `compiler/codegen_qbe/reserved_symbols.zig` ad listesi (`list[str]` değişmezi)
 
 Kullanım: scripts/gen_selfhost_parser.py          (selfhost/parser.nox'u yazar)
           scripts/gen_selfhost_parser.py --check  (güncel değilse çıkış 1; precheck/CI)
@@ -60,6 +61,17 @@ def build_tables(types):
     return tags, offs, enums, sizes
 
 
+def reserved_symbols_literal():
+    """`{{RESERVED_SYMBOLS}}`: `compiler/codegen_qbe/reserved_symbols.zig` `names` dizisi (kullanıcı işlevi `nox_user_` öneki), Nox `list[str]` değişmezi olarak."""
+    src = open(os.path.join(ROOT, "compiler/codegen_qbe/reserved_symbols.zig"), encoding="utf-8").read()
+    m = re.search(r"pub const names = \[_\]\[\]const u8\{(.*?)\n\};", src, re.S)
+    if not m:
+        raise SystemExit("gen_selfhost_parser: reserved_symbols.zig `names` bulunamadı")
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    names = re.findall(r'"([^"\\]*)"', body)
+    return "[" + ", ".join('"' + n + '"' for n in names) + "]"
+
+
 def generate(template):
     types = ga.load_schema()
     tags, offs, enums, sizes = build_tables(types)
@@ -80,6 +92,8 @@ def generate(template):
     out = re.sub(r"\{\{SZ:([A-Za-z_.]+)\}\}", sub(sizes, "yapı boyutu"), out)
     out = re.sub(r"\{\{E:([A-Za-z_.]+)\}\}", sub(enums, "enum değeri"), out)
     out = out.replace("{{NONE}}", str(ga.NONE))
+    if "{{RESERVED_SYMBOLS}}" in out:
+        out = out.replace("{{RESERVED_SYMBOLS}}", reserved_symbols_literal())
     names = sorted(set(re.findall(r"\b(mk_[A-Za-z_]+)\b", out)))
     names += ["Ast", "dump_module", "put", "at"]
     out = out.replace("{{FROM_AST}}", "from ast_schema import " + ", ".join(sorted(set(names))))

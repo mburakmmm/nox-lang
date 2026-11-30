@@ -156,7 +156,7 @@ MUTANTS = [
     ("concat-n-stride", CG, 'op2imm(cg, tag_addr, QT_L, "add", slot, 16 * k)', 'op2imm(cg, tag_addr, QT_L, "add", slot, 8 * k)'),
     ("fstring-int-fast", CG, "if av.heap == HEAP_NONE and av.qt == QT_L and av.fixed < 0:", "if av.heap == HEAP_NONE and av.qt == QT_L and False:"),
     ("str-bool-true", CG, 'emit_string_literal_text(cg, "True")', 'emit_string_literal_text(cg, "true")'),
-    ("print-release", CG, "    release_if_temporary(cg, e, v)", "    pass"),
+    ("print-release", CG, "    gen_print(cg, v)\n    # Geçici bir yığın değeri (birleştirme / `str(x)` sonucu) basıldıktan sonra bırakılır (`releaseIfTemporary`).\n    release_if_temporary(cg, e, v)", "    gen_print(cg, v)\n    pass"),
     ("repeat-release-expr", CG, "            sv = r0\n            se = re", "            sv = r0\n            se = le"),
     ("literal-chain-count", CG, "return has_lit and count >= 2", "return has_lit and count >= 3"),
     # 4.4b (v2.2.128): `$main` str yerelleri — yuva sıfırlama, retain (takma ad), eski değer bırakma, `nox_str_append`, kapsam sonu bırakma (eklenme sırası).
@@ -216,4 +216,19 @@ MUTANTS = [
     ("an-init-flag", CG, 'FI(sym, ctx != "" and fd_name(cg, fd) == "__init__")', "FI(sym, False)"),
     ("an-inl-generic", CG, "    if cg.a.n[fd + 10] != 0 or is_generic_fn(cg, fd):", "    if cg.a.n[fd + 10] != 0:"),
     ("an-async-skip", CG, '            if a.n[p + 10] == 0:\n                ca_func(cg, ca, p, fd_name(cg, p), "", fns, exts)', '            if True:\n                ca_func(cg, ca, p, fd_name(cg, p), "", fns, exts)'),
+    # 4.4a-2 (v2.2.130): `$main`de kullanıcı işlevi / extern çağrıları, `emitPendingQuery`/`emitExceptionCheck`, `userFnName`, LLVM `printf` bildirimi.
+    ("call-mnr-skip", CG, "    if j < 0 or not cg.ca.mnr[j]:\n        emit_exception_check(cg)", "    if j < 0:\n        emit_exception_check(cg)"),
+    ("call-mnr-never", CG, "    if j < 0 or not cg.ca.mnr[j]:\n        emit_exception_check(cg)", "    if False:\n        emit_exception_check(cg)"),
+    ("pending-flag-off", CG, 'op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)', 'op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_PENDING_BACK)'),
+    ("pending-phi", CG, "phi(cg, pending, QT_W, fast_l, fast, slow_l, slow)", "phi(cg, pending, QT_W, fast_l, slow, slow_l, fast)"),
+    ("pending-cnel", CG, 'op2imm(cg, fast, QT_W, "cnel", exc, 0)', 'op2imm(cg, fast, QT_W, "ceql", exc, 0)'),
+    ("exc-branch", CG, "jnz(cg, pending, pl, cl)", "jnz(cg, pending, cl, pl)"),
+    ("exc-ret", CG, '["%rt"])\n    ret(cg, True, "0")\n    label(cg, cl)', '["%rt"])\n    ret(cg, True, "1")\n    label(cg, cl)'),
+    ("reserved-prefix", CG, 'return "nox_user_" + name', "return name"),
+    ("link-name", CG, "        return ast_name(cg, fd, 13)", "        return name"),
+    ("call-arg-convert", CG, "vals.append(convert(cg, v0, pt.qt))", "vals.append(v0)"),
+    ("call-none-arg", CG, 'return Val("0", t.qt, hp)', 'return Val("1", t.qt, hp)'),
+    ("extern-release-args", CG, '    call(cg, res, rt.qt, "$" + ast_name(cg, ed, 0), qs, ts)\n    release_temporary_args(cg, args, vals)', '    call(cg, res, rt.qt, "$" + ast_name(cg, ed, 0), qs, ts)'),
+    ("stmt-call-release", CG, "    v: Val = gen_expr(cg, e)\n    release_if_temporary(cg, e, v)", "    v: Val = gen_expr(cg, e)"),
+    ("printf-variadic", CG, 'variadic: bool = variadic_site or name == "printf"', "variadic: bool = variadic_site"),
 ]

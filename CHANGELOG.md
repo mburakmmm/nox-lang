@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.130] - 2026-11-30
+
+### Değişenler
+- **LLVM backend (Zig):** `printf` bildirimi her zaman değişken argümanlıdır (`declare void @printf(i64, ...)`). Önceden modüldeki ilk çağrı yerinin biçimini (düz ya da değişken) alıyordu, yani işlevlerin üretim sırasına bağlıydı. Çağrı yerlerinin kendi imzası değişmez; C `printf` prototipine uygun.
+
+### Eklenenler
+- **Selfhost Aşama 4.4a-2 (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de kullanıcı işlevi ve extern çağrılarını üretir: argüman değerlendirme + `convert`, yığın hedefe çıplak `None`, `userFnName` (`@link_name`, ayrılmış libc adlarında `nox_user_` öneki — liste `reserved_symbols.zig`den şablona üretilir), geçici argüman bırakma, `must_not_raise` olmayan çağrıdan sonra `emitExceptionCheck` (satır içi bekleyen istisna sorgusu: fiber bayrağı + sıcak blok, yavaş yolda `nox_exception_pending`), deyim olarak çağrının geçici sonucunu bırakma. Kapsam dışı (why): satır içi açılacak çağrılar (`call:inline`, 4.4a-3), tüketen klon gerektirebilecek taze yığın argümanı (`call:consume`), anahtar sözcüklü argüman, kurucu/metod/kapanış çağrıları, yerleşikler. Kapı: `cg_main/m_calls` iki backend'de birebir; 15/15 yeni mutant.
+
 ## [2.2.129] - 2026-11-30
 
 ### Değişenler

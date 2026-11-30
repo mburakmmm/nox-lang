@@ -955,8 +955,11 @@ fn wasmArgText(self: *Codegen, cls: u8, ty: QbeType, rendered: []const u8) Codeg
 /// Nox fonksiyonları) KAYITLI OLMAYAN, HENÜZ declare EDİLMEMİŞ direkt-
 /// sembol çağrıları İçin BİR `declare` üretip `llvm_pending_declares`e
 /// biriktirir (bkz. modül üstü not, declare+define ÇAKIŞIR).
-fn ensureDeclared(self: *Codegen, name: []const u8, ret_str: []const u8, fixed_args: []const QbeArg, variadic: bool) CodegenError!void {
+fn ensureDeclared(self: *Codegen, name: []const u8, ret_str: []const u8, fixed_args: []const QbeArg, variadic_site: bool) CodegenError!void {
     if (self.llvm_declared_externs.contains(name)) return;
+    // v2.2.130: `printf` C'de her zaman değişken argümanlıdır — bildirim ilk çağrı yerinin (düz ya da değişken) biçimine bağlı kalmasın
+    // (aynı modülde iki biçim de çağrılır; bildirim artık işlevlerin üretim sırasından bağımsız ve selfhost codegen'le aynıdır).
+    const variadic = variadic_site or std.mem.eql(u8, name, "printf");
     var params_buf: std.ArrayListUnmanaged(u8) = .empty;
     const entry = wasmEntry(self, name);
     const use_entry = if (entry) |e| e.params.len == fixed_args.len else false;

@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4a-1 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4a-2 (`$main` skaler ve str yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern çağrıları; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -269,6 +269,12 @@ class Cg:
     mc_text: list[str]
     mc_qt: list[int]
     scan_b: list[int]
+    # 4.4a-2: çağrı analizi (`must_not_raise` vb.; `ca_ok` = sınıflar tam kayıtlı ve analiz başarılı), Zig `functions`/`func_defs` (ad -> FuncDef düğümü,
+    # aynı ad yeniden konursa SONUNCUSU) ve `extern_functions` (ad -> ExternDef düğümü).
+    ca: CA
+    ca_ok: bool
+    fn_fd: Map2
+    ext_ed: Map2
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -344,6 +350,10 @@ class Cg:
         self.mc_text = []
         self.mc_qt = []
         self.scan_b = []
+        self.ca = CA()
+        self.ca_ok = False
+        self.fn_fd = Map2()
+        self.ext_ed = Map2()
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -951,10 +961,11 @@ def ll_declared(cg: Cg, name: str) -> bool:
             return True
     return False
 
-# `llvm_emit.ensureDeclared` (wasm imza tablosu yolu 4.10'da): ilk çağrı sitesinin tipleriyle bir kez `declare`.
-def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic: bool) -> None:
+# `llvm_emit.ensureDeclared` (wasm imza tablosu yolu 4.10'da): ilk çağrı sitesinin tipleriyle bir kez `declare`; `printf` her zaman değişken argümanlı.
+def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic_site: bool) -> None:
     if ll_declared(cg, name):
         return
+    variadic: bool = variadic_site or name == "printf"
     ps: str = ""
     for i in range(len(qts)):
         if i != 0:
@@ -1281,8 +1292,224 @@ def gen_expr(cg: Cg, e: int) -> Val:
         if a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "str") and pky(cargs) == 1:
             arg: int = stmt_at(a, cargs, 0)
             return gen_str_from_value(cg, arg, gen_expr(cg, arg))
-        raise unsup(cg, "expr:call")
+        return gen_call(cg, c)
     raise unsup(cg, "expr:" + str(tag))
+
+# ---- 4.4a-2 çağrılar (`calls.genCall`: kullanıcı işlevi ve extern dalları; kurucu/metod/kapanış/satır içi açma sonraki dilimlerde) ----
+# `genCall`in `.identifier` dalında kullanıcı işlevinden ÖNCE yakalanan yerleşik adlar (+ `reflectMetaResult` tablosu `__nox_` önekiyle, sabit genişlikli
+# daraltma adları). Bu adlar Nox'ta kendi dilimlerine dek kapsam dışıdır.
+CALL_BUILTINS: list[str] = ["adopt", "alignof", "compiler_fence", "detach", "ffi_box", "float", "int", "len", "memory_fence", "offsetof", "print", "ptr_add", "ptr_from_int", "ptr_of", "ptr_offset", "ptr_read", "ptr_read_bool", "ptr_read_float", "ptr_read_int", "ptr_read_volatile", "ptr_to_int", "ptr_write", "ptr_write_bool", "ptr_write_float", "ptr_write_int", "ptr_write_volatile", "repr", "sizeof", "str", "wasm_call", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize"]
+# `reserved_symbols.names`: bu adı taşıyan kullanıcı işlevinin sembolü `nox_user_<ad>` olur.
+RESERVED_SYMBOLS: list[str] = ["memccpy", "memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp", "strcoll", "strcpy", "strcspn", "strdup", "strerror", "strlen", "strncat", "strncmp", "strncpy", "strndup", "strnlen", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "strxfrm", "bcmp", "bcopy", "memset_pattern16", "bzero", "index", "rindex", "strcasecmp", "strncasecmp", "abort", "abs", "atexit", "atof", "atoi", "atol", "atoll", "bsearch", "calloc", "div", "exit", "_exit", "free", "getenv", "labs", "ldiv", "llabs", "lldiv", "malloc", "mblen", "mkstemp", "putenv", "qsort", "rand", "random", "srand", "srandom", "realloc", "setenv", "strtod", "strtof", "strtol", "strtoll", "strtoul", "strtoull", "system", "unsetenv", "realpath", "arc4random", "arc4random_buf", "posix_memalign", "aligned_alloc", "drand48", "lrand48", "clearerr", "fclose", "fdopen", "feof", "ferror", "fflush", "fgetc", "fgetpos", "fgets", "fileno", "fopen", "fprintf", "fputc", "fputs", "fread", "freopen", "fscanf", "fseek", "fsetpos", "ftell", "fwrite", "getc", "getchar", "getline", "gets", "perror", "printf", "putc", "putchar", "puts", "remove", "rename", "rewind", "scanf", "setbuf", "setvbuf", "snprintf", "sprintf", "sscanf", "tmpfile", "tmpnam", "ungetc", "vfprintf", "vprintf", "vsnprintf", "vsprintf", "dprintf", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign", "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma", "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp", "lgamma", "llrint", "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nan", "nearbyint", "nextafter", "pow", "remainder", "remquo", "rint", "round", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc", "fabsf", "sqrtf", "powf", "sinf", "cosf", "tanf", "expf", "logf", "floorf", "ceilf", "roundf", "fmodf", "truncf", "copysignf", "fmaxf", "fminf", "rintf", "log2f", "log10f", "exp2f", "asinf", "acosf", "atanf", "atan2f", "sinhf", "coshf", "tanhf", "hypotf", "cbrtf", "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper", "isascii", "toascii", "asctime", "clock", "clock_getres", "clock_gettime", "clock_nanosleep", "ctime", "difftime", "gmtime", "localtime", "mktime", "nanosleep", "strftime", "strptime", "time", "timegm", "gettimeofday", "settimeofday", "usleep", "sleep", "tzset", "kill", "raise", "signal", "sigaction", "sigaltstack", "sigemptyset", "sigfillset", "sigaddset", "sigdelset", "sigprocmask", "sigsuspend", "longjmp", "setjmp", "_setjmp", "_longjmp", "siglongjmp", "tcgetattr", "tcsetattr", "sigsetjmp", "setlocale", "localeconv", "assert", "errno", "__error", "access", "chdir", "chmod", "chown", "close", "dup", "dup2", "execl", "execle", "execlp", "execv", "execve", "execvp", "faccessat", "fchdir", "fchmod", "fchmodat", "fchown", "fcntl", "flock", "fork", "fpathconf", "fstat", "fstatat", "fsync", "ftruncate", "futimens", "getcwd", "getegid", "geteuid", "getgid", "getgroups", "gethostname", "getpagesize", "getpgid", "getpid", "getppid", "getuid", "ioctl", "isatty", "link", "linkat", "lseek", "lstat", "mkdir", "mkdirat", "mkfifo", "mmap", "mprotect", "munmap", "open", "openat", "pathconf", "pipe", "pipe2", "pread", "preadv", "pwrite", "pwritev", "read", "readlink", "readlinkat", "readv", "rmdir", "setgid", "setpgid", "setregid", "setreuid", "setsid", "setuid", "stat", "symlink", "symlinkat", "sync", "sysconf", "truncate", "umask", "unlink", "unlinkat", "utimensat", "utimes", "wait", "wait4", "waitpid", "write", "writev", "sendfile", "copyfile", "fcopyfile", "dlclose", "dlerror", "dlopen", "dlsym", "shm_open", "shm_unlink", "sched_yield", "sysctl", "sysctlbyname", "closedir", "opendir", "readdir", "rewinddir", "scandir", "poll", "select", "pselect", "kevent", "kqueue", "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "accept", "bind", "connect", "freeaddrinfo", "gai_strerror", "getaddrinfo", "getnameinfo", "gethostbyname", "getpeername", "getsockname", "getsockopt", "htonl", "htons", "inet_addr", "inet_ntoa", "inet_ntop", "inet_pton", "listen", "ntohl", "ntohs", "recv", "recvfrom", "recvmsg", "send", "sendmsg", "sendto", "setsockopt", "shutdown", "socket", "socketpair", "if_nametoindex", "pthread_attr_destroy", "pthread_attr_init", "pthread_attr_setguardsize", "pthread_attr_setstacksize", "pthread_cond_broadcast", "pthread_cond_destroy", "pthread_cond_init", "pthread_cond_signal", "pthread_cond_timedwait", "pthread_cond_wait", "pthread_create", "pthread_detach", "pthread_equal", "pthread_exit", "pthread_getspecific", "pthread_join", "pthread_key_create", "pthread_key_delete", "pthread_kill", "pthread_mutex_destroy", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock", "pthread_once", "pthread_self", "pthread_setspecific", "pthread_sigmask", "pthread_threadid_np", "sched_getcpu", "sched_setaffinity", "_NSGetExecutablePath", "_dyld_get_image_header_containing_address", "_tlv_bootstrap", "__errno_location", "__stack_chk_fail", "__stack_chk_guard", "__cxa_atexit", "__cxa_finalize", "__assert_rtn", "__assert_fail", "_Unwind_Resume", "memalign", "valloc", "mallinfo", "malloc_usable_size", "getrandom", "getentropy", "fputs_unlocked", "fwrite_unlocked", "flockfile", "funlockfile", "dl_iterate_phdr", "backtrace", "backtrace_symbols", "CertAddEncodedCertificateToStore", "CertCloseStore", "CertEnumCertificatesInStore", "CertFreeCertificateChain", "CertFreeCertificateContext", "CertGetCertificateChain", "CertOpenStore", "CertOpenSystemStoreW", "CertVerifyCertificateChainPolicy", "CloseHandle", "CreateFileA", "CreateFileMappingA", "CreateProcessW", "DeleteFileA", "FindClose", "FindFirstFileA", "FindNextFileA", "RemoveDirectoryA", "FreeLibrary", "GetTickCount64", "GetCurrentDirectoryA", "GetCurrentDirectoryW", "GetEnvironmentVariableA", "GetEnvironmentStringsA", "SetConsoleCtrlHandler", "StartServiceCtrlDispatcherW", "RegisterServiceCtrlHandlerExW", "SetServiceStatus", "FreeEnvironmentStringsA", "GetFileAttributesA", "GetFileSizeEx", "GetFileTime", "GetFullPathNameA", "GetLastError", "GetProcAddress", "GetSystemTimePreciseAsFileTime", "GetTempPathA", "LdrFindEntryForAddress", "LdrGetProcedureAddress", "LdrLoadDll", "LdrRegisterDllNotification", "LdrUnloadDll", "LoadLibraryA", "LoadLibraryExA", "MapViewOfFile", "MoveFileExA", "NtAlertThread", "NtAlertThreadByThreadId", "NtAllocateVirtualMemory", "NtCancelIoFileEx", "NtCancelSynchronousIoFile", "NtClose", "NtCreateFile", "NtCreateNamedPipeFile", "NtCreateSection", "NtCreateThreadEx", "NtDelayExecution", "NtDeviceIoControlFile", "NtFlushBuffersFile", "NtFreeVirtualMemory", "NtFsControlFile", "NtLockFile", "NtMapViewOfSection", "NtOpenFile", "NtOpenThread", "NtQueryAttributesFile", "NtQueryDirectoryFile", "NtQueryInformationFile", "NtQueryInformationProcess", "NtQueryInformationThread", "NtQueryObject", "NtQuerySystemInformation", "NtQueryVolumeInformationFile", "NtReadFile", "NtResumeThread", "NtSetInformationFile", "NtTerminateProcess", "NtUnlockFile", "NtUnmapViewOfSection", "NtWaitForAlertByThreadId", "NtWaitForSingleObject", "NtWriteFile", "NtYieldExecution", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RtlActivateActivationContextEx", "RtlAllocateHeap", "RtlEnterCriticalSection", "RtlEqualUnicodeString", "RtlExitUserProcess", "RtlFreeHeap", "RtlGetActiveActivationContext", "RtlGetCurrentDirectory_U", "RtlGetFullPathName_U", "RtlGetSystemTimePrecise", "RtlLeaveCriticalSection", "RtlLookupFunctionEntry", "RtlQueryPerformanceCounter", "RtlQueryPerformanceFrequency", "RtlReleaseActivationContext", "RtlReportSilentProcessExit", "RtlSetCurrentDirectory_U", "RtlUpcaseUnicodeChar", "RtlVirtualUnwind", "SetEndOfFile", "SetFilePointerEx", "Sleep", "SystemFunction036", "UnmapViewOfFile", "VirtualAlloc", "VirtualFree", "VirtualProtect", "WSAGetLastError", "WSAPoll", "WSARecv", "WSASend", "WSAStartup", "_close", "_errno", "_filelengthi64", "_get_osfhandle", "_lseeki64", "_open", "_putenv_s", "_read", "_msize", "_setmode", "_tls_index", "_write", "accept4", "closesocket", "copy_file_range", "ftruncate64", "ioctlsocket", "lseek64", "malloc_size", "mmap64", "mremap", "open64", "openat64", "os_log_type_enabled", "pread64", "preadv64", "pthread_mutexattr_destroy", "pthread_mutexattr_init", "pthread_mutexattr_settype", "pwrite64", "pwritev64", "renameat", "sched_getaffinity", "sendfile64", "sendmmsg", "statx", "timerfd_create", "timerfd_settime", "RtlRemoveVectoredExceptionHandler", "stdout", "stderr", "stdin", "__stdoutp", "__stderrp", "__stdinp", "environ", "_start", "__wasm_call_ctors", "__original_main", "__main_void", "__wasi_proc_exit", "emscripten_notify_memory_growth"]
+
+def is_call_builtin(name: str) -> bool:
+    return str_starts(name, "__nox_") or str_in(CALL_BUILTINS, name)
+
+# `codegen.generateModule` kurulumu (`registerExternFunc`/`registerFunc` + `computeMustNotRaise`/`computeInlinableFunctions`): sınıflar kayıtlıyken. LLVM için
+# modülün tanımladığı kullanıcı işlevi sembolleri `defined`a girer (Zig onları üretir; `$main`deki çağrılar `declare` üretmez).
+def prepare_calls(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        p: int = a.n[kn + 1]
+        if a.n[kn] == 10:
+            m2_put(cg.ext_ed, 0, str_sym(cg, ast_name(cg, p, 0)), p)
+        elif a.n[kn] == 7 and not is_generic_fn(cg, p):
+            m2_put(cg.fn_fd, 0, str_sym(cg, fd_name(cg, p)), p)
+            cg.defined.append(user_fn_name(cg, fd_name(cg, p)))
+    for j in range(len(ck.inst_fds)):
+        fd: int = ck.inst_fds[j]
+        m2_put(cg.fn_fd, 0, str_sym(cg, fd_name(cg, fd)), fd)
+        cg.defined.append(user_fn_name(cg, fd_name(cg, fd)))
+    for k in range(len(cg.cis)):
+        if not cg.cis[k].registered:
+            return
+    try:
+        cg.ca = call_analysis(cg, body)
+        cg.ca_ok = True
+    except CgUnsupported:
+        cg.ca_ok = False
+
+# `registration.userFnName`: `@link_name` ya da (ayrılmış adda) `nox_user_` önekli ad.
+def user_fn_name(cg: Cg, name: str) -> str:
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+    if fd >= 0 and cg.a.n[fd + 13] != -4611686018427387904:
+        return ast_name(cg, fd, 13)
+    if str_in(RESERVED_SYMBOLS, name):
+        return "nox_user_" + name
+    return name
+
+def gen_call(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    callee: int = a.n[c + 0]
+    if a.n[callee] != 5:
+        raise unsup(cg, "call:callee")
+    name: str = ast_name(cg, callee, 1)
+    if is_call_builtin(name):
+        raise unsup(cg, "call:builtin")
+    if ci_find(cg, name) >= 0:
+        raise unsup(cg, "call:construct")
+    ed: int = rc_get(cg.ext_ed, str_sym(cg, name))
+    if ed >= 0:
+        return gen_extern_call(cg, c, ed)
+    if lv_find(cg, name) >= 0:
+        # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
+        raise unsup(cg, "call:local")
+    return gen_user_call(cg, c, name)
+
+# Argüman/dönüş tipi: 4.4a-2'de skaler (sabit genişlik hariç) ve `str`. `Val.heap` karşılığı.
+def call_val_heap(cg: Cg, t: TI) -> int:
+    if t.fixed >= 0:
+        raise unsup(cg, "call:fixed")
+    if t.heap == HK_NONE:
+        return HEAP_NONE
+    if t.heap == HK_STR:
+        return HEAP_STR
+    raise unsup(cg, "call:heap-kind")
+
+# `genExprForTarget` (4.4a-2 alt kümesi): yığın hedefe çıplak `None` -> `"0"`; aksi halde `genExpr`.
+def gen_arg_for_target(cg: Cg, e: int, t: TI) -> Val:
+    hp: int = call_val_heap(cg, t)
+    if cg.a.n[e] == 4 and t.heap != HK_NONE:
+        return Val("0", t.qt, hp)
+    return gen_expr(cg, e)
+
+# Çağrı argümanları: değerlendirme sırası permütasyonu (`eval_order`, anahtar sözcüklü argümanlar) ve `kwarg` düğümleri kapsam dışı.
+def call_args_plain(cg: Cg, c: int) -> int:
+    a: Ast = cg.a
+    if a.n[c + 5] != -4611686018427387904:
+        raise unsup(cg, "call:eval-order")
+    args: int = sl_at(a, c, 1)
+    for i in range(pky(args)):
+        if a.n[stmt_at(a, args, i)] == 17:
+            raise unsup(cg, "call:kwarg")
+    return args
+
+# `releaseTemporaryArgs` (skaler/`str` argümanlar: `releaseIfTemporary` ile aynı).
+def release_temporary_args(cg: Cg, args: int, vals: list[Val]) -> None:
+    for i in range(len(vals)):
+        release_if_temporary(cg, stmt_at(cg.a, args, i), vals[i])
+
+def gen_user_call(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+    if fd < 0:
+        raise unsup(cg, "call:unknown")
+    if not cg.ca_ok:
+        raise unsup(cg, "call:analysis")
+    j: int = ca_find(cg, cg.ca, name)
+    if j >= 0 and cg.ca.inl[j]:
+        # GG.2 satır içi açma (`inline_sites`) 4.4a-3'te.
+        raise unsup(cg, "call:inline")
+    args: int = call_args_plain(cg, c)
+    ps: int = sl_at(a, fd, 4)
+    if pky(ps) != pky(args):
+        raise unsup(cg, "call:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
+        v0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        vals.append(convert(cg, v0, pt.qt))
+    rt: TI = resolve_type(cg, a.n[fd + 6])
+    rh: int = HEAP_NONE
+    res: str = ""
+    if rt.qt != QT_NONE:
+        rh = call_val_heap(cg, rt)
+        res = new_temp(cg)
+    # `consumeCallArgs`: taze (geçici, sabitlenmemiş) yığın argümanı varsa tüketen klon (`_c`) seçilebilir — `func_consumed` 4.4b'de.
+    for i in range(len(vals)):
+        if vals[i].heap != HEAP_NONE and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+            raise unsup(cg, "call:consume")
+    qs: list[int] = [QT_L]
+    ts: list[str] = ["%rt"]
+    for i in range(len(vals)):
+        qs.append(vals[i].qt)
+        ts.append(vals[i].text)
+    call(cg, res, rt.qt, "$" + user_fn_name(cg, name), qs, ts)
+    release_temporary_args(cg, args, vals)
+    if j < 0 or not cg.ca.mnr[j]:
+        emit_exception_check(cg)
+    if rt.qt == QT_NONE:
+        return val_s("0", QT_W)
+    return Val(res, rt.qt, rh)
+
+# `genCall` extern dalı + `genExternCallEmit` (`@ffi.callback`'siz; dar sabit genişlikli dönüş kapsam dışı). Extern çağrısı istisna denetimi üretmez.
+def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
+    a: Ast = cg.a
+    decs: int = sl_at(a, ed, 10)
+    for i in range(pky(decs)):
+        if ast_name(cg, stmt_at(a, decs, i), 0) == "ffi.callback":
+            raise unsup(cg, "call:ffi-callback")
+    args: int = call_args_plain(cg, c)
+    ps: int = sl_at(a, ed, 2)
+    if pky(ps) != pky(args):
+        raise unsup(cg, "call:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
+        call_val_heap(cg, pt)
+        vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
+    rt: TI = resolve_type(cg, a.n[ed + 4])
+    rh: int = HEAP_NONE
+    res: str = ""
+    if rt.qt != QT_NONE:
+        rh = call_val_heap(cg, rt)
+        res = new_temp(cg)
+    qs: list[int] = []
+    ts: list[str] = []
+    if a.n[ed + 7] != 0:
+        qs.append(QT_L)
+        ts.append("%rt")
+    for i in range(len(vals)):
+        qs.append(vals[i].qt)
+        ts.append(vals[i].text)
+    call(cg, res, rt.qt, "$" + ast_name(cg, ed, 0), qs, ts)
+    release_temporary_args(cg, args, vals)
+    if rt.qt == QT_NONE:
+        return val_s("0", QT_W)
+    return Val(res, rt.qt, rh)
+
+# `exceptions.emitPendingQuery` (64-bit hosted yerel hedef: çalışma zamanı sıcak bloğu satır içi okunur; fiber etkinse `nox_exception_pending`).
+RT_HOT_PENDING_BACK: int = 64
+RT_HOT_FIBER_FLAG_BACK: int = 48
+
+def emit_pending_query(cg: Cg) -> str:
+    fa: str = new_temp(cg)
+    op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)
+    flag: str = new_temp(cg)
+    load_narrow(cg, flag, fa, "ub", False)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "sub", "%rt", RT_HOT_PENDING_BACK)
+    exc: str = new_temp(cg)
+    load_l(cg, exc, sa)
+    slow_l: str = new_label(cg, "exc_slow")
+    fast_l: str = new_label(cg, "exc_fast")
+    done_l: str = new_label(cg, "exc_done")
+    jnz(cg, flag, slow_l, fast_l)
+    label(cg, fast_l)
+    fast: str = new_temp(cg)
+    op2imm(cg, fast, QT_W, "cnel", exc, 0)
+    jmp(cg, done_l)
+    label(cg, slow_l)
+    slow: str = new_temp(cg)
+    call(cg, slow, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+    jmp(cg, done_l)
+    label(cg, done_l)
+    pending: str = new_temp(cg)
+    phi(cg, pending, QT_W, fast_l, fast, slow_l, slow)
+    return pending
+
+# `exceptions.emitExceptionCheck` — `$main` (`in_main`; try/lowlevel/defer/işlev arenası `$main`de henüz yok: boşaltmalar boş): yakalanmayan istisna.
+def emit_exception_check(cg: Cg) -> None:
+    pending: str = emit_pending_query(cg)
+    pl: str = new_label(cg, "exc_propagate")
+    cl: str = new_label(cg, "exc_continue")
+    jnz(cg, pending, pl, cl)
+    label(cg, pl)
+    call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
+    ret(cg, True, "0")
+    label(cg, cl)
 
 def gen_unary(cg: Cg, u: int) -> Val:
     a: Ast = cg.a
@@ -1886,7 +2113,9 @@ def gen_expr_stmt(cg: Cg, e: int) -> None:
     if a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "print"):
         gen_print_call(cg, c)
         return
-    raise unsup(cg, "expr_stmt:call")
+    # `stmt.genStmt` `expr_stmt`: bağlanmayan taze yığın değeri bırakılır.
+    v: Val = gen_expr(cg, e)
+    release_if_temporary(cg, e, v)
 
 def sref_is(a: Ast, v: int, s: str) -> bool:
     n: int = sref_len(v)
@@ -5121,6 +5350,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     # Zig `generateModule`: `mn_qbe = qbe and hosted and !library and (moduleUsesAsync or moduleUsesMulticorePool)`.
     cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and (module_uses(cg, body, 0) or module_uses(cg, body, 1))
     gen_classes(cg, body)
+    prepare_calls(cg, body)
     s: Snap = snap(cg)
     try:
         loose: list[int] = plan_main(cg, body, flags)

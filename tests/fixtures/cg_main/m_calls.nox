@@ -1,0 +1,85 @@
+# Selfhost 4.4a-2: `$main`de kullanıcı işlevi ve extern çağrıları — `must_not_raise` (denetimsiz) / fırlatabilir (satır içi bekleyen istisna sorgusu),
+# skaler + `str` argüman/dönüş, `int -> float` dönüşümü, geçici `str` argüman/dönüş bırakma, ayrılmış ad (`nox_user_`), `@link_name`.
+extern def nox_cg_fixture_tick(x: int) -> int from "fake_call.o"
+extern def nox_cg_fixture_slen(s: str) -> int from "fake_call.o"
+
+def loop_sum(n: int) -> int:
+    t: int = 0
+    i: int = 0
+    while i < n:
+        t = t + i
+        i = i + 1
+    return t
+
+def checked_div(a: int, b: int) -> int:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return a // b
+
+def scale(x: float, k: float) -> float:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return x * k
+
+def greet(name: str) -> str:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return "hi " + name
+
+def flag(b: bool) -> bool:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return not b
+
+def shout(s: str) -> None:
+    t: int = 0
+    while t < 1:
+        t = t + len(s)
+
+def maybe(s: str | None) -> int:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    if s is None:
+        return 0
+    return 1
+
+def floor(x: int) -> int:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return x
+
+@link_name("nox_cg_fixture_linked")
+def linked(x: int) -> int:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return x + 1
+
+print(flag(False))
+print(loop_sum(10))
+print(checked_div(9, 3))
+mc_total: int = loop_sum(4) + checked_div(8, 2)
+print(mc_total)
+print(scale(2, 1.5))
+mc_who: str = "bob"
+print(greet(mc_who))
+print(greet("lit"))
+mc_msg: str = greet(mc_who)
+print(mc_msg)
+print(flag(True))
+shout("plain")
+shout(mc_msg)
+loop_sum(3)
+print(maybe(None))
+print(maybe(mc_who))
+print(floor(7))
+print(linked(1))
+print(nox_cg_fixture_tick(2))
+print(nox_cg_fixture_slen(greet(mc_who)))
+greet(mc_who)
