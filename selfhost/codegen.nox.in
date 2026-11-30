@@ -1,8 +1,8 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.0 (iskelet). Üretilen: sabit biçim başlığı (`$fmt_*`, iki backend) + `$main` (boş program ve tek argümanlı `print(<str|int değişmezi>)`
-# deyimleri); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7).
+# Durum: dilim 4.1b. Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi);
+# diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
 # Kip (K3/K7): 0 = modül (tam üretim; kapsam dışı yapı varsa durum 2 + why, çağıran modülü BÜTÜNÜYLE Zig codegen'e düşürür, karışık çıktı yok);
 #              1 = işlev düzeyi (`cg-diff --per-fn`: üretilebilen işlevler + kapsam dışı öğelerin why listesi; yalnız farksal ölçüm içindir).
@@ -56,6 +56,7 @@ class Cg:
     alloca_v: list[str]
     # `Codegen.mem_tag` (LLVM TBAA eki): 0 yok, 1 list_len, 2 list_elem, 3 list_data.
     mem_tag: int
+    cur_label: str
     # `string_data` (pinned `str` değişmezleri) ve `fmt_data` (düz printf biçim dizeleri): sembol + bayt havuzunda (başlangıç, uzunluk).
     sd_sym: list[str]
     sd_off: list[int]
@@ -91,6 +92,7 @@ class Cg:
         self.alloca_k = []
         self.alloca_v = []
         self.mem_tag = 0
+        self.cur_label = ""
         self.sd_sym = []
         self.sd_off = []
         self.sd_len = []
@@ -320,6 +322,8 @@ def stash_cold(cg: Cg, begin: int) -> None:
         cg.out.pop()
 
 def label(cg: Cg, lb: str) -> None:
+    # `Codegen.current_label`: phi öncelleri için en son yazılan etiket (işlevler arası sıfırlanmaz — Zig'in aynısı).
+    cg.cur_label = lb
     if cg.backend == BK_QBE:
         w(cg, lb + "\n")
         return
@@ -915,28 +919,380 @@ def stmt_rewritten(ck: Ck, st: int) -> bool:
     return has_rw(ck.rw_stmt, st) or has_rw(ck.rw_for_it, st) or has_rw(ck.rw_for_hoist, st)
 
 # ---- deyim / ifade (4.3/4.4'te genişler) ----
-# `calls.genCall` `print` hızlı yolu: tek konumsal argüman; `expr.genPrint` (`str` -> boş-işaretçi korumalı, `int` -> `printf("%lld\n")`).
+# Codegen `Value` alt kümesi: metin + qtype + yığın türü (HEAP_NONE/HEAP_STR) + sabit genişlik (-1 = yok; 4.1b'de hep -1).
+HEAP_NONE: int = 0
+HEAP_STR: int = 1
+
+class Val:
+    text: str
+    qt: int
+    heap: int
+    fixed: int
+
+    def __init__(self, text: str, qt: int, heap: int) -> None:
+        self.text = text
+        self.qt = qt
+        self.heap = heap
+        self.fixed = -1
+
+def val_s(text: str, qt: int) -> Val:
+    return Val(text, qt, HEAP_NONE)
+
+# `calls.genCall` `print` dalı: tek konumsal argüman (çok argüman / `sep=`/`end=` genel yol 4.4); çıplak `None` `"None\n"` biçim dizesi.
 def gen_print_call(cg: Cg, c: int) -> None:
     a: Ast = cg.a
     args: int = sl_at(a, c, {{O:Call.args}})
     if pky(args) != 1:
         raise unsup(cg, "print:general")
     e: int = stmt_at(a, args, 0)
+    if a.n[e] == {{T:Expr.kwarg}}:
+        raise unsup(cg, "print:general")
     if expr_rewritten(cg.ck, e):
         raise unsup(cg, "rw:expr")
-    tag: int = a.n[e]
-    if tag == {{T:Expr.string_lit}}:
-        v: str = emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2]))
-        gen_print_null_guarded_str(cg, v)
+    if a.n[e] == {{T:Expr.none_lit}}:
+        q: list[int] = [QT_L]
+        call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "None\n")])
         return
-    if tag == {{T:Expr.int_lit}}:
+    v: Val = gen_expr(cg, e)
+    gen_print(cg, v)
+
+# `expr.genPrint` (4.1b: str / int / bool / float; liste/sınıf/sözlük/kutulu ve sabit genişlik 4.2+).
+def gen_print(cg: Cg, v: Val) -> None:
+    if v.heap == HEAP_STR:
+        gen_print_null_guarded_str(cg, v.text)
+        return
+    if v.heap != HEAP_NONE or v.fixed >= 0:
+        raise unsup(cg, "print:value-kind")
+    q: list[int] = [QT_L]
+    if v.qt == QT_L:
         fq: list[int] = [QT_L]
         ft: list[str] = ["$fmt_int"]
         vq: list[int] = [QT_L]
-        vt: list[str] = [str(a.n[e + 1])]
+        vt: list[str] = [v.text]
         call_variadic(cg, "", QT_NONE, "$printf", fq, ft, vq, vt)
-        return
-    raise unsup(cg, "print:arg")
+    elif v.qt == QT_D:
+        # `genPrintFloat(newline = True)`
+        s: str = new_temp(cg)
+        call(cg, s, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+        call(cg, "", QT_NONE, "$nox_print_str", q, [s])
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", s])
+    elif v.qt == QT_W:
+        tl: str = new_label(cg, "print_true")
+        fl: str = new_label(cg, "print_false")
+        dl: str = new_label(cg, "print_done")
+        jnz(cg, v.text, tl, fl)
+        label(cg, tl)
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_bool_true"])
+        jmp(cg, dl)
+        label(cg, fl)
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_bool_false"])
+        jmp(cg, dl)
+        label(cg, dl)
+    else:
+        none_sym: str = intern_fmt_string(cg, "None")
+        call(cg, "", QT_NONE, "$printf", q, [none_sym])
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+
+# `expr.genExpr` alt kümesi (4.1b): int/bool/str değişmezleri, tekli ve ikili işlemler. `float` değişmezi (Zig `d_{d}` biçimi) 4.3'te.
+def gen_expr(cg: Cg, e: int) -> Val:
+    a: Ast = cg.a
+    if expr_rewritten(cg.ck, e):
+        raise unsup(cg, "rw:expr")
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}}:
+        return val_s(str(a.n[e + 1]), QT_L)
+    if tag == {{T:Expr.bool_lit}}:
+        if a.n[e + 1] != 0:
+            return val_s("1", QT_W)
+        return val_s("0", QT_W)
+    if tag == {{T:Expr.string_lit}}:
+        return Val(emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2])), QT_L, HEAP_STR)
+    if tag == {{T:Expr.unary}}:
+        return gen_unary(cg, a.n[e + 1])
+    if tag == {{T:Expr.binary}}:
+        return gen_binary(cg, a.n[e + 1])
+    raise unsup(cg, "expr:" + str(tag))
+
+def gen_unary(cg: Cg, u: int) -> Val:
+    a: Ast = cg.a
+    op: int = a.n[u + {{O:Unary.op}}]
+    v: Val = gen_expr(cg, a.n[u + {{O:Unary.operand}}])
+    if v.heap != HEAP_NONE:
+        raise unsup(cg, "expr:unary-heap")
+    t: str = new_temp(cg)
+    if op == {{E:UnaryOp.neg}}:
+        op1(cg, t, v.qt, "neg", v.text)
+        return val_s(t, v.qt)
+    if op == {{E:UnaryOp.not_}}:
+        op2imm(cg, t, QT_W, "xor", v.text, 1)
+        return val_s(t, QT_W)
+    # `invert` (sabit genişlik yok: dar işaretsiz yeniden daraltma gerekmez)
+    op2imm(cg, t, v.qt, "xor", v.text, -1)
+    return val_s(t, v.qt)
+
+# `expr.convert` (sabit genişlik yok: `w -> d` işaretli genişletme).
+def convert(cg: Cg, v: Val, target: int) -> Val:
+    if v.qt == target:
+        return v
+    t: str = new_temp(cg)
+    if v.qt == QT_L and target == QT_D:
+        op1(cg, t, QT_D, "sltof", v.text)
+        return val_s(t, QT_D)
+    if v.qt == QT_D and target == QT_L:
+        op1(cg, t, QT_L, "dtosi", v.text)
+        return val_s(t, QT_L)
+    if v.qt == QT_L and target == QT_W:
+        op1(cg, t, QT_W, "copy", v.text)
+        return val_s(t, QT_W)
+    if v.qt == QT_W and target == QT_D:
+        op1(cg, t, QT_L, "extsw", v.text)
+        t2: str = new_temp(cg)
+        op1(cg, t2, QT_D, "sltof", t)
+        return val_s(t2, QT_D)
+    raise unsup(cg, "expr:convert")
+
+def emit_bin(cg: Cg, mnemonic: str, l: Val, r: Val, qt: int) -> Val:
+    t: str = new_temp(cg)
+    op2(cg, t, qt, mnemonic, l.text, r.text)
+    return val_s(t, qt)
+
+# `abi.cmpMnemonic` (işaretli; sabit genişlik yok).
+def cmp_mnemonic(op: int, common: int) -> str:
+    sfx: str = "l"
+    if common == QT_W:
+        sfx = "w"
+    if common == QT_D:
+        if op == {{E:BinaryOp.eq}}:
+            return "ceqd"
+        if op == {{E:BinaryOp.ne}}:
+            return "cned"
+        if op == {{E:BinaryOp.lt}}:
+            return "cltd"
+        if op == {{E:BinaryOp.le}}:
+            return "cled"
+        if op == {{E:BinaryOp.gt}}:
+            return "cgtd"
+        return "cged"
+    if op == {{E:BinaryOp.eq}}:
+        return "ceq" + sfx
+    if op == {{E:BinaryOp.ne}}:
+        return "cne" + sfx
+    if op == {{E:BinaryOp.lt}}:
+        return "cslt" + sfx
+    if op == {{E:BinaryOp.le}}:
+        return "csle" + sfx
+    if op == {{E:BinaryOp.gt}}:
+        return "csgt" + sfx
+    return "csge" + sfx
+
+# `optimizations.constPositiveDivisor`: yalnız rakamlardan oluşan (<= 18) `l` metni ve değeri >= 1.
+def const_pos_divisor(r: Val) -> int:
+    if r.qt != QT_L or r.fixed >= 0:
+        return -1
+    n: int = len(r.text)
+    if n == 0 or n > 18:
+        return -1
+    v: int = 0
+    for i in range(n):
+        c: int = ord(r.text[i])
+        if c < 48 or c > 57:
+            return -1
+        v = v * 10 + (c - 48)
+    if v >= 1:
+        return v
+    return -1
+
+def is_pow2(d: int) -> bool:
+    return d > 0 and (d & (d - 1)) == 0
+
+def ctz(d: int) -> int:
+    n: int = 0
+    while (d & 1) == 0:
+        d = d >> 1
+        n = n + 1
+    return n
+
+def call_libm(cg: Cg, name: str, args: list[Val]) -> Val:
+    t: str = new_temp(cg)
+    qs: list[int] = []
+    ts: list[str] = []
+    for i in range(len(args)):
+        qs.append(QT_D)
+        ts.append(args[i].text)
+    call(cg, t, QT_D, "$" + name, qs, ts)
+    return val_s(t, QT_D)
+
+# `expr.genFloorDiv`
+def gen_floor_div(cg: Cg, l: Val, r: Val, common: int) -> Val:
+    if common == QT_D:
+        dv: Val = emit_bin(cg, "div", l, r, QT_D)
+        return call_libm(cg, "floor", [dv])
+    d: int = const_pos_divisor(r)
+    if d >= 1 and l.qt == QT_L and l.fixed < 0:
+        if d == 1:
+            return val_s(l.text, QT_L)
+        if is_pow2(d):
+            sh: str = new_temp(cg)
+            op2(cg, sh, QT_L, "sar", l.text, str(ctz(d)))
+            return val_s(sh, QT_L)
+    q: Val = emit_bin(cg, "div", l, r, QT_L)
+    prod: Val = emit_bin(cg, "mul", q, r, QT_L)
+    rem: Val = emit_bin(cg, "sub", l, prod, QT_L)
+    rnz: str = new_temp(cg)
+    op2imm(cg, rnz, QT_W, "cnel", rem.text, 0)
+    rneg: str = new_temp(cg)
+    op2imm(cg, rneg, QT_W, "csltl", rem.text, 0)
+    dneg: str = new_temp(cg)
+    op2imm(cg, dneg, QT_W, "csltl", r.text, 0)
+    sd: str = new_temp(cg)
+    op2(cg, sd, QT_W, "xor", rneg, dneg)
+    na: str = new_temp(cg)
+    op2(cg, na, QT_W, "and", rnz, sd)
+    mask: str = new_temp(cg)
+    op1(cg, mask, QT_L, "extuw", na)
+    res: str = new_temp(cg)
+    op2(cg, res, QT_L, "sub", q.text, mask)
+    return val_s(res, QT_L)
+
+# `optimizations.genMod` + `adjustModSign`
+def gen_mod(cg: Cg, l: Val, r: Val, common: int) -> Val:
+    if common != QT_D:
+        d: int = const_pos_divisor(r)
+        if d >= 1 and l.qt == QT_L and l.fixed < 0:
+            if d == 1:
+                return val_s("0", QT_L)
+            if is_pow2(d):
+                m: str = new_temp(cg)
+                op2(cg, m, QT_L, "and", l.text, str(d - 1))
+                return val_s(m, QT_L)
+            rc: Val = emit_bin(cg, "rem", l, r, QT_L)
+            sg: str = new_temp(cg)
+            op2(cg, sg, QT_L, "sar", rc.text, "63")
+            ab: str = new_temp(cg)
+            op2(cg, ab, QT_L, "and", sg, r.text)
+            res: str = new_temp(cg)
+            op2(cg, res, QT_L, "add", rc.text, ab)
+            return val_s(res, QT_L)
+    rem: Val = val_s("", QT_L)
+    if common == QT_D:
+        rem = call_libm(cg, "fmod", [l, r])
+    else:
+        rem = emit_bin(cg, "rem", l, r, QT_L)
+    zero: str = "0"
+    sfx: str = "l"
+    lt: str = "csltl"
+    if common == QT_D:
+        zero = "d_0"
+        sfx = "d"
+        lt = "cltd"
+    rnz: str = new_temp(cg)
+    op2(cg, rnz, QT_W, "cne" + sfx, rem.text, zero)
+    rneg: str = new_temp(cg)
+    op2(cg, rneg, QT_W, lt, rem.text, zero)
+    dneg: str = new_temp(cg)
+    op2(cg, dneg, QT_W, lt, r.text, zero)
+    sd: str = new_temp(cg)
+    op2(cg, sd, QT_W, "xor", rneg, dneg)
+    na: str = new_temp(cg)
+    op2(cg, na, QT_W, "and", rnz, sd)
+    mask: str = new_temp(cg)
+    if common == QT_D:
+        op1(cg, mask, QT_D, "uwtof", na)
+    else:
+        op1(cg, mask, QT_L, "extuw", na)
+    amt: str = new_temp(cg)
+    op2(cg, amt, common, "mul", mask, r.text)
+    out: str = new_temp(cg)
+    op2(cg, out, common, "add", rem.text, amt)
+    return val_s(out, common)
+
+# `expr.genBinary` alt kümesi. Sıfır-bölen / tamsayı üs / kaydırma denetimleri istisna nesnesi kurar (4.5) -> kapsam dışı.
+def gen_binary(cg: Cg, b: int) -> Val:
+    a: Ast = cg.a
+    op: int = a.n[b + {{O:Binary.op}}]
+    le: int = a.n[b + {{O:Binary.left}}]
+    re: int = a.n[b + {{O:Binary.right}}]
+    if op == {{E:BinaryOp.add}} and (a.n[b + {{O:Binary.fstring}}] != 0 or a.n[le] == {{T:Expr.string_lit}} or a.n[re] == {{T:Expr.string_lit}}):
+        raise unsup(cg, "expr:str-chain")
+    if op == {{E:BinaryOp.and_}} or op == {{E:BinaryOp.or_}}:
+        l: Val = gen_expr(cg, le)
+        rhs_l: str = new_label(cg, "logic_rhs")
+        short_l: str = new_label(cg, "logic_short")
+        done_l: str = new_label(cg, "logic_done")
+        if op == {{E:BinaryOp.and_}}:
+            jnz(cg, l.text, rhs_l, short_l)
+        else:
+            jnz(cg, l.text, short_l, rhs_l)
+        label(cg, short_l)
+        short_v: str = "1"
+        if op == {{E:BinaryOp.and_}}:
+            short_v = "0"
+        short_pred: str = cg.cur_label
+        jmp(cg, done_l)
+        label(cg, rhs_l)
+        r: Val = gen_expr(cg, re)
+        rhs_pred: str = cg.cur_label
+        jmp(cg, done_l)
+        label(cg, done_l)
+        t: str = new_temp(cg)
+        phi(cg, t, QT_W, short_pred, short_v, rhs_pred, r.text)
+        return val_s(t, QT_W)
+    if (op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}) and (a.n[le] == {{T:Expr.none_lit}} or a.n[re] == {{T:Expr.none_lit}}):
+        raise unsup(cg, "expr:none-cmp")
+    if op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}:
+        raise unsup(cg, "expr:in")
+    if a.n[le] == {{T:Expr.index}} or a.n[re] == {{T:Expr.index}}:
+        raise unsup(cg, "expr:index")
+    l0: Val = gen_expr(cg, le)
+    r0: Val = gen_expr(cg, re)
+    if l0.heap != HEAP_NONE or r0.heap != HEAP_NONE:
+        raise unsup(cg, "expr:heap-binop")
+    if op == {{E:BinaryOp.div}}:
+        ld: Val = convert(cg, l0, QT_D)
+        rd: Val = convert(cg, r0, QT_D)
+        return emit_bin(cg, "div", ld, rd, QT_D)
+    if op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}}:
+        raise unsup(cg, "expr:shift-check")
+    common: int = QT_L
+    if l0.qt == QT_D or r0.qt == QT_D:
+        common = QT_D
+    elif l0.qt == QT_W or r0.qt == QT_W:
+        common = QT_W
+    lc: Val = convert(cg, l0, common)
+    rc: Val = convert(cg, r0, common)
+    if op == {{E:BinaryOp.add}}:
+        return emit_bin(cg, "add", lc, rc, common)
+    if op == {{E:BinaryOp.sub}}:
+        return emit_bin(cg, "sub", lc, rc, common)
+    if op == {{E:BinaryOp.mul}}:
+        return emit_bin(cg, "mul", lc, rc, common)
+    if op == {{E:BinaryOp.floordiv}} or op == {{E:BinaryOp.mod}}:
+        if common != QT_D and const_pos_divisor(rc) < 1:
+            raise unsup(cg, "expr:zerodiv-check")
+        if op == {{E:BinaryOp.floordiv}}:
+            return gen_floor_div(cg, lc, rc, common)
+        return gen_mod(cg, lc, rc, common)
+    if op == {{E:BinaryOp.pow}}:
+        if common == QT_L and lc.qt == QT_L and rc.qt == QT_L:
+            raise unsup(cg, "expr:int-pow-check")
+        lf: Val = convert(cg, lc, QT_D)
+        rf: Val = convert(cg, rc, QT_D)
+        pw: Val = call_libm(cg, "pow", [lf, rf])
+        if common == QT_L:
+            return convert(cg, pw, QT_L)
+        return pw
+    if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}} or op == {{E:BinaryOp.lt}} or op == {{E:BinaryOp.le}} or op == {{E:BinaryOp.gt}} or op == {{E:BinaryOp.ge}}:
+        t2: str = new_temp(cg)
+        op2(cg, t2, QT_W, cmp_mnemonic(op, common), lc.text, rc.text)
+        return val_s(t2, QT_W)
+    if op == {{E:BinaryOp.bit_and}}:
+        return emit_bin(cg, "and", lc, rc, common)
+    if op == {{E:BinaryOp.bit_or}}:
+        return emit_bin(cg, "or", lc, rc, common)
+    if op == {{E:BinaryOp.bit_xor}}:
+        return emit_bin(cg, "xor", lc, rc, common)
+    raise unsup(cg, "expr:binop-" + str(op))
 
 def gen_print_raw_str(cg: Cg, v: str) -> None:
     q: list[int] = [QT_L]

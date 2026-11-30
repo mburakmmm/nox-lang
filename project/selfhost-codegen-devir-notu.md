@@ -9,7 +9,8 @@
 | 4.0 Altyapı | v2.2.119 | ✔ `--codegen zig\|nox`, `cg-diff ir\|snap\|explain\|selftest` (`--per-fn`), `scripts/cg_regress.sh`, Nox iskeleti (`selfhost/codegen.nox.in`) |
 | (ara) | v2.2.120 | Windows CI düzeltmesi, paralel `scripts/cg_mutate.py`, `-Dnightly-obj` |
 | 4.1a Dikiş | v2.2.121 | ✔ `qbe_emit`+`llvm_emit` dikişinin tamamı (wasm imza tablosu yolu hariç → 4.10) Nox'ta; `cg-diff seam` (Zig `Codegen.qbe*` ↔ Nox; QBE, QBE+M:N, LLVM) bayt-bayt; 22/22 mutant |
-| 4.1b Çekirdek + skaler kapı | — | sıradaki: `codegen.zig` çekirdeği + ifade alt kümesi |
+| 4.1b Skaler ifadeler | v2.2.122 | ✔ `print(<ifade>)` genel dağıtımı (str/int/bool/float/None) + int/bool/str değişmezleri, tekli `-`/`not`/`~`, ikili `+ - * /`, sabit pozitif bölenli `// %`, float `// % **`, karşılaştırmalar, bitsel `& | ^`, kısa devre `and`/`or` (phi); `m_*` 11 dosya iki backend birebir; 33/33 mutant (`convert-w2d` 4.2ye ertelendi: yol yalnız sabit genişlikle erişilebilir) |
+| 4.3 Deyim/ifade | — | sıradaki (yerel değişkenler, `float` değişmezi, `mod_cache`) |
 
 ## Mimari (4.0'da kurulan)
 
@@ -66,9 +67,19 @@
 - `cg-diff seam [işlem] [tohum]`: aynı LCG/seçim sırası iki tarafta (`selfhost_cg_diff.seamZig` ↔ `nox_cg_seam`); kapsam dışı işlemler `<UNSUP>` (hata paritesi).
   Üreteç değişirse İKİ tarafı birlikte değiştir.
 
-## Sıradaki (4.1b) başlangıç listesi
+## 4.1b'de kurulanlar (v2.2.122) ve bilinçli olarak sonraya kalanlar
 
-1. `codegen.zig` çekirdeği: `mod_cache`, sayaç sıfırlama noktaları, `mangleNonAsciiSymbols` (kip 0 çıktısının son adımı!), `internFmtString`/`emitStringLiteral` tüm kullanımları.
-2. İfade alt kümesi (4.3'ün başı): int/bool/float değişmezleri, ikili aritmetik/karşılaştırma (taşma denetimleri dahil — `expr.zig` `genBinary`), `print(<ifade>)`.
-   Kapı: `tests/fixtures/cg_main/` skaler aritmetik fixture'ları işlev düzeyinde iki backend + mutasyon turu.
-3. Not: üst düzey `x: int = ...` modül globalidir (4.6); 4.1b kapısı yerel gerektirmeyen ifadelerle (`print(1 + 2 * 3)`) kurulmalı.
+- Nox `Val` (metin, qtype, yığın türü, sabit genişlik) + `gen_expr`/`gen_unary`/`gen_binary`/`convert`/`emit_bin`/`cmp_mnemonic`/`gen_floor_div`/`gen_mod`
+  (+ `adjustModSign`)/float `pow`/`gen_print`; `cur_label` (`current_label`, phi öncelleri).
+- Kapsam dışı (why): `expr:zerodiv-check`, `expr:int-pow-check`, `expr:shift-check` (istisna nesnesi kurar → 4.5), `expr:str-chain`/`expr:heap-binop`
+  (str birleştirme/karşılaştırma, f-string → 4.3/4.4), `expr:none-cmp`, `expr:in`, `expr:index`, `float` değişmezi (Zig `d_{d}` = üssüz en kısa ondalık;
+  Nox `str(float)` Python repr'dir — `e` içermeyen ve `.0` sonu kırpılan biçim eşleşir, ama bitlerden float elde etme + üs durumları 4.3'te taşınmalı).
+- Planın 4.1 "codegen.zig çekirdeği" maddeleri ihtiyaç anına kaydırıldı: `mod_cache` yerel değişken ister (4.3), `mangleNonAsciiSymbols` yalnız kip 0 çıktısında (4.6),
+  sayaç sıfırlama noktaları her işlev üreticisiyle birlikte gelir.
+- `cg_mutate.py` kapısı artık `m_*` dosyalarının HER birinde `$main` üretilmesini de şart koşar (Nox'u kapsam dışına düşüren mutant yakalanır).
+
+## Sıradaki (4.2 / 4.3) başlangıç notu
+
+- Plan sırası 4.2 (tip düzeni: `types`/`abi`/`layout`/`mi_layout`) → 4.3 (deyim/ifade). Prelude sınıflarının (Exception hiyerarşisi) `release/eq/trace/gc_free`
+  üretimi 4.2+4.6'dadır; modül bayt-paritesi ancak bunlarla mümkün.
+- Not: üst düzey `x: int = ...` modül globalidir (4.6); yerel değişkenli kapılar işlev gövdesi (`genFunction`, 4.4/4.6) gerektirir.

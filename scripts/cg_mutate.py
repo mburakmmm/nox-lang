@@ -5,7 +5,8 @@ Depodaki kaynağa DOKUNMAZ: her mutant `selfhost/` kopyasına uygulanır. Akış
   0. taban (mutantsız) — kapı taban üzerinde yeşil olmalı, yoksa her mutant "yakalandı" görünürdü;
   1. her kopyanın `--selfhost-obj` nesnesi stage0 `zig-out/bin/noxc` ile PARALEL derlenir (asıl maliyet, ~25 sn/nesne);
   2. her nesne `zig build nightly -Dnightly-obj=… --prefix …` ile bağlanır (stage0/kurulum atlanır; SIRALI — derleme grafiği depo içine ortak .o yazar);
-  3. kapı komutları PARALEL koşar (`NOX_RESOURCE_DIR=<depo>/zig-out`).
+  3. kapı komutları her bağlamanın hemen ardından koşar (`NOX_RESOURCE_DIR=<depo>/zig-out`), mutant dizini sonra silinir (`--keep` ile kalır).
+Disk: nesne derlemesi sonrası `.ll`/kaynak kopyası silinir; tepe kullanım ≈ mutant sayısı × nesne + tek bağlanmış ikili.
 Mutant listesi: `scripts/cg_mutants.py` (`MUTANTS = [(ad, dosya, eski, yeni), ...]`; `eski` dosyada TAM BİR KEZ geçmelidir).
 
 Kullanım: python3 scripts/cg_mutate.py [--work DIR] [--jobs N] [--only ad1,ad2]   (önkoşul: `zig build` ve `zig build nightly` bir kez)
@@ -53,6 +54,11 @@ def prepare(work, name, mut):
 
 def compile_obj(d):
     rc, out = run([STAGE0, "build", "--selfhost-obj", "-o", os.path.join(d, "selfhost.o"), os.path.join(d, "selfhost", "selfhost.nox")])
+    # Disk bütçesi (v2.2.122: 35 mutant × ~100 MB tmp diskini doldurdu): ara `.ll` ve kaynak kopyası nesne çıkınca gereksizdir.
+    for f in os.listdir(d):
+        if f.endswith(".ll"):
+            os.remove(os.path.join(d, f))
+    shutil.rmtree(os.path.join(d, "selfhost"), ignore_errors=True)
     return rc, out[-600:]
 
 
@@ -93,6 +99,10 @@ def green(res):
             for k in (" fn_diff=0 ", " fn_extra=0 ", " header_diff=0 ", " decl_diff=0"):
                 if k not in line:
                     return False
+            # Kapı dosyalarının (`m_*`) HER birinde `$main` üretilmeli: Nox'u kapsam dışına düşüren mutant da yakalanır.
+            f = dict(kv.split("=", 1) for kv in line.split() if "=" in kv)
+            if f.get("fn_nox") != f.get("total") or f.get("fn_matched") != f.get("total"):
+                return False
     return True
 
 
@@ -101,6 +111,7 @@ def main():
     ap.add_argument("--work", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "cg_mutate"))
     ap.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     ap.add_argument("--only", default="")
+    ap.add_argument("--keep", action="store_true", help="mutant derleme dizinlerini silme (hata ayıklama)")
     args = ap.parse_args()
     if not os.path.exists(STAGE0):
         print("cg_mutate: zig-out/bin/noxc yok (önce `zig build`)", file=sys.stderr)
@@ -124,15 +135,18 @@ def main():
             if rc != 0:
                 status[name] = "NESNE HATASI: " + out.strip().splitlines()[-1] if out.strip() else "NESNE HATASI"
     t1 = time.time()
+    # Bağla → kapı → sil (mutant başına; aynı anda tek bağlanmış ikili kalır).
+    results = {}
     for name in [n for n in todo if n not in status]:
         rc, out = link(dirs[name])
         if rc != 0:
             status[name] = "BAĞLAMA HATASI: " + out.strip()[-300:]
+        else:
+            results[name] = gate(dirs[name])
+        if not args.keep:
+            shutil.rmtree(dirs[name], ignore_errors=True)
     t2 = time.time()
-    ready = [n for n in todo if n not in status]
-    with cf.ThreadPoolExecutor(args.jobs) as ex:
-        results = dict(zip(ready, ex.map(lambda n: gate(dirs[n]), ready)))
-    t3 = time.time()
+    t3 = t2
     ok = True
     base = results.get("_taban")
     if base is None or not green(base):
@@ -152,7 +166,7 @@ def main():
             ok = False
         detail = " | ".join(line for _, line in results[name])
         print(f"{name}: {'YAKALANDI' if caught else 'KAÇTI'} | {detail[:300]}")
-    print(f"cg_mutate: {killed}/{len(muts)} yakalandı; süre nesne={t1 - t0:.0f}s bağlama={t2 - t1:.0f}s kapı={t3 - t2:.0f}s toplam={t3 - t0:.0f}s jobs={args.jobs}")
+    print(f"cg_mutate: {killed}/{len(muts)} yakalandı; süre nesne={t1 - t0:.0f}s bağlama+kapı={t2 - t1:.0f}s toplam={t3 - t0:.0f}s jobs={args.jobs}")
     return 0 if ok and killed == len(muts) else 1
 
 

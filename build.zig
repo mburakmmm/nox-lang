@@ -1628,9 +1628,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diag_sink", .module = diag_sink_mod },
         },
     });
-    pg_mobile_test_mod.addObjectFile(b.path(swap_asm_o_path)); // `nox_swap_context` (fiber bağlam değiştirme)
+    pg_mobile_test_mod.addObjectFile(b.path(swap_asm_pure_o_path)); // `nox_swap_context` (fiber bağlam değiştirme); v2.2.122: bariyersiz nesne (çalışma zamanı yok)
     const pg_mobile_test = b.addTest(.{ .root_module = pg_mobile_test_mod });
-    pg_mobile_test.step.dependOn(&compile_swap_asm.step);
+    pg_mobile_test.step.dependOn(&compile_swap_asm_pure.step);
     test_step.dependOn(&addTimedTestRun(b, pg_mobile_test, win_test_timeout_s).step);
     const pg_mobile_test_step = b.step("pg-mobile-test", "Saf Zig (iOS/Android) PostgreSQL istemcisinin zaman aşımı/iptal testini gerçek PostgreSQL'e karşı çalıştırır (initdb/postgres yoksa atlanır)");
     pg_mobile_test_step.dependOn(&addTimedTestRun(b, pg_mobile_test, win_test_timeout_s).step);

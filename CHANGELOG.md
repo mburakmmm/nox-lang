@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.122] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.1b (yalnız `noxc-nightly`):** Nox kod üreteci skaler ifadeleri üretir: `print(<ifade>)` genel dağıtımı (str/int/bool/float/çıplak `None`), int/bool/str değişmezleri, tekli `-`/`not`/`~`, ikili `+ - * /`, sabit pozitif bölenli `//`/`%` (2'nin kuvveti kısayolları dahil), float `//`/`%`/`**`, karşılaştırmalar, bitsel `& | ^`, kısa devre `and`/`or`. Çalışma zamanı denetimli işlemler (değişken bölen, tamsayı üs, kaydırma) ve `float` değişmezi kapsam dışı (`why`). Kapı: `tests/fixtures/cg_main/m_*` 11 dosya iki backend'de Zig ile işlev düzeyinde birebir; mutasyon turu 33/33 (1 mutant — `convert` `w -> d` — erişilemediği için 4.2ye ertelendi; kapı artık her `m_*` dosyasında `$main` üretilmesini de şart koşar).
+
+### Düzeltilenler
+- **Windows CI (`zig build test`):** `pg_mobile_test` de çalışma zamanını içermediği hâlde bariyerli fiber nesnesini bağlıyordu (v2.2.120 düzeltmesinin kaçırdığı altıncı test, `lld-link: undefined symbol nox_host_guard_push`); bariyersiz `swap_*_pure.o`ya alındı.
+
 ## [2.2.121] - 2026-11-30
 
 ### Eklenenler
