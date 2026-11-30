@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.119] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.0 (Nox kod üreteci altyapısı, yalnız `noxc-nightly`):** K1–K7 kullanıcı kararları onaylandı (plan `project/selfhost-asama4-plani-2026-11-29.md`; K7 = işlev düzeyi ölçüm, 4.0 keşfinde eklendi). Global `--codegen zig|nox` (`nox` Nox denetleyicisini örtük açar; kapsanmayan yapıda modül bütünüyle Zig codegen'e açık notla düşer — 4.0'da her modül düşer). Nox üreteci iskeleti `selfhost/codegen.nox.in` (QBE + LLVM tek dikiş: sabit biçim başlığı, veri bölümü, LLVM declare kuyruğu, eşzamanlı `$main` ve `print(<str|int değişmezi>)` hızlı yolu, `moduleUsesAsync`/`moduleUsesMulticorePool` tam portu). Araçlar: `noxc-nightly cg-diff ir|snap|explain|selftest` (`--per-fn`: `$strN`/`$fmt_litN` içerik normalleştirmeli işlev düzeyi karşılaştırma) ve `scripts/cg_regress.sh`. Kapı: `tests/fixtures/cg_main/m_*.nox` her dosyada `$main` iki backend'de Zig ile birebir; depoda 189 `$main` birebir, `fn_diff=0`; 12 elle mutantın tümü yakalandı. Devir notu `project/selfhost-codegen-devir-notu.md`; spec §3.551.
+
 ## [2.2.118] - 2026-11-30
 
 ### Düzeltilenler

@@ -1,6 +1,6 @@
 # Selfhost Aşama 4 — Sahiplik analizi + kod üretimi Nox'ta (tam plan, 2026-11-29)
 
-> Durum: **plan — karar bekliyor** (K1–K6). Aşama 3 bitti (v2.2.113: Nox denetleyicisi hiçbir yapıda Zig'e düşmüyor; v2.2.109–117: tiplenmiş AST köprüsü,
+> Durum: **K1–K6 kullanıcı tarafından ONAYLANDI (2026-11-30, önerilerin hepsi "evet")**; dilim 4.0 başladı. Aşama 3 bitti (v2.2.113: Nox denetleyicisi hiçbir yapıda Zig'e düşmüyor; v2.2.109–117: tiplenmiş AST köprüsü,
 > `--checker nox`, çok modüllü IR paritesi, ekosistem 902/905). Aşama 4 öncesi açık iş YOK.
 > Değişmez kural (kullanıcı, 2026-11-18): Nox'a geçen bileşen Zig karşılığının TÜM yüzeyini/davranışını/çıktısını eksiksiz karşılar, Nox dil kurallarına uyar,
 > perf bütçesi içinde ve sızıntı testli olmadan "tamam" sayılmaz. Zig bileşeni her zaman yedekte kalır; normal `noxc` etkilenmez.
@@ -43,6 +43,12 @@ metni → mevcut araç zinciri (qbe/clang). Çıkış ölçütü (hepsi birlikte
 - **K5 — Köprünün akıbeti:** Aşama 4 bitince `--checker nox` köprüsü (`selfhost_ck_bridge`, `ast_flat/unflat`) emekli mi, yedek mi? *Öneri: `--codegen nox`
   varsayılan olana dek yedek kalsın, sonra kaldırılsın (ayrı karar).*
 - **K6 — Kapsam dışı:** yok (tam geçiş kuralı). `host_adapt`/`public_api` (kaynak sentezi) ön uçtur → Aşama 5'e (driver/CLI) bırakılır. *Öneri: evet.*
+- **K7 — İşlev düzeyi ölçüm (kullanıcı onayı 2026-11-30, 4.0 keşfinde eklendi):** en küçük program bile (`print("hi")`) ~4100 satır IR'dır ve bunun ~3600 satırı
+  prelude sınıf kodudur (Exception hiyerarşisinin `__init__/__str__/release/eq/trace/gc_free`'si, dispatch tabloları, `List_str_release`). Modül düzeyi bayt-aynılık
+  bu yüzden sınıf düzeni + deyim + çağrı + kayıt dilimleri (≈4.6) bitmeden ölçülemez. Karar: üretim K3 gibi kalır (modül bütünüyle düşer, karışık çıktı yok);
+  ölçüm ayrıca `cg-diff ir|snap --per-fn` ile İŞLEV DÜZEYİNDE yapılır — Nox'un ürettiği her işlev Zig'deki aynı adlı işlevle karşılaştırılır, modül geneli
+  sayaçlı dize sembolleri (`$strN`/`$fmt_litN`) tanımlarının içeriğine normalleştirilir (geçici/etiket sayaçları zaten işlev başına sıfırlanır); sabit biçim
+  başlığı ve LLVM `declare` satırları ayrıca karşılaştırılır. Dilim kapıları işlev düzeyinde (`fn_diff=0`), modül bayt-paritesi ≈4.6'dan itibaren kapıdır.
 
 ## 3. Araçlar (4.0'da, kod taşımadan ÖNCE)
 
@@ -58,7 +64,7 @@ metni → mevcut araç zinciri (qbe/clang). Çıkış ölçütü (hepsi birlikte
 
 | Dilim | İçerik (Zig kaynağı) | Kabaca satır | Çıkış kapısı |
 |---|---|---|---|
-| **4.0** Altyapı | `--codegen` bayrağı, `cg-diff` araçları, Nox codegen iskeleti (boş modül → Zig ile aynı başlık/veri bölümleri), düşüş/`why` mekanizması | — | boş/`print` programları bayt-aynı |
+| **[x] 4.0** Altyapı (v2.2.119) | `--codegen` bayrağı, `cg-diff` araçları, Nox codegen iskeleti (boş modül → Zig ile aynı başlık/veri bölümleri), düşüş/`why` mekanizması | — | (K7) sabit biçim başlığı + boş/`print` programlarının `$main`'i işlev düzeyinde aynı, iki backend |
 | **4.1** Dikiş + metin | `qbe_emit` (395), `llvm_emit` (1174), `codegen.zig` çekirdeği (temp/etiket sayaçları, `mod_cache`, sabit dizgeler, `internFmtString`) | ~2.5k | skaler aritmetik/print fixture'ları iki backend |
 | **4.2** Tip düzeni | `types` (622), `abi` (362), `layout` (1651), `mi_layout` (242), `reserved_symbols` (131) | ~3k | sınıf/list/dict/str düzeni, vtable, MI düzeni golden'ları |
 | **4.3** Deyim/ifade | `stmt` (1381), `expr` (2937), `dict_inline` (125); Optional daraltma/unbox (`narrowed_unbox`, `top_guards`) | ~4.4k | kontrol akışı, kısa devre, indeks/dilim, f-string korpusu |

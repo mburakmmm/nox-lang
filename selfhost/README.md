@@ -41,3 +41,5 @@ Plan ve takip listesi: `project/noxc-nightly-selfhost-plani-2026-11.md`. Bu dizi
 
 3.3 (kapsam-kapılı): `typecheck.nox` kapsam dışı yapıda `CkUnsupported` fırlatır (durum 2); kapsam-içi programlarda `noxc-nightly ck-diff check <dosya...>` GERÇEK `checker.check` ile sonuç/kod/ileti/satır/span/tüm tanılamaları karşılaştırır. Tohumlu program üreteci: `scripts/ck_gen.py --out DIR --count N --seed S` (kasıtlı hatalı programlar dahil).
 
+`codegen.nox` ÜRETİLMİŞTİR (Aşama 4.0+; kaynak `codegen.nox.in`, aynı üretici): Nox kod üreteci (QBE + LLVM, tek `qbe*` dikişi). Nox denetleyicisinin süreç içi durumunu (`ck_current()`, `loaded_ast()`) okur; `noxc-nightly --codegen nox` ile seçilir, kapsam dışı modül bütünüyle Zig codegen'e düşer. Doğrulama: `noxc-nightly cg-diff ir|snap|explain [--per-fn] <dosya...>`, `sh scripts/cg_regress.sh [--quick]`; durum ve sıradaki dilim `project/selfhost-codegen-devir-notu.md`.
+

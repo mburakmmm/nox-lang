@@ -107,6 +107,12 @@ var g_deny_capabilities: []const u8 = "";
 var g_frontend_nox: bool = build_options.nightly;
 /// `--checker zig|nox` (noxc-nightly Aşama 3.14): `build`/`run` tip denetimini Zig `checker` (varsayılan) ya da Nox denetleyicisi (`selfhost/typecheck.nox` + `selfhost_ck_bridge.zig`) ile yapar; codegen her iki durumda da Zig'dir. Normal `noxc`te yalnızca `zig`.
 var g_checker_nox: bool = false;
+/// `--codegen zig|nox` (noxc-nightly Aşama 4, K3): `build`/`run` kod üretimini Zig codegen (varsayılan) ya da Nox kod üreteci (`selfhost/codegen.nox` +
+/// `selfhost_cg_bridge.zig`) ile yapar. `nox` Nox denetleyicisini gerektirir (K1: üreteç onun süreç içi durumunu okur) ve `--checker nox`u örtük açar;
+/// Nox üretecinin kapsamadığı bir yapıda modül BÜTÜNÜYLE Zig codegen'e açık notla düşer. Normal `noxc`te yalnızca `zig`.
+var g_codegen_nox: bool = false;
+/// `--checker zig` açıkça verildi mi (`--codegen nox` ile çelişkiyi bildirmek için).
+var g_checker_explicit_zig: bool = false;
 /// noxc-nightly: işlem boyunca yaşayan Nox çalışma zamanı (`nightlyMain` büyük yığınlı iş parçacığında kurar); normal `noxc`te `null`.
 var g_nightly_rt: ?*anyopaque = null;
 
@@ -413,6 +419,7 @@ fn realMain(init: std.process.Init) !void {
             if (checker_val) |cv| {
                 if (std.mem.eql(u8, cv, "zig")) {
                     g_checker_nox = false;
+                    g_checker_explicit_zig = true;
                 } else if (std.mem.eql(u8, cv, "nox")) {
                     if (comptime !build_options.nightly) {
                         printErr("--checker nox: this noxc has no Nox type checker (build the nightly with 'zig build nightly' and run noxc-nightly)\n", .{});
@@ -421,6 +428,33 @@ fn realMain(init: std.process.Init) !void {
                     g_checker_nox = true;
                 } else {
                     printErr("--checker expects 'zig' or 'nox' (got '{s}')\n", .{cv});
+                    std.process.exit(1);
+                }
+                continue;
+            }
+            // `--codegen zig|nox` / `--codegen=zig|nox` (noxc-nightly Aşama 4): global; alt komut ayrıştırıcıları görmez.
+            var codegen_val: ?[]const u8 = null;
+            if (std.mem.eql(u8, arg, "--codegen")) {
+                if (r + 1 >= all_args.items.len) {
+                    printErr("--codegen expects 'zig' or 'nox'\n", .{});
+                    std.process.exit(1);
+                }
+                r += 1;
+                codegen_val = all_args.items[r];
+            } else if (std.mem.startsWith(u8, arg, "--codegen=")) {
+                codegen_val = arg["--codegen=".len..];
+            }
+            if (codegen_val) |gv| {
+                if (std.mem.eql(u8, gv, "zig")) {
+                    g_codegen_nox = false;
+                } else if (std.mem.eql(u8, gv, "nox")) {
+                    if (comptime !build_options.nightly) {
+                        printErr("--codegen nox: this noxc has no Nox code generator (build the nightly with 'zig build nightly' and run noxc-nightly)\n", .{});
+                        std.process.exit(1);
+                    }
+                    g_codegen_nox = true;
+                } else {
+                    printErr("--codegen expects 'zig' or 'nox' (got '{s}')\n", .{gv});
                     std.process.exit(1);
                 }
                 continue;
@@ -443,6 +477,14 @@ fn realMain(init: std.process.Init) !void {
             w += 1;
         }
         all_args.shrinkRetainingCapacity(w);
+    }
+    // K1: Nox kod üreteci Nox denetleyicisinin süreç içi durumunu okur — `--codegen nox` `--checker nox`u örtük açar; açık `--checker zig` ile çelişir.
+    if (g_codegen_nox) {
+        if (g_checker_explicit_zig) {
+            printErr("--codegen nox requires the Nox type checker (it reads the checker's in-process state); drop '--checker zig'\n", .{});
+            std.process.exit(1);
+        }
+        g_checker_nox = true;
     }
     if (comptime build_options.nightly) {
         if (g_frontend_nox) @import("selfhost_glue.zig").installLexerHook(@ptrCast(@alignCast(g_nightly_rt.?)));
@@ -507,7 +549,7 @@ fn realMain(init: std.process.Init) !void {
     if (init.environ_map.get("NOX_INDEX_URL")) |v| registry_policy.index_url = try a.dupe(u8, v);
     if (init.environ_map.get("NOX_PUBLISH_API_BASE")) |v| registry_policy.publish_api_base = try a.dupe(u8, v);
 
-    const Subcommand = enum { sbom, sign, build, run, test_cmd, fmt, fetch, update, search, add, delete, publish, login, logout, whoami, init, check, expand, explain, bindgen, version, help, upgrade, install, uninstall, list_installed, refresh, cache, selfhost_info, lex_bench, ast_roundtrip, ast_unflat_test, parse_nox, parse_bench, fmt_bench, selfhost_contract, types_diff, types_bench, ck_diff, tokens_cmd, ast_cmd, legacy };
+    const Subcommand = enum { sbom, sign, build, run, test_cmd, fmt, fetch, update, search, add, delete, publish, login, logout, whoami, init, check, expand, explain, bindgen, version, help, upgrade, install, uninstall, list_installed, refresh, cache, selfhost_info, lex_bench, ast_roundtrip, ast_unflat_test, parse_nox, parse_bench, fmt_bench, selfhost_contract, types_diff, types_bench, ck_diff, cg_diff, tokens_cmd, ast_cmd, legacy };
     const sub: Subcommand = blk: {
         // Bulundu (kullanıcı geri bildirimi): çıplak `noxc` ÖNCEDEN `.legacy`ye
         // düşüp `cmdBuild`i argümansız çağırıyordu — tek satırlık bir
@@ -545,6 +587,7 @@ fn realMain(init: std.process.Init) !void {
         if (build_options.nightly and std.mem.eql(u8, first, "types-diff")) break :blk .types_diff;
         if (build_options.nightly and std.mem.eql(u8, first, "types-bench")) break :blk .types_bench;
         if (build_options.nightly and std.mem.eql(u8, first, "ck-diff")) break :blk .ck_diff;
+        if (build_options.nightly and std.mem.eql(u8, first, "cg-diff")) break :blk .cg_diff;
         if (std.mem.eql(u8, first, "tokens")) break :blk .tokens_cmd;
         if (std.mem.eql(u8, first, "ast")) break :blk .ast_cmd;
         if (std.mem.eql(u8, first, "expand")) break :blk .expand;
@@ -621,6 +664,7 @@ fn realMain(init: std.process.Init) !void {
         .types_diff => try cmdTypesDiff(io, gpa, rest),
         .types_bench => try cmdTypesBench(io, rest),
         .ck_diff => try cmdCkDiff(io, gpa, a, rest, nox_home, resource_dirs, fetch_policy),
+        .cg_diff => try cmdCgDiff(io, gpa, rest, nox_home, resource_dirs, fetch_policy),
         .tokens_cmd => try cmdTokens(gpa, io, a, rest),
         .ast_cmd => try cmdAst(gpa, io, a, rest),
     }
@@ -1204,6 +1248,209 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
         std.process.exit(1);
     }
     try sw.interface.flush();
+}
+
+/// `noxc-nightly cg-diff selftest` | `cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] <dosya...>`
+/// (Aşama 4.0, K3/K4/K7): referans hat (Zig checker + Zig codegen; `snap`ta çekili `tests/golden/ir_snapshots/**.ssa`, `explain`de `noxc explain` metni) ↔
+/// `--checker nox --codegen nox`. Modül kipi bayt-bayt; `--per-fn` işlev düzeyinde (dize sembolleri içeriğe normalleştirilir, bkz. `selfhost_cg_diff.zig`).
+/// Nox üretecinin kapsamadığı modül `unsupported` sayılır (hata değil; `cg_regress.sh` kapanış diliminden sonra hata yapar). Fark ya da Nox iç hatası: çıkış 1.
+fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_home: []const u8, resource_dirs: project.ResourceDirs, fetch_policy: fetch.FetchPolicy) !void {
+    if (comptime !build_options.nightly) unreachable;
+    const glue = @import("selfhost_glue.zig");
+    const bridge = @import("selfhost_ck_bridge.zig");
+    const cg_bridge = @import("selfhost_cg_bridge.zig");
+    const cgd = @import("selfhost_cg_diff.zig");
+    const flat_mod = @import("parser/ast_flat.zig");
+    const nrt: glue.Runtime = @as(*glue.Runtime, @ptrCast(@alignCast(g_nightly_rt.?))).*;
+    var stdout_buf: [4096]u8 = undefined;
+    var sw = std.Io.File.stdout().writer(io, &stdout_buf);
+    const out = &sw.interface;
+    const usage = "usage: noxc-nightly cg-diff selftest | cg-diff ir|snap|explain [--backend qbe|llvm] [--per-fn] [--summary] [--list] [--why] [--dump-dir D] [--limit N] <file.nox...>\n";
+    if (rest.len == 0) {
+        printErr(usage, .{});
+        std.process.exit(1);
+    }
+    const sub = rest[0];
+    if (std.mem.eql(u8, sub, "selftest")) {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        cgd.selftest(arena.allocator()) catch |e| {
+            printErr("cg-diff selftest: FAILED ({t})\n", .{e});
+            std.process.exit(1);
+        };
+        try out.writeAll("cg-diff: OK selftest\n");
+        try out.flush();
+        return;
+    }
+    const Kind = enum { ir, snap, explain };
+    const kind: Kind = if (std.mem.eql(u8, sub, "ir")) .ir else if (std.mem.eql(u8, sub, "snap")) .snap else if (std.mem.eql(u8, sub, "explain")) .explain else {
+        printErr("cg-diff: unknown subcommand '{s}'\n" ++ usage, .{sub});
+        std.process.exit(1);
+    };
+    var backend: codegen.Backend = .qbe;
+    var per_fn = false;
+    var summary = false;
+    var list = false;
+    var show_why = false;
+    var dump_dir: ?[]const u8 = null;
+    var limit: usize = std.math.maxInt(usize);
+    var fi: usize = 1;
+    while (fi < rest.len) {
+        const arg = rest[fi];
+        if (std.mem.eql(u8, arg, "--backend") and fi + 1 < rest.len) {
+            backend = if (std.mem.eql(u8, rest[fi + 1], "llvm")) .llvm else .qbe;
+            fi += 2;
+        } else if (std.mem.eql(u8, arg, "--dump-dir") and fi + 1 < rest.len) {
+            dump_dir = rest[fi + 1];
+            fi += 2;
+        } else if (std.mem.eql(u8, arg, "--limit") and fi + 1 < rest.len) {
+            limit = std.fmt.parseInt(usize, rest[fi + 1], 10) catch std.math.maxInt(usize);
+            fi += 2;
+        } else if (std.mem.eql(u8, arg, "--per-fn")) {
+            per_fn = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--summary")) {
+            summary = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--list")) {
+            list = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--why")) {
+            show_why = true;
+            fi += 1;
+        } else break;
+    }
+    if (kind == .snap and backend != .qbe) {
+        printErr("cg-diff snap: snapshots are QBE IR; drop '--backend llvm'\n", .{});
+        std.process.exit(1);
+    }
+    var total: usize = 0;
+    var matched: usize = 0;
+    var diff: usize = 0;
+    var unsupported: usize = 0;
+    var nox_err: usize = 0;
+    var zig_err: usize = 0;
+    var skipped: usize = 0;
+    var fs: cgd.FnStats = .{};
+    var why_arena = std.heap.ArenaAllocator.init(gpa);
+    defer why_arena.deinit();
+    var why_hist: std.StringArrayHashMapUnmanaged(usize) = .empty;
+    for (rest[fi..]) |path| {
+        if (total >= limit) break;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        const source = std.Io.Dir.cwd().readFileAlloc(io, path, aa, .limited(1024 * 1024)) catch {
+            skipped += 1;
+            continue;
+        };
+        const user_mod = parseUserSource(aa, source, path) catch {
+            skipped += 1;
+            continue;
+        };
+        // `snap`: `tests/golden/codegen_ir_diff_test.zig` ile AYNI yükleyici; diğerleri `noxc build` yükleyicisi.
+        const zmod = (if (kind == .snap) module_loader.resolveImports(aa, io, user_mod) else resolveImportsForBuild(io, aa, user_mod, path, nox_home, resource_dirs, fetch_policy)) catch {
+            skipped += 1;
+            continue;
+        };
+        const flat = try flat_mod.encodeModule(aa, zmod, source);
+        const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted };
+        // Referans metin.
+        const ref: []const u8 = switch (kind) {
+            .ir => blk: {
+                const z_an = frontend.analyze(aa, zmod, cfg, .{}) catch {
+                    zig_err += 1;
+                    if (list) try out.print("ZIG_ERR {s}\n", .{path});
+                    continue;
+                };
+                break :blk frontend.emit(aa, zmod, &z_an, cfg, .{}, .{}) catch {
+                    zig_err += 1;
+                    if (list) try out.print("ZIG_ERR {s}\n", .{path});
+                    continue;
+                };
+            },
+            .snap => blk: {
+                const dir_base = std.fs.path.basename(std.fs.path.dirname(path) orelse ".");
+                const stem = std.fs.path.stem(path);
+                const snap_path = try std.fmt.allocPrint(aa, "tests/golden/ir_snapshots/{s}/{s}.ssa", .{ dir_base, stem });
+                break :blk std.Io.Dir.cwd().readFileAlloc(io, snap_path, aa, .limited(16 * 1024 * 1024)) catch {
+                    skipped += 1;
+                    continue;
+                };
+            },
+            .explain => zigExplainText(aa, zmod, user_mod.body.len, backend, path) catch {
+                zig_err += 1;
+                if (list) try out.print("ZIG_ERR {s}\n", .{path});
+                continue;
+            },
+        };
+        total += 1;
+        _ = bridge.analyzeNox(aa, nrt, flat, source, cfg, .{}) catch |err| {
+            nox_err += 1;
+            if (list or !summary) printErr("cg-diff {s}: {s}: Nox checker error: {t}\n", .{ sub, path, err });
+            continue;
+        };
+        if (kind == .explain) {
+            // K4: Nox sahiplik analizi + `explain` dilim 4.4'te; araç ve referans hattı 4.0'dan beri hazır.
+            unsupported += 1;
+            try why_hist.put(why_arena.allocator(), "explain:ownership-4.4", (why_hist.get("explain:ownership-4.4") orelse 0) + 1);
+            if (list) try out.print("UNSUPPORTED {s}: explain:ownership-4.4\n", .{path});
+            continue;
+        }
+        const res = cg_bridge.emit(aa, nrt, flat, if (per_fn) .per_fn else .module, .{}) catch |err| {
+            nox_err += 1;
+            if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
+            continue;
+        };
+        const nox_text: []const u8 = switch (res) {
+            .unsupported => |why| {
+                unsupported += 1;
+                try cgd.addWhy(why_arena.allocator(), &why_hist, why);
+                if (list) try out.print("UNSUPPORTED {s}: {s}\n", .{ path, why });
+                continue;
+            },
+            .ir => |t| t,
+        };
+        var mismatch: ?cgd.Mismatch = null;
+        if (per_fn) {
+            try cgd.addWhy(why_arena.allocator(), &why_hist, try cg_bridge.whyLines(aa, nrt));
+            const st = try cgd.compareFns(aa, ref, nox_text);
+            fs.zig_fns += st.zig_fns;
+            fs.nox_fns += st.nox_fns;
+            fs.matched += st.matched;
+            fs.diff += st.diff;
+            fs.extra += st.extra;
+            fs.decl_diff += st.decl_diff;
+            if (!st.header_ok) fs.header_ok = false;
+            if (st.diff > 0 or st.extra > 0 or st.decl_diff > 0 or !st.header_ok) mismatch = st.first;
+        } else {
+            mismatch = cgd.compareModule(ref, nox_text);
+        }
+        if (mismatch) |m| {
+            diff += 1;
+            if (dump_dir) |dd| {
+                const base = std.fs.path.basename(path);
+                std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(aa, "{s}/{s}.zig.ir", .{ dd, base }), .data = ref }) catch {};
+                std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(aa, "{s}/{s}.nox.ir", .{ dd, base }), .data = nox_text }) catch {};
+            }
+            if (list) {
+                try out.print("DIFF {s}: {s} line {d} | zig: {s} | nox: {s}\n", .{ path, m.what, m.line, m.zig, m.nox });
+            } else if (!summary) {
+                printErr("cg-diff {s}: {s}: {s} line {d} mismatch\n  zig: {s}\n  nox: {s}\n", .{ sub, path, m.what, m.line, m.zig, m.nox });
+            }
+        } else {
+            matched += 1;
+        }
+    }
+    try out.print("cg-diff: {s} backend={t} total={d} matched={d} diff={d} unsupported={d} nox_err={d} zig_err={d} skipped={d}", .{ sub, backend, total, matched, diff, unsupported, nox_err, zig_err, skipped });
+    if (per_fn) try out.print(" fn_zig={d} fn_nox={d} fn_matched={d} fn_diff={d} fn_extra={d} header_diff={d} decl_diff={d}", .{ fs.zig_fns, fs.nox_fns, fs.matched, fs.diff, fs.extra, @intFromBool(!fs.header_ok), fs.decl_diff });
+    try out.writeAll("\n");
+    if (show_why) {
+        var it = why_hist.iterator();
+        while (it.next()) |e| try out.print("  why {s}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+    }
+    try out.flush();
+    if (diff > 0 or nox_err > 0) std.process.exit(1);
 }
 
 /// `noxc-nightly types-bench [k=4096] [m=2000000] [tekrar=5] [--max-ratio=x] [--allow-debug]` (Aşama 3.1): Zig `types.zig` yapısal `eql`/`assignable`/`format` iş yükü ↔ Nox tip tablosu (hash-consing; kurma + sorgu) en iyi süre oranı. Sağlama toplamları EŞİT olmalıdır (anlamsal eşdeğerlik). Gizli; yalnızca nightly.
@@ -5211,29 +5458,44 @@ fn cmdExplain(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, args: []
     var stdout_buf: [4096]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buf);
     const w = &stdout_writer.interface;
-    if (explain_sink.items.len == 0) {
+    try writeExplainRecords(w, path_arg, explain_sink.items);
+    try w.flush();
+}
+
+/// `noxc explain` çıktı biçimi (Aşama 4: `cg-diff explain` aynı metni karşılaştırır).
+fn writeExplainRecords(w: *std.Io.Writer, path_arg: []const u8, records: []const local_escape.ExplainRecord) !void {
+    if (records.len == 0) {
         try w.print("no local variable needing an allocation decision was found: {s}\n", .{path_arg});
-    } else {
-        for (explain_sink.items) |r| {
-            const verdict_label = switch (r.verdict) {
-                .stack => "stack",
-                .arena => "arena",
-                .arc => "ARC (heap, reference-counted)",
-            };
-            try w.print("{s}:{d}  {s}\n", .{ path_arg, r.line, r.name });
-            if (r.size) |sz| {
-                try w.print("  allocation: {s} ({d} bytes)\n", .{ verdict_label, sz });
-            } else {
-                try w.print("  allocation: {s}\n", .{verdict_label});
-            }
-            try w.writeAll("  reasons:\n");
-            for (r.reasons) |reason| try w.print("    - {s}\n", .{reason});
-            if (r.verdict == .stack) {
-                try w.print("  frame budget: {d} / {d} bytes (before: {d})\n", .{ r.budget_after, inlining_mod.MAX_PROMOTED_FRAME_SIZE, r.budget_before });
-            }
+        return;
+    }
+    for (records) |r| {
+        const verdict_label = switch (r.verdict) {
+            .stack => "stack",
+            .arena => "arena",
+            .arc => "ARC (heap, reference-counted)",
+        };
+        try w.print("{s}:{d}  {s}\n", .{ path_arg, r.line, r.name });
+        if (r.size) |sz| {
+            try w.print("  allocation: {s} ({d} bytes)\n", .{ verdict_label, sz });
+        } else {
+            try w.print("  allocation: {s}\n", .{verdict_label});
+        }
+        try w.writeAll("  reasons:\n");
+        for (r.reasons) |reason| try w.print("    - {s}\n", .{reason});
+        if (r.verdict == .stack) {
+            try w.print("  frame budget: {d} / {d} bytes (before: {d})\n", .{ r.budget_after, inlining_mod.MAX_PROMOTED_FRAME_SIZE, r.budget_before });
         }
     }
-    try w.flush();
+}
+
+/// `cg-diff explain`in Zig referansı: `frontend.analyze` + `noxc explain` ile aynı explain sink'li codegen, `writeExplainRecords` metni.
+fn zigExplainText(a: std.mem.Allocator, module: ast.Module, user_body_len: usize, backend: codegen.Backend, path_arg: []const u8) ![]const u8 {
+    const an = try frontend.analyze(a, module, .{ .backend = backend, .profile = .hosted }, .{});
+    var sink: std.ArrayListUnmanaged(local_escape.ExplainRecord) = .empty;
+    _ = try codegen.generateModuleWithMeta(a, module, an.instantiations(), an.generic_names, an.classInstantiations(), an.generic_class_names, null, an.closure_infos, an.state.defer_synthetic_names, an.state.from_imports, an.functions_used_as_value, an.state.module_aliases, an.state.decorated_functions.items, backend, .hosted, .{ .sink = &sink, .user_stmt_start = module.body.len - user_body_len }, an.callback_targets, an.resolved_bases, an.state.class_ctors.items, false, "");
+    var aw: std.Io.Writer.Allocating = .init(a);
+    try writeExplainRecords(&aw.writer, path_arg, sink.items);
+    return aw.written();
 }
 
 /// Faz FFI.3 (bkz. nox-teknik-spesifikasyon.md §3.148) `-rdynamic` (POSIX/
@@ -5867,6 +6129,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     const fe_cfg: frontend.Config = .{ .backend = backend, .profile = profile, .hosted_info = hosted_info, .deny_capabilities = g_deny_capabilities };
     var analysis: frontend.Analysis = undefined;
     var analyzed = false;
+    // Aşama 4 (K1): Nox denetleyicisi başarılıysa onun düz-dizi AST'si (gövde dilimi) Nox kod üretecine verilir.
+    var nox_checked_flat: ?@import("parser/ast_flat.zig").Flat = null;
     if (comptime build_options.nightly) {
         // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
         // v2.2.111: freestanding/mobil/wasm/backend kuralları Nox denetleyicisinde (köprü `setConfig` ile hedefi geçirir).
@@ -5879,6 +6143,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 module = out.module;
                 analysis = out.analysis;
                 analyzed = true;
+                nox_checked_flat = flat;
             } else |e| switch (e) {
                 error.BuildFailed => return error.BuildFailed,
                 error.Unsupported => printErr("note: --checker nox: this program uses a construct the Nox checker does not cover yet; falling back to the Zig checker\n", .{}),
@@ -5931,10 +6196,28 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         host_abi_opts = try collectHostExports(a, user_module, &analysis.state, g_module_name orelse moduleNameFromPath(path_arg));
     }
     const llvm_triple: []const u8 = if (hosted_info) |ht| (if (ht.llvmOnly() or (release and ht.isDesktop())) ht.llvmTriple() else "") else "";
-    const ir = frontend.emit(a, module, &analysis, fe_cfg, .{ .debug_source_path = debug_source_path, .library_mode = library_mode, .lib_split = emit == .host_obj or host_abi_opts != null, .host_abi = host_abi_opts, .llvm_triple = llvm_triple }, .{}) catch |e| switch (e) {
+    const emit_opts: frontend.EmitOptions = .{ .debug_source_path = debug_source_path, .library_mode = library_mode, .lib_split = emit == .host_obj or host_abi_opts != null, .host_abi = host_abi_opts, .llvm_triple = llvm_triple };
+    // Aşama 4 (K3): `--codegen nox` — Nox kod üreteci tam modül IR'ı üretirse o kullanılır; kapsam dışı bir yapıda modül BÜTÜNÜYLE Zig codegen'e açık notla düşer.
+    var nox_ir: ?[]const u8 = null;
+    if (comptime build_options.nightly) {
+        if (g_codegen_nox) {
+            if (nox_checked_flat) |flat| {
+                const cg_bridge = @import("selfhost_cg_bridge.zig");
+                const glue = @import("selfhost_glue.zig");
+                const nrt: glue.Runtime = @as(*glue.Runtime, @ptrCast(@alignCast(g_nightly_rt.?))).*;
+                switch (try cg_bridge.emit(a, nrt, flat, .module, emit_opts)) {
+                    .ir => |t| nox_ir = t,
+                    .unsupported => |why| printErr("note: --codegen nox: this program uses a construct the Nox code generator does not cover yet ({s}); falling back to the Zig code generator\n", .{why}),
+                }
+            } else {
+                printErr("note: --codegen nox: the Nox type checker did not check this program; falling back to the Zig code generator\n", .{});
+            }
+        }
+    }
+    const ir = if (nox_ir) |t| t else (frontend.emit(a, module, &analysis, fe_cfg, emit_opts, .{}) catch |e| switch (e) {
         error.BuildFailed => return error.BuildFailed,
         else => return e,
-    };
+    });
 
     const stem = output_override orelse stemOf(path_arg);
     if (emit == .host_obj) {

@@ -1,0 +1,946 @@
+# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
+# Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
+# noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
+# `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
+#
+# Durum: dilim 4.0 (iskelet). Üretilen: sabit biçim başlığı (`$fmt_*`, iki backend) + `$main` (boş program ve tek argümanlı `print(<str|int değişmezi>)`
+# deyimleri); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7).
+# Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
+# Kip (K3/K7): 0 = modül (tam üretim; kapsam dışı yapı varsa durum 2 + why, çağıran modülü BÜTÜNÜYLE Zig codegen'e düşürür, karışık çıktı yok);
+#              1 = işlev düzeyi (`cg-diff --per-fn`: üretilebilen işlevler + kapsam dışı öğelerin why listesi; yalnız farksal ölçüm içindir).
+from ast_schema import Ast, at, dump_module, put
+from ast_schema import loaded_ast
+from parser import pk, pkx, pky, sref_len, sref_byte
+from typecheck import Ck, Map2, ck_current, m2_get, sl_at, stmt_at
+# Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
+from formatter import nox_u8list_extend_from_str
+
+# QBE tipleri (`abi.QbeType` alt kümesi): yok / w / l / d.
+QT_NONE: int = 0
+QT_W: int = 1
+QT_L: int = 2
+QT_D: int = 3
+
+BK_QBE: int = 0
+BK_LLVM: int = 1
+
+# `shared/abi_layout.zig`: PINNED_REFCOUNT = 1 << 30; packStrHeader = uzunluk | (ascii_durumu << 61) (TRUE = 1, FALSE = 2); ARC_HEADER_SIZE + STR_HEADER_SIZE = 16.
+PINNED_REFCOUNT: int = 1073741824
+STR_ASCII_TRUE_BITS: int = 2305843009213693952
+STR_ASCII_FALSE_BITS: int = 4611686018427387904
+STR_PAYLOAD_OFF: int = 16
+
+class CgUnsupported(Exception):
+    pass
+
+class Cg:
+    a: Ast
+    ck: Ck
+    backend: int
+    mode: int
+    out: list[u8]
+    why: list[str]
+    cur_why: str
+    tc: int
+    lc: int
+    block_open: bool
+    ret_qt: int
+    mn_qbe: bool
+    # `string_data` (pinned `str` değişmezleri) ve `fmt_data` (düz printf biçim dizeleri): sembol + bayt havuzunda (başlangıç, uzunluk).
+    sd_sym: list[str]
+    sd_off: list[int]
+    sd_len: list[int]
+    fd_sym: list[str]
+    fd_off: list[int]
+    fd_len: list[int]
+    pool: list[int]
+    str_n: int
+    fmt_n: int
+    # LLVM `declare` biriktirmesi (`llvm_pending_declares` / `llvm_declared_externs`) ve bu modülün tanımladığı semboller (`llvm_defined_syms`).
+    decl_names: list[str]
+    decl_lines: list[str]
+    defined: list[str]
+
+    def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
+        self.a = a
+        self.ck = ck
+        self.backend = backend
+        self.mode = mode
+        self.out = []
+        self.why = []
+        self.cur_why = ""
+        self.tc = 0
+        self.lc = 0
+        self.block_open = False
+        self.ret_qt = 0
+        self.mn_qbe = False
+        self.sd_sym = []
+        self.sd_off = []
+        self.sd_len = []
+        self.fd_sym = []
+        self.fd_off = []
+        self.fd_len = []
+        self.pool = []
+        self.str_n = 0
+        self.fmt_n = 0
+        self.decl_names = []
+        self.decl_lines = []
+        self.defined = []
+
+def unsup(cg: Cg, why: str) -> CgUnsupported:
+    cg.cur_why = why
+    return CgUnsupported(why)
+
+# ---- metin yardımcıları ----
+def w(cg: Cg, s: str) -> None:
+    nox_u8list_extend_from_str(cg.out, s)
+
+def wb(cg: Cg, c: int) -> None:
+    cg.out.append(u8(c))
+
+HEX: str = "0123456789ABCDEF"
+
+# `abi.escapeForQbeString`: `"` `\` `\n` `\t` `\r` kaçışlı; diğer kontrol baytları (0–8, 11, 12, 14–31, 127) üç basamaklı sekizlik.
+def w_qbe_escaped(cg: Cg, off: int, n: int) -> None:
+    for i in range(n):
+        c: int = cg.pool[off + i]
+        if c == 34:
+            w(cg, "\\\"")
+        elif c == 92:
+            w(cg, "\\\\")
+        elif c == 10:
+            w(cg, "\\n")
+        elif c == 9:
+            w(cg, "\\t")
+        elif c == 13:
+            w(cg, "\\r")
+        elif c <= 8 or c == 11 or c == 12 or (c >= 14 and c <= 31) or c == 127:
+            wb(cg, 92)
+            wb(cg, 48 + (c >> 6))
+            wb(cg, 48 + ((c >> 3) & 7))
+            wb(cg, 48 + (c & 7))
+        else:
+            wb(cg, c)
+
+# `llvm_emit.llvmEscapeBytes`: `\`, `"`, < 0x20 ve > 0x7E büyük harfli `\XX`.
+def w_ll_escaped(cg: Cg, off: int, n: int) -> None:
+    for i in range(n):
+        c: int = cg.pool[off + i]
+        if c == 92 or c == 34 or c < 32 or c > 126:
+            wb(cg, 92)
+            wb(cg, ord(HEX[c >> 4]))
+            wb(cg, ord(HEX[c & 15]))
+        else:
+            wb(cg, c)
+
+# Havuza bayt ekler; başlangıç ofsetini döner.
+def pool_str(cg: Cg, s: str) -> int:
+    off: int = len(cg.pool)
+    for i in range(len(s)):
+        cg.pool.append(ord(s[i]))
+    return off
+
+def pool_sref(cg: Cg, v: int) -> int:
+    off: int = len(cg.pool)
+    n: int = sref_len(v)
+    for i in range(n):
+        cg.pool.append(sref_byte(cg.a, v, i))
+    return off
+
+def qname(t: int) -> str:
+    if t == QT_W:
+        return "w"
+    if t == QT_L:
+        return "l"
+    if t == QT_D:
+        return "d"
+    return ""
+
+def lname(t: int) -> str:
+    if t == QT_W:
+        return "i32"
+    if t == QT_L:
+        return "i64"
+    if t == QT_D:
+        return "double"
+    return "void"
+
+# `registration.newTemp` / `newLabel`: işlev başına sıfırlanan sayaçlar. Etiketler `@` önekiyle tutulur (QBE biçimi); LLVM `ll_label` ile önekini atar.
+def new_temp(cg: Cg) -> str:
+    n: int = cg.tc
+    cg.tc = n + 1
+    return "%t" + str(n)
+
+def new_label(cg: Cg, prefix: str) -> str:
+    n: int = cg.lc
+    cg.lc = n + 1
+    return "@" + prefix + str(n)
+
+def ll_label(label: str) -> str:
+    if len(label) > 0 and label[0] == "@":
+        return label[1:]
+    return label
+
+def ll_global(text: str) -> str:
+    if len(text) > 0 and text[0] == "$":
+        return text[1:]
+    return text
+
+def is_wasm(cg: Cg) -> bool:
+    return cg.ck.cfg_wasm
+
+# `Codegen.mn`: M:N çalışma zamanı paylaşımı (LLVM'de her zaman, QBE'de `mn_qbe` iken).
+def mn(cg: Cg) -> bool:
+    return cg.backend == BK_LLVM or cg.mn_qbe
+
+# `llvm_emit.renderOperand` (alloca yolu henüz yok): `$sym` -> bağlama-zamanı sabit ifadesi; `d_<sayı>` -> LLVM ondalık değişmezi.
+def ll_operand(t: str) -> str:
+    if len(t) > 0 and t[0] == "$":
+        return "ptrtoint (ptr @" + t[1:] + " to i64)"
+    if len(t) > 2 and t[0] == "d" and t[1] == "_":
+        num: str = t[2:]
+        for i in range(len(num)):
+            if num[i] == ".":
+                return num
+        return num + ".0"
+    return t
+
+# ---- dikiş: işlev başlıkları / gövde / sonlandırıcılar (`qbe_emit.zig` + `llvm_emit.zig`) ----
+def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "export function ")
+        if ret_qt != QT_NONE:
+            w(cg, qname(ret_qt) + " ")
+        w(cg, name_text + "(")
+        return
+    cg.ret_qt = ret_qt
+    name: str = ll_global(name_text)
+    cg.defined.append(name)
+    w(cg, "define " + lname(ret_qt) + " @" + name + "(")
+
+def func_param(cg: Cg, qt: int, text: str, first: bool) -> None:
+    if not first:
+        w(cg, ", ")
+    if cg.backend == BK_QBE:
+        w(cg, qname(qt) + " " + text)
+    else:
+        w(cg, lname(qt) + " " + text)
+
+def func_header_end(cg: Cg) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, ") {\n@start\n")
+        return
+    w(cg, ") nounwind {\nstart:\n")
+    cg.block_open = True
+
+def label(cg: Cg, lb: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, lb + "\n")
+        return
+    if cg.block_open:
+        w(cg, "    br label %" + ll_label(lb) + "\n")
+    w(cg, ll_label(lb) + ":\n")
+    cg.block_open = True
+
+def jmp(cg: Cg, target: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    jmp " + target + "\n")
+        return
+    w(cg, "    br label %" + ll_label(target) + "\n")
+    cg.block_open = False
+
+def jnz(cg: Cg, cond: str, t: str, f: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    jnz " + cond + ", " + t + ", " + f + "\n")
+        return
+    cmp: str = new_temp(cg)
+    w(cg, "    " + cmp + " = icmp ne i32 " + cond + ", 0\n")
+    w(cg, "    br i1 " + cmp + ", label %" + ll_label(t) + ", label %" + ll_label(f) + "\n")
+    cg.block_open = False
+
+def ret(cg: Cg, has_value: bool, v: str) -> None:
+    if cg.backend == BK_QBE:
+        if has_value:
+            w(cg, "    ret " + v + "\n")
+        else:
+            w(cg, "    ret\n")
+        return
+    if has_value:
+        w(cg, "    ret " + lname(cg.ret_qt) + " " + ll_operand(v) + "\n")
+    else:
+        w(cg, "    ret void\n")
+    cg.block_open = False
+
+def func_end(cg: Cg) -> None:
+    if cg.backend == BK_LLVM and cg.block_open:
+        w(cg, "    unreachable\n")
+        cg.block_open = False
+    w(cg, "}\n")
+
+# `qbeOp2Imm`: QBE `dst =ty op a, imm`; LLVM karşılaştırma -> `icmp` + `zext i1`, aritmetik -> `op ty a, imm`.
+def op2imm(cg: Cg, dst: str, qt: int, mnemonic: str, a: str, imm: int) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "    " + dst + " =" + qname(qt) + " " + mnemonic + " " + a + ", " + str(imm) + "\n")
+        return
+    ra: str = ll_operand(a)
+    pred: str = ""
+    oty: str = ""
+    if mnemonic == "ceqw":
+        pred = "eq"
+        oty = "i32"
+    elif mnemonic == "cnew":
+        pred = "ne"
+        oty = "i32"
+    elif mnemonic == "ceql":
+        pred = "eq"
+        oty = "i64"
+    elif mnemonic == "cnel":
+        pred = "ne"
+        oty = "i64"
+    if pred != "":
+        i1: str = new_temp(cg)
+        w(cg, "    " + i1 + " = icmp " + pred + " " + oty + " " + ra + ", " + str(imm) + "\n")
+        w(cg, "    " + dst + " = zext i1 " + i1 + " to i32\n")
+        return
+    if mnemonic == "add" or mnemonic == "sub":
+        if qt != QT_W and qt != QT_L:
+            raise unsup(cg, "seam:op2imm-" + mnemonic)
+        w(cg, "    " + dst + " = " + mnemonic + " " + lname(qt) + " " + ra + ", " + str(imm) + "\n")
+        return
+    raise unsup(cg, "seam:op2imm-" + mnemonic)
+
+def ll_declared(cg: Cg, name: str) -> bool:
+    for i in range(len(cg.decl_names)):
+        if cg.decl_names[i] == name:
+            return True
+    return False
+
+# `llvm_emit.ensureDeclared` (wasm imza tablosu yolu 4.10'da): ilk çağrı sitesinin tipleriyle bir kez `declare`.
+def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic: bool) -> None:
+    if ll_declared(cg, name):
+        return
+    ps: str = ""
+    for i in range(len(qts)):
+        if i != 0:
+            ps = ps + ", "
+        ps = ps + lname(qts[i])
+    if variadic:
+        if len(qts) != 0:
+            ps = ps + ", "
+        ps = ps + "..."
+    cg.decl_names.append(name)
+    cg.decl_lines.append("declare " + ret_str + " @" + name + "(" + ps + ") nounwind\n")
+
+# `qbeCall`: `dst` boşsa değersiz çağrı. Dolaylı çağrı (işaretçi) ve wasm uyarlaması sonraki dilimlerde.
+def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]) -> None:
+    if cg.backend == BK_QBE:
+        if dst != "":
+            w(cg, "    " + dst + " =" + qname(dst_qt) + " call " + fn + "(")
+        else:
+            w(cg, "    call " + fn + "(")
+        for i in range(len(qts)):
+            if i != 0:
+                w(cg, ", ")
+            w(cg, qname(qts[i]) + " " + txts[i])
+        w(cg, ")\n")
+        return
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-call")
+    if len(fn) == 0 or fn[0] != "$":
+        raise unsup(cg, "seam:indirect-call")
+    ret_str: str = "void"
+    if dst != "":
+        ret_str = lname(dst_qt)
+    ll_ensure_declared(cg, fn[1:], ret_str, qts, False)
+    args: str = ""
+    for i in range(len(qts)):
+        if i != 0:
+            args = args + ", "
+        args = args + lname(qts[i]) + " " + ll_operand(txts[i])
+    if dst != "":
+        w(cg, "    " + dst + " = call " + lname(dst_qt) + " @" + fn[1:] + "(" + args + ")\n")
+    else:
+        w(cg, "    call void @" + fn[1:] + "(" + args + ")\n")
+
+# `qbeCallVariadic`: `...` öncesi sabit, sonrası değişken argümanlar.
+def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts: list[str], vqts: list[int], vtxts: list[str]) -> None:
+    if cg.backend == BK_QBE:
+        if dst != "":
+            w(cg, "    " + dst + " =" + qname(dst_qt) + " call " + fn + "(")
+        else:
+            w(cg, "    call " + fn + "(")
+        for i in range(len(fqts)):
+            w(cg, qname(fqts[i]) + " " + ftxts[i] + ", ")
+        w(cg, "...")
+        for j in range(len(vqts)):
+            w(cg, ", " + qname(vqts[j]) + " " + vtxts[j])
+        w(cg, ")\n")
+        return
+    if is_wasm(cg):
+        raise unsup(cg, "seam:wasm-call")
+    if len(fn) == 0 or fn[0] != "$":
+        raise unsup(cg, "seam:indirect-call")
+    ret_str: str = "void"
+    if dst != "":
+        ret_str = lname(dst_qt)
+    ll_ensure_declared(cg, fn[1:], ret_str, fqts, True)
+    ftys: str = ""
+    for i in range(len(fqts)):
+        if i != 0:
+            ftys = ftys + ", "
+        ftys = ftys + lname(fqts[i])
+    args: str = ""
+    first: bool = True
+    for i2 in range(len(fqts)):
+        if not first:
+            args = args + ", "
+        first = False
+        args = args + lname(fqts[i2]) + " " + ll_operand(ftxts[i2])
+    for j2 in range(len(vqts)):
+        if not first:
+            args = args + ", "
+        first = False
+        args = args + lname(vqts[j2]) + " " + ll_operand(vtxts[j2])
+    if dst != "":
+        w(cg, "    " + dst + " = call " + ret_str + " (" + ftys + ", ...) @" + fn[1:] + "(" + args + ")\n")
+    else:
+        w(cg, "    call void (" + ftys + ", ...) @" + fn[1:] + "(" + args + ")\n")
+
+# ---- sabit dizeler (`expr.emitStringLiteral` / `internFmtString`) ----
+# Değer: (metin, qtype) çifti yerine metin döner; `str` değişmezinin qtype'ı `l`, yığın türü `str`, pinned.
+def emit_string_literal_sref(cg: Cg, v: int) -> str:
+    sym: str = "$str" + str(cg.str_n)
+    cg.str_n = cg.str_n + 1
+    cg.sd_sym.append(sym)
+    cg.sd_off.append(pool_sref(cg, v))
+    cg.sd_len.append(sref_len(v))
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", sym, STR_PAYLOAD_OFF)
+    return addr
+
+def intern_fmt_string(cg: Cg, text: str) -> str:
+    sym: str = "$fmt_lit" + str(cg.fmt_n)
+    cg.fmt_n = cg.fmt_n + 1
+    cg.fd_sym.append(sym)
+    cg.fd_off.append(pool_str(cg, text))
+    cg.fd_len.append(len(text))
+    return sym
+
+# ---- modül başlığı / veri bölümü (`codegen.generateModuleWithMetaSinkSplit`) ----
+def fmt_line(cg: Cg, name: str, text: str) -> None:
+    off: int = pool_str(cg, text)
+    n: int = len(text)
+    if cg.backend == BK_QBE:
+        w(cg, "data $" + name + " = { b \"")
+        w_qbe_escaped(cg, off, n)
+        w(cg, "\", b 0 }\n")
+    else:
+        w(cg, "@" + name + " = private unnamed_addr global [" + str(n + 1) + " x i8] c\"")
+        w_ll_escaped(cg, off, n)
+        w(cg, "\\00\"\n")
+
+def emit_fmt_header(cg: Cg) -> None:
+    fmt_line(cg, "fmt_int", "%lld\n")
+    fmt_line(cg, "fmt_float", "%g\n")
+    fmt_line(cg, "fmt_str", "%s\n")
+    fmt_line(cg, "fmt_bool_true", "True\n")
+    fmt_line(cg, "fmt_bool_false", "False\n")
+    fmt_line(cg, "fmt_newline", "\n")
+    fmt_line(cg, "fmt_int_frag", "%lld")
+    fmt_line(cg, "fmt_float_frag", "%g")
+    fmt_line(cg, "fmt_str_frag", "'%s'")
+    fmt_line(cg, "fmt_bool_true_frag", "True")
+    fmt_line(cg, "fmt_bool_false_frag", "False")
+    fmt_line(cg, "fmt_lbracket", "[")
+    fmt_line(cg, "fmt_rbracket", "]")
+    fmt_line(cg, "fmt_rparen", ")")
+    fmt_line(cg, "fmt_comma_sp", ", ")
+    fmt_line(cg, "fmt_uint", "%llu\n")
+    fmt_line(cg, "fmt_uint_frag", "%llu")
+    if cg.backend == BK_LLVM:
+        w(cg, "@nox_ascii_chars = external global [3072 x i8]\n")
+
+def pool_is_ascii(cg: Cg, off: int, n: int) -> bool:
+    for i in range(n):
+        if cg.pool[off + i] >= 128:
+            return False
+    return True
+
+def emit_data_section(cg: Cg) -> None:
+    for i in range(len(cg.sd_sym)):
+        off: int = cg.sd_off[i]
+        n: int = cg.sd_len[i]
+        hdr: int = n
+        if pool_is_ascii(cg, off, n):
+            hdr = n | STR_ASCII_TRUE_BITS
+        else:
+            hdr = n | STR_ASCII_FALSE_BITS
+        if cg.backend == BK_QBE:
+            w(cg, "data " + cg.sd_sym[i] + " = { l " + str(PINNED_REFCOUNT) + ", l " + str(hdr) + ", b \"")
+            w_qbe_escaped(cg, off, n)
+            w(cg, "\", b 0 }\n")
+        else:
+            w(cg, "@" + ll_global(cg.sd_sym[i]) + " = private unnamed_addr global { i64, i64, [" + str(n + 1) + " x i8] } { i64 " + str(PINNED_REFCOUNT) + ", i64 " + str(hdr) + ", [" + str(n + 1) + " x i8] c\"")
+            w_ll_escaped(cg, off, n)
+            w(cg, "\\00\" }\n")
+    for j in range(len(cg.fd_sym)):
+        off2: int = cg.fd_off[j]
+        n2: int = cg.fd_len[j]
+        if cg.backend == BK_QBE:
+            w(cg, "data " + cg.fd_sym[j] + " = { b \"")
+            w_qbe_escaped(cg, off2, n2)
+            w(cg, "\", b 0 }\n")
+        else:
+            w(cg, "@" + ll_global(cg.fd_sym[j]) + " = private unnamed_addr global [" + str(n2 + 1) + " x i8] c\"")
+            w_ll_escaped(cg, off2, n2)
+            w(cg, "\\00\"\n")
+
+def ll_is_defined(cg: Cg, name: str) -> bool:
+    for i in range(len(cg.defined)):
+        if cg.defined[i] == name:
+            return True
+    return False
+
+def emit_llvm_tail(cg: Cg) -> None:
+    for i in range(len(cg.decl_names)):
+        if not ll_is_defined(cg, cg.decl_names[i]):
+            w(cg, cg.decl_lines[i])
+    w(cg, "!0 = !{!\"branch_weights\", i32 1, i32 4000}\n")
+    w(cg, "!1 = !{!3, !3, i64 0}\n!2 = !{!4, !4, i64 0}\n!3 = !{!\"nox.list.len\", !5}\n!4 = !{!\"nox.list.elem\", !5}\n!5 = !{!\"nox.root\"}\n!6 = !{!7, !7, i64 0}\n!7 = !{!\"nox.list.data\", !5}\n")
+
+# ---- denetleyici yeniden yazımları: Zig codegen'in gördüğü AST'yi değiştiren kayıtlar (köprü meta'sı). 4.0'da bunları taşıyan düğüm kapsam dışıdır. ----
+def has_rw(m: Map2, node: int) -> bool:
+    return m2_get(m, 0, node) >= 0
+
+def expr_rewritten(ck: Ck, e: int) -> bool:
+    return has_rw(ck.rw_expr, e) or has_rw(ck.rw_coerce, e) or has_rw(ck.rw_infer, e) or has_rw(ck.rw_call_args, e) or has_rw(ck.rw_call_order, e) or has_rw(ck.rw_comp, e) or has_rw(ck.rw_lambda, e)
+
+def stmt_rewritten(ck: Ck, st: int) -> bool:
+    return has_rw(ck.rw_stmt, st) or has_rw(ck.rw_for_it, st) or has_rw(ck.rw_for_hoist, st)
+
+# ---- deyim / ifade (4.3/4.4'te genişler) ----
+# `calls.genCall` `print` hızlı yolu: tek konumsal argüman; `expr.genPrint` (`str` -> boş-işaretçi korumalı, `int` -> `printf("%lld\n")`).
+def gen_print_call(cg: Cg, c: int) -> None:
+    a: Ast = cg.a
+    args: int = sl_at(a, c, 1)
+    if pky(args) != 1:
+        raise unsup(cg, "print:general")
+    e: int = stmt_at(a, args, 0)
+    if expr_rewritten(cg.ck, e):
+        raise unsup(cg, "rw:expr")
+    tag: int = a.n[e]
+    if tag == 3:
+        v: str = emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2]))
+        gen_print_null_guarded_str(cg, v)
+        return
+    if tag == 0:
+        fq: list[int] = [QT_L]
+        ft: list[str] = ["$fmt_int"]
+        vq: list[int] = [QT_L]
+        vt: list[str] = [str(a.n[e + 1])]
+        call_variadic(cg, "", QT_NONE, "$printf", fq, ft, vq, vt)
+        return
+    raise unsup(cg, "print:arg")
+
+def gen_print_raw_str(cg: Cg, v: str) -> None:
+    q: list[int] = [QT_L]
+    if mn(cg):
+        call(cg, "", QT_NONE, "$nox_println_str", q, [v])
+    else:
+        call(cg, "", QT_NONE, "$nox_print_str", q, [v])
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+
+def gen_print_null_guarded_str(cg: Cg, v: str) -> None:
+    is_null: str = new_temp(cg)
+    op2imm(cg, is_null, QT_W, "ceql", v, 0)
+    none_label: str = new_label(cg, "print_none")
+    val_label: str = new_label(cg, "print_some")
+    done_label: str = new_label(cg, "print_opt_done")
+    jnz(cg, is_null, none_label, val_label)
+    label(cg, none_label)
+    none_sym: str = intern_fmt_string(cg, "None")
+    q: list[int] = [QT_L]
+    call(cg, "", QT_NONE, "$printf", q, [none_sym])
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+    jmp(cg, done_label)
+    label(cg, val_label)
+    gen_print_raw_str(cg, v)
+    jmp(cg, done_label)
+    label(cg, done_label)
+
+def gen_expr_stmt(cg: Cg, e: int) -> None:
+    a: Ast = cg.a
+    if expr_rewritten(cg.ck, e):
+        raise unsup(cg, "rw:expr")
+    if a.n[e] != 8:
+        raise unsup(cg, "expr_stmt:non-call")
+    c: int = a.n[e + 1]
+    callee: int = a.n[c + 0]
+    if a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "print"):
+        gen_print_call(cg, c)
+        return
+    raise unsup(cg, "expr_stmt:call")
+
+def sref_is(a: Ast, v: int, s: str) -> bool:
+    n: int = sref_len(v)
+    if n != len(s):
+        return False
+    for i in range(n):
+        if sref_byte(a, v, i) != ord(s[i]):
+            return False
+    return True
+
+def gen_stmt(cg: Cg, st: int) -> None:
+    a: Ast = cg.a
+    if stmt_rewritten(cg.ck, st):
+        raise unsup(cg, "rw:stmt")
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag == 0:
+        gen_expr_stmt(cg, a.n[kn + 1])
+        return
+    if tag == 17:
+        return
+    raise unsup(cg, "stmt:" + str(tag))
+
+# ---- `async_thread.moduleUsesAsync` (k = 0) / `moduleUsesMulticorePool` (k = 1): iki AYRI tam geçiş (kısa devreleri farklı; Zig'deki gibi tek yürüyüşte birleştirilmez) ----
+# Farklar (Zig'in aynısı): k = 0'da `async def`/`await`/`spawn`/`Channel[...]`/her stdlib intrinsic'i doğrudan doğru; k = 1'de yalnız `serve_multicore*`/`pool_run`
+# intrinsic'leri doğru, `await`/`spawn` işlenenine iner, `async def` bayrağına bakılmaz.
+def nox_attr_intrinsic(cg: Cg, callee: int) -> int:
+    # `matchIntrinsicKind`: -1 yok, 0 intrinsic (çoklu-işçi değil), 1 çoklu-işçi havuzu (`isMulticorePoolKind`).
+    a: Ast = cg.a
+    if a.n[callee] != 9:
+        return -1
+    at1: int = a.n[callee + 1]
+    obj: int = a.n[at1 + 0]
+    if a.n[obj] != 9:
+        return -1
+    at2: int = a.n[obj + 1]
+    root: int = a.n[at2 + 0]
+    if a.n[root] != 5 or not sref_is(a, pk(a.n[root + 1], a.n[root + 2]), "nox"):
+        return -1
+    mod: int = pk(a.n[at2 + 1], a.n[at2 + 1 + 1])
+    name: int = pk(a.n[at1 + 1], a.n[at1 + 1 + 1])
+    if sref_is(a, mod, "http"):
+        if sref_is(a, name, "serve_multicore") or sref_is(a, name, "serve_multicore_tls") or sref_is(a, name, "serve_multicore_ws") or sref_is(a, name, "serve_multicore_ws_tls"):
+            return 1
+        if sref_is(a, name, "serve") or sref_is(a, name, "serve_fd") or sref_is(a, name, "serve_tls") or sref_is(a, name, "serve_ws") or sref_is(a, name, "serve_ws_tls") or sref_is(a, name, "serve_fd_tls") or sref_is(a, name, "serve_fd_ws") or sref_is(a, name, "serve_fd_ws_tls"):
+            return 0
+        return -1
+    if sref_is(a, mod, "thread"):
+        if sref_is(a, name, "pool_run"):
+            return 1
+        if sref_is(a, name, "start"):
+            return 0
+    return -1
+
+def stmts_use(cg: Cg, s: int, k: int) -> bool:
+    for i in range(pky(s)):
+        if stmt_uses(cg, stmt_at(cg.a, s, i), k):
+            return True
+    return False
+
+def opt_stmts_use(cg: Cg, node: int, off: int, k: int) -> bool:
+    if cg.a.n[node + off] == -4611686018427387904:
+        return False
+    return stmts_use(cg, sl_at(cg.a, node, off), k)
+
+def clauses_use(cg: Cg, cls: int, k: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == 0:
+            if expr_uses(cg, a.n[a.n[cl + 1] + 2], k):
+                return True
+        elif expr_uses(cg, a.n[cl + 1], k):
+            return True
+    return False
+
+def exprs_use(cg: Cg, s: int, k: int) -> bool:
+    for i in range(pky(s)):
+        if expr_uses(cg, stmt_at(cg.a, s, i), k):
+            return True
+    return False
+
+def call_uses(cg: Cg, c: int, k: int) -> bool:
+    a: Ast = cg.a
+    callee: int = a.n[c + 0]
+    ik: int = nox_attr_intrinsic(cg, callee)
+    if (k == 0 and ik >= 0) or (k == 1 and ik == 1):
+        return True
+    if expr_uses(cg, callee, k):
+        return True
+    return exprs_use(cg, sl_at(a, c, 1), k)
+
+def expr_uses(cg: Cg, e: int, k: int) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    # Boş varyantın (`none_lit`) düğümünde yük kelimesi YOKTUR (dizinin son düğümüyse `e + 1` sınır dışıdır).
+    if tag == 4:
+        return False
+    p: int = a.n[e + 1]
+    if tag == 13 or tag == 14:
+        if k == 0:
+            return True
+        return expr_uses(cg, p, k)
+    if tag == 15:
+        if k == 0 and sref_is(a, pk(a.n[p + 0], a.n[p + 0 + 1]), "Channel"):
+            return True
+        return exprs_use(cg, sl_at(a, p, 4), k)
+    if tag == 6:
+        return expr_uses(cg, a.n[p + 1], k)
+    if tag == 17:
+        return expr_uses(cg, a.n[p + 2], k)
+    if tag == 16:
+        return expr_uses(cg, a.n[p + 0], k) or expr_uses(cg, a.n[p + 1], k) or expr_uses(cg, a.n[p + 2], k)
+    if tag == 7:
+        return expr_uses(cg, a.n[p + 1], k) or expr_uses(cg, a.n[p + 2], k)
+    if tag == 8:
+        return call_uses(cg, p, k)
+    if tag == 9:
+        return expr_uses(cg, a.n[p + 0], k)
+    if tag == 21:
+        return expr_uses(cg, a.n[p + 0], k) or clauses_use(cg, sl_at(a, p, 1), k)
+    if tag == 22:
+        return expr_uses(cg, a.n[p + 0], k) or expr_uses(cg, a.n[p + 1], k) or clauses_use(cg, sl_at(a, p, 2), k)
+    if tag == 19:
+        return expr_uses(cg, a.n[p + 2], k)
+    if tag == 18:
+        if expr_uses(cg, a.n[p + 0], k):
+            return True
+        lo: int = a.n[p + 1]
+        hi: int = a.n[p + 2]
+        step: int = a.n[p + 3]
+        return (lo >= 0 and expr_uses(cg, lo, k)) or (hi >= 0 and expr_uses(cg, hi, k)) or (step >= 0 and expr_uses(cg, step, k))
+    if tag == 10:
+        return expr_uses(cg, a.n[p + 0], k) or expr_uses(cg, a.n[p + 1], k)
+    if tag == 11 or tag == 20:
+        return exprs_use(cg, pk(a.n[e + 1], a.n[e + 2]), k)
+    if tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            if expr_uses(cg, a.n[dp + 0], k) or expr_uses(cg, a.n[dp + 1], k):
+                return True
+        return False
+    return False
+
+def func_uses(cg: Cg, fd: int, k: int) -> bool:
+    if k == 0 and cg.a.n[fd + 10] != 0:
+        return True
+    return stmts_use(cg, sl_at(cg.a, fd, 8), k)
+
+def stmt_uses(cg: Cg, st: int, k: int) -> bool:
+    a: Ast = cg.a
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    # Boş varyantların (`pass`/`break`/`continue`) düğümünde yük kelimesi YOKTUR.
+    if tag == 17 or tag == 18 or tag == 19:
+        return False
+    pay: int = a.n[kn + 1]
+    if tag == 0 or tag == 12 or tag == 20:
+        return expr_uses(cg, pay, k)
+    if tag == 1:
+        return expr_uses(cg, a.n[pay + 3], k)
+    if tag == 3:
+        return expr_uses(cg, a.n[pay + 0], k) or expr_uses(cg, a.n[pay + 1], k)
+    if tag == 4:
+        if expr_uses(cg, a.n[pay + 0], k) or stmts_use(cg, sl_at(a, pay, 1), k):
+            return True
+        ecs: int = sl_at(a, pay, 3)
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            if expr_uses(cg, a.n[ec + 0], k) or stmts_use(cg, sl_at(a, ec, 1), k):
+                return True
+        return opt_stmts_use(cg, pay, 5, k)
+    if tag == 5:
+        return expr_uses(cg, a.n[pay + 0], k) or stmts_use(cg, sl_at(a, pay, 1), k)
+    if tag == 6:
+        return expr_uses(cg, a.n[pay + 2], k) or stmts_use(cg, sl_at(a, pay, 3), k)
+    if tag == 7:
+        return func_uses(cg, pay, k)
+    if tag == 8:
+        ms: int = sl_at(a, pay, 16)
+        for m in range(pky(ms)):
+            if func_uses(cg, stmt_at(a, ms, m), k):
+                return True
+        return False
+    if tag == 11:
+        return pay >= 0 and expr_uses(cg, pay, k)
+    if tag == 13:
+        if stmts_use(cg, sl_at(a, pay, 0), k):
+            return True
+        xcs: int = sl_at(a, pay, 2)
+        for x in range(pky(xcs)):
+            if stmts_use(cg, sl_at(a, stmt_at(a, xcs, x), 4), k):
+                return True
+        return opt_stmts_use(cg, pay, 4, k)
+    if tag == 14:
+        return stmts_use(cg, sl_at(a, pay, 0), k)
+    if tag == 21:
+        return expr_uses(cg, a.n[pay + 0], k) or stmts_use(cg, sl_at(a, pay, 3), k)
+    if tag == 22:
+        return call_uses(cg, a.n[pay + 0], k)
+    return False
+
+# Modül gövdesi + denetleyicinin örneklediği generic işlevler (`extra_functions` = `ck.inst_fds`).
+def module_uses(cg: Cg, body: int, k: int) -> bool:
+    if stmts_use(cg, body, k):
+        return True
+    for i in range(len(cg.ck.inst_fds)):
+        if func_uses(cg, cg.ck.inst_fds[i], k):
+            return True
+    return False
+
+# ---- `$main` (`registration.genMain`, eşzamanlı yol) ----
+def gen_main(cg: Cg, loose: list[int]) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    func_header_start(cg, QT_W, "$main")
+    func_param(cg, QT_W, "%argc", True)
+    func_param(cg, QT_L, "%argv", False)
+    func_header_end(cg)
+    none_q: list[int] = []
+    none_t: list[str] = []
+    init_sym: str = "$nox_runtime_init"
+    if cg.ck.cfg_profile == 1:
+        init_sym = "$nox_runtime_init_freestanding"
+    call(cg, "%rt", QT_L, init_sym, none_q, none_t)
+    call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
+    call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    for i in range(len(loose)):
+        gen_stmt(cg, loose[i])
+    call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
+    end_label: str = new_label(cg, "fn_end")
+    label(cg, end_label)
+    ret(cg, True, "0")
+    func_end(cg)
+
+# `generateModuleWithMetaSinkSplit`in `$main` hazırlığı: gevşek deyimler (tanım/içe aktarma dışı üst düzey deyimler, kaynak sırasıyla), `use_async`
+# (`genMainAsync` yolu 4.7'de) ve `mn_qbe` (hosted QBE'de async ya da çoklu-işçi havuzu -> M:N paylaşımlı çalışma zamanı). 4.0'da gevşek deyim yalnız
+# `expr_stmt`tir: modül globali / `$nox_init_globals` dilimi (`stmtRunsInGlobalInit`, `main_plan`) gerektiren her deyim 4.6'ya dek kapsam dışıdır.
+def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
+    a: Ast = cg.a
+    if module_uses(cg, body, 0):
+        raise unsup(cg, "main:async")
+    cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and module_uses(cg, body, 1)
+    loose: list[int] = []
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        if tag == 7 or tag == 8 or tag == 9 or tag == 10 or tag == 15 or tag == 16 or tag == 2:
+            pass
+        elif tag == 0 or tag == 17:
+            loose.append(st)
+        else:
+            raise unsup(cg, "main:stmt-" + str(tag))
+    return loose
+
+# Modül düzeyinde Zig codegen'in ürettiği işlev öğeleri (sınıf yardımcıları, işlevler, kuyruk sentetikleri): 4.0'da hiçbiri üretilmez.
+def note_items(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    # Her modülde koşulsuz üretilen sentetikler (dispatch tabloları `$nox_*_dispatch`, liste/sözlük yardımcı kuyrukları, globals init/deinit): 4.6'ya dek Nox'ta yok,
+    # bu yüzden kip 0 4.0'da HER ZAMAN Zig'e düşer (eksik IR asla üretim çıktısı olamaz).
+    cg.why.append("item:module-synthetics")
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        if tag == 8:
+            cg.why.append("item:class_def")
+        elif tag == 7:
+            cg.why.append("item:func_def")
+        elif tag == 10:
+            cg.why.append("item:extern_def")
+
+# Kip 0: tam modül ya da kapsam dışı (durum 2). Kip 1: başlık + üretilebilen işlevler; kapsam dışı öğeler `why`a yazılır (durum 0).
+def cg_module(cg: Cg, body: int, flags: int) -> int:
+    if flags != 0:
+        raise unsup(cg, "opt:" + str(flags))
+    if cg.ck.cfg_profile != 0:
+        raise unsup(cg, "cfg:freestanding")
+    if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
+        raise unsup(cg, "cfg:wasm")
+    if cg.ck.cfg_mobile != 0:
+        raise unsup(cg, "cfg:mobile")
+    emit_fmt_header(cg)
+    note_items(cg, body)
+    if cg.mode == 0 and len(cg.why) > 0:
+        raise unsup(cg, cg.why[0])
+    mark: int = len(cg.out)
+    m_sd: int = len(cg.sd_sym)
+    m_fd: int = len(cg.fd_sym)
+    m_decl: int = len(cg.decl_names)
+    m_def: int = len(cg.defined)
+    m_str: int = cg.str_n
+    m_fmt: int = cg.fmt_n
+    try:
+        loose: list[int] = plan_main(cg, body, flags)
+        gen_main(cg, loose)
+    except CgUnsupported:
+        if cg.mode == 0:
+            raise unsup(cg, cg.cur_why)
+        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
+        while len(cg.out) > mark:
+            cg.out.pop()
+        while len(cg.sd_sym) > m_sd:
+            cg.sd_sym.pop()
+            cg.sd_off.pop()
+            cg.sd_len.pop()
+        while len(cg.fd_sym) > m_fd:
+            cg.fd_sym.pop()
+            cg.fd_off.pop()
+            cg.fd_len.pop()
+        while len(cg.decl_names) > m_decl:
+            cg.decl_names.pop()
+            cg.decl_lines.pop()
+        while len(cg.defined) > m_def:
+            cg.defined.pop()
+        cg.str_n = m_str
+        cg.fmt_n = m_fmt
+        cg.why.append(cg.cur_why)
+    emit_data_section(cg)
+    if cg.backend == BK_LLVM:
+        emit_llvm_tail(cg)
+    return 0
+
+# ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----
+G_CG: Cg = Cg(loaded_ast(), ck_current(), 0, 0)
+G_TXT: list[u8] = []
+
+# `nox_ck_check_loaded_bridge` başarıyla döndükten SONRA çağrılır. flags: 1 `-g`, 2 kütüphane kipi, 4 `lib_split`, 8 `--host-abi`, 16 boş olmayan LLVM üçlüsü.
+# Dönüş: 0 = IR hazır (`nox_cg_text(0)`), 2 = kapsam dışı (`nox_cg_text(1)` ilk why), -1 = iç hata.
+def nox_cg_emit(mode: int, body_start: int, body_len: int, flags: int) -> int:
+    global G_CG
+    ck: Ck = ck_current()
+    G_CG = Cg(loaded_ast(), ck, ck.cfg_backend, mode)
+    try:
+        return cg_module(G_CG, pk(body_start, body_len), flags)
+    except CgUnsupported:
+        return 2
+    except Exception:
+        return -1
+
+# which: 0 = IR metni, 1 = kapsam dışı etiketi (kip 0) / tüm why satırları (kip 1, satır başına bir). Dönüş: bayt sayısı (veri `nox_cg_out_buffer`).
+def nox_cg_text(which: int) -> int:
+    global G_TXT
+    if which == 0:
+        G_TXT = G_CG.out
+        return len(G_TXT)
+    t: list[u8] = []
+    G_TXT = t
+    if G_CG.mode == 0:
+        nox_u8list_extend_from_str(G_TXT, G_CG.cur_why)
+        return len(G_TXT)
+    for i in range(len(G_CG.why)):
+        nox_u8list_extend_from_str(G_TXT, G_CG.why[i])
+        G_TXT.append(u8(10))
+    return len(G_TXT)
+
+def nox_cg_out_buffer() -> int:
+    xs: list[u8] = G_TXT
+    q: int = 0
+    lowlevel:
+        q = ptr_to_int(ptr_of(xs))
+    return q

@@ -95,6 +95,29 @@ extern fn typecheck_nox_ck_set_config(rt: ?*anyopaque, backend: i64, profile: i6
 extern fn typecheck_nox_ck_check_loaded_bridge(rt: ?*anyopaque, body_start: i64, body_len: i64, exp_start: i64, exp_len: i64) i64;
 extern fn typecheck_nox_ck_ast_len(rt: ?*anyopaque, which: i64) i64;
 extern fn typecheck_nox_ck_ast_ptr(rt: ?*anyopaque, which: i64) i64;
+extern fn codegen_nox_cg_emit(rt: ?*anyopaque, mode: i64, body_start: i64, body_len: i64, flags: i64) i64;
+extern fn codegen_nox_cg_text(rt: ?*anyopaque, which: i64) i64;
+extern fn codegen_nox_cg_out_buffer(rt: ?*anyopaque) i64;
+
+/// Aşama 4: Nox kod üretecinin (`selfhost/codegen.nox`) Zig tarafı sarmalayıcısı. `emit` yalnızca `CheckApi.checkLoadedBridge` 0 döndükten SONRA çağrılır
+/// (K1: üreteç denetleyicinin süreç içi AST'sini ve `Ck` durumunu okur).
+pub const CodegenApi = struct {
+    rt: ?*anyopaque,
+
+    /// mode: 0 = modül (tam IR ya da kapsam dışı), 1 = işlev düzeyi (cg-diff --per-fn). Dönüş: 0 IR hazır, 2 kapsam dışı, -1 iç hata.
+    pub fn emit(self: CodegenApi, mode: i64, body_start: i64, body_len: i64, flags: i64) i64 {
+        return codegen_nox_cg_emit(self.rt, mode, body_start, body_len, flags);
+    }
+    /// which: 0 = IR metni, 1 = why (kip 0: tek etiket; kip 1: satır başına bir etiket).
+    pub fn text(self: CodegenApi, a: std.mem.Allocator, which: i64) ![]u8 {
+        const n: usize = @intCast(codegen_nox_cg_text(self.rt, which));
+        const out = try a.alloc(u8, n);
+        if (n == 0) return out;
+        const buf: [*]const u8 = @ptrFromInt(@as(usize, @intCast(codegen_nox_cg_out_buffer(self.rt))));
+        @memcpy(out, buf[0..n]);
+        return out;
+    }
+};
 
 /// Aşama 3.2+: Nox tip denetleyicisinin (`selfhost/typecheck.nox`) Zig tarafı sarmalayıcısı. Ad = SymbolId (`TypeApi.sym`), tip = TypeId; yokluk = -1.
 /// Boş bir dilimin `ptr`ı Debug derlemelerinde `0xAAAA…` olabilir ve `i64`e sığmaz (`@intCast` paniği; fuzz boş dosya üretince nightly CI'ı kırdı). Boş girdide adres 0 geçilir (Nox tarafı `n == 0` iken okumaz).
@@ -312,6 +335,11 @@ pub const Runtime = struct {
 
     /// Aşama 3.2+ tip denetleyici köprüsü (`selfhost/typecheck.nox`).
     pub fn check(self: Runtime) CheckApi {
+        return .{ .rt = self.rt };
+    }
+
+    /// Aşama 4 kod üreteci köprüsü (`selfhost/codegen.nox`).
+    pub fn codegen(self: Runtime) CodegenApi {
         return .{ .rt = self.rt };
     }
 

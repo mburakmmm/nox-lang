@@ -176,7 +176,7 @@ Alt aşamalar (her biri ayrı kapanır, bir önceki bitmeden sonrakine geçilmez
 
 ## 7. Aşama 4 — Sahiplik analizi ve kod üretimi (Nox)
 
-> **Güncel tam plan (2026-11-29, karar bekliyor K1–K6): `project/selfhost-asama4-plani-2026-11-29.md`.** Aşağıdaki liste ilk taslaktır; dilimler ve ölçüler orada güncellendi (HPy kaldırıldı, 28 dosya / 31,5k satır, 664 IR anlık görüntüsü).
+> **Güncel tam plan: `project/selfhost-asama4-plani-2026-11-29.md` (K1–K7 onaylı 2026-11-30). Canlı durum: `project/selfhost-codegen-devir-notu.md`. [x] 4.0 altyapı (v2.2.119).** Aşağıdaki liste ilk taslaktır; dilimler ve ölçüler orada güncellendi (HPy kaldırıldı, 28 dosya / 31,5k satır, 664 IR anlık görüntüsü).
 
 Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800 satır). Çıkış ölçütü: 645+ IR anlık görüntüsünün hepsi **bayt-bayt aynı** (QBE) ve LLVM çıktısı fixture korpusunda davranış-eşdeğer; ASAP/ARC kararları (`explain`) aynı; sızıntı/çift-serbest testleri yeşil.
 
