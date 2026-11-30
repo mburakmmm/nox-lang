@@ -202,7 +202,6 @@ nox_host_guarded:
 	movaps	96(%rbp), %xmm13
 	movaps	112(%rbp), %xmm14
 	movaps	128(%rbp), %xmm15
-	.seh_startepilogue
 	addq	$280, %rsp
 	popq	%rbx
 	popq	%rdi
@@ -212,7 +211,6 @@ nox_host_guarded:
 	popq	%r14
 	popq	%r15
 	popq	%rbp
-	.seh_endepilogue
 	retq
 	.seh_endproc
 	.def	nox_host_oom_longjmp;

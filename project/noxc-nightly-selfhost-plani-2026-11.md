@@ -176,6 +176,8 @@ Alt aşamalar (her biri ayrı kapanır, bir önceki bitmeden sonrakine geçilmez
 
 ## 7. Aşama 4 — Sahiplik analizi ve kod üretimi (Nox)
 
+> **Güncel tam plan (2026-11-29, karar bekliyor K1–K6): `project/selfhost-asama4-plani-2026-11-29.md`.** Aşağıdaki liste ilk taslaktır; dilimler ve ölçüler orada güncellendi (HPy kaldırıldı, 28 dosya / 31,5k satır, 664 IR anlık görüntüsü).
+
 Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800 satır). Çıkış ölçütü: 645+ IR anlık görüntüsünün hepsi **bayt-bayt aynı** (QBE) ve LLVM çıktısı fixture korpusunda davranış-eşdeğer; ASAP/ARC kararları (`explain`) aynı; sızıntı/çift-serbest testleri yeşil.
 
 - [ ] 4.1 QBE/LLVM metin yazıcıları (`qbe_emit`, `llvm_emit`): çıktı biçimlendirici, geçici/etiket üretimi.

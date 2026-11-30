@@ -1,0 +1,94 @@
+# Selfhost Aşama 4 — Sahiplik analizi + kod üretimi Nox'ta (tam plan, 2026-11-29)
+
+> Durum: **plan — karar bekliyor** (K1–K6). Aşama 3 bitti (v2.2.113: Nox denetleyicisi hiçbir yapıda Zig'e düşmüyor; v2.2.109–117: tiplenmiş AST köprüsü,
+> `--checker nox`, çok modüllü IR paritesi, ekosistem 902/905). Aşama 4 öncesi açık iş YOK.
+> Değişmez kural (kullanıcı, 2026-11-18): Nox'a geçen bileşen Zig karşılığının TÜM yüzeyini/davranışını/çıktısını eksiksiz karşılar, Nox dil kurallarına uyar,
+> perf bütçesi içinde ve sızıntı testli olmadan "tamam" sayılmaz. Zig bileşeni her zaman yedekte kalır; normal `noxc` etkilenmez.
+
+## 0. Hedef ve çıkış ölçütü
+
+`noxc-nightly --codegen nox` ile: Nox denetleyicisinin tiplenmiş AST'si (köprüsüz, süreç içi) → **Nox ownership analizi + Nox codegen** → QBE `.ssa` / LLVM `.ll`
+metni → mevcut araç zinciri (qbe/clang). Çıkış ölçütü (hepsi birlikte):
+
+1. `tests/golden/ir_snapshots/` (664 `.ssa`) **bayt-bayt aynı** (QBE).
+2. Fixture korpusu (`tests/golden/fixture_corpus.zig`) iki backend'de davranış-aynı; LLVM `.ll` de Zig codegen'iyle **bayt-bayt** aynı (`cg-diff ir --backend llvm`).
+3. `ck_regress` kipleri + depo + `ck_close`/`ck_multimod`/`ck_exports`/`ck_target` + nox-packages ekosistem taraması: Nox codegen IR'ı = Zig codegen IR'ı.
+4. ASAP/ARC kararları (`noxc explain`) aynı; sızıntı/çift-serbest testleri (DebugAllocator `.safety`) yeşil; `--host-abi` C ana makinesi testleri ALL OK.
+5. Perf: derleme süresi ≤ 2× Zig codegen, bellek ≤ 2× (ölçüm `-Dtrace-frames=0`/`nightly-trace-frames=0` ve ReleaseFast ile; Debug iz önbelleği tuzağı için bkz. hafıza).
+6. Hedefler: freestanding/mobil/wasm/Windows çapraz derleme farkları dahil (`ck-diff`in `--profile/--mobile/--wasm/--target` matrisi codegen'e genişletilir).
+
+## 1. Girdi envanteri (2026-11-29 ölçümü)
+
+| Bileşen | Satır | Not |
+|---|---|---|
+| `compiler/codegen_qbe/` (28 dosya) | 31 482 | en büyükler: `calls` 3380, `expr` 2937, `registration` 2900, `codegen` 2604, `inlining` 1806, `optimizations` 1763, `layout` 1651, `http_intrinsics` 1453, `stmt` 1381, `exceptions` 1269, `async_thread` 1249, `llvm_emit` 1174, `ownership` 1087 |
+| `compiler/ownership/analysis.zig` | 905 | ASAP/ARC karar raporu (`explain`) |
+| `compiler/frontend.zig` | 144 | analyze/emit giriş noktası (CLI + wasm ön yüzü) |
+| `compiler/selfhost_ck_bridge.zig` + `ast_flat/unflat` | 792 | Aşama 3.14 köprüsü — Aşama 4 sonunda emekli edilebilir (K5) |
+| `compiler/host_adapt.zig` + `public_api.zig` | 1393 | kaynak sentezi (codegen öncesi) — Aşama 4 kapsamında DEĞİL (ön uç), Aşama 5 adayı |
+| Nox tarafı mevcut | `selfhost/typecheck.nox.in` 18 106, `parser` 3691, `ast_schema` 2806, `types.nox` 741 | `CG.meta` = checker'ın codegen'e verdiği metadata (rw_expr/rw_coerce/rw_call_args, class_ctors, instantiations…) |
+
+## 2. Mimari kararlar (kullanıcı onayı gerekir — AGENTS §16)
+
+- **K1 — Girdi:** Nox codegen Nox denetleyicisinin süreç içi tiplenmiş AST'sini + checker durumunu (`Ck`) doğrudan okur; köprü (flat AST → Zig) KULLANILMAZ.
+  *Öneri: evet* (selfhost'un bitiş durumu; meta serileştirmesi çift iş olurdu). Farksal referans: aynı programın Zig hattı (Zig checker + Zig codegen) çıktısı —
+  checker paritesi Aşama 3'te kanıtlandığı için fark yalnızca codegen'den gelir.
+- **K2 — Backend sırası:** önce `qbe*` dikişi (seam) Nox'a taşınır, TÜM codegen dikiş üzerinden yazılır → QBE ve LLVM aynı anda gelir. *Öneri: evet*
+  (Zig'deki yapı da böyle; iki backend'i ayrı taşımak 2× iş). Golden `.ssa` QBE'dir; LLVM bayt-paritesi `cg-diff ir --backend llvm` ile.
+- **K3 — Kademeli geçiş:** Aşama 3'teki gibi `--codegen zig|nox` (varsayılan `zig`); Nox codegen kapsamadığı yapıda **modül bütünüyle** Zig codegen'e düşer
+  (açık not + `cg-diff` `unsupported=N` sayacı, `why` etiketi). İşlev başına karışık üretim YOK (sembol/etiket sayaçları ve global durum tek kaynaktan olmalı).
+  *Öneri: evet.*
+- **K4 — Ownership analizi:** `ownership/analysis.zig` (+ codegen içindeki `ownership.zig`, `local_escape.zig`, `optimizations.zig` kararları) codegen ile AYNI
+  dilimde taşınır; `explain` çıktısı ayrı farksal kapıdır. *Öneri: 4.4 diliminde, ama `explain` parite aracı 4.0'da kurulur.*
+- **K5 — Köprünün akıbeti:** Aşama 4 bitince `--checker nox` köprüsü (`selfhost_ck_bridge`, `ast_flat/unflat`) emekli mi, yedek mi? *Öneri: `--codegen nox`
+  varsayılan olana dek yedek kalsın, sonra kaldırılsın (ayrı karar).*
+- **K6 — Kapsam dışı:** yok (tam geçiş kuralı). `host_adapt`/`public_api` (kaynak sentezi) ön uçtur → Aşama 5'e (driver/CLI) bırakılır. *Öneri: evet.*
+
+## 3. Araçlar (4.0'da, kod taşımadan ÖNCE)
+
+- `noxc-nightly cg-diff ir [--backend qbe|llvm] [--summary|--list|--dump-dir D] [hedef bayrakları] <dosya...>`: aynı program için Zig hattı IR'ı ile
+  `--checker nox --codegen nox` IR'ını bayt-bayt karşılaştırır; `unsupported/why` sayaçları (Aşama 3 `ck-diff` ile aynı sözleşme ve çıktı biçimi).
+- `cg-diff explain`: ASAP/ARC karar raporu paritesi.
+- `cg-diff snap`: `tests/golden/ir_snapshots/**/*.ssa` ile doğrudan karşılaştırma (Zig'i çalıştırmadan, hızlı).
+- `scripts/cg_regress.sh` (`ck_regress.sh` kopyası: paralel, `--quick`, `unsupported>0` = hata yalnız kapanış diliminden sonra) + ekosistem taraması
+  betiği (`ECO_SKIP` desteği; ağır paket atlas sona).
+- Mutasyon yöntemi (Aşama 3'teki gibi): her dilim sonunda 8–12 elle mutant; yakalanmayan = fixture eksik.
+
+## 4. Dilimler (sıra bağımlılığa göre; her dilim = bir sürüm, `cg-diff` 0 fark + regress + test-fast + precheck)
+
+| Dilim | İçerik (Zig kaynağı) | Kabaca satır | Çıkış kapısı |
+|---|---|---|---|
+| **4.0** Altyapı | `--codegen` bayrağı, `cg-diff` araçları, Nox codegen iskeleti (boş modül → Zig ile aynı başlık/veri bölümleri), düşüş/`why` mekanizması | — | boş/`print` programları bayt-aynı |
+| **4.1** Dikiş + metin | `qbe_emit` (395), `llvm_emit` (1174), `codegen.zig` çekirdeği (temp/etiket sayaçları, `mod_cache`, sabit dizgeler, `internFmtString`) | ~2.5k | skaler aritmetik/print fixture'ları iki backend |
+| **4.2** Tip düzeni | `types` (622), `abi` (362), `layout` (1651), `mi_layout` (242), `reserved_symbols` (131) | ~3k | sınıf/list/dict/str düzeni, vtable, MI düzeni golden'ları |
+| **4.3** Deyim/ifade | `stmt` (1381), `expr` (2937), `dict_inline` (125); Optional daraltma/unbox (`narrowed_unbox`, `top_guards`) | ~4.4k | kontrol akışı, kısa devre, indeks/dilim, f-string korpusu |
+| **4.4** Çağrılar + sahiplik | `calls` (3380), `ownership.zig` (1087), `local_escape` (801), `optimizations` (1763), `ownership/analysis.zig` (905) | ~7.9k | ASAP/ARC `explain` paritesi + sızıntı/çift-serbest testleri; en riskli dilim — kendi içinde 4.4a (çağrı kuralları) / 4.4b (retain/release) / 4.4c (escape + arena/yığın terfisi) / 4.4d (optimizasyonlar) |
+| **4.5** İstisna/temizlik | `exceptions` (1269): error-union zinciri, `finally`/`with`/`defer`, ASAP kapsam çıkışı paylaşımı (İlke #3: unwind yok) | ~1.3k | başarı+hata+finally golden'ları |
+| **4.6** Kayıt/modül | `registration` (2900): işlev/sınıf/metot kaydı, `genMain`/`genMainAsync`, dispatch tablosu; `globals` (214), `shared_globals` (630), `dyn_share` (600) | ~4.3k | çok modüllü (`ck_multimod`), M:N paylaşılan globals golden'ları |
+| **4.7** Kapanış/async | `closures` (509), `async_thread` (1249): fiber/spawn/Channel/thread, jeneratör durum makineleri | ~1.8k | async/spawn/thread korpusu (iki backend) |
+| **4.8** Satır içi açma | `inlining` (1806), tüketen sözleşme klonları, `ref_params` | ~1.8k | inline golden'ları + perf karşılaştırması |
+| **4.9** Ara kodlar | `http_intrinsics` (1453), `decorators` (636), `ffi_callback` (186), `host_abi` (562; UR-015 bariyerli sarmalayıcılar dahil) | ~2.8k | http/router/FFI/host-abi C testleri ALL OK |
+| **4.10** Hedefler | `wasm_abi_table` (813), freestanding/mobil/wasm/Windows dalları (dosyalara dağılmış) | ~0.8k+ | `cg-diff` hedef matrisi (`ck_target` + golden), Windows çapraz bağlama |
+| **4.11** Kapanış | tüm `unsupported` kapıları kaldırılır; tam korpus + ekosistem iki backend 0 fark; mutasyon turu | — | `cg_regress` `unsupported=0` |
+| **4.12** Perf | derleme süresi/bellek ölçümü (ReleaseFast), sıcak yol iyileştirmeleri | — | ≤ 2× Zig |
+| **4.13** Belge | spec bölümleri, CHANGELOG, devir notu, `--codegen nox` varsayılan yapma kararı (ayrı kullanıcı kararı) | — | — |
+
+Toplam taşınacak: ~32.4k Zig satırı → tahmini ~40–45k Nox satırı (Aşama 3 oranı: checker ~17k Zig → 18.1k Nox).
+
+## 5. Riskler ve önlemler
+
+- **Bayt-paritesi kırılganlığı** (sayaç/hash sırası): Aşama 3'te görülen `StringHashMap` yineleme sırası ve kapasite bağımlılıkları (`self.vars`, `clearRetainingCapacity`)
+  codegen'de de var. Önlem: Zig tarafında sıraya bağlı yerler önce DETERMİNİSTİK yapılır (ekleme sıralı harita) — her biri Zig'de ayrı küçük düzeltme +
+  golden snapshot güncellemesi YOK (çıktı aynı kalmalı; değişirse snapshot'lar bilinçli yenilenir, kullanıcıya bildirilir).
+- **Sahiplik kararları** (4.4): yanlış "güvenli" ASAP kararı = use-after-free. Önlem: `explain` paritesi + DebugAllocator `.safety` + sızıntı testleri her dilimde.
+- **Nox dilinin kendi sınırları**: codegen'in ihtiyaç duyduğu bir dil özelliği eksikse önce Zig'de eklenir (ayrı sürüm), sonra kullanılır (plan ilkesi).
+- **Süre/bellek**: Nox derleyicisi Debug runtime'da yavaş ölçülür; perf kararları yalnız ReleaseFast ölçümüyle.
+- **Bağlam taşması**: her dilim kendi oturumunda; devir notu (`project/selfhost-typecheck-devir-notu-2026-11-26.md` benzeri `project/selfhost-codegen-devir-notu.md`) her sürümde güncellenir.
+
+## 6. Her dilimin iş akışı (değişmez)
+
+1. graphify ile Zig dosyasının yapısı (`graphify explain/query`), dar `Read`.
+2. Nox'a taşı (`selfhost/codegen*.nox.in` + `scripts/gen_selfhost_*.py`; üretilen `.nox` elle düzenlenmez).
+3. `cg-diff` ile hedef fixture'larda 0 fark; mutasyon turu.
+4. `sh scripts/cg_regress.sh --quick` → yayın öncesi tam; `sh scripts/test-fast.sh` 1 kez (VERDICT/`error: '` = 0); `PYTHON=/tmp/dv/bin/python sh scripts/precheck.sh`.
+5. CHANGELOG + spec + plan kutusu `[x]` + devir notu; `build.zig.zon` patch bump; `sh scripts/graphify_refresh.sh --wait`; açık yollarla commit + tag + push (kalıcı yetki).
