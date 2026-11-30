@@ -30581,3 +30581,7 @@ Kullanıcı onayıyla (`project/selfhost-typecheck-devir-notu-2026-11-26.md` §8
 - **Kapsam:** yalnız `noxc-nightly`; Zig codegen değişmedi. `selfhost/codegen.nox.in` `registration.collectLocals`/`allocSlot` (skaler alt küme), `stmt.genStmts`in `var_decl`/`assign` (yerel)/`if`/`while`/`for`/`break`/`continue` dalları, `genIf`, `genWhile` (satır taşımasız), `genForRange` (sabit adım), `genLoopJump`, `expr.genExpr`in yerel okuma ve `float` değişmezi dalları ile `optimizations` `mod_cache` yüzeyini taşır.
 - **Kapsam dışı (why):** yığın tipli / sabit genişlikli yereller (4.4), liste üzerinden `for` ve çalışma zamanı `range` adımı (4.4/4.5), modül globali olabilecek üst düzey değişkenler (muhafazakâr denetim: bir işlev/metod gövdesi adı anıyorsa; 4.6). Kip 0 hâlâ her zaman Zig'e düşer.
 
+### 3.559 v2.2.127 — Selfhost Aşama 4.3b: Nox kod üretecinde str ifadeleri (2026-11-30)
+- **Kapsam:** yalnız `noxc-nightly`; Zig codegen değişmedi. `selfhost/codegen.nox.in` `expr.genBinary`in str dallarını (`==`/`!=` + `genStrEqLiteral`, `+`, sıralama, tekrar), `genStrCompare`, `isLiteralStrChain`/`genFStringChain`, `calls.genStrFromValue` (`str(x)`), `releaseIfTemporary`/`abi.isTemporaryExpr` ve `print`in geçici argüman bırakmasını taşır; `Value.is_pinned` (sabitlenmiş değişmez) Nox `Val.pinned` ile taşınır.
+- **Kapsam dışı (why):** str yerelleri (retain/release, 4.4), `T | None` eşitliği (`opt_eq`) ve indeksleme (4.3c). Kip 0 hâlâ her zaman Zig'e düşer.
+

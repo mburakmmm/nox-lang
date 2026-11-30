@@ -14,7 +14,8 @@
 | 4.2b Döngü çözücü + jenerik tipler | v2.2.124 | ✔ `$X_trace` (hızlı yol + list/dict/iç içe liste iki geçişli), `$X_gc_free`, trace/gc_free dispatch'leri; jenerik (`Box[int]`, iç içe, from-import, noktalı) ve nitelikli sınıf tipleri; `cg_class/` 9 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 34 222); 74/74 mutant |
 | 4.2c Eşitlik + çoklu kalıtım | v2.2.125 | ✔ `$X_eq` (kullanıcı `__eq__` doğrudan/vtable, alan alana + dar yükleme), `List_*_eq`/`Dict_*_eq` kuyrukları, `mi_layout` renklendirmesi + mixin alanları/boyutu/yuvaları, LLVM dolaylı çağrı; `cg_class/` 11 + `cg_main` iki backend birebir; geniş korpus fark yok (Nox işlevleri 44 452, LLVM = QBE); 92/92 mutant. 4.2 TAMAM |
 | 4.3a Skaler yereller + kontrol akışı | v2.2.126 | ✔ `$main` skaler yerelleri (`collectLocals`/`allocSlot`), atama, okuma, `float` değişmezi, `if`/`while`/`for range`/`break`/`continue`, `mod_cache`; muhafazakâr modül globali denetimi; `m_locals`/`m_control`/`m_float_lit` iki backend birebir; 107/107 mutant |
-| 4.3b / 4.3c | — | sıradaki: str birleştirme/karşılaştırma + f-string + `==` siteleri (`genNullSafeEq`, `genClassEqInline`); sonra indeks/dilim, `in`, Optional daraltma (`narrowed_unbox`, `top_guards`) |
+| 4.3b str ifadeleri | v2.2.127 | ✔ `+`/f-string/`str(x)`/`==`/`!=` (değişmez hızlı yolu)/sıralama/`str * n`, geçici bırakma (`is_pinned`), `print` geçici bırakma; `m_strings` iki backend birebir; 121/121 mutant |
+| 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
 ## Mimari (4.0'da kurulan)
 
@@ -134,8 +135,15 @@
 - Dikkat (4.4): `releaseAllLocals` Zig'de `vars` HASH sırasıyla gezer — yığın yerellerinin bırakılma sırası hash sırasına bağlı; port edilirken aynı sıra üretilmeli.
 - Kapsam dışı (why): `local:heap`, `local:fixed-int`, `for:non-range`, `for:dyn-step`, `expr:ident-nonlocal`, `assign:target`, `main:module-global`.
 
-## Sıradaki (4.3b) başlangıç notu
+## 4.3b bulguları (v2.2.127)
 
-- str: `genFStringChain`, `emitStrConcat`, str karşılaştırma (`nox_str_eq`/`cmp`), `tryGenStrAppendAssign`; str yerelleri retain/release ister (4.4b) — kapı
-  sırası netleştirilmeli (önce yığın yerelsiz str ifadeleri: `print("a" + "b")`, f-string değişmezleri).
-- `==` siteleri: `genNullSafeEq`, `genClassEqInline` (`anyClassHasUserEq` istisna denetimi).
+- `Value.is_pinned` gerekliydi: `str(<değişmez>)` aynı (sabitlenmiş) değeri döndürür; `releaseIfTemporary` ifade geçici olsa da pinned değeri ATLAR (Nox `Val.pinned`).
+- `print` (tek argüman) `genPrint`ten sonra argümana `releaseIfTemporary` uygular.
+- `genBinary` sırası: f-string zinciri -> `mod_cache` -> and/or -> `None` karşılaştırması -> `in` -> işlenenler -> `opt_eq` -> str eşitlik (sağdaki değişmez önce
+  denenir) -> sınıf/liste/sözlük eşitlik -> str `+` -> str sıralama -> `str * n` -> liste birleştirme ...
+
+## Sıradaki (4.3c) başlangıç notu
+
+- İndeks/dilim ve `in` liste/str/dict değerleri ister: str yerelleri 4.4'e bağlı olduğundan kapı değişmezler/ifadeler üzerinden kurulmalı ya da 4.4b
+  (yığın yerelleri retain/release) önce alınmalı — sıra kararı dilim başında.
+- `==` siteleri: `genNullSafeEq`, `genOptionalEq`, `genClassEqInline` (`anyClassHasUserEq` istisna denetimi 4.5'e bağlı).

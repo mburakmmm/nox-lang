@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.3a (`$main` skaler yerelleri + kontrol akışı). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.3b (`$main` skaler yerelleri + kontrol akışı + str ifadeleri). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -1171,12 +1171,15 @@ class Val:
     qt: int
     heap: int
     fixed: int
+    # `Value.is_pinned`: sabitlenmiş dize değişmezi (asla bırakılmaz; `str(<değişmez>)` aynı değeri taşır).
+    pinned: bool
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
         self.qt = qt
         self.heap = heap
         self.fixed = -1
+        self.pinned = False
 
 def val_s(text: str, qt: int) -> Val:
     return Val(text, qt, HEAP_NONE)
@@ -1198,6 +1201,8 @@ def gen_print_call(cg: Cg, c: int) -> None:
         return
     v: Val = gen_expr(cg, e)
     gen_print(cg, v)
+    # Geçici bir yığın değeri (birleştirme / `str(x)` sonucu) basıldıktan sonra bırakılır (`releaseIfTemporary`).
+    release_if_temporary(cg, e, v)
 
 # `expr.genPrint` (4.1b: str / int / bool / float; liste/sınıf/sözlük/kutulu ve sabit genişlik 4.2+).
 def gen_print(cg: Cg, v: Val) -> None:
@@ -1250,7 +1255,9 @@ def gen_expr(cg: Cg, e: int) -> Val:
             return val_s("1", QT_W)
         return val_s("0", QT_W)
     if tag == 3:
-        return Val(emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2])), QT_L, HEAP_STR)
+        sl: Val = Val(emit_string_literal_sref(cg, pk(a.n[e + 1], a.n[e + 2])), QT_L, HEAP_STR)
+        sl.pinned = True
+        return sl
     if tag == 1:
         return val_s("d_" + zig_float_dec(bits_float(a.n[e + 1])), QT_D)
     if tag == 5:
@@ -1265,6 +1272,14 @@ def gen_expr(cg: Cg, e: int) -> Val:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
         return gen_binary(cg, a.n[e + 1])
+    if tag == 8:
+        c: int = a.n[e + 1]
+        callee: int = a.n[c + 0]
+        cargs: int = sl_at(a, c, 1)
+        if a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "str") and pky(cargs) == 1:
+            arg: int = stmt_at(a, cargs, 0)
+            return gen_str_from_value(cg, arg, gen_expr(cg, arg))
+        raise unsup(cg, "expr:call")
     raise unsup(cg, "expr:" + str(tag))
 
 def gen_unary(cg: Cg, u: int) -> Val:
@@ -1466,8 +1481,11 @@ def gen_binary(cg: Cg, b: int) -> Val:
     op: int = a.n[b + 0]
     le: int = a.n[b + 1]
     re: int = a.n[b + 2]
-    if op == 0 and (a.n[b + 4] != 0 or a.n[le] == 3 or a.n[re] == 3):
-        raise unsup(cg, "expr:str-chain")
+    # `genFStringChain`: f-string ya da en az bir dize değişmezli >= 3 parçalı `+` zinciri tek `nox_str_concat_n` çağrısına.
+    if op == 0 and (a.n[b + 4] != 0 or is_literal_str_chain(cg, b)):
+        fs: Val = gen_fstring_chain(cg, b)
+        if fs.text != "":
+            return fs
     # `mod_cache`: `<yerel> % <tam sayı sabiti>` önceki sonucu yeniden kullanır (işlenenler hiç üretilmez).
     mck: str = mod_cache_key(cg, op, le, re)
     if mck != "":
@@ -1505,6 +1523,10 @@ def gen_binary(cg: Cg, b: int) -> Val:
         raise unsup(cg, "expr:index")
     l0: Val = gen_expr(cg, le)
     r0: Val = gen_expr(cg, re)
+    if a.n[b + 5] != 0 and (op == 7 or op == 8) and (l0.heap != HEAP_NONE or r0.heap != HEAP_NONE):
+        raise unsup(cg, "expr:opt-eq")
+    if l0.heap == HEAP_STR or r0.heap == HEAP_STR:
+        return gen_str_binop(cg, op, le, re, l0, r0)
     if l0.heap != HEAP_NONE or r0.heap != HEAP_NONE:
         raise unsup(cg, "expr:heap-binop")
     if op == 3:
@@ -1555,6 +1577,275 @@ def gen_binary(cg: Cg, b: int) -> Val:
     if op == 17:
         return emit_bin(cg, "xor", lc, rc, common)
     raise unsup(cg, "expr:binop-" + str(op))
+
+# ---- 4.3b: str ifadeleri (`expr.genBinary` str dalları, `genStrCompare`, `genStrEqLiteral`, `genFStringChain`; `calls.genStrFromValue`/`releaseIfTemporary`) ----
+STR_LENGTH_MASK: int = 4503599627370495
+
+# `abi.isTemporaryExpr`: ifade TAZE bir değer mi üretir (bırakılması tüketicinin işi).
+def is_temporary_expr(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 8 or tag == 11 or tag == 12 or tag == 7 or tag == 15 or tag == 16 or tag == 18 or tag == 21 or tag == 22 or tag == 13:
+        return True
+    if tag == 9:
+        return is_temporary_expr(cg, a.n[a.n[e + 1] + 0])
+    if tag == 10:
+        return is_temporary_expr(cg, a.n[a.n[e + 1] + 0])
+    return False
+
+# `releaseIfTemporary` (4.3b: yalnız `str` yığın değerleri; sabitlenmiş değişmez geçici ifade değildir).
+def release_if_temporary(cg: Cg, e: int, v: Val) -> None:
+    if v.heap == HEAP_STR and not v.pinned and is_temporary_expr(cg, e):
+        release_value_if_set(cg, v.text, TI(QT_L, HK_STR))
+
+def emit_string_literal_text(cg: Cg, text: str) -> str:
+    sym: str = "$str" + str(cg.str_n)
+    cg.str_n = cg.str_n + 1
+    cg.sd_sym.append(sym)
+    cg.sd_off.append(pool_str(cg, text))
+    cg.sd_len.append(len(text))
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", sym, STR_PAYLOAD_OFF)
+    return addr
+
+# `genStrFromValue`: str kimlik (yerel takma adı retain ister: str yerelleri 4.4), bool -> "True"/"False" `phi`, float/int -> çalışma zamanı dönüşümü.
+def gen_str_from_value(cg: Cg, arg: int, v: Val) -> Val:
+    if v.heap == HEAP_STR:
+        return v
+    if v.heap != HEAP_NONE or v.fixed >= 0:
+        raise unsup(cg, "str:value-kind")
+    if v.qt == QT_W:
+        tl: str = new_label(cg, "str_bool_true")
+        fl: str = new_label(cg, "str_bool_false")
+        dl: str = new_label(cg, "str_bool_done")
+        jnz(cg, v.text, tl, fl)
+        label(cg, tl)
+        tv: str = emit_string_literal_text(cg, "True")
+        jmp(cg, dl)
+        label(cg, fl)
+        fv: str = emit_string_literal_text(cg, "False")
+        jmp(cg, dl)
+        label(cg, dl)
+        r: str = new_temp(cg)
+        phi(cg, r, QT_L, tl, tv, fl, fv)
+        return Val(r, QT_L, HEAP_STR)
+    r2: str = new_temp(cg)
+    if v.qt == QT_D:
+        call(cg, r2, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+    else:
+        call(cg, r2, QT_L, "$nox_int_to_str", [QT_L, QT_L], ["%rt", v.text])
+    return Val(r2, QT_L, HEAP_STR)
+
+# `isInlineStrLit` (<= 16 bayt, NUL yok) için değişmezin baytları; uygun değilse boş liste ve `ok[0] = 0`.
+def inline_lit_bytes(cg: Cg, e: int, ok: list[int]) -> list[int]:
+    a: Ast = cg.a
+    out: list[int] = []
+    ok[0] = 0
+    if a.n[e] != 3:
+        return out
+    sv: int = pk(a.n[e + 1], a.n[e + 2])
+    if sref_len(sv) > 16:
+        return out
+    for i in range(sref_len(sv)):
+        c: int = sref_byte(a, sv, i)
+        if c == 0:
+            return out
+        out.append(c)
+    ok[0] = 1
+    return out
+
+# `genStrEqLiteral`: bayt bayt karşılaştırma + başlıktaki bayt uzunluğu (gömülü NUL'a dayanıklı).
+def gen_str_eq_literal(cg: Cg, op: int, s: str, lit: list[int]) -> Val:
+    slot: str = new_temp(cg)
+    alloc(cg, slot, 8, 8)
+    true_l: str = new_label(cg, "streq_true")
+    false_l: str = new_label(cg, "streq_false")
+    join_l: str = new_label(cg, "streq_join")
+    for k in range(len(lit)):
+        addr: str = s
+        if k > 0:
+            addr = new_temp(cg)
+            op2imm(cg, addr, QT_L, "add", s, k)
+        byte: str = new_temp(cg)
+        load_narrow(cg, byte, addr, "ub", False)
+        next_l: str = new_label(cg, "streq_next")
+        ne: str = new_temp(cg)
+        op2imm(cg, ne, QT_W, "cnew", byte, lit[k])
+        jnz(cg, ne, false_l, next_l)
+        label(cg, next_l)
+    hdr_addr: str = new_temp(cg)
+    op2imm(cg, hdr_addr, QT_L, "sub", s, STR_HEADER_SIZE)
+    hdr: str = new_temp(cg)
+    load_l(cg, hdr, hdr_addr)
+    blen: str = new_temp(cg)
+    op2imm(cg, blen, QT_L, "and", hdr, STR_LENGTH_MASK)
+    len_eq: str = new_temp(cg)
+    op2imm(cg, len_eq, QT_W, "ceql", blen, len(lit))
+    jnz(cg, len_eq, true_l, false_l)
+    label(cg, true_l)
+    store_imm_l(cg, 1, slot)
+    jmp(cg, join_l)
+    label(cg, false_l)
+    store_imm_l(cg, 0, slot)
+    jmp(cg, join_l)
+    label(cg, join_l)
+    rl: str = new_temp(cg)
+    load_l(cg, rl, slot)
+    res: str = new_temp(cg)
+    if op == 7:
+        op2imm(cg, res, QT_W, "cnel", rl, 0)
+    else:
+        op2imm(cg, res, QT_W, "ceql", rl, 0)
+    return val_s(res, QT_W)
+
+# `genBinary`in str dalları (işlenenler üretildikten sonra; Zig sırası: eşitlik, birleştirme, sıralama, tekrar).
+def gen_str_binop(cg: Cg, op: int, le: int, re: int, l0: Val, r0: Val) -> Val:
+    both: bool = l0.heap == HEAP_STR and r0.heap == HEAP_STR
+    if both and (op == 7 or op == 8):
+        ok: list[int] = [0]
+        lit: list[int] = inline_lit_bytes(cg, re, ok)
+        other: str = l0.text
+        if ok[0] == 0:
+            lit = inline_lit_bytes(cg, le, ok)
+            other = r0.text
+        res: Val = val_s("", QT_W)
+        if ok[0] != 0:
+            res = gen_str_eq_literal(cg, op, other, lit)
+        else:
+            eq_t: str = new_temp(cg)
+            call(cg, eq_t, QT_W, "$nox_str_eq", [QT_L, QT_L], [l0.text, r0.text])
+            rt2: str = new_temp(cg)
+            if op == 7:
+                op2imm(cg, rt2, QT_W, "cnew", eq_t, 0)
+            else:
+                op2imm(cg, rt2, QT_W, "ceqw", eq_t, 0)
+            res = val_s(rt2, QT_W)
+        release_if_temporary(cg, le, l0)
+        release_if_temporary(cg, re, r0)
+        return res
+    if both and op == 0:
+        ct: str = new_temp(cg)
+        call(cg, ct, QT_L, "$nox_str_concat", [QT_L, QT_L, QT_L], ["%rt", l0.text, r0.text])
+        release_if_temporary(cg, le, l0)
+        release_if_temporary(cg, re, r0)
+        return Val(ct, QT_L, HEAP_STR)
+    if both and (op == 9 or op == 10 or op == 11 or op == 12):
+        cmp_t: str = new_temp(cg)
+        call(cg, cmp_t, QT_W, "$nox_str_cmp", [QT_L, QT_L], [l0.text, r0.text])
+        rs: str = new_temp(cg)
+        mn2: str = "csgew"
+        if op == 9:
+            mn2 = "csltw"
+        elif op == 10:
+            mn2 = "cslew"
+        elif op == 11:
+            mn2 = "csgtw"
+        op2imm(cg, rs, QT_W, mn2, cmp_t, 0)
+        release_if_temporary(cg, le, l0)
+        release_if_temporary(cg, re, r0)
+        return val_s(rs, QT_W)
+    if op == 2 and (l0.heap == HEAP_NONE or r0.heap == HEAP_NONE):
+        sv: Val = l0
+        se: int = le
+        nv: Val = r0
+        if l0.heap != HEAP_STR:
+            sv = r0
+            se = re
+            nv = l0
+        n: Val = convert(cg, nv, QT_L)
+        rp: str = new_temp(cg)
+        call(cg, rp, QT_L, "$nox_str_repeat", [QT_L, QT_L, QT_L], ["%rt", sv.text, n.text])
+        release_if_temporary(cg, se, sv)
+        return Val(rp, QT_L, HEAP_STR)
+    raise unsup(cg, "expr:str-op")
+
+# `isLiteralStrChain`: en az iki `+` (>= 3 parça) ve en az bir dize değişmezi.
+def is_literal_str_chain(cg: Cg, b: int) -> bool:
+    a: Ast = cg.a
+    cur: int = b
+    count: int = 1
+    has_lit: bool = False
+    while True:
+        r: int = a.n[cur + 2]
+        if a.n[r] == 3:
+            has_lit = True
+        l: int = a.n[cur + 1]
+        if a.n[l] == 7 and a.n[a.n[l + 1] + 0] == 0:
+            cur = a.n[l + 1]
+            count = count + 1
+            continue
+        if a.n[l] == 3:
+            has_lit = True
+        break
+    return has_lit and count >= 2
+
+# `genFStringChain`: parçalar soldan sağa; `str(<düz int>)` etiket 1 (ham değer), diğerleri `str` değeri (etiket 0); `nox_str_concat_n`. Boş metin = uygulanmadı.
+def gen_fstring_chain(cg: Cg, b: int) -> Val:
+    a: Ast = cg.a
+    flagged: bool = a.n[b + 4] != 0
+    rev: list[int] = []
+    cur: int = b
+    while True:
+        rev.append(a.n[cur + 2])
+        l: int = a.n[cur + 1]
+        if a.n[l] == 7:
+            lb: int = a.n[l + 1]
+            if a.n[lb + 0] == 0 and (a.n[lb + 4] != 0 or not flagged):
+                cur = lb
+                continue
+        rev.append(l)
+        break
+    n: int = len(rev)
+    if n < 3:
+        return val_s("", QT_NONE)
+    pieces: list[int] = []
+    i: int = n - 1
+    while i >= 0:
+        pieces.append(rev[i])
+        i = i - 1
+    slot: str = new_temp(cg)
+    alloc(cg, slot, 8, 16 * n)
+    vals: list[Val] = []
+    is_int: list[bool] = []
+    for k in range(n):
+        pe: int = pieces[k]
+        v: Val = val_s("", QT_NONE)
+        iv: bool = False
+        handled: bool = False
+        if a.n[pe] == 8:
+            pc: int = a.n[pe + 1]
+            pcal: int = a.n[pc + 0]
+            pargs: int = sl_at(a, pc, 1)
+            if a.n[pcal] == 5 and sref_is(a, pk(a.n[pcal + 1], a.n[pcal + 2]), "str") and pky(pargs) == 1:
+                arg: int = stmt_at(a, pargs, 0)
+                av: Val = gen_expr(cg, arg)
+                handled = True
+                if av.heap == HEAP_NONE and av.qt == QT_L and av.fixed < 0:
+                    iv = True
+                    v = av
+                else:
+                    v = gen_str_from_value(cg, arg, av)
+        if not handled:
+            v = gen_expr(cg, pe)
+        if not iv and v.heap != HEAP_STR:
+            raise unsup(cg, "fstring:piece")
+        tag_addr: str = new_temp(cg)
+        op2imm(cg, tag_addr, QT_L, "add", slot, 16 * k)
+        if iv:
+            store_imm_l(cg, 1, tag_addr)
+        else:
+            store_imm_l(cg, 0, tag_addr)
+        val_addr: str = new_temp(cg)
+        op2imm(cg, val_addr, QT_L, "add", slot, 16 * k + 8)
+        store_l(cg, v.text, val_addr)
+        vals.append(v)
+        is_int.append(iv)
+    res: str = new_temp(cg)
+    call(cg, res, QT_L, "$nox_str_concat_n", [QT_L, QT_L, QT_L], ["%rt", slot, str(n)])
+    for k in range(n):
+        if not is_int[k]:
+            release_if_temporary(cg, pieces[k], vals[k])
+    return Val(res, QT_L, HEAP_STR)
 
 def gen_print_raw_str(cg: Cg, v: str) -> None:
     q: list[int] = [QT_L]

@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.127] - 2026-11-30
+
+### Eklenenler
+- **Selfhost Aşama 4.3b (yalnız `noxc-nightly`):** Nox kod üreteci str ifadelerini üretir: `+` (`nox_str_concat`), f-string ve en az bir değişmezli >= 3 parçalı zincir (`nox_str_concat_n`, `str(<düz int>)` parçası ham değerle), `str(int|float|bool|str)`, `==`/`!=` (<= 16 baytlık değişmezde satır içi bayt + başlık uzunluğu yolu, aksi halde `nox_str_eq`), `<`/`<=`/`>`/`>=` (`nox_str_cmp`), `str * n` (`nox_str_repeat`); geçici str değerleri (birleştirme/`str(x)` sonucu) tüketildikten sonra bırakılır (`releaseIfTemporary`; sabitlenmiş değişmez `is_pinned` ile atlanır), `print` geçici argümanını basınca bırakır. Kapsam dışı: str yerelleri (4.4), `T | None` eşitliği ve indeksleme (4.3c). Kapı: `cg_main/m_strings` iki backend'de birebir; mutasyon turu 121/121 (10,5 dk).
+
 ## [2.2.126] - 2026-11-30
 
 ### Eklenenler
