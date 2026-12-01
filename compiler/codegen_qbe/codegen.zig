@@ -2122,6 +2122,10 @@ pub fn generateModuleWithMetaSinkSplit(allocator: std.mem.Allocator, module: ast
                 if (std.mem.eql(u8, e2.key_ptr.*, entry.key_ptr.*)) continue;
                 if (isAncestorOf(&gen, entry.key_ptr.*, e2.key_ptr.*, 0)) try ids.append(gen.allocator, e2.value_ptr.class_id);
             }
+            // v2.2.151 (kullanıcı kararı 2026-12-01): alt sınıf kimlikleri `class_id`ye göre ARTAN sırada (kendisi hep başta). Önceki sıra
+            // `classes` StringHashMap'inin gezinme sırasıydı — anlamı değiştirmez (OR-zinciri), ama `except Base:` IR'ını belirlenimci yapar ve
+            // selfhost Nox kod üretecinin aynı zinciri birebir üretmesini sağlar.
+            std.mem.sort(usize, ids.items[1..], {}, std.sort.asc(usize));
             entry.value_ptr.descendant_class_ids = try ids.toOwnedSlice(gen.allocator);
         }
     }

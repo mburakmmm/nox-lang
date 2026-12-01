@@ -1,0 +1,30 @@
+# Selfhost v2.2.151: alt sınıfı olan bir sınıfı yakalayan `except` — kimlik zinciri: sınıfın kendisi, sonra geçişli alt sınıflar `class_id`ye göre
+# artan (Zig `descendant_class_ids` v2.2.151'den beri sıralı; önceki `StringHashMap` sırası birebir üretilemiyordu). Kullanıcı hiyerarşisi + prelude
+# `Exception` (çok sayıda alt sınıf) + `except` sırası.
+class BaseErr(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+class MidErr(BaseErr):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+class LeafErr(MidErr):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+try:
+    raise LeafErr("leaf")
+except BaseErr as zz_e:
+    print(zz_e.message)
+try:
+    raise MidErr("mid")
+except LeafErr as zz_l:
+    print("wrong")
+except MidErr as zz_m:
+    print(zz_m.message)
+try:
+    zz_xs: list[int] = []
+    print(zz_xs[0])
+except Exception as zz_x:
+    print("caught")

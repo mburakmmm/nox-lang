@@ -574,7 +574,7 @@ MUTANTS = [
     ('try-catch-restore', CG, '    cg.catch_l = saved\n', ''),
     ('try-prop-jmp', CG, '    if cg.catch_l != "":\n        # Bu', '    if False:\n        # Bu'),
     ('try-take', CG, 'call(cg, ep, QT_L, "$nox_exception_take"', 'call(cg, ep, QT_L, "$nox_exception_get"'),
-    ('try-ceql', CG, '            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id)', '            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id + 1)'),
+    ('try-ceql', CG, '                op2imm(cg, mt, QT_W, "ceql", tg, ids[k])', '                op2imm(cg, mt, QT_W, "ceql", tg, ids[k] + 1)'),
     ('try-bind-release', CG, '            release_local_slot(cg, bi)\n            store_l(cg, ep, cg.lv_slot[bi])', '            store_l(cg, ep, cg.lv_slot[bi])'),
     ('try-bare-release', CG, '            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ep])', '            pass'),
     ('try-detached', CG, '    if fb >= 0:\n        run_detached_finally(cg, fb)\n    jmp(cg, al)\n    label(cg, dl)', '    jmp(cg, al)\n    label(cg, dl)'),
@@ -586,5 +586,9 @@ MUTANTS = [
     ('drain-restore', CG, '    cg.fin = saved\n', ''),
     ('raise-move', CG, '    if moves:\n        store_imm_l(cg, 0, cg.lv_slot[li])', '    if False:\n        store_imm_l(cg, 0, cg.lv_slot[li])'),
     ('raise-line', CG, '    exc_line_store(cg, obj.text, obj.cls, cg.raise_line)\n    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])', '    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])'),
-    ('except-hier', CG, '            if nd > 0:', '            if nd > 99:'),
+    # v2.2.151: alt sınıflı `except` zinciri (Zig `descendant_class_ids` artık sıralı).
+    ('eh-sort', CG, '        while j >= 0 and out[j] > v:', '        while j >= 0 and out[j] < v:'),
+    ('eh-self-first', CG, '            ids: list[int] = [cg.cis[ci].class_id]', '            ids: list[int] = []'),
+    ('eh-label', CG, 'new_label(cg, "except_hier_check")', 'new_label(cg, "except_h")'),
+    ('eh-chain-fol', CG, '                nxl: str = fol', '                nxl: str = hl'),
 ]

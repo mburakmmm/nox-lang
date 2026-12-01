@@ -1921,6 +1921,19 @@ def run_detached_finally(cg: Cg, fb: int) -> None:
     gen_stmts(cg, fb)
     cg.fin.append(fb)
 
+def sort_ints(xs: list[int]) -> list[int]:
+    out: list[int] = []
+    for i in range(len(xs)):
+        out.append(xs[i])
+    for i in range(1, len(out)):
+        v: int = out[i]
+        j: int = i - 1
+        while j >= 0 and out[j] > v:
+            out[j + 1] = out[j]
+            j = j - 1
+        out[j + 1] = v
+    return out
+
 # `except` sınıf adı (`from` içe aktarma geri düşüşü); çözülemezse kapsam dışı.
 def except_class(cg: Cg, ec: int) -> str:
     cn: str = ast_name(cg, ec, 0)
@@ -2011,16 +2024,24 @@ def gen_try(cg: Cg, t: int) -> None:
         if a.n[ec + 0] != -4611686018427387904:
             cn = except_class(cg, ec)
             ci: int = rc_cls(cg, cn)
-            nd: int = 0
+            # `descendant_class_ids`: kendisi, sonra (geçişli) alt sınıflar `class_id`ye göre artan (Zig v2.2.151'den beri sıralı).
+            ds: list[int] = []
             for k in range(len(cg.cis)):
                 if cg.cis[k].name != cn and is_ancestor(cg, cn, cg.cis[k].name, 0):
-                    nd = nd + 1
-            if nd > 0:
-                # Zig alt sınıf kimliklerini sırasız `classes` haritası sırasıyla zincirler: birebir üretilemez.
-                raise unsup(cg, "except:hierarchy")
-            mt: str = new_temp(cg)
-            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id)
-            jnz(cg, mt, hl, fol)
+                    ds.append(cg.cis[k].class_id)
+            ds = sort_ints(ds)
+            ids: list[int] = [cg.cis[ci].class_id]
+            for k in range(len(ds)):
+                ids.append(ds[k])
+            for k in range(len(ids)):
+                mt: str = new_temp(cg)
+                op2imm(cg, mt, QT_W, "ceql", tg, ids[k])
+                nxl: str = fol
+                if k + 1 < len(ids):
+                    nxl = new_label(cg, "except_hier_check")
+                jnz(cg, mt, hl, nxl)
+                if k + 1 < len(ids):
+                    label(cg, nxl)
         else:
             jmp(cg, hl)
         label(cg, hl)
