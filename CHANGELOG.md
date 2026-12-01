@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.155] - 2026-12-02
+
+### Değiştirilenler
+- **`nox.unicode` normalizasyonu hızlandı (perf raporu P0.6; çıktı değişmez):** (1) **quick-check (UAX #15 §9):** NFC/NFD/NFKC/NFKD için `yes` (zaten normal metin, saf ASCII dahil — ASCII 8 baytlık sözcüklerle atlanır) ise girdi tek tahsisle kopyalanır, ayrıştırma/sıralama/birleştirme yapılmaz; (2) **iki düzeyli `props` tablosu** (`runtime/unicode_norm_data.zig`, `scripts/gen_unicode_tables.py norm` Python `unicodedata`dan üretir; 128'lik blok, ~58 KB salt-okunur veri): ccc + `NFD/NFKD/NFC/NFKC_NO` + `COMP_MAYBE` bayrakları O(1) — ccc ikili araması kalktı, ayrışım/birleşim tablolarına yalnız bayrak varsa bakılır; (3) **karalama tamponları** her çağrıda `page_allocator` mmap/munmap'ı yerine yığında 4 KB sabit tampondan (`stackFallback`, taşarsa `page_allocator`). `is_normalized` quick-check `yes` olduğunda tam yolu atlar. Ölçüm (ReleaseFast, 50k çağrı, aynı makinede 3 tur, yük ortalaması 50–100; perf raporu `17_stdlib_deep` girdileri): `normalize(NFC)` (ayrışık girdi) 478–978 → 24–40 ms, `normalize(NFD)` (birleşik girdi) 404–751 → 33–64 ms, zaten-NFC Türkçe cümle 564–924 → 9–54 ms, `is_normalized` 444–994 → 5–46 ms; aynı turlarda Python 3.15 `unicodedata` 28–34 / 25–76 / 16–113 / 20–51 ms (Nox artık Python düzeyinde). Yalnız çalışma zamanı mikro-ölçümü (aynı derleme bayrakları, eski ↔ yeni kod yan yana): 410 → 33, 435 → 37, 608 → 3 ms. Doğruluk: 2 524 129 dize (her kod noktası tek başına ve `a`+kod noktası, 300k rastgele işaret/Hangul/ayrışımlı dizi) × 4 biçim × (`normalize` + `is_normalized`) Python 3.15 `unicodedata` (Unicode 17.0.0) ile birebir; tüm kod noktalarında quick-check sağlamlığı birim testi; yeni golden `unicode_quick_check`.
+
 ## [2.2.154] - 2026-12-02
 
 ### Değiştirilenler

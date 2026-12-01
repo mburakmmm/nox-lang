@@ -3,7 +3,7 @@
 
 Kullanım:
   python3 scripts/gen_unicode_tables.py > runtime/unicode_data.zig
-  python3 scripts/gen_unicode_tables.py norm > runtime/unicode_norm_data.zig   (NFC/NFD/NFKC/NFKD: ccc, ayrışım, birleştirme çiftleri)
+  python3 scripts/gen_unicode_tables.py norm | zig fmt --stdin > runtime/unicode_norm_data.zig   (NFC/NFD/NFKC/NFKD: ccc, ayrışım, birleştirme çiftleri, ccc+quick-check tablosu)
   python3 scripts/gen_unicode_tables.py ident | zig fmt --stdin > compiler/lexer/unicode_ident.zig   (Unicode tanımlayıcı tabloları: XID_Start/XID_Continue)
 
 Üretilen tablolar `str.upper/lower/casefold` (tam eşlemeler) ve `isalpha/isdigit/isdecimal/isnumeric/isspace/isupper/islower` için
@@ -109,7 +109,73 @@ pub fn composePair(a: u32, b: u32) ?u32 {
     }
     return null;
 }
+
+/// `props` girdisinin alt 8 biti: kanonik birleştirme sınıfı (ccc).
+pub const PROP_CCC_MASK: u16 = 0xFF;
+/// Tek başına `NFD(ch) != ch` (Hangul heceleri dahil): NFD_QC=No.
+pub const PROP_NFD_NO: u16 = 0x100;
+/// Tek başına `NFKD(ch) != ch`: NFKD_QC=No.
+pub const PROP_NFKD_NO: u16 = 0x200;
+/// Tek başına `NFC(ch) != ch`: NFC_QC=No.
+pub const PROP_NFC_NO: u16 = 0x400;
+/// Tek başına `NFKC(ch) != ch`: NFKC_QC=No.
+pub const PROP_NFKC_NO: u16 = 0x800;
+/// Bir birincil bileşimin ikinci öğesi olabilir (Hangul V/T dahil): NFC_QC/NFKC_QC=Maybe.
+pub const PROP_COMP_MAYBE: u16 = 0x1000;
+
+/// İki düzeyli tablo araması (blok = 128 kod noktası): ccc + quick-check bayrakları, O(1).
+pub fn props(cp: u32) u16 {
+    if (cp >= 0x110000) return 0;
+    return props_stage2[@as(usize, props_stage1[cp >> 7]) * 128 + (cp & 127)];
+}
 '''
+
+
+def emit_u16(name, vals):
+    print(f"pub const {name} = [_]u16{{")
+    line = "   "
+    for v in vals:
+        item = f" 0x{v:X},"
+        if len(line) + len(item) > 140:
+            print(line)
+            line = "   "
+        line += item
+    print(line)
+    print("};\n")
+
+
+def emit_props(pairs):
+    maybe = {b for _, b, _ in pairs}
+    maybe.update(range(0x1161, 0x1176))  # Hangul V
+    maybe.update(range(0x11A8, 0x11C3))  # Hangul T (T_BASE+1 ..)
+    vals = [0] * MAX
+    for cp in range(MAX):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        ch = chr(cp)
+        v = unicodedata.combining(ch)
+        if unicodedata.normalize("NFD", ch) != ch:
+            v |= 0x100
+        if unicodedata.normalize("NFKD", ch) != ch:
+            v |= 0x200
+        if unicodedata.normalize("NFC", ch) != ch:
+            v |= 0x400
+        if unicodedata.normalize("NFKC", ch) != ch:
+            v |= 0x800
+        if cp in maybe:
+            v |= 0x1000
+        vals[cp] = v
+    blocks = {}
+    stage1 = []
+    stage2 = []
+    for i in range(0, MAX, 128):
+        blk = tuple(vals[i:i + 128])
+        if blk not in blocks:
+            blocks[blk] = len(blocks)
+            stage2.extend(blk)
+        stage1.append(blocks[blk])
+    emit_u16("props_stage1", stage1)
+    emit_u16("props_stage2", stage2)
 
 IDENT_TAIL = r'''fn inRanges(table: []const Range, cp: u32) bool {
     var lo: usize = 0;
@@ -189,6 +255,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "norm":
     for a_, b_, c_ in pairs:
         print(f"    .{{ .a = 0x{a_:X}, .b = 0x{b_:X}, .c = 0x{c_:X} }},")
     print("};\n")
+    emit_props(pairs)
     print(NORM_TAIL)
     sys.exit(0)
 

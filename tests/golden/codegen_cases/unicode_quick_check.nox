@@ -1,0 +1,40 @@
+# P0.6: nox.unicode quick-check hızlı yolları (ASCII / zaten normal / sıralama ihlali / Maybe) — çıktı Python
+# `unicodedata.normalize` + `unicodedata.is_normalized` ile birebir aynıdır.
+import nox.unicode
+
+def hexs(s: str) -> str:
+    parts: list[str] = []
+    for c in s:
+        parts.append(f"{ord(c):x}")
+    return " ".join(parts)
+
+docs: list[str] = [
+    "",
+    "plain ASCII text 123",
+    "Merhaba dünya, ğüşöç ıİ ĞÜŞÖÇ",
+    "éâöüçğş",
+    "ğüşöçıİİĞÜŞÖÇ",
+    "q̣̇",
+    "q̣̇",
+    "각",
+    "각",
+    "각",
+    "ﬁ ① ½",
+    "ÅΩ̈́",
+    "áͅ",
+    "ୋ ೇ",
+    "x\U0001d15e\U0001d165",
+    "é́",
+    "אַּ",
+    "é" * 40 + "abc" * 30,
+]
+forms: list[str] = ["NFC", "NFD", "NFKC", "NFKD"]
+for d in docs:
+    row: list[str] = []
+    for f in forms:
+        n: str = nox.unicode.normalize(d, f)
+        row.append(f + "=" + str(nox.unicode.is_normalized(d, f)) + ":" + str(len(n)) + ":" + hexs(n)[0:40])
+    print(" | ".join(row))
+# zaten normal dizede normalize kimliktir ve tekrarında da kararlıdır
+s: str = nox.unicode.normalize("Ğüşöç é", "NFC")
+print(nox.unicode.normalize(s, "NFC") == s, nox.unicode.is_normalized(s, "NFC"), nox.unicode.is_normalized(s, "NFD"))

@@ -24,9 +24,15 @@ const RAW_BASE: u32 = 0x110000;
 /// U+0300'den küçük hiçbir kod noktasının birleştirme sınıfı yoktur (Python `unicodedata.combining`: en küçük sıfırdan farklı değer U+0300) ve hiçbir kanonik bileşimin ikinci öğesi değildir (tablodaki en küçük `b` U+0300).
 const MIN_COMBINING: u32 = 0x300;
 
+/// ccc + quick-check bayrakları (iki düzeyli tablo, O(1)); ham bayt için 0.
+inline fn props(cp: u32) u16 {
+    if (cp >= RAW_BASE) return 0;
+    return data.props(cp);
+}
+
 fn ccc(cp: u32) u8 {
     if (cp < MIN_COMBINING or cp >= RAW_BASE) return 0;
-    return data.combiningClass(cp);
+    return @truncate(data.props(cp) & data.PROP_CCC_MASK);
 }
 
 fn decomposeInto(list: *std.ArrayList(u32), a: std.mem.Allocator, cp: u32, compat: bool) std.mem.Allocator.Error!void {
@@ -37,11 +43,78 @@ fn decomposeInto(list: *std.ArrayList(u32), a: std.mem.Allocator, cp: u32, compa
         if (s % T_COUNT != 0) try list.append(a, T_BASE + s % T_COUNT);
         return;
     }
-    if (cp < RAW_BASE) if (data.decomposition(cp, compat)) |d| {
+    // Tablo bayrağı ayrışımı olmayan kod noktalarında ikili aramayı atlar.
+    const mask: u16 = if (compat) data.PROP_NFKD_NO else data.PROP_NFD_NO;
+    if (props(cp) & mask != 0) if (data.decomposition(cp, compat)) |d| {
         try list.appendSlice(a, d);
         return;
     };
     try list.append(a, cp);
+}
+
+pub const QuickCheck = enum { yes, no, maybe };
+
+/// UAX #15 §9 quick-check: `yes` ise `s` zaten `form` biçimindedir (normalleştirme kimliktir); `no` ise değildir;
+/// `maybe` ise tam normalleştirme gerekir. Bayraklar Python `unicodedata`dan üretilir (No = tek başına kararsız
+/// kod noktası, Maybe = bir birincil bileşimin ikinci öğesi); kümeler resmi NFC_QC/NFD_QC tablolarına eşit ya da
+/// (Maybe) üst kümedir, dolayısıyla `yes` her zaman doğrudur. Geçersiz UTF-8 baytı ccc=0 başlangıç gibi davranır
+/// (tam yolda da bileşimi keser ve dokunulmadan geçer).
+pub fn quickCheck(s: []const u8, form: Form) QuickCheck {
+    const no_mask: u16 = switch (form) {
+        .nfc => data.PROP_NFC_NO,
+        .nfd => data.PROP_NFD_NO,
+        .nfkc => data.PROP_NFKC_NO,
+        .nfkd => data.PROP_NFKD_NO,
+    };
+    const maybe_mask: u16 = if (form == .nfc or form == .nfkc) data.PROP_COMP_MAYBE else 0;
+    var result: QuickCheck = .yes;
+    var last: u16 = 0;
+    var i: usize = 0;
+    while (i < s.len) {
+        // ASCII koşusu: 8 baytlık sözcüklerle atla (ASCII'nin ccc'si, ayrışımı ve bileşimi yoktur).
+        if (s[i] < 0x80) {
+            last = 0;
+            i += 1;
+            while (i + 8 <= s.len and std.mem.readInt(u64, s[i..][0..8], .little) & 0x8080808080808080 == 0) i += 8;
+            continue;
+        }
+        const l = std.unicode.utf8ByteSequenceLength(s[i]) catch {
+            last = 0;
+            i += 1;
+            continue;
+        };
+        if (i + l > s.len) {
+            last = 0;
+            i += 1;
+            continue;
+        }
+        const cp = std.unicode.utf8Decode(s[i..][0..l]) catch {
+            last = 0;
+            i += 1;
+            continue;
+        };
+        i += l;
+        const p = props(cp);
+        const cc = p & data.PROP_CCC_MASK;
+        if (cc != 0 and last > cc) return .no;
+        if (p & no_mask != 0) return .no;
+        if (p & maybe_mask != 0) result = .maybe;
+        last = cc;
+    }
+    return result;
+}
+
+/// Python `unicodedata.is_normalized` karşılığı: quick-check, yalnız `maybe`de tam normalleştirip karşılaştırır.
+pub fn isNormalized(a: std.mem.Allocator, s: []const u8, form: Form) std.mem.Allocator.Error!bool {
+    switch (quickCheck(s, form)) {
+        .yes => return true,
+        .no => return false,
+        .maybe => {},
+    }
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    try normalizeFull(a, s, form, &out);
+    return std.mem.eql(u8, out.items, s);
 }
 
 fn composeCp(first: u32, second: u32) ?u32 {
@@ -94,7 +167,8 @@ fn compose(cps: []u32) usize {
             continue;
         }
         if (starter) |sp| {
-            if (ch >= MIN_COMBINING) if (composeCp(cps[sp], ch)) |comp| {
+            // Yalnız bir birincil bileşimin ikinci öğesi olabilen (Maybe) kod noktaları için çift tablosuna bak.
+            if (ch >= MIN_COMBINING and props(ch) & data.PROP_COMP_MAYBE != 0) if (composeCp(cps[sp], ch)) |comp| {
                 if (last_class < cc or last_class == 0) {
                     cps[sp] = comp;
                     continue;
@@ -111,19 +185,18 @@ fn compose(cps: []u32) usize {
     return out;
 }
 
-fn allAscii(s: []const u8) bool {
-    for (s) |c| if (c >= 0x80) return false;
-    return true;
-}
-
-/// `s`yi `form`a göre normalleştirip UTF-8 olarak `out`a ekler.
+/// `s`yi `form`a göre normalleştirip UTF-8 olarak `out`a ekler. Quick-check `yes` (saf ASCII dahil) ise kopyalar.
 pub fn normalize(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.ArrayList(u8)) std.mem.Allocator.Error!void {
-    const compat = form == .nfkc or form == .nfkd;
-    // Saf ASCII dört biçimde de kimliktir (ASCII'nin ayrışımı, birleştirme sınıfı ve bileşimi yoktur).
-    if (allAscii(s)) {
+    if (quickCheck(s, form) == .yes) {
         try out.appendSlice(a, s);
         return;
     }
+    try normalizeFull(a, s, form, out);
+}
+
+/// Tam yol: ayrıştır → kanonik sırala → (NFC/NFKC) yeniden birleştir.
+fn normalizeFull(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.ArrayList(u8)) std.mem.Allocator.Error!void {
+    const compat = form == .nfkc or form == .nfkd;
     var cps: std.ArrayList(u32) = .empty;
     defer cps.deinit(a);
     try cps.ensureTotalCapacity(a, s.len + s.len / 4);
@@ -218,4 +291,48 @@ test "2.2 aşama 2: hızlı yollar (ASCII kimlik, U+0300 alt sınırı) bütün 
     out.clearRetainingCapacity();
     try normalize(a, "a\xffb", .nfc, &out);
     try std.testing.expectEqualStrings("a\xffb", out.items);
+}
+
+test "P0.6: quick-check sağlamlığı — her kod noktası ve (taban + işaret) çiftinde `yes` ⇒ tam yol kimliktir" {
+    // 4,4M tam normalleştirme: izleyen test ayırıcısı yerine her yinelemede sıfırlanan sabit tampon.
+    var mem: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&mem);
+    const a = fba.allocator();
+    var buf: [16]u8 = undefined;
+    var cp: u32 = 0;
+    while (cp < 0x110000) : (cp += 1) {
+        if (cp >= 0xD800 and cp <= 0xDFFF) continue;
+        fba.reset();
+        var out: std.ArrayList(u8) = .empty;
+        // tek kod noktası, ve 'a' + kod noktası (bileşim/sıralama bağlamı)
+        const l = std.unicode.utf8Encode(@intCast(cp), buf[1..]) catch unreachable;
+        buf[0] = 'a';
+        for ([_][]const u8{ buf[1 .. 1 + l], buf[0 .. 1 + l] }) |s| {
+            inline for (.{ Form.nfc, Form.nfd, Form.nfkc, Form.nfkd }) |f| {
+                out.clearRetainingCapacity();
+                try normalizeFull(a, s, f, &out);
+                const same = std.mem.eql(u8, out.items, s);
+                switch (quickCheck(s, f)) {
+                    .yes => try std.testing.expect(same),
+                    .no => try std.testing.expect(!same),
+                    .maybe => {},
+                }
+                try std.testing.expectEqual(same, try isNormalized(a, s, f));
+            }
+        }
+    }
+}
+
+test "P0.6: quick-check — sıralama ihlali `no`, birleşebilen işaret `maybe`, normal metin `yes`" {
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("Merhaba d\u{FC}nya \u{11F}\u{FC}\u{15F}\u{F6}\u{E7}", .nfc));
+    try std.testing.expectEqual(QuickCheck.no, quickCheck("Merhaba d\u{FC}nya", .nfd));
+    try std.testing.expectEqual(QuickCheck.maybe, quickCheck("e\u{301}", .nfc));
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("e\u{301}", .nfd));
+    try std.testing.expectEqual(QuickCheck.no, quickCheck("q\u{307}\u{323}", .nfd));
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("\u{AC01}", .nfc));
+    try std.testing.expectEqual(QuickCheck.no, quickCheck("\u{AC01}", .nfd));
+    try std.testing.expectEqual(QuickCheck.no, quickCheck("\u{FB01}", .nfkc));
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("\u{FB01}", .nfc));
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("a\xffb", .nfd));
+    try std.testing.expectEqual(QuickCheck.yes, quickCheck("", .nfc));
 }
