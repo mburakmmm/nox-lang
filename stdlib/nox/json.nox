@@ -57,9 +57,43 @@ extern def nox_json_tape_pos_str(doc: str, pos: int) -> str from "zig-out/lib/no
 extern def nox_json_tape_pos_node(doc: str, pos: int, e_list: list[str], e_str: str) -> JsonValue from "zig-out/lib/noxrt.o" with_rt
 extern def nox_json_tape_pos_dump(doc: str, pos: int) -> str from "zig-out/lib/noxrt.o" with_rt
 
+# v2.2.152: yalnız HATA yolunda çağrılır — runtime'ın `jsonNestingDepthExceeds`
+# ön taramasının aynası (dize içeriği/kaçışlar atlanır, metin dışı `[`/`{`
+# sayılır). Derinlik sınırını aşan GEÇERLİ JSON'un "sözdizimi hatası" gibi
+# raporlanmasını önler.
+def _nesting_depth_exceeds(s: str, max_depth: int) -> bool:
+    n: int = nox.strings.byte_len(s)
+    depth: int = 0
+    in_string: bool = False
+    escaped: bool = False
+    i: int = 0
+    while i < n:
+        c: int = nox.strings.byte_at(s, i)
+        i = i + 1
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == 92:
+                escaped = True
+            elif c == 34:
+                in_string = False
+        elif c == 34:
+            in_string = True
+        elif c == 91 or c == 123:
+            depth = depth + 1
+            if depth > max_depth:
+                return True
+        elif c == 93 or c == 125:
+            if depth > 0:
+                depth = depth - 1
+    return False
+
 def parse(s: str) -> JsonValue:
     v: JsonValue = nox_json_decode_raw(s)
     if nox_json_last_op_ok() == 0:
+        # 32 = runtime'ın MAX_JSON_NESTING_DEPTH'i (json.zig / json_tape.zig, spec §3.113).
+        if _nesting_depth_exceeds(s, 32):
+            raise JsonError("invalid JSON: nesting depth exceeds 32 (nox.json limit)")
         raise JsonError("invalid JSON: " + s)
     return v
 

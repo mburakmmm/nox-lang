@@ -1,0 +1,33 @@
+import nox.json
+
+# v2.2.152: derinlik sınırını (32) aşan GEÇERLİ JSON, "sözdizimi hatası"
+# yerine sınırı adlandıran bir iletiyle reddedilir; sınır içindeki girdi ve
+# gerçek sözdizimi hataları eskisi gibi davranır.
+
+def nest_objects(n: int) -> str:
+    out: str = "{\"v\":1}"
+    d: int = 0
+    while d < n:
+        out = "{\"c\":" + out + ",\"k\":" + str(d) + "}"
+        d = d + 1
+    return out
+
+def try_parse(label: str, s: str) -> None:
+    try:
+        v: JsonValue = nox.json.parse(s)
+        print(label + ": ok kind=" + str(v.kind))
+    except nox.json.JsonError as e:
+        print(label + ": " + e.message)
+
+# 31 sarmalayıcı + iç nesne = 32 seviye: sınırda, kabul edilir.
+try_parse("deep31", nest_objects(31))
+# 32 sarmalayıcı = 33 seviye: sınır aşıldı.
+try_parse("deep32", nest_objects(32))
+# deep40 (performans süitindeki vaka): 41 seviye.
+try_parse("deep40", nest_objects(40))
+# Dize içindeki köşeli parantezler derinlik sayılmaz: sözdizimi hatası iletisi.
+try_parse("brackets_in_string", "{\"s\":\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\\"[[[[\", bad}")
+# Sığ sözdizimi hatası: ileti girdiyi taşımaya devam eder.
+try_parse("shallow_bad", "[1, 2,")
+# Derin dizi: kapanmamış olsa da derinlik iletisi önceliklidir.
+try_parse("deep_unclosed", "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[")

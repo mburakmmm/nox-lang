@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.152] - 2026-12-01
+
+### Değiştirilenler
+- **`nox.json.parse` derinlik sınırı iletisi:** iç içe derinliği 32'yi (`MAX_JSON_NESTING_DEPTH`, bilinçli fiber yığını koruması) aşan girdi artık `JsonError("invalid JSON: nesting depth exceeds 32 (nox.json limit)")` ile reddedilir; önceden geçerli JSON da "invalid JSON: <tüm girdi>" diyordu. Diğer hatalar ve başarılı yol değişmedi. Tetikleyen bulgu: performans süitinin `json_deep40_x500` vakası (41 seviye) bu sınır nedeniyle yakalanmamış `JsonError` ile çıkıyordu; çökme değildi. Golden: `json_depth_limit_message`.
+
 ## [2.2.151] - 2026-12-01
 
 ### Değiştirilenler
