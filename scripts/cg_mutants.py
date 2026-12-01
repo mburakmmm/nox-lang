@@ -568,4 +568,23 @@ MUTANTS = [
     ('ih-ret-retain', CG, '        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)', '        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)'),
     ('ih-loc-ti', CG, '        cg.lv_ti[k] = s.l_ti[i]\n', '        pass\n'),
     ('ih-move-store', CG, '                store_imm_l(cg, 0, cg.lv_slot[li])\n                mc_invalidate_slot(cg, cg.lv_slot[li])\n                return v', '                return v'),
+    # 4.5 (v2.2.150): istisnalar (`genRaise`/`genTry`/`drainFinally*`/`runDetachedFinally`, `emitPropagateBody` dispatch dalı).
+    # Eklenmedi: döngü `finally` derinliği (üç döngüde aynı metin), ödünç değerin `raise`ında retain (`$main`de yerel ad hep taşır).
+    ('try-dispatch', CG, '    cg.catch_l = dl\n', ''),
+    ('try-catch-restore', CG, '    cg.catch_l = saved\n', ''),
+    ('try-prop-jmp', CG, '    if cg.catch_l != "":\n        # Bu', '    if False:\n        # Bu'),
+    ('try-take', CG, 'call(cg, ep, QT_L, "$nox_exception_take"', 'call(cg, ep, QT_L, "$nox_exception_get"'),
+    ('try-ceql', CG, '            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id)', '            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id + 1)'),
+    ('try-bind-release', CG, '            release_local_slot(cg, bi)\n            store_l(cg, ep, cg.lv_slot[bi])', '            store_l(cg, ep, cg.lv_slot[bi])'),
+    ('try-bare-release', CG, '            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ep])', '            pass'),
+    ('try-detached', CG, '    if fb >= 0:\n        run_detached_finally(cg, fb)\n    jmp(cg, al)\n    label(cg, dl)', '    jmp(cg, al)\n    label(cg, dl)'),
+    ('try-clause-fin', CG, '        if fb >= 0:\n            run_detached_finally(cg, fb)\n        jmp(cg, al)\n        nc = fol', '        jmp(cg, al)\n        nc = fol'),
+    ('try-reraise-fin', CG, '    if fb >= 0:\n        gen_stmts(cg, fb)\n    call(cg, "", QT_NONE, "$nox_raise"', '    call(cg, "", QT_NONE, "$nox_raise"'),
+    ('try-reraise-line', CG, '["%rt", ep, str(cg.raise_line)]', '["%rt", ep, "0"]'),
+    ('drain-uncaught', CG, '    drain_finally(cg)\n    drain_function_arena(cg)\n', '    drain_function_arena(cg)\n'),
+    ('loop-fin', CG, '    drain_finally_down_to(cg, cg.loop_fin[len(cg.loop_fin) - 1])\n', ''),
+    ('drain-restore', CG, '    cg.fin = saved\n', ''),
+    ('raise-move', CG, '    if moves:\n        store_imm_l(cg, 0, cg.lv_slot[li])', '    if False:\n        store_imm_l(cg, 0, cg.lv_slot[li])'),
+    ('raise-line', CG, '    exc_line_store(cg, obj.text, obj.cls, cg.raise_line)\n    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])', '    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])'),
+    ('except-hier', CG, '            if nd > 0:', '            if nd > 99:'),
 ]

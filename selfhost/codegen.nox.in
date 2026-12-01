@@ -336,6 +336,10 @@ class Cg:
     promo: list[int]
     # `returnNeedsRetain`in `v0.always_fresh` girdisi.
     rn_fresh: bool
+    # 4.5: `current_catch_label` ("" = yok), `finally_stack` (gövde dilimleri), döngü başına `finally` derinliği.
+    catch_l: str
+    fin: list[int]
+    loop_fin: list[int]
     mv_sites: list[int]
     apm: list[int]
     # 4.4b-2d-3c: `func_consumed`/`init_consumed` (anahtar, tüketim bayrakları '0'/'1' dizgesi, `unk` = Nox analizi tamamlayamadı).
@@ -466,6 +470,9 @@ class Cg:
         self.pcs = []
         self.promo = [0]
         self.rn_fresh = False
+        self.catch_l = ""
+        self.fin = []
+        self.loop_fin = []
         self.mv_sites = []
         self.apm = []
         self.fc_key = []
@@ -1886,6 +1893,162 @@ def gen_call(cg: Cg, c: int) -> Val:
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
 
+# ---- 4.5 istisnalar (`exceptions.genRaise`/`genTry`/`drainFinally*`/`runDetachedFinally`, `registration.collectLocals` `try` dalı) ----
+# `drainFinally`: etkin `finally` gövdeleri en içten dışa satır içi üretilir; her gövde üretilirken yığından çıkarılır (içindeki hata yalnız DIŞ
+# `finally`lere gider), sonra yığın geri yüklenir.
+def drain_finally(cg: Cg) -> None:
+    drain_finally_down_to(cg, 0)
+
+def drain_finally_down_to(cg: Cg, depth: int) -> None:
+    if len(cg.fin) <= depth:
+        return
+    saved: list[int] = []
+    for k in range(len(cg.fin)):
+        saved.append(cg.fin[k])
+    i: int = len(saved)
+    while i > depth:
+        i = i - 1
+        while len(cg.fin) > i:
+            cg.fin.pop()
+        gen_stmts(cg, saved[i])
+    cg.fin = saved
+
+# `runDetachedFinally`: kendi `finally`si geçici olarak yığından çıkarılıp üretilir.
+def run_detached_finally(cg: Cg, fb: int) -> None:
+    cg.fin.pop()
+    gen_stmts(cg, fb)
+    cg.fin.append(fb)
+
+# `except` sınıf adı (`from` içe aktarma geri düşüşü); çözülemezse kapsam dışı.
+def except_class(cg: Cg, ec: int) -> str:
+    cn: str = ast_name(cg, ec, {{O:ExceptClause.class_name}})
+    if rc_cls(cg, cn) >= 0:
+        return cn
+    mg: str = from_import_of(cg, cn)
+    if mg != "" and rc_cls(cg, mg) >= 0:
+        return mg
+    raise unsup(cg, "except:class")
+
+def collect_try_locals(cg: Cg, t: int) -> None:
+    a: Ast = cg.a
+    collect_locals(cg, sl_at(a, t, {{O:TryStmt.try_body}}))
+    xcs: int = sl_at(a, t, {{O:TryStmt.except_clauses}})
+    for x in range(pky(xcs)):
+        ec: int = stmt_at(a, xcs, x)
+        if a.n[ec + {{O:ExceptClause.class_name}}] != {{NONE}}:
+            cn: str = except_class(cg, ec)
+            if a.n[ec + {{O:ExceptClause.bind_name}}] != {{NONE}}:
+                lv_add(cg, ast_name(cg, ec, {{O:ExceptClause.bind_name}}), QT_L, HK_CLASS)
+                bt: TI = TI(QT_L, HK_CLASS)
+                bt.cls = cn
+                cg.lv_ti[len(cg.lv_ti) - 1] = bt
+        collect_locals(cg, sl_at(a, ec, {{O:ExceptClause.body}}))
+    if a.n[t + {{O:TryStmt.finally_body}}] != {{NONE}}:
+        collect_locals(cg, sl_at(a, t, {{O:TryStmt.finally_body}}))
+
+# `genRaise`: yerel ad sahipliği TAŞIR (yuvası sıfırlanır), ödünç değer retain edilir; satır alanı, `nox_raise`, istisna denetimi.
+def gen_raise(cg: Cg, e: int) -> None:
+    a: Ast = cg.a
+    if e < 0:
+        raise unsup(cg, "raise:bare")
+    obj: Val = gen_expr(cg, e)
+    if obj.heap != HK_CLASS:
+        raise unsup(cg, "raise:kind")
+    li: int = -1
+    if a.n[e] == {{T:Expr.identifier}}:
+        li = lv_find(cg, ast_name(cg, e, 1))
+    moves: bool = li >= 0 and not cg.lv_param[li] and cg.lv_ga[li] == "" and is_heap_managed(cg.lv_heap[li])
+    if not moves:
+        obj = retain_if_aliasing(cg, e, obj)
+    exc_line_store(cg, obj.text, obj.cls, cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])
+    if moves:
+        store_imm_l(cg, 0, cg.lv_slot[li])
+    emit_exception_check(cg)
+
+# `genTry`: korumalı gövde (`current_catch_label` = dispatch), normal tamamlanmada `finally`, dispatch (`nox_exception_take` + etiket), yan tümceler
+# (alt sınıfsız sınıfta tek `ceql`; çıplak `except:` koşulsuz), bağlama (eski değer bırakılır, sınıf yan tümceye bağlanır) ya da dinamik bırakma, gövde +
+# `finally`; eşleşmezse `finally` + yeniden fırlatma.
+def gen_try(cg: Cg, t: int) -> None:
+    a: Ast = cg.a
+    for k in range(len(cg.cis)):
+        if not cg.cis[k].registered:
+            raise unsup(cg, "except:classes")
+    dl: str = new_label(cg, "try_dispatch")
+    al: str = new_label(cg, "try_after")
+    el: str = new_label(cg, "try_end")
+    fb: int = -1
+    if a.n[t + {{O:TryStmt.finally_body}}] != {{NONE}}:
+        fb = sl_at(a, t, {{O:TryStmt.finally_body}})
+        cg.fin.append(fb)
+    saved: str = cg.catch_l
+    cg.catch_l = dl
+    gen_stmts(cg, sl_at(a, t, {{O:TryStmt.try_body}}))
+    cg.catch_l = saved
+    if fb >= 0:
+        run_detached_finally(cg, fb)
+    jmp(cg, al)
+    label(cg, dl)
+    ep: str = new_temp(cg)
+    call(cg, ep, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+    tg: str = new_temp(cg)
+    load_l(cg, tg, ep)
+    nc: str = new_label(cg, "except_check")
+    jmp(cg, nc)
+    xcs: int = sl_at(a, t, {{O:TryStmt.except_clauses}})
+    for x in range(pky(xcs)):
+        ec: int = stmt_at(a, xcs, x)
+        label(cg, nc)
+        hl: str = new_label(cg, "except_body")
+        fol: str = ""
+        if x < pky(xcs) - 1:
+            fol = new_label(cg, "except_check")
+        else:
+            fol = new_label(cg, "except_reraise")
+        cn: str = ""
+        if a.n[ec + {{O:ExceptClause.class_name}}] != {{NONE}}:
+            cn = except_class(cg, ec)
+            ci: int = rc_cls(cg, cn)
+            nd: int = 0
+            for k in range(len(cg.cis)):
+                if cg.cis[k].name != cn and is_ancestor(cg, cn, cg.cis[k].name, 0):
+                    nd = nd + 1
+            if nd > 0:
+                # Zig alt sınıf kimliklerini sırasız `classes` haritası sırasıyla zincirler: birebir üretilemez.
+                raise unsup(cg, "except:hierarchy")
+            mt: str = new_temp(cg)
+            op2imm(cg, mt, QT_W, "ceql", tg, cg.cis[ci].class_id)
+            jnz(cg, mt, hl, fol)
+        else:
+            jmp(cg, hl)
+        label(cg, hl)
+        if a.n[ec + {{O:ExceptClause.bind_name}}] != {{NONE}}:
+            bi: int = lv_find(cg, ast_name(cg, ec, {{O:ExceptClause.bind_name}}))
+            release_local_slot(cg, bi)
+            store_l(cg, ep, cg.lv_slot[bi])
+            if cn != "":
+                ob: TI = cg.lv_ti[bi]
+                nb: TI = TI(ob.qt, ob.heap)
+                nb.cls = cn
+                cg.lv_ti[bi] = nb
+        else:
+            call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ep])
+        gen_stmts(cg, sl_at(a, ec, {{O:ExceptClause.body}}))
+        if fb >= 0:
+            run_detached_finally(cg, fb)
+        jmp(cg, al)
+        nc = fol
+    if fb >= 0:
+        cg.fin.pop()
+    label(cg, nc)
+    if fb >= 0:
+        gen_stmts(cg, fb)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ep, str(cg.raise_line)])
+    emit_exception_check(cg)
+    jmp(cg, al)
+    label(cg, al)
+    label(cg, el)
+
 # ---- 4.4 kalanlar turu (v2.2.148): `for x in xs` (`registration.collectLocals` for-liste dalı, `unifyLoopVarLocals`, `stmt.genFor`/`genForList`) ----
 # Döngü değişkeni listenin elemanına ÖDÜNÇ bir başvurudur (`is_param`: kapsam sonu bırakması yok); gizli indeks yereli `$idx_<ad>` işlev girişinde ayrılır.
 def collect_for_list_locals(cg: Cg, f: int) -> None:
@@ -2008,9 +2171,11 @@ def gen_for_list(cg: Cg, f: int) -> None:
     store(cg, cg.lv_qt[vi], ev, cg.lv_slot[vi])
     cg.loop_brk.append(el)
     cg.loop_cont.append(sl)
+    cg.loop_fin.append(len(cg.fin))
     gen_stmts(cg, body)
     cg.loop_brk.pop()
     cg.loop_cont.pop()
+    cg.loop_fin.pop()
     jmp(cg, sl)
     label(cg, sl)
     ib: str = new_temp(cg)
@@ -4775,6 +4940,11 @@ def emit_exception_check(cg: Cg) -> None:
 
 # `emitPropagateBody` (`$main`, `in_main`: boşaltmalar + yakalanmayan istisna + varsayılan dönüş); `emitRaisePropagate` aynı gövde.
 def emit_propagate_body(cg: Cg) -> None:
+    if cg.catch_l != "":
+        # Bu `try`nin kendi dispatch'ine (korumalı bölgeden çıkılmıyor; `finally` dispatch yollarında çalışır).
+        jmp(cg, cg.catch_l)
+        return
+    drain_finally(cg)
     drain_function_arena(cg)
     call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
     ret(cg, True, "0")
@@ -6109,6 +6279,12 @@ def gen_stmt(cg: Cg, st: int) -> None:
     if tag == {{T:StmtKind.del_stmt}}:
         gen_del(cg, pay)
         return
+    if tag == {{T:StmtKind.raise_stmt}}:
+        gen_raise(cg, pay)
+        return
+    if tag == {{T:StmtKind.try_stmt}}:
+        gen_try(cg, pay)
+        return
     if tag == {{T:StmtKind.while_stmt}}:
         sb_l: str = cg.be_list
         sb_i: str = cg.be_idx
@@ -6342,7 +6518,9 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
                 collect_locals(cg, sl_at(a, pay, {{O:IfStmt.else_body}}))
         elif tag == {{T:StmtKind.while_stmt}}:
             collect_locals(cg, sl_at(a, pay, {{O:WhileStmt.body}}))
-        elif tag != {{T:StmtKind.expr_stmt}} and tag != {{T:StmtKind.assign}} and tag != {{T:StmtKind.return_stmt}} and tag != {{T:StmtKind.del_stmt}}:
+        elif tag == {{T:StmtKind.try_stmt}}:
+            collect_try_locals(cg, pay)
+        elif tag != {{T:StmtKind.expr_stmt}} and tag != {{T:StmtKind.assign}} and tag != {{T:StmtKind.return_stmt}} and tag != {{T:StmtKind.del_stmt}} and tag != {{T:StmtKind.raise_stmt}}:
             raise unsup(cg, "local:stmt-" + str(tag))
 
 # `allocSlot`: `w` -> `alloc4 4`, diğerleri `alloc8 8` (skaler yuva sıfırlanmaz).
@@ -6535,35 +6713,9 @@ def gen_if(cg: Cg, f: int) -> None:
 # `planInvariantRows`/`emitPlannedRowHoists`/`lookupHoistedRow`). Desteklenmeyen deyim/ifade içeren gövdeler zaten üretilemez (kapsam dışı):
 # bu çözümlemeler o yapılarda Zig ile muhafazakâr biçimde aynı sonuca ulaşmak zorunda değildir. ----
 def bodies_have_nested_def(cg: Cg, s: int) -> bool:
-    a: Ast = cg.a
-    for i in range(pky(s)):
-        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
-        tag: int = a.n[kn]
-        if tag == {{T:StmtKind.func_def}}:
-            return True
-        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
-            continue
-        p: int = a.n[kn + 1]
-        if tag == {{T:StmtKind.if_stmt}}:
-            if bodies_have_nested_def(cg, sl_at(a, p, {{O:IfStmt.then_body}})):
-                return True
-            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
-            for j in range(pky(ecs)):
-                if bodies_have_nested_def(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}})):
-                    return True
-            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}} and bodies_have_nested_def(cg, sl_at(a, p, {{O:IfStmt.else_body}})):
-                return True
-        elif tag == {{T:StmtKind.while_stmt}}:
-            if bodies_have_nested_def(cg, sl_at(a, p, {{O:WhileStmt.body}})):
-                return True
-        elif tag == {{T:StmtKind.for_stmt}}:
-            if bodies_have_nested_def(cg, sl_at(a, p, {{O:ForStmt.body}})):
-                return True
-        elif tag == {{T:StmtKind.try_stmt}} or tag == {{T:StmtKind.lowlevel_stmt}} or tag == {{T:StmtKind.with_stmt}}:
-            return True
-    return False
+    # `bodyHasNestedFuncDef` (birebir; `try`/`with`/`lowlevel` gövdelerine de iner).
+    return has_nested_fd(cg, s)
 
-# `lastAssignedIntLiteral(stmts, upto, name) == 0`.
 def last_int_is_zero(cg: Cg, sib: list[int], upto: int, name: str) -> bool:
     a: Ast = cg.a
     i: int = upto
@@ -7268,9 +7420,11 @@ def gen_while(cg: Cg, w: int) -> None:
     label(cg, body_l)
     cg.loop_brk.append(end_l)
     cg.loop_cont.append(back_l)
+    cg.loop_fin.append(len(cg.fin))
     gen_stmts(cg, body)
     cg.loop_brk.pop()
     cg.loop_cont.pop()
+    cg.loop_fin.pop()
     jmp(cg, back_l)
     if len(planned) > 0:
         label(cg, back_l)
@@ -7338,9 +7492,11 @@ def gen_for_range(cg: Cg, f: int) -> None:
     label(cg, body_l)
     cg.loop_brk.append(end_l)
     cg.loop_cont.append(step_l)
+    cg.loop_fin.append(len(cg.fin))
     gen_stmts(cg, body)
     cg.loop_brk.pop()
     cg.loop_cont.pop()
+    cg.loop_fin.pop()
     jmp(cg, step_l)
     label(cg, step_l)
     cur2: str = new_temp(cg)
@@ -7358,6 +7514,7 @@ def gen_for_range(cg: Cg, f: int) -> None:
 def gen_loop_jump(cg: Cg, is_break: bool) -> None:
     if len(cg.loop_brk) == 0:
         raise unsup(cg, "loop:outside")
+    drain_finally_down_to(cg, cg.loop_fin[len(cg.loop_fin) - 1])
     if is_break:
         jmp(cg, cg.loop_brk[len(cg.loop_brk) - 1])
         label(cg, new_label(cg, "after_break"))
@@ -10163,7 +10320,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
             if name_in_functions(cg, body, ast_name(cg, a.n[kn + 1], {{O:VarDecl.name}})):
                 raise unsup(cg, "main:module-global")
             loose.append(st)
-        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}} or tag == {{T:StmtKind.del_stmt}} or tag == {{T:StmtKind.try_stmt}} or tag == {{T:StmtKind.raise_stmt}}:
             loose.append(st)
         else:
             raise unsup(cg, "main:stmt-" + str(tag))

@@ -1,0 +1,18 @@
+# Selfhost 4.5: yakalanmayan istisna `$main`den çıkarken etkin `finally` gövdeleri (en içten dışa) boşaltılır, sonra `nox_unhandled_exception`:
+# `except` gövdesinden fırlayan istisnada dış dispatch yoktur ama kendi `finally`si hâlâ yığındadır (`drainFinally`).
+class Bad(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+class Worse(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+try:
+    print("start")
+    raise Bad("x")
+except Bad as zz_b:
+    print(zz_b.message)
+    raise Worse("y")
+finally:
+    print("fin")

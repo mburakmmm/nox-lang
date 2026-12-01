@@ -1,0 +1,64 @@
+# Selfhost 4.5: `$main`de istisnalar (`genRaise`/`genTry`): `raise` (kurucu sonucu; yerel adla sahiplik taşıma), `try/except X as e` (alt sınıfsız
+# kullanıcı sınıfı: tek `ceql`), çıplak `except:` (dinamik bırakma), `finally` (normal tamamlanma, eşleşen yan tümce, eşleşmeyen yeniden fırlatma),
+# iç içe `try`, korumalı bölgede çağrı/indeks hatası (`IndexError` → dispatch), döngüde `break`/`continue` ile `finally` boşaltması, yakalanmayan
+# istisnada `finally` boşaltması.
+class AppErr(Exception):
+    code: int
+
+    def __init__(self, msg: str, code: int) -> None:
+        self.message = msg
+        self.code = code
+
+class OtherErr(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+def boom(n: int) -> int:
+    if n > 2:
+        raise AppErr("too big", n)
+    return n * 10
+
+zz_log: list[str] = []
+try:
+    print(boom(1))
+    print(boom(5))
+    print("unreachable")
+except AppErr as zz_e:
+    print(zz_e.code)
+    print(zz_e.message)
+finally:
+    print("fin1")
+try:
+    zz_xs: list[int] = [1]
+    print(zz_xs[3])
+except:
+    print("any")
+try:
+    try:
+        raise OtherErr("inner")
+    except AppErr as zz_e2:
+        print("wrong")
+    finally:
+        print("fin-inner")
+except OtherErr as zz_o:
+    print(zz_o.message)
+zz_i: int = 0
+while zz_i < 5:
+    zz_i = zz_i + 1
+    try:
+        if zz_i == 2:
+            continue
+        if zz_i == 4:
+            break
+        print(zz_i)
+    finally:
+        print("loop-fin")
+zz_err: AppErr = AppErr("own", 7)
+try:
+    raise zz_err
+except AppErr as zz_e3:
+    print(zz_e3.code)
+try:
+    print("last")
+finally:
+    print("fin-last")

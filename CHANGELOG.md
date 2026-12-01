@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.150] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.5 (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de istisnaları üretir: `raise` (yerel adla sahiplik taşıma, ödünç değerde retain, `line` alanı), `try/except/finally` (dispatch etiketi, `nox_exception_take`, alt sınıfsız sınıfta `class_id` karşılaştırması, çıplak `except:`, `as e` bağlaması, ayrık `finally`, eşleşmeyen istisnanın `finally` sonrası yeniden fırlatılması), yakalanmayan istisnada `finally` boşaltması ve döngüde `break`/`continue` ile `finally` boşaltması. Alt sınıflı sınıf yakalayan `except` (`except Exception:`) Zig'in sırasız alt sınıf zinciri yüzünden kapsam dışı (`u_except_hier`). Kapı: `cg_main/m_try`, `m_try_uncaught` iki backend'de birebir; `cg_main` 41/41; 17 yeni mutant (18/18 ile `drain-exc`).
+
 ## [2.2.149] - 2026-12-01
 
 ### Eklenenler
