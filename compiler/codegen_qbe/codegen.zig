@@ -1915,6 +1915,27 @@ fn writeCallAnalysis(gen: *Codegen, module: ast.Module, extra_functions: []const
         }
         try out.append(a, '\n');
     }
+    // 4.4c-1: GG.20 `escaping_params` — `computeParamEscapes`in tarama sırasıyla modül düzeyi işlev/metod başına `pe <ad> <bit…>` (parametre
+    // başına 1 = kaçar). İç içe `def` anahtarları (`nested@<adres>`) adrese bağlı olduğundan yazılmaz; yayılım üzerinden sonuçlara yansırlar.
+    const W = struct {
+        fn line(g: *Codegen, buf: *std.ArrayListUnmanaged(u8), name: []const u8, nparams: usize) CodegenError!void {
+            try buf.appendSlice(g.allocator, "pe ");
+            try buf.appendSlice(g.allocator, name);
+            try buf.append(g.allocator, ' ');
+            for (0..nparams) |i| try buf.append(g.allocator, if (g.escaping_params.contains(.{ .func = name, .index = @intCast(i) })) '1' else '0');
+            try buf.append(g.allocator, '\n');
+        }
+    };
+    for (module.body) |stmt| {
+        if (stmt.kind == .func_def) try W.line(gen, out, stmt.kind.func_def.name, stmt.kind.func_def.params.len);
+        if (stmt.kind == .class_def) {
+            for (stmt.kind.class_def.methods) |m| try W.line(gen, out, try std.fmt.allocPrint(a, "{s}_{s}", .{ stmt.kind.class_def.name, m.name }), m.params.len);
+        }
+    }
+    for (extra_functions) |fd| try W.line(gen, out, fd.name, fd.params.len);
+    for (extra_classes) |cd| {
+        for (cd.methods) |m| try W.line(gen, out, try std.fmt.allocPrint(a, "{s}_{s}", .{ cd.name, m.name }), m.params.len);
+    }
 }
 
 /// `explain_opts != null` İKEN, satır 1420'nin (`computeInlinableFunctions`)

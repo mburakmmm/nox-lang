@@ -297,4 +297,18 @@ MUTANTS = [
     ("list-guard", CG, "            if simple_literal_list(cg, el) or (lt.heap == HK_LIST and lt.eh < 0 and not lt.elem_is_str):", "            if False:"),
     ("len-release", CG, "    load_l(cg, r, v.text)\n    release_if_temporary(cg, e, v)\n    return val_s(r, QT_L)", "    load_l(cg, r, v.text)\n    return val_s(r, QT_L)"),
     ("store-narrow", CG, "    if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:\n        store_narrow(", "    if qt == QT_H or qt == QT_SH:\n        store_narrow("),
+    # 4.4c-1 (v2.2.135): GG.20 `escaping_params` (`computeParamEscapes`; `cg-diff analysis` `pe` satırları).
+    ("pe-len-safe", CG, '    if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):\n        return', "    if False:\n        return"),
+    ("pe-recv-seed", CG, "        if is_ident(cg, ro, name):\n            pe_seed(pe, f, pi)", "        if False:\n            pe_seed(pe, f, pi)"),
+    ("pe-final", CG, "if mj >= 0 and method_is_final(cg, rcls, attr):", "if mj >= 0:"),
+    ("pe-final-shift", CG, "pe_edge(cg, pe, mo, i + 1, f, pi)", "pe_edge(cg, pe, mo, i, f, pi)"),
+    ("pe-extern-safe", CG, "if direct and ed >= 0 and not extern_retains(cg, ed, i):", "if False:"),
+    ("pe-retains", CG, "if direct and ed >= 0 and not extern_retains(cg, ed, i):", "if direct and ed >= 0:"),
+    ("pe-proven", CG, "            tgt: str = proven_target(cg, pe, ce, i)", '            tgt: str = ""'),
+    ("pe-free-edge", CG, "            pe_edge(cg, pe, ast_name(cg, ce, 1), i, f, pi)", "            pe_seed(pe, f, pi)"),
+    ("pe-propagate", CG, "                m2_put(pe.bad, 0, dk, 1)\n                work.append(d)", "                m2_put(pe.bad, 0, dk, 1)"),
+    ("pe-attr-safe", CG, "        if not is_ident(cg, o, name):\n            pe_expr(cg, pe, f, pi, name, o, cn, cc)", "        if True:\n            pe_expr(cg, pe, f, pi, name, o, cn, cc)"),
+    ("pe-index-direct", CG, "        if not is_ident(cg, o2, name):", "        if True:"),
+    ("pe-for-iter", CG, "            if not is_ident(cg, it, name):\n                pe_expr", "            if True:\n                pe_expr"),
+    ("pe-final-desc", CG, "        if jm >= 0 and o.m_owner[jm] != owner:\n            return False", "        if False:\n            return False"),
 ]

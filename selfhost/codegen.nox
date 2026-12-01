@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4b-2c (`$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4c-1 (GG.20 parametre kaçış analizi `cg-diff analysis` ile; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -7366,7 +7366,10 @@ def call_analysis(cg: Cg, body: int) -> CA:
 # Kip 2 (`cg-diff analysis`): Zig `writeCallAnalysis` ile aynı metin.
 def cg_analysis(cg: Cg, body: int) -> int:
     register_all_classes(cg, body)
-    ca: CA = call_analysis(cg, body)
+    prepare_calls(cg, body)
+    if not cg.ca_ok:
+        raise unsup(cg, "analysis:calls")
+    ca: CA = cg.ca
     out: list[u8] = []
     for i in range(len(ca.fis)):
         fi: FI = ca.fis[i]
@@ -7379,8 +7382,588 @@ def cg_analysis(cg: Cg, body: int) -> int:
             line = line + fi.callees[k]
         nox_u8list_extend_from_str(out, line)
         out.append(u8(10))
+    pe_dump(cg, body, out)
     cg.out = out
     return 0
+
+# ---- 4.4c-1 GG.20 `computeParamEscapes` (`inlining.zig`: `scanParamEscapesFunc`/`Stmts`/`Expr`, `rebuildUniqueFuncTargets`, `provenIndirectTarget`,
+# `collectClassParams`, `methodIsFinal`, `externRetainsArg`; `effect_graph.propagateBad`). Düğüm anahtarı "<işlev>#<parametre indeksi>"; iç içe `def`
+# "nested@<FuncDef düğümü>", lambda "lambda@<ifade düğümü>" (Zig adres tabanlı; yalnız kendi içinde tutarlı olması yeterli). ----
+class PE:
+    seeds: list[str]
+    rk: Map2
+    rv: list[list[str]]
+    scanned: Map2
+    uft: Map2
+    ut: list[str]
+    cur_ps: int
+    bad: Map2
+
+    def __init__(self) -> None:
+        self.seeds = []
+        self.rk = Map2()
+        self.rv = []
+        self.scanned = Map2()
+        self.uft = Map2()
+        self.ut = []
+        self.cur_ps = -1
+        self.bad = Map2()
+
+def pe_key(f: str, i: int) -> str:
+    return f + "#" + str(i)
+
+def pe_seed(pe: PE, f: str, i: int) -> None:
+    pe.seeds.append(pe_key(f, i))
+
+def pe_edge(cg: Cg, pe: PE, tf: str, ti: int, f: str, i: int) -> None:
+    k: int = str_sym(cg, pe_key(tf, ti))
+    e: int = rc_get(pe.rk, k)
+    if e < 0:
+        e = len(pe.rv)
+        m2_put(pe.rk, 0, k, e)
+        nl: list[str] = []
+        pe.rv.append(nl)
+    pe.rv[e].append(pe_key(f, i))
+
+def pe_escapes(cg: Cg, pe: PE, f: str, i: int) -> bool:
+    return m2_get(pe.bad, 0, str_sym(cg, pe_key(f, i))) >= 0
+
+def is_cur_param(cg: Cg, pe: PE, name: str) -> bool:
+    if pe.cur_ps < 0:
+        return False
+    for i in range(pky(pe.cur_ps)):
+        if ast_name(cg, stmt_at(cg.a, pe.cur_ps, i), 0) == name:
+            return True
+    return False
+
+# `collectFuncWrites`/`bumpFuncWrite` tablosu (ad, yazım sayısı, doğrudan hedef "" = yok, bekleyen tanımlayıcı "" = yok).
+class FW:
+    n: list[str]
+    c: list[int]
+    d: list[str]
+    p: list[str]
+
+    def __init__(self) -> None:
+        self.n = []
+        self.c = []
+        self.d = []
+        self.p = []
+
+def fw_find(fw: FW, name: str) -> int:
+    for i in range(len(fw.n)):
+        if fw.n[i] == name:
+            return i
+    return -1
+
+def fw_bump(fw: FW, name: str, direct: str, pending: str) -> None:
+    i: int = fw_find(fw, name)
+    if i < 0:
+        fw.n.append(name)
+        fw.c.append(1)
+        fw.d.append(direct)
+        fw.p.append(pending)
+        return
+    fw.c[i] = fw.c[i] + 1
+    fw.d[i] = ""
+    fw.p[i] = ""
+
+def fw_note(cg: Cg, fw: FW, name: str, e: int) -> None:
+    tag: int = cg.a.n[e]
+    if tag == 5:
+        fw_bump(fw, name, "", ast_name(cg, e, 1))
+    elif tag == 19:
+        fw_bump(fw, name, "lambda@" + str(e), "")
+    else:
+        fw_bump(fw, name, "", "")
+
+def fw_collect(cg: Cg, fw: FW, s: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 1:
+            fw_note(cg, fw, ast_name(cg, p, 0), a.n[p + 3])
+        elif tag == 3:
+            tg: int = a.n[p + 0]
+            if a.n[tg] == 5:
+                fw_note(cg, fw, ast_name(cg, tg, 1), a.n[p + 1])
+        elif tag == 7:
+            fw_bump(fw, fd_name(cg, p), "nested@" + str(p), "")
+        elif tag == 4:
+            fw_collect(cg, fw, sl_at(a, p, 1))
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                fw_collect(cg, fw, sl_at(a, stmt_at(a, ecs, j), 1))
+            if a.n[p + 5] != -4611686018427387904:
+                fw_collect(cg, fw, sl_at(a, p, 5))
+        elif tag == 5:
+            fw_collect(cg, fw, sl_at(a, p, 1))
+        elif tag == 6:
+            fw_collect(cg, fw, sl_at(a, p, 3))
+        elif tag == 13:
+            fw_collect(cg, fw, sl_at(a, p, 0))
+            xcs: int = sl_at(a, p, 2)
+            for x in range(pky(xcs)):
+                fw_collect(cg, fw, sl_at(a, stmt_at(a, xcs, x), 4))
+            if a.n[p + 4] != -4611686018427387904:
+                fw_collect(cg, fw, sl_at(a, p, 4))
+        elif tag == 21:
+            fw_collect(cg, fw, sl_at(a, p, 3))
+        elif tag == 14:
+            fw_collect(cg, fw, sl_at(a, p, 0))
+
+def fw_resolve(cg: Cg, pe: PE, fw: FW, ident: str) -> str:
+    if is_cur_param(cg, pe, ident):
+        return ""
+    i: int = fw_find(fw, ident)
+    if i >= 0:
+        if fw.c[i] == 1:
+            return fw.d[i]
+        return ""
+    if rc_get(cg.fn_fd, str_sym(cg, ident)) >= 0:
+        return ident
+    return ""
+
+# `rebuildUniqueFuncTargets`: tam bir kez yazılmış, gövdesi bilinen işleve/iç içe `def`e bağlanan işlev tipli yerel -> hedef anahtarı.
+def rebuild_uft(cg: Cg, pe: PE, body: int) -> None:
+    pe.uft = Map2()
+    nu: list[str] = []
+    pe.ut = nu
+    fw: FW = FW()
+    fw_collect(cg, fw, body)
+    for i in range(len(fw.n)):
+        if fw.c[i] != 1 or is_cur_param(cg, pe, fw.n[i]):
+            continue
+        t: str = fw.d[i]
+        if t == "" and fw.p[i] != "":
+            t = fw_resolve(cg, pe, fw, fw.p[i])
+        if t != "":
+            m2_put(pe.uft, 0, str_sym(cg, fw.n[i]), len(pe.ut))
+            pe.ut.append(t)
+
+# `provenIndirectTarget`: "" = kanıt yok.
+def proven_target(cg: Cg, pe: PE, callee: int, arg_idx: int) -> str:
+    if cg.a.n[callee] != 5:
+        return ""
+    ui: int = rc_get(pe.uft, str_sym(cg, ast_name(cg, callee, 1)))
+    if ui < 0:
+        return ""
+    t: str = pe.ut[ui]
+    n: int = rc_get(pe.scanned, str_sym(cg, t))
+    if n >= 0:
+        if arg_idx >= n:
+            return ""
+        return t
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, t))
+    if fd >= 0:
+        if arg_idx >= pky(sl_at(cg.a, fd, 4)):
+            return ""
+        return t
+    return ""
+
+# `collectClassParams` (çözülemeyen tip -> sınıf değil sayılır).
+def class_params(cg: Cg, ps: int, names: list[str], clss: list[str]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(ps)):
+        p: int = stmt_at(a, ps, i)
+        te: int = a.n[p + 6]
+        if te < 0:
+            continue
+        try:
+            t: TI = resolve_type(cg, te)
+            if t.heap == HK_CLASS and t.cls != "":
+                names.append(ast_name(cg, p, 0))
+                clss.append(t.cls)
+        except CgUnsupported:
+            pass
+
+def class_param_recv(cg: Cg, e: int, names: list[str], clss: list[str]) -> str:
+    if cg.a.n[e] != 5:
+        return ""
+    nm: str = ast_name(cg, e, 1)
+    for i in range(len(names)):
+        if names[i] == nm:
+            return clss[i]
+    return ""
+
+# `isAncestorOf` (taban zinciri + mixin'ler, derinlik <= 64).
+def is_ancestor(cg: Cg, anc: str, cls: str, depth: int) -> bool:
+    if depth > 64:
+        return False
+    ci: int = rc_cls(cg, cls)
+    if ci < 0:
+        return False
+    info: CI = cg.cis[ci]
+    if info.base != "":
+        if info.base == anc or is_ancestor(cg, anc, info.base, depth + 1):
+            return True
+    for k in range(len(info.mixins)):
+        if info.mixins[k] == anc or is_ancestor(cg, anc, info.mixins[k], depth + 1):
+            return True
+    return False
+
+# `methodIsFinal`: hiçbir alt sınıf metodu farklı bir sahiple geçersiz kılmıyor.
+def method_is_final(cg: Cg, cname: str, mname: str) -> bool:
+    ci: int = rc_cls(cg, cname)
+    if ci < 0:
+        return False
+    j: int = ci_method(cg.cis[ci], mname)
+    if j < 0:
+        return False
+    owner: str = cg.cis[ci].m_owner[j]
+    for k in range(len(cg.cis)):
+        o: CI = cg.cis[k]
+        if not o.registered or o.class_id == cg.cis[ci].class_id:
+            continue
+        if not is_ancestor(cg, cname, o.name, 0):
+            continue
+        jm: int = ci_method(o, mname)
+        if jm >= 0 and o.m_owner[jm] != owner:
+            return False
+    return True
+
+# `externRetainsArg`: `retains(<ad>)` ya da `@ffi.escape("<ad>")` ile işaretli parametre.
+def extern_retains(cg: Cg, ed: int, arg_idx: int) -> bool:
+    a: Ast = cg.a
+    ps: int = sl_at(a, ed, 2)
+    if arg_idx >= pky(ps):
+        return False
+    pn: str = ast_name(cg, stmt_at(a, ps, arg_idx), 0)
+    rts: int = sl_at(a, ed, 8)
+    for i in range(pky(rts)):
+        if sym_str(cg, sym_of(cg.ck, a, pk(a.l[pkx(rts) + i * 2], a.l[pkx(rts) + i * 2 + 1]))) == pn:
+            return True
+    decs: int = sl_at(a, ed, 10)
+    for i in range(pky(decs)):
+        d: int = stmt_at(a, decs, i)
+        if ast_name(cg, d, 0) != "ffi.escape":
+            continue
+        das: int = sl_at(a, d, 2)
+        for j in range(pky(das)):
+            ae: int = stmt_at(a, das, j)
+            if a.n[ae] == 3 and ast_name(cg, ae, 1) == pn:
+                return True
+    return False
+
+def is_ident(cg: Cg, e: int, name: str) -> bool:
+    return cg.a.n[e] == 5 and ast_name(cg, e, 1) == name
+
+def pe_scan_func(cg: Cg, pe: PE, fd: int, fname: str) -> None:
+    a: Ast = cg.a
+    ps: int = sl_at(a, fd, 4)
+    body: int = sl_at(a, fd, 8)
+    m2_put(pe.scanned, 0, str_sym(cg, fname), pky(ps))
+    pe_scan_nested(cg, pe, body)
+    sv_uft: Map2 = pe.uft
+    sv_ut: list[str] = pe.ut
+    sv_ps: int = pe.cur_ps
+    pe.cur_ps = ps
+    rebuild_uft(cg, pe, body)
+    cn: list[str] = []
+    cc: list[str] = []
+    class_params(cg, ps, cn, cc)
+    for i in range(pky(ps)):
+        pe_stmts(cg, pe, fname, i, ast_name(cg, stmt_at(a, ps, i), 0), body, cn, cc)
+    pe.uft = sv_uft
+    pe.ut = sv_ut
+    pe.cur_ps = sv_ps
+
+def pe_scan_nested(cg: Cg, pe: PE, s: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 7:
+            pe_scan_func(cg, pe, p, "nested@" + str(p))
+        elif tag == 4:
+            pe_scan_nested(cg, pe, sl_at(a, p, 1))
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                pe_scan_nested(cg, pe, sl_at(a, stmt_at(a, ecs, j), 1))
+            if a.n[p + 5] != -4611686018427387904:
+                pe_scan_nested(cg, pe, sl_at(a, p, 5))
+        elif tag == 5:
+            pe_scan_nested(cg, pe, sl_at(a, p, 1))
+        elif tag == 6:
+            pe_scan_nested(cg, pe, sl_at(a, p, 3))
+        elif tag == 13:
+            pe_scan_nested(cg, pe, sl_at(a, p, 0))
+            xcs: int = sl_at(a, p, 2)
+            for x in range(pky(xcs)):
+                pe_scan_nested(cg, pe, sl_at(a, stmt_at(a, xcs, x), 4))
+            if a.n[p + 4] != -4611686018427387904:
+                pe_scan_nested(cg, pe, sl_at(a, p, 4))
+        elif tag == 21:
+            pe_scan_nested(cg, pe, sl_at(a, p, 3))
+        elif tag == 14:
+            pe_scan_nested(cg, pe, sl_at(a, p, 0))
+
+# `scanParamEscapesStmts`: ad yeniden bağlanırsa (yerel/atama/`for` değişkeni) tohum ve bu deyim listesinin taraması biter.
+def pe_stmts(cg: Cg, pe: PE, f: str, pi: int, name: str, s: int, cn: list[str], cc: list[str]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 1:
+            if ast_name(cg, p, 0) == name:
+                pe_seed(pe, f, pi)
+                return
+            pe_expr(cg, pe, f, pi, name, a.n[p + 3], cn, cc)
+        elif tag == 3:
+            tg: int = a.n[p + 0]
+            if is_ident(cg, tg, name):
+                pe_seed(pe, f, pi)
+                return
+            pe_expr(cg, pe, f, pi, name, tg, cn, cc)
+            pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+        elif tag == 0 or tag == 12 or tag == 20:
+            pe_expr(cg, pe, f, pi, name, p, cn, cc)
+        elif tag == 4:
+            pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+            pe_stmts(cg, pe, f, pi, name, sl_at(a, p, 1), cn, cc)
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                pe_expr(cg, pe, f, pi, name, a.n[ec + 0], cn, cc)
+                pe_stmts(cg, pe, f, pi, name, sl_at(a, ec, 1), cn, cc)
+            if a.n[p + 5] != -4611686018427387904:
+                pe_stmts(cg, pe, f, pi, name, sl_at(a, p, 5), cn, cc)
+        elif tag == 5:
+            pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+            pe_stmts(cg, pe, f, pi, name, sl_at(a, p, 1), cn, cc)
+        elif tag == 6:
+            if ast_name(cg, p, 0) == name:
+                pe_seed(pe, f, pi)
+                return
+            it: int = a.n[p + 2]
+            if not is_ident(cg, it, name):
+                pe_expr(cg, pe, f, pi, name, it, cn, cc)
+            pe_stmts(cg, pe, f, pi, name, sl_at(a, p, 3), cn, cc)
+        elif tag == 11:
+            if p >= 0:
+                pe_expr(cg, pe, f, pi, name, p, cn, cc)
+        elif tag == 13 or tag == 14 or tag == 21 or tag == 7 or tag == 22:
+            pe_seed(pe, f, pi)
+
+def pe_exprs(cg: Cg, pe: PE, f: str, pi: int, name: str, s: int, cn: list[str], cc: list[str]) -> None:
+    for i in range(pky(s)):
+        pe_expr(cg, pe, f, pi, name, stmt_at(cg.a, s, i), cn, cc)
+
+def pe_clauses(cg: Cg, pe: PE, f: str, pi: int, name: str, cls: int, cn: list[str], cc: list[str]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == 0:
+            pe_expr(cg, pe, f, pi, name, a.n[a.n[cl + 1] + 2], cn, cc)
+        else:
+            pe_expr(cg, pe, f, pi, name, a.n[cl + 1], cn, cc)
+
+# `scanParamEscapesExpr`.
+def pe_expr(cg: Cg, pe: PE, f: str, pi: int, name: str, e: int, cn: list[str], cc: list[str]) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 4 or tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23:
+        return
+    if tag == 5:
+        if ast_name(cg, e, 1) == name:
+            pe_seed(pe, f, pi)
+        return
+    p: int = a.n[e + 1]
+    if tag == 6:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+    elif tag == 17:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 2], cn, cc)
+    elif tag == 16:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+        pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+        pe_expr(cg, pe, f, pi, name, a.n[p + 2], cn, cc)
+    elif tag == 7:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+        pe_expr(cg, pe, f, pi, name, a.n[p + 2], cn, cc)
+    elif tag == 8:
+        pe_call(cg, pe, f, pi, name, p, cn, cc)
+    elif tag == 9:
+        o: int = a.n[p + 0]
+        if not is_ident(cg, o, name):
+            pe_expr(cg, pe, f, pi, name, o, cn, cc)
+    elif tag == 21:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+        pe_clauses(cg, pe, f, pi, name, sl_at(a, p, 1), cn, cc)
+    elif tag == 22:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+        pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+        pe_clauses(cg, pe, f, pi, name, sl_at(a, p, 2), cn, cc)
+    elif tag == 19:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 2], cn, cc)
+    elif tag == 18:
+        pe_expr(cg, pe, f, pi, name, a.n[p + 0], cn, cc)
+        lo: int = a.n[p + 1]
+        hi: int = a.n[p + 2]
+        st: int = a.n[p + 3]
+        if lo >= 0:
+            pe_expr(cg, pe, f, pi, name, lo, cn, cc)
+        if hi >= 0:
+            pe_expr(cg, pe, f, pi, name, hi, cn, cc)
+        if st >= 0:
+            pe_expr(cg, pe, f, pi, name, st, cn, cc)
+    elif tag == 10:
+        o2: int = a.n[p + 0]
+        if not is_ident(cg, o2, name):
+            pe_expr(cg, pe, f, pi, name, o2, cn, cc)
+        pe_expr(cg, pe, f, pi, name, a.n[p + 1], cn, cc)
+    elif tag == 11 or tag == 20:
+        pe_exprs(cg, pe, f, pi, name, pk(a.n[e + 1], a.n[e + 2]), cn, cc)
+    elif tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            pe_expr(cg, pe, f, pi, name, a.n[dp + 0], cn, cc)
+            pe_expr(cg, pe, f, pi, name, a.n[dp + 1], cn, cc)
+    elif tag == 13:
+        pe_expr(cg, pe, f, pi, name, p, cn, cc)
+    elif tag == 14:
+        if a.n[p] == 8:
+            sc: int = a.n[p + 1]
+            pe_expr(cg, pe, f, pi, name, a.n[sc + 0], cn, cc)
+            sas: int = sl_at(a, sc, 1)
+            for i in range(pky(sas)):
+                sa: int = stmt_at(a, sas, i)
+                if is_ident(cg, sa, name):
+                    pe_seed(pe, f, pi)
+                    continue
+                pe_expr(cg, pe, f, pi, name, sa, cn, cc)
+        else:
+            pe_expr(cg, pe, f, pi, name, p, cn, cc)
+    elif tag == 15:
+        pe_exprs(cg, pe, f, pi, name, sl_at(a, p, 4), cn, cc)
+
+def pe_call(cg: Cg, pe: PE, f: str, pi: int, name: str, c: int, cn: list[str], cc: list[str]) -> None:
+    a: Ast = cg.a
+    ce: int = a.n[c + 0]
+    args: int = sl_at(a, c, 1)
+    if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):
+        return
+    mo: str = ""
+    if a.n[ce] == 9:
+        at: int = a.n[ce + 1]
+        ro: int = a.n[at + 0]
+        if is_ident(cg, ro, name):
+            pe_seed(pe, f, pi)
+        rcls: str = class_param_recv(cg, ro, cn, cc)
+        if rcls != "":
+            ci: int = rc_cls(cg, rcls)
+            attr: str = ast_name(cg, at, 1)
+            if ci >= 0:
+                mj: int = ci_method(cg.cis[ci], attr)
+                if mj >= 0 and method_is_final(cg, rcls, attr):
+                    mo = cg.cis[ci].m_owner[mj] + "_" + attr
+    pe_expr(cg, pe, f, pi, name, ce, cn, cc)
+    free_fn: bool = False
+    ed: int = -1
+    if a.n[ce] == 5:
+        cname: str = ast_name(cg, ce, 1)
+        free_fn = rc_get(cg.fn_fd, str_sym(cg, cname)) >= 0
+        ed = rc_get(cg.ext_ed, str_sym(cg, cname))
+    for i in range(pky(args)):
+        ae: int = stmt_at(a, args, i)
+        direct: bool = is_ident(cg, ae, name)
+        if direct and ed >= 0 and not extern_retains(cg, ed, i):
+            continue
+        if direct:
+            tgt: str = proven_target(cg, pe, ce, i)
+            if tgt != "":
+                pe_edge(cg, pe, tgt, i, f, pi)
+                continue
+        if direct and free_fn:
+            pe_edge(cg, pe, ast_name(cg, ce, 1), i, f, pi)
+            continue
+        if direct and mo != "":
+            pe_edge(cg, pe, mo, i + 1, f, pi)
+            continue
+        pe_expr(cg, pe, f, pi, name, ae, cn, cc)
+
+# `computeParamEscapes` + `propagateBad`.
+def compute_param_escapes(cg: Cg, body: int) -> PE:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    pe: PE = PE()
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        p: int = a.n[kn + 1]
+        if a.n[kn] == 7:
+            pe_scan_func(cg, pe, p, fd_name(cg, p))
+        elif a.n[kn] == 8:
+            pe_scan_class(cg, pe, p)
+    for j in range(len(ck.inst_fds)):
+        pe_scan_func(cg, pe, ck.inst_fds[j], fd_name(cg, ck.inst_fds[j]))
+    for j in range(len(ck.inst_cds)):
+        pe_scan_class(cg, pe, ck.inst_cds[j])
+    work: list[str] = []
+    for i in range(len(pe.seeds)):
+        k: int = str_sym(cg, pe.seeds[i])
+        if m2_get(pe.bad, 0, k) < 0:
+            m2_put(pe.bad, 0, k, 1)
+            work.append(pe.seeds[i])
+    while len(work) > 0:
+        x: str = work.pop()
+        e: int = rc_get(pe.rk, str_sym(cg, x))
+        if e < 0:
+            continue
+        for j in range(len(pe.rv[e])):
+            d: str = pe.rv[e][j]
+            dk: int = str_sym(cg, d)
+            if m2_get(pe.bad, 0, dk) < 0:
+                m2_put(pe.bad, 0, dk, 1)
+                work.append(d)
+    return pe
+
+def pe_scan_class(cg: Cg, pe: PE, cd: int) -> None:
+    cname: str = cd_name(cg, cd)
+    ms: int = sl_at(cg.a, cd, 16)
+    for m in range(pky(ms)):
+        mf: int = stmt_at(cg.a, ms, m)
+        pe_scan_func(cg, pe, mf, cname + "_" + fd_name(cg, mf))
+
+def pe_line(cg: Cg, pe: PE, out: list[u8], name: str, fd: int) -> None:
+    np: int = pky(sl_at(cg.a, fd, 4))
+    line: str = "pe " + name + " "
+    for i in range(np):
+        line = line + b01(pe_escapes(cg, pe, name, i))
+    nox_u8list_extend_from_str(out, line)
+    out.append(u8(10))
+
+# `cg-diff analysis` `pe` satırları (Zig `writeCallAnalysis` ile aynı sıra).
+def pe_dump(cg: Cg, body: int, out: list[u8]) -> None:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    pe: PE = compute_param_escapes(cg, body)
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        p: int = a.n[kn + 1]
+        if a.n[kn] == 7:
+            pe_line(cg, pe, out, fd_name(cg, p), p)
+        elif a.n[kn] == 8:
+            ms: int = sl_at(a, p, 16)
+            for m in range(pky(ms)):
+                mf: int = stmt_at(a, ms, m)
+                pe_line(cg, pe, out, cd_name(cg, p) + "_" + fd_name(cg, mf), mf)
+    for j in range(len(ck.inst_fds)):
+        pe_line(cg, pe, out, fd_name(cg, ck.inst_fds[j]), ck.inst_fds[j])
+    for j in range(len(ck.inst_cds)):
+        cd: int = ck.inst_cds[j]
+        ms2: int = sl_at(a, cd, 16)
+        for m in range(pky(ms2)):
+            mf2: int = stmt_at(a, ms2, m)
+            pe_line(cg, pe, out, cd_name(cg, cd) + "_" + fd_name(cg, mf2), mf2)
 
 # ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----
 G_CG: Cg = Cg(loaded_ast(), ck_current(), 0, 0)

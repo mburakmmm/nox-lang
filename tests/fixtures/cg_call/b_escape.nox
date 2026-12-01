@@ -1,0 +1,100 @@
+# Selfhost 4.4c-1 (`cg-diff analysis` `pe` satırları): GG.20 `escaping_params` — parametre kaçış tohumları ve kenarları.
+extern def esc_ext_take(xs: list[int]) -> int from "fake_call.o"
+extern def esc_ext_keep(xs: list[int]) -> int from "fake_call.o" retains(xs)
+
+class Holder:
+    items: list[int]
+
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+
+    def peek(self, xs: list[int]) -> int:
+        return len(xs)
+
+    def keep(self, xs: list[int]) -> None:
+        self.items = xs
+
+class Base:
+    def use(self, xs: list[int]) -> int:
+        return len(xs)
+
+class Derived(Base):
+    def use(self, xs: list[int]) -> int:
+        return 0
+
+def returns_it(xs: list[int]) -> list[int]:
+    return xs
+
+def reads_only(xs: list[int]) -> int:
+    t: int = len(xs) + xs[0]
+    for v in xs:
+        t = t + v
+    return t
+
+def forwards_safe(xs: list[int]) -> int:
+    return reads_only(xs)
+
+def forwards_escape(xs: list[int]) -> list[int]:
+    return returns_it(xs)
+
+def chain2(xs: list[int]) -> list[int]:
+    return forwards_escape(xs)
+
+def to_extern(xs: list[int]) -> int:
+    return esc_ext_take(xs)
+
+def to_extern_retains(xs: list[int]) -> int:
+    return esc_ext_keep(xs)
+
+def stored_in_list(xs: list[int]) -> int:
+    ys: list[list[int]] = [xs]
+    return len(ys)
+
+def rebound(xs: list[int]) -> int:
+    xs = [1]
+    return len(xs)
+
+def loop_var(xs: list[int], ys: list[int]) -> int:
+    t: int = 0
+    for xs in [ys]:
+        t = t + 1
+    return t
+
+def method_on(xs: list[int]) -> None:
+    xs.append(1)
+
+def final_method(h: Holder, xs: list[int]) -> int:
+    return h.peek(xs)
+
+def final_method_esc(h: Holder, xs: list[int]) -> None:
+    h.keep(xs)
+
+def virtual_method(b: Base, xs: list[int]) -> int:
+    return b.use(xs)
+
+def via_local_fn(xs: list[int]) -> int:
+    g: (list[int]) -> int = reads_only
+    return g(xs)
+
+def via_local_fn_esc(xs: list[int]) -> list[int]:
+    g: (list[int]) -> list[int] = returns_it
+    return g(xs)
+
+def nested_uses(xs: list[int]) -> int:
+    def inner(k: int) -> int:
+        return k
+    return inner(len(xs))
+
+def in_try(xs: list[int]) -> int:
+    try:
+        return len(xs)
+    except ValueError:
+        return 0
+
+def attr_read(h: Holder) -> int:
+    return len(h.items)
+
+def comp(xs: list[int]) -> list[int]:
+    return [v * 2 for v in xs]
+
+print(reads_only([1, 2]))

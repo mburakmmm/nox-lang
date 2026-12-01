@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.135] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4c-1 (yalnız `noxc-nightly`):** Nox kod üreteci GG.20 parametre kaçış analizini (`escaping_params`) taşır: `computeParamEscapes` (modül işlevleri, sınıf metodları, iç içe `def`ler önce, denetleyici örneklemeleri), parametre başına tohum/kenar taraması (`len(x)`, alan erişimi, indeks tabanı, `for` yinelenen salt güvenli; yeniden bağlama, metod alıcısı, `try`/`with`/`lowlevel`/`defer`/iç içe `def` kaçış; çözülebilir serbest işleve, tek hedefli işlev tipli yerele (`rebuildUniqueFuncTargets`/`provenIndirectTarget`) ve kesin son (`methodIsFinal`) metoda kenar; `retains`/`@ffi.escape` işaretsiz extern argümanı güvenli), ters grafta yayılım. `cg-diff analysis` dökümüne işlev/metod başına `pe <ad> <bitler>` satırları eklendi (Zig `writeCallAnalysis`). Kapı: `cg_call/b_escape` + depo korpusu 1224 modül birebir; 13/13 yeni mutant. Bu, yığın/arena terfisinin (`classifyVarDecl`, 4.4c-2) önkoşuludur.
+
 ## [2.2.134] - 2026-12-01
 
 ### Eklenenler
