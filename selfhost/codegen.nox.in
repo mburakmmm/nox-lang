@@ -1540,6 +1540,158 @@ def gen_call(cg: Cg, c: int) -> Val:
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
 
+# ---- 4.4b-2d-3e `d[k] = v` (`stmt.genAssign` `.index` dalı, `genDictAssign`, `dict_inline.setScalar`) ve `in` (`expr.genIn`, `emitListFind`) ----
+def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "assign:dyn-share")
+    obj: Val = gen_expr(cg, a.n[ix + {{O:Index.obj}}])
+    if obj.heap == HK_LIST:
+        raise unsup(cg, "assign:list-index")
+    gen_dict_assign(cg, obj, ix, ve)
+
+# `genDictAssign`: önce değer (hedef tipli; takma ad retain), sonra anahtar; skaler anahtar/değerde satır içi önbellek güncellemesi.
+def gen_dict_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
+    a: Ast = cg.a
+    if obj.heap != HK_DICT or obj.di < 0:
+        raise unsup(cg, "assign:index-kind")
+    dd: DI = cg.dis[obj.di]
+    tgt: TI = dict_val_ti(dict_value_value(cg, obj.di, "0", dd.val_qt))
+    v0: Val = val_s("0", QT_L)
+    if a.n[ve] == {{T:Expr.none_lit}} and tgt.heap != HK_NONE:
+        v0 = val_of_ti("0", tgt)
+    else:
+        v0 = gen_expr_target_list(cg, ve, tgt, "")
+    vv: Val = convert(cg, retain_if_aliasing(cg, ve, v0), dd.val_qt)
+    ke: int = a.n[ix + {{O:Index.index}}]
+    kv: Val = retain_if_aliasing(cg, ke, gen_expr(cg, ke))
+    kp: Val = to_payload(cg, kv)
+    vp: Val = to_payload(cg, vv)
+    if not dd.key_is_str and not dd.val_is_str and not dict_val_is_arc(dd) and dd.val_heap == HK_NONE:
+        dict_set_scalar(cg, obj.text, kp.text, vp.text)
+    else:
+        call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj.text, b01(dd.key_is_str), b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp.text, vp.text])
+    release_if_temporary(cg, a.n[ix + {{O:Index.obj}}], obj)
+
+# `dict_inline.setScalar`: isabette değer yerinde yazılır, aksi halde `nox_dict_set` (0, 0, 0).
+def dict_set_scalar(cg: Cg, obj: str, key: str, value: str) -> None:
+    if is_wasm(cg):
+        call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj, "0", "0", "0", key, value])
+        return
+    pr: list[str] = dict_probe(cg, obj, key)
+    sdn: str = new_label(cg, "dict_done")
+    label(cg, pr[0])
+    sva: str = new_temp(cg)
+    op2imm(cg, sva, QT_L, "add", pr[2], DICT_ENTRY_VALUE_OFF)
+    store_l(cg, value, sva)
+    jmp(cg, sdn)
+    label(cg, pr[1])
+    call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj, "0", "0", "0", key, value])
+    jmp(cg, sdn)
+    label(cg, sdn)
+
+# `genIn`: sol, sonra sağ işlenen; str alt dize, sözlük anahtarı (satır içi yoklama), liste doğrusal taraması. `not in` sonucu tersler.
+def gen_in(cg: Cg, op: int, le: int, re: int) -> Val:
+    x: Val = gen_expr(cg, le)
+    coll: Val = gen_expr(cg, re)
+    found: str = ""
+    if coll.heap == HK_STR:
+        t: str = new_temp(cg)
+        call(cg, t, QT_L, "$nox_str_contains", [QT_L, QT_L], [coll.text, x.text])
+        w: str = new_temp(cg)
+        op2imm(cg, w, QT_W, "cnel", t, 0)
+        found = w
+    elif coll.heap == HK_DICT:
+        if coll.di < 0:
+            raise unsup(cg, "in:dict-info")
+        kp: Val = to_payload(cg, x)
+        t2: str = new_temp(cg)
+        dict_contains(cg, t2, coll.text, b01(cg.dis[coll.di].key_is_str), kp.text)
+        found = t2
+    elif coll.heap == HK_LIST:
+        if cg.conc:
+            # Paylaşımlı blokta anlık kopya (`dyn_share.snapshotRead`) gerekir: kapsam dışı.
+            raise unsup(cg, "in:dyn-share")
+        hit: str = emit_list_find(cg, coll, x)
+        w2: str = new_temp(cg)
+        op2imm(cg, w2, QT_W, "cnel", hit, -1)
+        found = w2
+    else:
+        raise unsup(cg, "in:kind")
+    release_if_temporary(cg, le, x)
+    release_if_temporary(cg, re, coll)
+    if op == {{E:BinaryOp.not_in}}:
+        nt: str = new_temp(cg)
+        op2imm(cg, nt, QT_W, "xor", found, 1)
+        return val_s(nt, QT_W)
+    return val_s(found, QT_W)
+
+# `emitValueEq` (str ve skaler alt kümesi; sınıf/liste elemanı `$X_eq` ister: kapsam dışı).
+def emit_value_eq(cg: Cg, l0: Val, r0: Val) -> str:
+    if l0.heap == HK_STR and r0.heap == HK_STR:
+        et: str = new_temp(cg)
+        call(cg, et, QT_W, "$nox_str_eq", [QT_L, QT_L], [l0.text, r0.text])
+        rs: str = new_temp(cg)
+        op2imm(cg, rs, QT_W, "cnew", et, 0)
+        return rs
+    if l0.heap != HK_NONE or r0.heap != HK_NONE:
+        raise unsup(cg, "in:elem-kind")
+    common: int = QT_L
+    if l0.qt == QT_D or r0.qt == QT_D:
+        common = QT_D
+    elif l0.qt == QT_W or r0.qt == QT_W:
+        common = QT_W
+    lc: Val = convert(cg, l0, common)
+    rc: Val = convert(cg, r0, common)
+    ct: str = new_temp(cg)
+    op2(cg, ct, QT_W, cmp_mnemonic({{E:BinaryOp.eq}}, common), lc.text, rc.text)
+    return ct
+
+# `emitListFind`: `x`e eşit ilk elemanın indeksi ya da -1 (ödünç okuma).
+def emit_list_find(cg: Cg, coll: Val, x: Val) -> str:
+    isl: str = new_temp(cg)
+    alloc(cg, isl, 8, 8)
+    rsl: str = new_temp(cg)
+    alloc(cg, rsl, 8, 8)
+    store_imm_l(cg, 0, isl)
+    store_imm_l(cg, -1, rsl)
+    lt: str = new_temp(cg)
+    load_l(cg, lt, coll.text)
+    cl: str = new_label(cg, "find_cond")
+    bl: str = new_label(cg, "find_body")
+    nl: str = new_label(cg, "find_next")
+    hl: str = new_label(cg, "find_hit")
+    fdl: str = new_label(cg, "find_done")
+    jmp(cg, cl)
+    label(cg, cl)
+    ix: str = new_temp(cg)
+    load_l(cg, ix, isl)
+    cmp: str = new_temp(cg)
+    op2(cg, cmp, QT_W, "csltl", ix, lt)
+    jnz(cg, cmp, bl, fdl)
+    label(cg, bl)
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, ix, qt_size(coll.elem_qt))
+    dt: str = emit_list_data(cg, coll.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    raw: str = new_temp(cg)
+    load_list_elem(cg, raw, coll.elem_qt, ad)
+    eq: str = emit_value_eq(cg, val_of_ti(raw, elem_ti(cg, coll)), x)
+    jnz(cg, eq, hl, nl)
+    label(cg, hl)
+    store_l(cg, ix, rsl)
+    jmp(cg, fdl)
+    label(cg, nl)
+    i2: str = new_temp(cg)
+    op2imm(cg, i2, QT_L, "add", ix, 1)
+    store_l(cg, i2, isl)
+    jmp(cg, cl)
+    label(cg, fdl)
+    res: str = new_temp(cg)
+    load_l(cg, res, rsl)
+    return res
+
 # ---- 4.4b-2d-3d str metodları (`calls.genStrMethod`, `emitColdListError`) ----
 # `emitColdListError`: `bad` doğruysa soğuk dalda `cls(msg)` fırlatılır, `rel_e`/`rel_v` geçicileri bırakılır, hata yayılır.
 def emit_cold_error(cg: Cg, bad: str, cls: str, msg: str, rel_e: list[int], rel_v: list[Val]) -> None:
@@ -4264,7 +4416,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
     if (op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}) and (a.n[le] == {{T:Expr.none_lit}} or a.n[re] == {{T:Expr.none_lit}}):
         raise unsup(cg, "expr:none-cmp")
     if op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}:
-        raise unsup(cg, "expr:in")
+        return gen_in(cg, op, le, re)
     if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
         fz: Val = try_str_index_eq_char(cg, op, le, re)
         if fz.text != "":
@@ -4672,6 +4824,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
         return
     if tag == {{T:StmtKind.assign}}:
         tg: int = a.n[pay + {{O:Assign.target}}]
+        if a.n[tg] == {{T:Expr.index}}:
+            gen_index_assign(cg, a.n[tg + 1], a.n[pay + {{O:Assign.value}}])
+            return
         if a.n[tg] != {{T:Expr.identifier}}:
             raise unsup(cg, "assign:target")
         ti: int = lv_find(cg, ast_name(cg, tg, 1))

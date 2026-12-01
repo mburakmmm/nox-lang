@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.145] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2d-3e (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de sözlüğe atamayı (`genDictAssign`: değer-önce sırası, takma ad retain'i, hedef tipli boş değişmez, skaler girdide satır içi `setScalar`) ve `in`/`not in`i (`genIn`: str alt dize, sözlük anahtarı, skaler/str elemanlı listede `emitListFind` taraması) üretir. Kapı: `cg_main/m_dict_set_in` iki backend'de birebir; `cg_main` 32/32; 14 yeni mutant.
+
 ## [2.2.144] - 2026-12-01
 
 ### Eklenenler
