@@ -1637,6 +1637,19 @@ pub fn genInlinedCall(self: *Codegen, c: ast.Call, site: InlineSiteInfo) Codegen
         });
         idx += 1;
     }
+    // v2.2.143: bkz. `registration.zig` `ownReassignedParams` — callee gövdesinin YENİDEN ATADIĞI ARC-yönetimli parametre
+    // splice girişinde retain edilip sahipli yerel olur; yoksa yuvaya yazılan taze değer (`s = s + "!"`) hiçbir çıkışta
+    // bırakılmaz (`owned_names` release'i `is_param`ı atlar) → sızıntı. Çağıranın taze argümanı yine 6. adımda bırakılır.
+    for (site.params) |p| {
+        if (!callee_reassigned.contains(p.orig_name)) continue;
+        const vi = self.vars.getPtr(p.orig_name) orelse continue;
+        if (!abi.isHeapManaged(vi.heap)) continue;
+        const t = try self.newTemp();
+        try self.qbeLoad(t, vi.qtype, vi.qtype, vi.slot);
+        try self.emitInlineRetain(t, vi.heap);
+        vi.is_param = false;
+        vi.is_pinned_str = false;
+    }
 
     // 3) Dönüş bağlamını (`current_ret_info`) VE `inline_return_target`i
     // AYARLA (eski değerleri SAKLA).

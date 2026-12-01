@@ -303,6 +303,7 @@ pub fn genClosureFunc(self: *Codegen, spec: ClosureFuncSpec) CodegenError!void {
         const param_text = try std.fmt.allocPrint(self.allocator, "%p_{s}", .{p.name});
         try self.qbeStore(info.qtype, param_text, info.slot);
     }
+    try self.ownReassignedParams(spec.fd.body, spec.fd.params);
     try self.setupDeferListIfNeeded(spec.fd.body);
 
     try self.genStmts(spec.fd.body, ret_info.qtype);

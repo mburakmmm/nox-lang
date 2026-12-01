@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.143] - 2026-12-01
+
+### Düzeltilenler
+- **Yeniden atanan heap parametresi sızıntısı (iki backend):** gövdede yeniden atanan ARC-yönetimli bir parametre (`def f(s: str, ...): s = s + "!"`) ödünç (`is_param`) kaldığından yuvaya yazılan taze değer hiçbir kapsam çıkışında bırakılmıyordu (Debug: "memory leak detected"). Artık işlev/metod/iç içe işlev girişinde (`ownReassignedParams`) ve satır içine alınan çağrıda (`genInlinedCall`) böyle bir parametre bir kez retain edilip sahipli yerel olur: yeniden atama eski değeri, kapsam çıkışları (düşme/`return`/istisna) güncel değeri bırakır; `s = s + ...` artık `nox_str_append` yolunu kullanır (paylaşılan dize kopyalanır, çağıranınki değişmez). Golden: `codegen_cases/param_reassign_no_leak` (canlı blok farkı; düzeltmesiz 3201 → 1).
+
 ## [2.2.142] - 2026-12-01
 
 ### Eklenenler

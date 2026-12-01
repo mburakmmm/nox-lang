@@ -1,0 +1,100 @@
+# v2.2.143: gövdede YENİDEN ATANAN ARC-yönetimli parametre (`s = s + "!"`) sahipli yerel olur — yuvaya yazılan
+# taze değer kapsam çıkışında bırakılır (eskiden sızıyordu). Hem ayrı derlenen hem satır içine alınan (inline) çağrı,
+# döngü/koşul/istisna/iç içe işlev/metod ve paylaşılan (çağıranın) dizenin yerinde değişmemesi denetlenir.
+import nox.mem
+
+
+class Box:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def tag(self, s: str) -> str:
+        s = s + "#"
+        return s
+
+
+def again(s: str, out: list[str]) -> None:
+    s = s + "!"
+    out.append(s)
+
+
+def ret_param(s: str) -> str:
+    s = s + "?"
+    return s
+
+
+def loop_acc(s: str, n: int) -> str:
+    i: int = 0
+    while i < n:
+        s = s + "x"
+        i += 1
+    return s
+
+
+def cond(s: str, flag: bool) -> int:
+    if flag:
+        s = "lit"
+    return len(s)
+
+
+def relist(xs: list[int]) -> int:
+    xs = [1, 2, 3]
+    xs.append(4)
+    return len(xs)
+
+
+def rebox(b: Box) -> int:
+    b = Box(b.v + 1)
+    return b.v
+
+
+def opt_none(s: str | None) -> bool:
+    s = None
+    return s is None
+
+
+def raiser(s: str) -> None:
+    s = s + "e"
+    raise ValueError(s)
+
+
+def outer(t: str) -> str:
+    def inner(u: str) -> str:
+        u = u + t
+        return u
+
+    return inner("in")
+
+
+def round_trip(base: str, bx: Box) -> int:
+    out: list[str] = []
+    again("g" + "h", out)
+    again(base, out)
+    total: int = len(out) + len(ret_param("a" + "b")) + len(ret_param(base))
+    total += len(loop_acc(base, 5)) + cond(base, True) + cond(base, False)
+    ys: list[int] = [9]
+    total += relist(ys) + len(ys) + rebox(bx) + len(bx.tag(base)) + len(bx.tag("q" + "r"))
+    if opt_none(base):
+        total += 1
+    try:
+        raiser(base)
+    except ValueError as e:
+        total += 1
+    total += len(outer("T"))
+    return total
+
+
+base: str = "b" + "c"
+bx: Box = Box(4)
+first: int = round_trip(base, bx)
+print(first, base, bx.v)
+nox.mem.stats()
+m1: nox.mem.MemStats = nox.mem.stats()
+k: int = 0
+while k < 200:
+    if round_trip(base, bx) != first:
+        print("mismatch")
+    k += 1
+m2: nox.mem.MemStats = nox.mem.stats()
+print(m2.live - m1.live)
+print(base, bx.v)

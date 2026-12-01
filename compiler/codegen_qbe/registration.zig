@@ -26,6 +26,7 @@ const TAG_SIZE = types.TAG_SIZE;
 const FIELD_SLOT_SIZE = types.FIELD_SLOT_SIZE;
 const CodegenError = abi.CodegenError;
 const isHeapManaged = abi.isHeapManaged;
+const collectReassignedNames = @import("optimizations.zig").collectReassignedNames;
 const sanitizePathToSymbol = abi.sanitizePathToSymbol;
 const forListIdxName = abi.forListIdxName;
 
@@ -2360,6 +2361,7 @@ pub fn genFunction(self: *Codegen, fd: ast.FuncDef) CodegenError!void {
             }
         }
     }
+    try self.ownReassignedParams(fd.body, fd.params);
     try self.setupDeferListIfNeeded(fd.body);
 
     try self.genStmts(fd.body, ret_info.qtype);
@@ -2382,6 +2384,28 @@ pub fn genFunction(self: *Codegen, fd: ast.FuncDef) CodegenError!void {
     try self.qbeLabel(end_label);
     try self.emitDefaultReturn(ret_info.qtype);
     try self.qbeFuncEnd();
+}
+
+/// v2.2.143: gövdede YENİDEN ATANAN (`p = ...`, `p += ...`) ARC-yönetimli bir parametre, girişte BİR KEZ retain edilip
+/// SAHİPLİ yerele çevrilir (`is_param = false`). Ödünç parametre yuvasına yazılan taze değer (ör. `s = s + "!"`in
+/// `nox_str_concat` sonucu) eskiden hiçbir çıkışta bırakılmıyordu (yuva `is_param` → kapsam sonu release'i atlanır) →
+/// sızıntı. Retain sayesinde yeniden atama ESKİ değeri (çağıranın referansını değil, girişteki +1'i) güvenle bırakır,
+/// kapsam çıkışları (düşme/`return`/istisna) güncel değeri bırakır; `nox_str_append` paylaşılan dizede kopyalar.
+/// Parametre yuvaları yazıldıktan SONRA çağrılmalı; tüketen klonun zaten sahipli yaptığı
+/// parametreler (`is_param == false`) atlanır.
+pub fn ownReassignedParams(self: *Codegen, body: []const ast.Stmt, params: []const ast.Param) CodegenError!void {
+    var reassigned: std.StringHashMapUnmanaged(void) = .empty;
+    defer reassigned.deinit(self.allocator);
+    try collectReassignedNames(body, &reassigned, self.allocator);
+    for (params) |p| {
+        if (!reassigned.contains(p.name)) continue;
+        const vi = self.vars.getPtr(p.name) orelse continue;
+        if (!vi.is_param or !isHeapManaged(vi.heap) or vi.arena or vi.borrowed_field or vi.is_stack_local or vi.manual) continue;
+        const t = try self.newTemp();
+        try self.qbeLoad(t, vi.qtype, vi.qtype, vi.slot);
+        try self.emitInlineRetain(t, vi.heap);
+        vi.is_param = false;
+    }
 }
 
 pub fn genMethod(self: *Codegen, class_name: []const u8, m: ast.FuncDef) CodegenError!void {
@@ -2470,6 +2494,7 @@ pub fn genMethod(self: *Codegen, class_name: []const u8, m: ast.FuncDef) Codegen
             }
         }
     }
+    try self.ownReassignedParams(m.body, m.params[1..]);
     try self.setupDeferListIfNeeded(m.body);
 
     try self.genStmts(m.body, ret_info.qtype);
