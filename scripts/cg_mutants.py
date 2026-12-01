@@ -446,4 +446,21 @@ MUTANTS = [
     ("cs-init-safe", CG, "        if j < 0 or not cg.ca.mnr[j]:\n            return\n        if info.init_owner != name:", "        if info.init_owner != name:"),
     ("cs-defined", CG, '            cg.defined.append(info.init_owner + "___init___c")\n', "            pass\n"),
     ("cs-compute", CG, "        compute_consumed(cg, body)\n", ""),
+    # 4.4b-2d-3d (v2.2.144): str metodları (`genStrMethod`, `emitColdListError`).
+    # sm-split-elem eşdeğer: `split` sonucunun `eh`si zaten heap=str taşır; `elem_is_str` yalnız Zig paritesi için tutulur.
+    ("sm-dispatch", CG, "    if obj.heap == HK_STR:\n        return gen_str_method", "    if False:\n        return gen_str_method"),
+    ("sm-case-sym", CG, '"$nox_strings_trim_start_raw", "$nox_strings_trim_end_raw"]', '"$nox_strings_trim_end_raw", "$nox_strings_trim_start_raw"]'),
+    ("sm-replace-args", CG, '["%rt", obj.text, vals[0].text, vals[1].text]', '["%rt", obj.text, vals[1].text, vals[0].text]'),
+    ("sm-split-ws", CG, 'call(cg, res, QT_L, "$nox_strings_split_ws_raw"', 'call(cg, res, QT_L, "$nox_strings_split_raw"'),
+    ("sm-join-order", CG, '["%rt", vals[0].text, obj.text]', '["%rt", obj.text, vals[0].text]'),
+    ("sm-starts-cmp", CG, '        op2imm(cg, res, QT_W, "cnel", raw, 0)', '        op2imm(cg, res, QT_W, "ceql", raw, 0)'),
+    ("sm-index-check", CG, '            op2imm(cg, bad, QT_W, "csltl", res, 0)', '            op2imm(cg, bad, QT_W, "csgtl", res, 0)'),
+    ("sm-index-msg", CG, '"str.index(sub): substring not found"', '"substring not found"'),
+    ("sm-index-rel", CG, "[oe, stmt_at(a, args, 0)], [obj, vals[0]]", "[stmt_at(a, args, 0)], [vals[0]]"),
+    ("sm-class-kind", CG, 'STR_CLASS_KINDS: list[str] = ["0", "1", "2", "3", "4", "5", "6", "7"]', 'STR_CLASS_KINDS: list[str] = ["0", "1", "2", "3", "4", "5", "7", "6"]'),
+    ("sm-just-mode", CG, '["%rt", obj.text, wv.text, fill, str(jm)]', '["%rt", obj.text, wv.text, fill, str(jm + 1)]'),
+    ("sm-just-fill", CG, '        fill: str = "0"', '        fill: str = "32"'),
+    ("sm-release-args", CG, "    for i in range(len(vals)):\n        release_if_temporary(cg, stmt_at(a, args, i), vals[i])\n    release_if_temporary(cg, oe, obj)\n    return ret", "    release_if_temporary(cg, oe, obj)\n    return ret"),
+    ("sm-release-obj", CG, "        release_if_temporary(cg, stmt_at(a, args, i), vals[i])\n    release_if_temporary(cg, oe, obj)\n    return ret", "        release_if_temporary(cg, stmt_at(a, args, i), vals[i])\n    return ret"),
+    ("sm-cold-label", CG, '    el: str = new_label(cg, "list_err")', '    el: str = new_label(cg, "lst_err")'),
 ]

@@ -1542,6 +1542,103 @@ def gen_call(cg: Cg, c: int) -> Val:
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
 
+# ---- 4.4b-2d-3d str metodları (`calls.genStrMethod`, `emitColdListError`) ----
+# `emitColdListError`: `bad` doğruysa soğuk dalda `cls(msg)` fırlatılır, `rel_e`/`rel_v` geçicileri bırakılır, hata yayılır.
+def emit_cold_error(cg: Cg, bad: str, cls: str, msg: str, rel_e: list[int], rel_v: list[Val]) -> None:
+    el: str = new_label(cg, "list_err")
+    okl: str = new_label(cg, "list_ok")
+    jnz_cold(cg, bad, el, okl)
+    cs: int = begin_cold(cg)
+    label(cg, el)
+    mv: Val = Val(emit_string_literal_text(cg, msg), QT_L, HK_STR)
+    mv.pinned = True
+    ci: int = rc_cls(cg, cls)
+    if ci < 0:
+        raise unsup(cg, "cold-error:class")
+    eo: Val = construct_from_values(cg, cls, cg.cis[ci], -1, [mv], "", "")
+    exc_line_store(cg, eo.text, cls, cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", eo.text, str(cg.raise_line)])
+    for i in range(len(rel_e)):
+        release_if_temporary(cg, rel_e[i], rel_v[i])
+    emit_propagate_body(cg)
+    stash_cold(cg, cs)
+    label(cg, okl)
+
+STR_CASE_METHODS: list[str] = ["upper", "lower", "casefold", "strip", "lstrip", "rstrip"]
+STR_CASE_SYMS: list[str] = ["$nox_strings_upper_raw", "$nox_strings_lower_raw", "$nox_strings_casefold_raw", "$nox_strings_trim_raw", "$nox_strings_trim_start_raw", "$nox_strings_trim_end_raw"]
+STR_CLASS_METHODS: list[str] = ["isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isdecimal", "isnumeric"]
+STR_CLASS_KINDS: list[str] = ["0", "1", "2", "3", "4", "5", "6", "7"]
+STR_JUST_METHODS: list[str] = ["ljust", "rjust", "center", "zfill"]
+
+def str_list_index(xs: list[str], s: str) -> int:
+    for i in range(len(xs)):
+        if xs[i] == s:
+            return i
+    return -1
+
+# `genStrMethod`: argümanlar sırayla üretilir; sonuç (str / list[str] / bool / int) taze. Tanınmayan metod kapsam dışı.
+def gen_str_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        vals.append(gen_expr(cg, stmt_at(a, args, i)))
+    res: str = new_temp(cg)
+    ret: Val = Val(res, QT_L, HK_STR)
+    ci: int = str_list_index(STR_CASE_METHODS, m)
+    kc: int = str_list_index(STR_CLASS_METHODS, m)
+    jm: int = str_list_index(STR_JUST_METHODS, m)
+    if ci >= 0:
+        call(cg, res, QT_L, STR_CASE_SYMS[ci], [QT_L, QT_L], ["%rt", obj.text])
+    elif m == "replace":
+        call(cg, res, QT_L, "$nox_strings_replace_raw", [QT_L, QT_L, QT_L, QT_L], ["%rt", obj.text, vals[0].text, vals[1].text])
+    elif m == "split":
+        if len(vals) == 0:
+            call(cg, res, QT_L, "$nox_strings_split_ws_raw", [QT_L, QT_L], ["%rt", obj.text])
+        else:
+            call(cg, res, QT_L, "$nox_strings_split_raw", [QT_L, QT_L, QT_L], ["%rt", obj.text, vals[0].text])
+        ret = Val(res, QT_L, HK_LIST)
+        ret.elem_qt = QT_L
+        ret.eh = eh_of(cg, TI(QT_L, HK_STR))
+        ret.elem_is_str = True
+    elif m == "join":
+        # `sep.join(parts)`: alıcı ayraç, argüman parça listesi.
+        call(cg, res, QT_L, "$nox_strings_join_raw", [QT_L, QT_L, QT_L], ["%rt", vals[0].text, obj.text])
+    elif m == "startswith" or m == "endswith":
+        raw: str = new_temp(cg)
+        ssym: str = "$nox_strings_ends_with_raw"
+        if m == "startswith":
+            ssym = "$nox_strings_starts_with_raw"
+        call(cg, raw, QT_L, ssym, [QT_L, QT_L], [obj.text, vals[0].text])
+        op2imm(cg, res, QT_W, "cnel", raw, 0)
+        ret = val_s(res, QT_W)
+    elif m == "find" or m == "index":
+        call(cg, res, QT_L, "$nox_str_find", [QT_L, QT_L], [obj.text, vals[0].text])
+        ret = val_s(res, QT_L)
+        if m == "index":
+            bad: str = new_temp(cg)
+            op2imm(cg, bad, QT_W, "csltl", res, 0)
+            emit_cold_error(cg, bad, "ValueError", "str.index(sub): substring not found", [oe, stmt_at(a, args, 0)], [obj, vals[0]])
+    elif m == "count":
+        call(cg, res, QT_L, "$nox_str_count", [QT_L, QT_L], [obj.text, vals[0].text])
+        ret = val_s(res, QT_L)
+    elif kc >= 0:
+        raw2: str = new_temp(cg)
+        call(cg, raw2, QT_L, "$nox_str_char_class", [QT_L, QT_W], [obj.text, STR_CLASS_KINDS[kc]])
+        op2imm(cg, res, QT_W, "cnel", raw2, 0)
+        ret = val_s(res, QT_W)
+    elif jm >= 0:
+        wv: Val = convert(cg, vals[0], QT_L)
+        fill: str = "0"
+        if len(vals) > 1:
+            fill = vals[1].text
+        call(cg, res, QT_L, "$nox_str_just", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", obj.text, wv.text, fill, str(jm)])
+    else:
+        raise unsup(cg, "str-method:" + m)
+    for i in range(len(vals)):
+        release_if_temporary(cg, stmt_at(a, args, i), vals[i])
+    release_if_temporary(cg, oe, obj)
+    return ret
+
 # ---- 4.4b-2d-3c tüketen klonlar (`optimizations.computeInitConsumed`/`computeFuncConsumed`/`findCtorMoveSite`, `calls.consumeCallArgs`) ----
 # Analiz Nox'ta tamamlanamazsa (çözülemeyen tip, kayıtsız sınıf) anahtar `unk` işaretlenir: çağrı sitesinde taze yığın argümanı varsa kapsam dışı.
 def cs_find(keys: list[str], key: str) -> int:
@@ -2317,6 +2414,8 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
                 raise unsup(cg, "method:" + rn)
     args: int = call_args_plain(cg, c)
     obj: Val = gen_expr(cg, oe)
+    if obj.heap == HK_STR:
+        return gen_str_method(cg, oe, obj, ast_name(cg, att, 1), args)
     if obj.heap == HK_LIST and ast_name(cg, att, 1) == "append":
         return gen_list_append(cg, oe, obj, args)
     if obj.heap != HK_CLASS:
