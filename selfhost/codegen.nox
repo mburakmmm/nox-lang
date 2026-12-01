@@ -325,6 +325,11 @@ class Cg:
     mc_text: list[str]
     mc_qt: list[int]
     scan_b: list[int]
+    # 4.4b-2d-3b: döngü-değişmez str tabanı önbelleği (`str_len_cache`/`str_ascii_cache`: ad, uzunluk temp'i, ASCII bayrağı temp'i) ve tarama çıktısı.
+    sl_name: list[str]
+    sl_len: list[str]
+    sl_asc: list[str]
+    scan_names: list[str]
     # 4.4a-2: çağrı analizi (`must_not_raise` vb.; `ca_ok` = sınıflar tam kayıtlı ve analiz başarılı), Zig `functions`/`func_defs` (ad -> FuncDef düğümü,
     # aynı ad yeniden konursa SONUNCUSU) ve `extern_functions` (ad -> ExternDef düğümü).
     ca: CA
@@ -438,6 +443,10 @@ class Cg:
         self.mc_text = []
         self.mc_qt = []
         self.scan_b = []
+        self.sl_name = []
+        self.sl_len = []
+        self.sl_asc = []
+        self.scan_names = []
         self.ca = CA()
         self.ca_ok = False
         self.fn_fd = Map2()
@@ -1289,6 +1298,8 @@ class Val:
     ga: str
     # 4.4b-2d-3: sözlük betimleyicisi (`Value.dict_info`, `Cg.dis` indeksi, -1 = yok).
     di: int
+    # `Value.always_fresh`: tabandan bağımsız taze değer (`s[i]`): takma ad sayılmaz, geçici olarak bırakılır.
+    fresh: bool
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1303,6 +1314,7 @@ class Val:
         self.elem_fixed = -1
         self.ga = ""
         self.di = -1
+        self.fresh = False
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
@@ -1615,7 +1627,7 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
         # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze yığın argümanında seçilebilir — 4.4b'nin tüketim dilimine dek kapsam dışı.
         if args >= 0:
             for i in range(len(vals)):
-                if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+                if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
                     raise unsup(cg, "ctor:consume")
         qs: list[int] = [QT_L, QT_L]
         ts: list[str] = ["%rt", t]
@@ -1783,7 +1795,7 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     if not info.has_vtable:
         # `consumeCallArgs(<sahip>_<metod>)`: taze yığın argümanında tüketen `_c` klonu seçilebilir (`func_consumed`) — kapsam dışı.
         for i in range(len(vals)):
-            if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+            if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
                 raise unsup(cg, "call:consume")
     qs: list[int] = [QT_L, QT_L]
     ts: list[str] = ["%rt", obj.text]
@@ -2003,6 +2015,8 @@ def gen_index(cg: Cg, ix: int) -> Val:
         obj = gen_expr(cg, oe)
     if obj.heap == HK_DICT:
         return gen_dict_get(cg, oe, obj, ie)
+    if obj.heap == HK_STR:
+        return gen_str_index(cg, oe, ie, obj, -1, 0)
     if obj.heap != HK_LIST:
         raise unsup(cg, "index:kind")
     iv: Val = gen_expr(cg, ie)
@@ -2011,14 +2025,9 @@ def gen_index(cg: Cg, ix: int) -> Val:
         it = emit_list_index_check(cg, oe, ie, obj, it)
     return finish_list_index(cg, oe, obj, it)
 
-# `genIndex` sınır denetimi (uzunluk + negatif normalleştirme + `cugel` + `IndexError` soğuk yolu); normalleştirilmiş indeksi döndürür.
-def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
+# `normalizeNegativeIndex`: `i < 0` ise `i + len` (dallanmasız); negatif olmayan sabit ya da kanıtlı adda atlanır.
+def normalize_neg_index(cg: Cg, ie: int, it: str, lt: str) -> str:
     a: Ast = cg.a
-    lt: str = new_temp(cg)
-    cg.mem_tag = 1
-    load_l(cg, lt, obj.text)
-    cg.mem_tag = 0
-    it: str = it0
     skip: bool = a.n[ie] == 0 and a.n[ie + 1] >= 0
     if a.n[ie] == 5 and str_in(cg.nonneg, ast_name(cg, ie, 1)):
         skip = True
@@ -2029,7 +2038,17 @@ def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
         op2(cg, al, QT_L, "and", sg, lt)
         adj: str = new_temp(cg)
         op2(cg, adj, QT_L, "add", it, al)
-        it = adj
+        return adj
+    return it
+
+# `genIndex` sınır denetimi (uzunluk + negatif normalleştirme + `cugel` + `IndexError` soğuk yolu); normalleştirilmiş indeksi döndürür.
+def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
+    a: Ast = cg.a
+    lt: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_l(cg, lt, obj.text)
+    cg.mem_tag = 0
+    it: str = normalize_neg_index(cg, ie, it0, lt)
     oob: str = new_temp(cg)
     op2(cg, oob, QT_W, "cugel", it, lt)
     el: str = new_label(cg, "list_idx_err")
@@ -2300,6 +2319,210 @@ def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     release_if_temporary(cg, oe, obj)
     return dict_value_value(cg, obj.di, cv.text, cv.qt)
 
+# ---- 4.4b-2d-3b str `len`/indeks (`calls.emitStrLen`, `expr.genStrIndexImpl`/`tryGenStrIndexEqChar`, `optimizations.enterStrLenCacheScope`) ----
+# `emitStrLen`: başlık ASCII ise uzunluk alanı (alt 52 bit), değilse/boşsa `nox_str_char_count`.
+def emit_str_len(cg: Cg, e: int, v: Val) -> Val:
+    slot: str = new_temp(cg)
+    alloc(cg, slot, 8, 8)
+    chk: str = new_label(cg, "strlen_chk")
+    fast: str = new_label(cg, "strlen_fast")
+    slow: str = new_label(cg, "strlen_slow")
+    sdn: str = new_label(cg, "strlen_done")
+    isn: str = new_temp(cg)
+    op2imm(cg, isn, QT_W, "ceql", v.text, 0)
+    jnz(cg, isn, slow, chk)
+    label(cg, chk)
+    ha: str = new_temp(cg)
+    op2imm(cg, ha, QT_L, "sub", v.text, 8)
+    hdr: str = new_temp(cg)
+    load_l(cg, hdr, ha)
+    sh: str = new_temp(cg)
+    op2imm(cg, sh, QT_L, "shr", hdr, 61)
+    asc: str = new_temp(cg)
+    op2imm(cg, asc, QT_L, "and", sh, 3)
+    isa: str = new_temp(cg)
+    op2imm(cg, isa, QT_W, "ceql", asc, 1)
+    jnz(cg, isa, fast, slow)
+    label(cg, fast)
+    msk: str = new_temp(cg)
+    op2imm(cg, msk, QT_L, "and", hdr, 4503599627370495)
+    store_l(cg, msk, slot)
+    jmp(cg, sdn)
+    label(cg, slow)
+    sr: str = new_temp(cg)
+    call(cg, sr, QT_L, "$nox_str_char_count", [QT_L], [v.text])
+    store_l(cg, sr, slot)
+    jmp(cg, sdn)
+    label(cg, sdn)
+    res: str = new_temp(cg)
+    load_l(cg, res, slot)
+    release_if_temporary(cg, e, v)
+    return val_s(res, QT_L)
+
+def sc_find(cg: Cg, name: str) -> int:
+    if name == "":
+        return -1
+    for i in range(len(cg.sl_name)):
+        if cg.sl_name[i] == name:
+            return i
+    return -1
+
+# `enterStrLenCacheScope`: gövdede `s[i]` ile indekslenen, yeniden atanmayan (ve döngü değişkeni olmayan) str yerelleri için uzunluk ve ASCII
+# bayrağı döngüden önce bir kez hesaplanır. Zig adayları hash sırasıyla gezer: birden çok YENİ aday kapsam dışı (`strcache:multi`). Dönüş: işaret.
+def enter_str_cache(cg: Cg, body: int, loop_var: str) -> int:
+    mark: int = len(cg.sl_name)
+    if bodies_have_nested_def(cg, body):
+        return mark
+    cg.scan_names = []
+    stmts_use(cg, body, 3)
+    cands: list[str] = cg.scan_names
+    cg.scan_names = []
+    ra: list[str] = []
+    collect_reassigned(cg, body, ra)
+    add: list[str] = []
+    for i in range(len(cands)):
+        nm: str = cands[i]
+        if nm != loop_var and not str_in(ra, nm) and sc_find(cg, nm) < 0:
+            add.append(nm)
+    if len(add) > 1:
+        raise unsup(cg, "strcache:multi")
+    for i in range(len(add)):
+        li: int = lv_find(cg, add[i])
+        vt: str = new_temp(cg)
+        load(cg, vt, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
+        lt: str = new_temp(cg)
+        call(cg, lt, QT_L, "$nox_str_char_count", [QT_L], [vt])
+        at: str = new_temp(cg)
+        call(cg, at, QT_L, "$nox_str_is_ascii", [QT_L], [vt])
+        cg.sl_name.append(add[i])
+        cg.sl_len.append(lt)
+        cg.sl_asc.append(at)
+    return mark
+
+def exit_str_cache(cg: Cg, mark: int) -> None:
+    while len(cg.sl_name) > mark:
+        cg.sl_name.pop()
+        cg.sl_len.pop()
+        cg.sl_asc.pop()
+
+# `tryGenStrIndexEqChar`: `s[i] == "c"` / `!=` (c tek ASCII baytı, `s` döngü-ASCII önbelleğinde) -> doğrudan bayt karşılaştırması; uymazsa boş metin.
+def try_str_index_eq_char(cg: Cg, op: int, le: int, re: int) -> Val:
+    a: Ast = cg.a
+    ix: int = -1
+    lit: int = -1
+    if a.n[le] == 10 and a.n[re] == 3:
+        ix = le
+        lit = re
+    elif a.n[re] == 10 and a.n[le] == 3:
+        ix = re
+        lit = le
+    if ix < 0:
+        return val_s("", QT_W)
+    sv: int = pk(a.n[lit + 1], a.n[lit + 2])
+    if sref_len(sv) != 1:
+        return val_s("", QT_W)
+    ch: int = sref_byte(a, sv, 0)
+    if ch >= 128 or ch == 0:
+        return val_s("", QT_W)
+    p: int = a.n[ix + 1]
+    ob: int = a.n[p + 0]
+    if a.n[ob] != 5 or sc_find(cg, ast_name(cg, ob, 1)) < 0:
+        return val_s("", QT_W)
+    obj: Val = gen_expr(cg, ob)
+    if obj.heap != HK_STR:
+        raise unsup(cg, "index:eqchar-kind")
+    return gen_str_index(cg, ob, a.n[p + 1], obj, op, ch)
+
+# `genStrIndexImpl` (`cop`: birleşik karşılaştırma işleci, -1 = yok). Sonuç taze (`fresh`) tek karakterlik str ya da `w` bayrağı.
+def gen_str_index(cg: Cg, oe: int, ie: int, obj: Val, cop: int, ch: int) -> Val:
+    a: Ast = cg.a
+    iv: Val = gen_expr(cg, ie)
+    it: str = iv.text
+    nm: str = ""
+    if a.n[oe] == 5:
+        nm = ast_name(cg, oe, 1)
+    ci: int = sc_find(cg, nm)
+    if not bounds_elide_applies(cg, oe, ie):
+        lt: str = ""
+        if ci >= 0:
+            lt = cg.sl_len[ci]
+        else:
+            lt = new_temp(cg)
+            call(cg, lt, QT_L, "$nox_str_char_count", [QT_L], [obj.text])
+        it = normalize_neg_index(cg, ie, it, lt)
+        sob: str = new_temp(cg)
+        op2(cg, sob, QT_W, "cugel", it, lt)
+        el: str = new_label(cg, "str_idx_err")
+        okl: str = new_label(cg, "str_idx_ok")
+        jnz_cold(cg, sob, el, okl)
+        cs: int = begin_cold(cg)
+        label(cg, el)
+        msg: Val = Val(emit_string_literal_text(cg, "str index out of range"), QT_L, HK_STR)
+        msg.pinned = True
+        ici: int = rc_cls(cg, "IndexError")
+        if ici < 0:
+            raise unsup(cg, "index:no-indexerror")
+        io: Val = construct_from_values(cg, "IndexError", cg.cis[ici], -1, [msg], "", "")
+        exc_line_store(cg, io.text, "IndexError", cg.raise_line)
+        call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", io.text, str(cg.raise_line)])
+        release_if_temporary(cg, oe, obj)
+        emit_propagate_body(cg)
+        stash_cold(cg, cs)
+        label(cg, okl)
+    rt: str = new_temp(cg)
+    if ci >= 0:
+        al: str = new_label(cg, "str_idx_ascii")
+        ul: str = new_label(cg, "str_idx_unicode")
+        xdl: str = new_label(cg, "str_idx_done")
+        jnz_l(cg, cg.sl_asc[ci], al, ul)
+        label(cg, al)
+        ba: str = new_temp(cg)
+        op2(cg, ba, QT_L, "add", obj.text, it)
+        bv: str = new_temp(cg)
+        load_narrow(cg, bv, ba, "ub", False)
+        if cop >= 0:
+            ac: str = new_temp(cg)
+            mn: str = "cnew"
+            if cop == 7:
+                mn = "ceqw"
+            op2imm(cg, ac, QT_W, mn, bv, ch)
+            jmp(cg, xdl)
+            label(cg, ul)
+            us: str = new_temp(cg)
+            call(cg, us, QT_L, "$nox_str_char_at", [QT_L, QT_L, QT_L], ["%rt", obj.text, it])
+            uv: Val = Val(us, QT_L, HK_STR)
+            uv.fresh = True
+            uc: Val = gen_str_eq_literal(cg, cop, us, [ch])
+            release_if_temporary(cg, oe, uv)
+            up: str = cg.cur_label
+            jmp(cg, xdl)
+            label(cg, xdl)
+            ct: str = new_temp(cg)
+            phi(cg, ct, QT_W, al, ac, up, uc.text)
+            release_if_temporary(cg, oe, obj)
+            return val_s(ct, QT_W)
+        bl: str = new_temp(cg)
+        op1(cg, bl, QT_L, "extuw", bv)
+        to: str = new_temp(cg)
+        op2imm(cg, to, QT_L, "mul", bl, 24)
+        ta: str = new_temp(cg)
+        op2(cg, ta, QT_L, "add", "$nox_ascii_chars", to)
+        ar: str = new_temp(cg)
+        op2imm(cg, ar, QT_L, "add", ta, ARC_HEADER_SIZE + STR_HEADER_SIZE)
+        jmp(cg, xdl)
+        label(cg, ul)
+        ur: str = new_temp(cg)
+        call(cg, ur, QT_L, "$nox_str_char_at", [QT_L, QT_L, QT_L], ["%rt", obj.text, it])
+        jmp(cg, xdl)
+        label(cg, xdl)
+        phi(cg, rt, QT_L, al, ar, ul, ur)
+    else:
+        call(cg, rt, QT_L, "$nox_str_char_at", [QT_L, QT_L, QT_L], ["%rt", obj.text, it])
+    release_if_temporary(cg, oe, obj)
+    r: Val = Val(rt, QT_L, HK_STR)
+    r.fresh = True
+    return r
+
 # `calls.genListAppend` (yerel liste alıcısı; alan/global alıcı ve dar depolama tipli eleman sonraki dilimde).
 def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
     a: Ast = cg.a
@@ -2389,9 +2612,12 @@ def gen_len(cg: Cg, c: int) -> Val:
         raise unsup(cg, "len:arity")
     e: int = stmt_at(a, args, 0)
     v: Val = gen_expr(cg, e)
-    if v.heap != HK_LIST and v.heap != HK_DICT:
+    if v.heap != HK_LIST and v.heap != HK_DICT and v.heap != HK_STR:
         raise unsup(cg, "len:kind")
     r: str = new_temp(cg)
+    if v.heap == HK_STR:
+        # Zig sonuç temp'ini `emitStrLen`den önce ayırır (kullanılmaz).
+        return emit_str_len(cg, e, v)
     if v.heap == HK_DICT:
         # v1.149.0: `len(d)` = `d.len()`.
         call(cg, r, QT_L, "$nox_dict_len", [QT_L], [v.text])
@@ -2528,7 +2754,7 @@ def gen_user_call(cg: Cg, c: int, name: str) -> Val:
         res = new_temp(cg)
     # `consumeCallArgs`: taze (geçici, sabitlenmemiş) yığın argümanı varsa tüketen klon (`_c`) seçilebilir — `func_consumed` 4.4b'de.
     for i in range(len(vals)):
-        if vals[i].heap != HEAP_NONE and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+        if vals[i].heap != HEAP_NONE and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
             raise unsup(cg, "call:consume")
     qs: list[int] = [QT_L]
     ts: list[str] = ["%rt"]
@@ -3384,7 +3610,10 @@ def gen_binary(cg: Cg, b: int) -> Val:
         raise unsup(cg, "expr:none-cmp")
     if op == 20 or op == 21:
         raise unsup(cg, "expr:in")
-    # `tryGenStrIndexEqChar` yalnız döngü-ASCII önbellekli `str` tabanında birleşir; `str` indeksleme henüz kapsam dışı (`index:kind`).
+    if op == 7 or op == 8:
+        fz: Val = try_str_index_eq_char(cg, op, le, re)
+        if fz.text != "":
+            return fz
     l0: Val = gen_expr(cg, le)
     r0: Val = gen_expr(cg, re)
     if a.n[b + 5] != 0 and (op == 7 or op == 8) and (l0.heap != HEAP_NONE or r0.heap != HEAP_NONE):
@@ -3459,7 +3688,7 @@ def is_temporary_expr(cg: Cg, e: int) -> bool:
 
 # `releaseIfTemporary` (4.3b: yalnız `str` yığın değerleri; sabitlenmiş değişmez geçici ifade değildir).
 def release_if_temporary(cg: Cg, e: int, v: Val) -> None:
-    if is_heap_managed(v.heap) and not v.pinned and is_temporary_expr(cg, e):
+    if is_heap_managed(v.heap) and not v.pinned and (v.fresh or is_temporary_expr(cg, e)):
         release_value_if_set(cg, v.text, val_ti(v))
 
 def emit_string_literal_text(cg: Cg, text: str) -> str:
@@ -3945,7 +4174,7 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
         li: int = lv_find(cg, ast_name(cg, e, 1))
         if li >= 0 and cg.lv_pin[li]:
             return v
-    if is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
+    if not v.fresh and is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
         emit_inline_retain(cg, v.text, v.heap)
     return v
 
@@ -4935,6 +5164,7 @@ def gen_while(cg: Cg, w: int) -> None:
     back_l: str = cond_l
     if len(planned) > 0:
         back_l = new_label(cg, "while_back")
+    sc_mark: int = enter_str_cache(cg, body, "")
     scope: McSnap = mc_loop_scope(cg, body)
     jmp(cg, cond_l)
     label(cg, cond_l)
@@ -4960,6 +5190,7 @@ def gen_while(cg: Cg, w: int) -> None:
         jnz(cg, cb.text, body_l, end_l)
     label(cg, end_l)
     mc_restore(cg, scope)
+    exit_str_cache(cg, sc_mark)
     while len(cg.hr_base) > hoist_mark:
         cg.hr_base.pop()
         cg.hr_idx.pop()
@@ -4999,8 +5230,9 @@ def gen_for_range(cg: Cg, f: int) -> None:
     body_l: str = new_label(cg, "for_body")
     end_l: str = new_label(cg, "for_end")
     step_l: str = new_label(cg, "for_step")
-    mc_invalidate_slot(cg, slot)
     body: int = sl_at(a, f, 3)
+    sc_mark: int = enter_str_cache(cg, body, ast_name(cg, f, 0))
+    mc_invalidate_slot(cg, slot)
     scope: McSnap = mc_loop_scope(cg, body)
     sb_l: str = cg.be_list
     sb_i: str = cg.be_idx
@@ -5033,6 +5265,7 @@ def gen_for_range(cg: Cg, f: int) -> None:
     cg.be_list = sb_l
     cg.be_idx = sb_i
     mc_restore(cg, scope)
+    exit_str_cache(cg, sc_mark)
 
 def gen_loop_jump(cg: Cg, is_break: bool) -> None:
     if len(cg.loop_brk) == 0:
@@ -5225,6 +5458,14 @@ def expr_uses(cg: Cg, e: int, k: int) -> bool:
         step: int = a.n[p + 3]
         return (lo >= 0 and expr_uses(cg, lo, k)) or (hi >= 0 and expr_uses(cg, hi, k)) or (step >= 0 and expr_uses(cg, step, k))
     if tag == 10:
+        if k == 3:
+            # 4.4b-2d-3b: `collectIndexStrBasesExpr` — `s[i]`de `s` str yereli ise aday (tarama hep `False` döner, tüm ağaç gezilir).
+            ob: int = a.n[p + 0]
+            if a.n[ob] == 5:
+                onm: str = ast_name(cg, ob, 1)
+                oli: int = lv_find(cg, onm)
+                if oli >= 0 and cg.lv_heap[oli] == HK_STR and not str_in(cg.scan_names, onm):
+                    cg.scan_names.append(onm)
         return expr_uses(cg, a.n[p + 0], k) or expr_uses(cg, a.n[p + 1], k)
     if tag == 11 or tag == 20:
         return exprs_use(cg, pk(a.n[e + 1], a.n[e + 2]), k)
@@ -5248,6 +5489,8 @@ def stmt_uses(cg: Cg, st: int, k: int) -> bool:
     tag: int = a.n[kn]
     # Boş varyantların (`pass`/`break`/`continue`) düğümünde yük kelimesi YOKTUR.
     if tag == 17 or tag == 18 or tag == 19:
+        return False
+    if k == 3 and (tag == 7 or tag == 8):
         return False
     pay: int = a.n[kn + 1]
     if tag == 0 or tag == 12 or tag == 20:

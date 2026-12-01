@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.141] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2d-3b (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de str `len` (`emitStrLen`: başlık ASCII hızlı yolu), `s[i]` (`genStrIndexImpl`: kod noktası sınır denetimi, `IndexError` soğuk yolu, taze sonuç — `Val.fresh`), döngü-değişmez str uzunluk/ASCII önbelleğini (`enterStrLenCacheScope`; ASCII yolunda `nox_ascii_chars` tablosu) ve `s[i] == "c"` birleşik bayt karşılaştırmasını (`tryGenStrIndexEqChar`) üretir. Kapı: `cg_main/m_str_index` iki backend'de birebir; `cg_main` 29/29; 20 yeni mutant + bayatlayan 4 çapa onarıldı.
+
 ## [2.2.140] - 2026-12-01
 
 ### Eklenenler
