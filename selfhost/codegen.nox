@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4b-2d-1 ($main liste indeks okuma + `append`; GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + liste indeks/append + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-2d-2 ($main liste indeks okuma — döngü içi sınır elemesi, negatif-olmayan kanıt, satır taşıma dahil — + `append`; GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + liste indeks/append + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -307,6 +307,16 @@ class Cg:
     blk_ret: bool
     # `current_raise_line`: üretilen deyimin kaynak satırı (`IndexError` vb. satır deposu ve `nox_raise` argümanı).
     raise_line: int
+    # 4.4b-2d-2: `genStmts` kardeş deyim listesi + konumu (`detectWhileBoundsElideCtx`/`countedNonNegIndex` geriye tarama), sınır elemesi bağlamı
+    # (`bounds_elide_ctx`: liste adı + indeks değişkeni, "" = yok), negatif-olmayan indeks adları (`nonneg_names`), taşınmış satırlar (`hoisted_rows`).
+    sib: list[int]
+    sib_i: int
+    be_list: str
+    be_idx: str
+    nonneg: list[str]
+    hr_base: list[str]
+    hr_idx: list[str]
+    hr_val: list[Val]
     # 4.4b-2: modül eşzamanlılık kullanıyor (async ya da çoklu-işçi havuzu): paylaşım-yetenekli sınıf bariyerleri (`dyn_classes`) olası.
     conc: bool
     loop_brk: list[str]
@@ -413,6 +423,14 @@ class Cg:
         self.inl_owned = []
         self.blk_ret = False
         self.raise_line = 0
+        self.sib = []
+        self.sib_i = 0
+        self.be_list = ""
+        self.be_idx = ""
+        self.nonneg = []
+        self.hr_base = []
+        self.hr_idx = []
+        self.hr_val = []
         self.conc = False
         self.loop_brk = []
         self.loop_cont = []
@@ -1671,7 +1689,7 @@ def emit_class_alloc(cg: Cg, size: int) -> str:
     load_l(cg, res, slot)
     return res
 
-# `genFieldRead` (paylaşım-yetenekli sınıfların bariyerli okuması — eşzamanlı modüller — 4.6/4.7'de; liste/sözlük alanları sonraki dilimde).
+# `genFieldRead` (paylaşım-yetenekli sınıfların bariyerli okuması — eşzamanlı modüller — 4.6/4.7'de; sözlük alanları sonraki dilimde).
 def gen_field_read(cg: Cg, att: int) -> Val:
     a: Ast = cg.a
     if cg.conc:
@@ -1686,7 +1704,7 @@ def gen_field_read(cg: Cg, att: int) -> Val:
     if fi < 0:
         raise unsup(cg, "field:unknown")
     ft: TI = info.f_ti[fi]
-    if ft.heap != HK_NONE and ft.heap != HK_STR and ft.heap != HK_CLASS:
+    if ft.heap != HK_NONE and ft.heap != HK_STR and ft.heap != HK_CLASS and ft.heap != HK_LIST:
         raise unsup(cg, "field:heap-kind")
     addr: str = new_temp(cg)
     op2imm(cg, addr, QT_L, "add", obj.text, info.f_off[fi])
@@ -1950,20 +1968,40 @@ def gen_index(cg: Cg, ix: int) -> Val:
     a: Ast = cg.a
     if cg.conc:
         raise unsup(cg, "index:dyn-share")
-    if len(cg.loop_brk) > 0:
-        raise unsup(cg, "index:in-loop")
     oe: int = a.n[ix + 0]
     ie: int = a.n[ix + 1]
-    obj: Val = gen_expr(cg, oe)
+    hv: int = -1
+    if a.n[oe] == 10:
+        ip: int = a.n[oe + 1]
+        ib: int = a.n[ip + 0]
+        ii: int = a.n[ip + 1]
+        if a.n[ib] == 5 and a.n[ii] == 5:
+            hv = lookup_hoisted(cg, ast_name(cg, ib, 1), ast_name(cg, ii, 1))
+    obj: Val = val_s("0", QT_L)
+    if hv >= 0:
+        obj = cg.hr_val[hv]
+    else:
+        obj = gen_expr(cg, oe)
     if obj.heap != HK_LIST:
         raise unsup(cg, "index:kind")
     iv: Val = gen_expr(cg, ie)
+    it: str = iv.text
+    if not bounds_elide_applies(cg, oe, ie):
+        it = emit_list_index_check(cg, oe, ie, obj, it)
+    return finish_list_index(cg, oe, obj, it)
+
+# `genIndex` sınır denetimi (uzunluk + negatif normalleştirme + `cugel` + `IndexError` soğuk yolu); normalleştirilmiş indeksi döndürür.
+def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
+    a: Ast = cg.a
     lt: str = new_temp(cg)
     cg.mem_tag = 1
     load_l(cg, lt, obj.text)
     cg.mem_tag = 0
-    it: str = iv.text
-    if not (a.n[ie] == 0 and a.n[ie + 1] >= 0):
+    it: str = it0
+    skip: bool = a.n[ie] == 0 and a.n[ie + 1] >= 0
+    if a.n[ie] == 5 and str_in(cg.nonneg, ast_name(cg, ie, 1)):
+        skip = True
+    if not skip:
         sg: str = new_temp(cg)
         op2(cg, sg, QT_L, "sar", it, "63")
         al: str = new_temp(cg)
@@ -1990,6 +2028,9 @@ def gen_index(cg: Cg, ix: int) -> Val:
     emit_propagate_body(cg)
     stash_cold(cg, cs)
     label(cg, okl)
+    return it
+
+def finish_list_index(cg: Cg, oe: int, obj: Val, it: str) -> Val:
     bo: str = new_temp(cg)
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, obj.text)
@@ -2007,15 +2048,31 @@ def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
     a: Ast = cg.a
     if pky(args) != 1:
         raise unsup(cg, "append:arity")
-    if a.n[oe] != 5:
+    if cg.conc:
+        raise unsup(cg, "append:dyn-share")
+    recv: str = ""
+    if a.n[oe] == 9:
+        fa: int = a.n[oe + 1]
+        fo: int = a.n[fa + 0]
+        if a.n[fo] == 5:
+            base: Val = gen_expr(cg, fo)
+            if base.heap == HK_CLASS:
+                bci: int = rc_cls(cg, base.cls)
+                if bci >= 0:
+                    bfi: int = ci_field(cg.cis[bci], ast_name(cg, fa, 1))
+                    if bfi >= 0:
+                        recv = new_temp(cg)
+                        op2imm(cg, recv, QT_L, "add", base.text, cg.cis[bci].f_off[bfi])
+    elif a.n[oe] != 5:
         raise unsup(cg, "append:recv")
-    if obj.elem_qt == QT_B or obj.elem_qt == QT_SB or obj.elem_qt == QT_H or obj.elem_qt == QT_SH:
-        raise unsup(cg, "append:narrow")
     ae: int = stmt_at(a, args, 0)
     v0: Val = gen_expr_target_list(cg, ae, elem_ti(cg, obj), "")
     v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)
     esz: int = qt_size(obj.elem_qt)
     lst: str = obj.text
+    if recv != "":
+        lst = new_temp(cg)
+        load_l(cg, lst, recv)
     lt: str = new_temp(cg)
     cg.mem_tag = 1
     load_l(cg, lt, lst)
@@ -2841,7 +2898,9 @@ def gen_unary(cg: Cg, u: int) -> Val:
     return val_s(t, v.qt)
 
 # `expr.convert` (sabit genişlik yok: `w -> d` işaretli genişletme).
-def convert(cg: Cg, v: Val, target: int) -> Val:
+def convert(cg: Cg, v: Val, target0: int) -> Val:
+    # `.b`/`.h` (dar eleman depolama tipleri) değer tipi değildir — değer `.w`dir (`abi.elemValueQtype`).
+    target: int = elem_value_qt(target0)
     if v.qt == target:
         return v
     t: str = new_temp(cg)
@@ -2855,6 +2914,8 @@ def convert(cg: Cg, v: Val, target: int) -> Val:
         op1(cg, t, QT_W, "copy", v.text)
         return val_s(t, QT_W)
     if v.qt == QT_W and target == QT_D:
+        if v.fixed >= 0:
+            raise unsup(cg, "expr:convert-fixed")
         op1(cg, t, QT_L, "extsw", v.text)
         t2: str = new_temp(cg)
         op1(cg, t2, QT_D, "sltof", t)
@@ -3060,8 +3121,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
         raise unsup(cg, "expr:none-cmp")
     if op == 20 or op == 21:
         raise unsup(cg, "expr:in")
-    if a.n[le] == 10 or a.n[re] == 10:
-        raise unsup(cg, "expr:index")
+    # `tryGenStrIndexEqChar` yalnız döngü-ASCII önbellekli `str` tabanında birleşir; `str` indeksleme henüz kapsam dışı (`index:kind`).
     l0: Val = gen_expr(cg, le)
     r0: Val = gen_expr(cg, re)
     if a.n[b + 5] != 0 and (op == 7 or op == 8) and (l0.heap != HEAP_NONE or r0.heap != HEAP_NONE):
@@ -3484,7 +3544,19 @@ def gen_stmt(cg: Cg, st: int) -> None:
         gen_if(cg, pay)
         return
     if tag == 5:
+        sb_l: str = cg.be_list
+        sb_i: str = cg.be_idx
+        detect_while_bounds(cg, cg.sib, cg.sib_i, pay)
+        nn: str = counted_nonneg_index(cg, cg.sib, cg.sib_i, pay)
+        if nn != "" and len(cg.nonneg) < 8:
+            cg.nonneg.append(nn)
+        else:
+            nn = ""
         gen_while(cg, pay)
+        cg.be_list = sb_l
+        cg.be_idx = sb_i
+        if nn != "":
+            cg.nonneg.pop()
         return
     if tag == 6:
         gen_for_range(cg, pay)
@@ -3501,8 +3573,13 @@ def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
     return gen_expr_target_list(cg, e, cg.lv_ti[li], cg.lv_ga[li])
 
 def gen_stmts(cg: Cg, s: int) -> None:
-    for i in range(pky(s)):
-        gen_stmt(cg, stmt_at(cg.a, s, i))
+    ids: list[int] = []
+    for k in range(pky(s)):
+        ids.append(stmt_at(cg.a, s, k))
+    for i in range(len(ids)):
+        cg.sib = ids
+        cg.sib_i = i
+        gen_stmt(cg, ids[i])
         if cg.blk_ret:
             # Satır içi `return` (Zig `genStmts` `return`): bloğun kalan deyimleri üretilmez.
             cg.blk_ret = False
@@ -3718,8 +3795,11 @@ def is_range_call(cg: Cg, e: int) -> bool:
 
 # `collectReassignedNames` (4.3a deyimleri).
 def collect_reassigned(cg: Cg, s: int, out: list[str]) -> None:
+    collect_reassigned_range(cg, s, 0, pky(s), out)
+
+def collect_reassigned_range(cg: Cg, s: int, lo: int, hi: int, out: list[str]) -> None:
     a: Ast = cg.a
-    for i in range(pky(s)):
+    for i in range(lo, hi):
         kn: int = a.n[stmt_at(a, s, i) + 0]
         tag: int = a.n[kn]
         if tag == 17 or tag == 18 or tag == 19:
@@ -3871,27 +3951,756 @@ def gen_if(cg: Cg, f: int) -> None:
         jmp(cg, end_l)
     label(cg, end_l)
 
+# ---- 4.4b-2d-2: döngü içi indeksleme (`optimizations`: `detectWhileBoundsElideCtx`, `detectBoundsElideCtx`, `countedNonNegIndex`,
+# `planInvariantRows`/`emitPlannedRowHoists`/`lookupHoistedRow`). Desteklenmeyen deyim/ifade içeren gövdeler zaten üretilemez (kapsam dışı):
+# bu çözümlemeler o yapılarda Zig ile muhafazakâr biçimde aynı sonuca ulaşmak zorunda değildir. ----
+def bodies_have_nested_def(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 7:
+            return True
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 4:
+            if bodies_have_nested_def(cg, sl_at(a, p, 1)):
+                return True
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                if bodies_have_nested_def(cg, sl_at(a, stmt_at(a, ecs, j), 1)):
+                    return True
+            if a.n[p + 5] != -4611686018427387904 and bodies_have_nested_def(cg, sl_at(a, p, 5)):
+                return True
+        elif tag == 5:
+            if bodies_have_nested_def(cg, sl_at(a, p, 1)):
+                return True
+        elif tag == 6:
+            if bodies_have_nested_def(cg, sl_at(a, p, 3)):
+                return True
+        elif tag == 13 or tag == 14 or tag == 21:
+            return True
+    return False
+
+# `lastAssignedIntLiteral(stmts, upto, name) == 0`.
+def last_int_is_zero(cg: Cg, sib: list[int], upto: int, name: str) -> bool:
+    a: Ast = cg.a
+    i: int = upto
+    while i > 0:
+        i = i - 1
+        kn: int = a.n[sib[i] + 0]
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        v: int = -1
+        if tag == 1 and ast_name(cg, p, 0) == name:
+            v = a.n[p + 3]
+        elif tag == 3 and is_ident(cg, a.n[p + 0], name):
+            v = a.n[p + 1]
+        if v >= 0:
+            return a.n[v] == 0 and a.n[v + 1] == 0
+    return False
+
+# `lastListLiteralLenBefore` (-1 = bilinmiyor).
+def last_list_lit_len(cg: Cg, sib: list[int], upto: int, name: str) -> int:
+    a: Ast = cg.a
+    i: int = upto
+    while i > 0:
+        i = i - 1
+        kn: int = a.n[sib[i] + 0]
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        v: int = -1
+        if tag == 1 and ast_name(cg, p, 0) == name:
+            v = a.n[p + 3]
+        elif tag == 3 and is_ident(cg, a.n[p + 0], name):
+            v = a.n[p + 1]
+        if v >= 0:
+            if a.n[v] == 11:
+                return pky(pk(a.n[v + 1], a.n[v + 2]))
+            return -1
+    return -1
+
+# `whileBodyEndsWithIncrement`: son deyim tam `idx = idx + 1`.
+def body_ends_with_inc(cg: Cg, body: int, idx: str) -> bool:
+    a: Ast = cg.a
+    n: int = pky(body)
+    if n == 0:
+        return False
+    kn: int = a.n[stmt_at(a, body, n - 1) + 0]
+    if a.n[kn] != 3:
+        return False
+    p: int = a.n[kn + 1]
+    if not is_ident(cg, a.n[p + 0], idx):
+        return False
+    v: int = a.n[p + 1]
+    if a.n[v] != 7:
+        return False
+    b: int = a.n[v + 1]
+    if a.n[b + 0] != 0 or not is_ident(cg, a.n[b + 1], idx):
+        return False
+    r: int = a.n[b + 2]
+    return a.n[r] == 0 and a.n[r + 1] == 1
+
+# `while` koşulu `idx < üst` ise indeks adı ("" = değil).
+def while_lt_index(cg: Cg, w: int) -> str:
+    a: Ast = cg.a
+    ce: int = a.n[w + 0]
+    if a.n[ce] != 7:
+        return ""
+    b: int = a.n[ce + 1]
+    if a.n[b + 0] != 9:
+        return ""
+    le: int = a.n[b + 1]
+    if a.n[le] != 5:
+        return ""
+    return ast_name(cg, le, 1)
+
+# `countedNonNegIndex` ("" = kanıt yok).
+def counted_nonneg_index(cg: Cg, sib: list[int], i: int, w: int) -> str:
+    a: Ast = cg.a
+    idx: str = while_lt_index(cg, w)
+    if idx == "" or not last_int_is_zero(cg, sib, i, idx):
+        return ""
+    body: int = sl_at(a, w, 1)
+    if not body_ends_with_inc(cg, body, idx) or bodies_have_nested_def(cg, body):
+        return ""
+    re: list[str] = []
+    collect_reassigned_range(cg, body, 0, pky(body) - 1, re)
+    if str_in(re, idx):
+        return ""
+    return idx
+
+# `findListIndexedByVar(Expr)`: gövdede `LISTE[idx]` biçimindeki ilk taban adı ("" = yok).
+def fli_stmts(cg: Cg, s: int, idx: str) -> str:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        r: str = ""
+        if tag == 0 or tag == 12:
+            r = fli_expr(cg, p, idx)
+        elif tag == 1:
+            r = fli_expr(cg, a.n[p + 3], idx)
+        elif tag == 3:
+            r = fli_expr(cg, a.n[p + 0], idx)
+            if r == "":
+                r = fli_expr(cg, a.n[p + 1], idx)
+        elif tag == 4:
+            r = fli_expr(cg, a.n[p + 0], idx)
+            if r == "":
+                r = fli_stmts(cg, sl_at(a, p, 1), idx)
+            ecs: int = sl_at(a, p, 3)
+            j: int = 0
+            while r == "" and j < pky(ecs):
+                ec: int = stmt_at(a, ecs, j)
+                r = fli_expr(cg, a.n[ec + 0], idx)
+                if r == "":
+                    r = fli_stmts(cg, sl_at(a, ec, 1), idx)
+                j = j + 1
+            if r == "" and a.n[p + 5] != -4611686018427387904:
+                r = fli_stmts(cg, sl_at(a, p, 5), idx)
+        elif tag == 5:
+            r = fli_expr(cg, a.n[p + 0], idx)
+            if r == "":
+                r = fli_stmts(cg, sl_at(a, p, 1), idx)
+        elif tag == 6:
+            r = fli_expr(cg, a.n[p + 2], idx)
+            if r == "":
+                r = fli_stmts(cg, sl_at(a, p, 3), idx)
+        elif tag == 11:
+            if p >= 0:
+                r = fli_expr(cg, p, idx)
+        if r != "":
+            return r
+    return ""
+
+def fli_list(cg: Cg, s: int, idx: str) -> str:
+    for i in range(pky(s)):
+        r: str = fli_expr(cg, stmt_at(cg.a, s, i), idx)
+        if r != "":
+            return r
+    return ""
+
+def fli_expr(cg: Cg, e: int, idx: str) -> str:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 4 or tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23 or tag == 5:
+        return ""
+    if tag == 21 or tag == 22 or tag == 19:
+        return ""
+    p: int = a.n[e + 1]
+    r: str = ""
+    if tag == 10:
+        io: int = a.n[p + 0]
+        ii: int = a.n[p + 1]
+        if a.n[io] == 5 and is_ident(cg, ii, idx):
+            return ast_name(cg, io, 1)
+        r = fli_expr(cg, io, idx)
+        if r != "":
+            return r
+        return fli_expr(cg, ii, idx)
+    if tag == 18:
+        r = fli_expr(cg, a.n[p + 0], idx)
+        for k in [a.n[p + 1], a.n[p + 2], a.n[p + 3]]:
+            if r == "" and k >= 0:
+                r = fli_expr(cg, k, idx)
+        return r
+    if tag == 6:
+        return fli_expr(cg, a.n[p + 1], idx)
+    if tag == 17:
+        return fli_expr(cg, a.n[p + 2], idx)
+    if tag == 16:
+        r = fli_expr(cg, a.n[p + 0], idx)
+        if r == "":
+            r = fli_expr(cg, a.n[p + 1], idx)
+        if r == "":
+            r = fli_expr(cg, a.n[p + 2], idx)
+        return r
+    if tag == 7:
+        r = fli_expr(cg, a.n[p + 1], idx)
+        if r == "":
+            r = fli_expr(cg, a.n[p + 2], idx)
+        return r
+    if tag == 8:
+        r = fli_expr(cg, a.n[p + 0], idx)
+        if r == "":
+            r = fli_list(cg, sl_at(a, p, 1), idx)
+        return r
+    if tag == 9:
+        return fli_expr(cg, a.n[p + 0], idx)
+    if tag == 11 or tag == 20:
+        return fli_list(cg, pk(a.n[e + 1], a.n[e + 2]), idx)
+    if tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            r = fli_expr(cg, a.n[dp + 0], idx)
+            if r == "":
+                r = fli_expr(cg, a.n[dp + 1], idx)
+            if r != "":
+                return r
+        return ""
+    if tag == 13 or tag == 14:
+        return fli_expr(cg, p, idx)
+    if tag == 15:
+        return fli_list(cg, sl_at(a, p, 4), idx)
+    return ""
+
+# `detectWhileBoundsElideCtx`: bağlamı `cg.be_list`/`cg.be_idx`e yazar (eşleşmezse boş).
+def detect_while_bounds(cg: Cg, sib: list[int], i: int, w: int) -> None:
+    a: Ast = cg.a
+    cg.be_list = ""
+    cg.be_idx = ""
+    idx: str = while_lt_index(cg, w)
+    if idx == "" or not last_int_is_zero(cg, sib, i, idx):
+        return
+    ce: int = a.n[w + 0]
+    re_: int = a.n[a.n[ce + 1] + 2]
+    body: int = sl_at(a, w, 1)
+    name: str = ""
+    if a.n[re_] == 8:
+        c: int = a.n[re_ + 1]
+        args: int = sl_at(a, c, 1)
+        if not is_ident(cg, a.n[c + 0], "len") or pky(args) != 1 or a.n[stmt_at(a, args, 0)] != 5:
+            return
+        name = ast_name(cg, stmt_at(a, args, 0), 1)
+        li: int = lv_find(cg, name)
+        if li < 0 or (cg.lv_heap[li] != HK_LIST and cg.lv_heap[li] != HK_STR):
+            return
+    elif a.n[re_] == 0:
+        name = fli_stmts(cg, body, idx)
+        if name == "":
+            return
+        lj: int = lv_find(cg, name)
+        if lj < 0 or cg.lv_heap[lj] != HK_LIST:
+            return
+        kl: int = last_list_lit_len(cg, sib, i, name)
+        if kl < 0 or kl != a.n[re_ + 1]:
+            return
+    else:
+        return
+    if not body_ends_with_inc(cg, body, idx) or bodies_have_nested_def(cg, body):
+        return
+    ra: list[str] = []
+    collect_reassigned(cg, body, ra)
+    if str_in(ra, name):
+        return
+    rb: list[str] = []
+    collect_reassigned_range(cg, body, 0, pky(body) - 1, rb)
+    if str_in(rb, idx):
+        return
+    cg.be_list = name
+    cg.be_idx = idx
+
+# `detectBoundsElideCtx` (`for i in range(len(xs))`).
+def detect_for_bounds(cg: Cg, f: int) -> None:
+    a: Ast = cg.a
+    cg.be_list = ""
+    cg.be_idx = ""
+    c: int = a.n[a.n[f + 2] + 1]
+    args: int = sl_at(a, c, 1)
+    if pky(args) != 1:
+        return
+    le: int = stmt_at(a, args, 0)
+    if a.n[le] != 8:
+        return
+    lc: int = a.n[le + 1]
+    largs: int = sl_at(a, lc, 1)
+    if not is_ident(cg, a.n[lc + 0], "len") or pky(largs) != 1:
+        return
+    la: int = stmt_at(a, largs, 0)
+    if a.n[la] != 5:
+        return
+    name: str = ast_name(cg, la, 1)
+    li: int = lv_find(cg, name)
+    if li < 0 or (cg.lv_heap[li] != HK_LIST and cg.lv_heap[li] != HK_STR):
+        return
+    body: int = sl_at(a, f, 3)
+    if bodies_have_nested_def(cg, body):
+        return
+    vn: str = ast_name(cg, f, 0)
+    ra: list[str] = []
+    collect_reassigned(cg, body, ra)
+    if str_in(ra, name) or str_in(ra, vn):
+        return
+    cg.be_list = name
+    cg.be_idx = vn
+
+# `boundsElideApplies`.
+def bounds_elide_applies(cg: Cg, oe: int, ie: int) -> bool:
+    a: Ast = cg.a
+    if cg.be_list == "" or a.n[oe] != 5 or a.n[ie] != 5:
+        return False
+    return ast_name(cg, oe, 1) == cg.be_list and ast_name(cg, ie, 1) == cg.be_idx
+
+# ---- satır taşıma (`planInvariantRows`): yalnız `list[list[T]]` tabanlı `base[i][k]` satırları ----
+class RW:
+    rb: list[str]
+    ri: list[str]
+    rn: list[int]
+    re: list[str]
+    blocked: bool
+
+    def __init__(self) -> None:
+        self.rb = []
+        self.ri = []
+        self.rn = []
+        self.re = []
+        self.blocked = False
+
+def rh_expr_blocks(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 8 or tag == 14 or tag == 13 or tag == 19 or tag == 21 or tag == 22:
+        return True
+    if tag == 4 or tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23 or tag == 5:
+        return False
+    p: int = a.n[e + 1]
+    if tag == 6:
+        return rh_expr_blocks(cg, a.n[p + 1])
+    if tag == 7:
+        return rh_expr_blocks(cg, a.n[p + 1]) or rh_expr_blocks(cg, a.n[p + 2])
+    if tag == 9:
+        return rh_expr_blocks(cg, a.n[p + 0])
+    if tag == 10:
+        return rh_expr_blocks(cg, a.n[p + 0]) or rh_expr_blocks(cg, a.n[p + 1])
+    if tag == 16:
+        return rh_expr_blocks(cg, a.n[p + 0]) or rh_expr_blocks(cg, a.n[p + 1]) or rh_expr_blocks(cg, a.n[p + 2])
+    if tag == 18:
+        if rh_expr_blocks(cg, a.n[p + 0]):
+            return True
+        for k in [a.n[p + 1], a.n[p + 2], a.n[p + 3]]:
+            if k >= 0 and rh_expr_blocks(cg, k):
+                return True
+        return False
+    if tag == 11 or tag == 20:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(el)):
+            if rh_expr_blocks(cg, stmt_at(a, el, i)):
+                return True
+        return False
+    if tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            if rh_expr_blocks(cg, a.n[dp + 0]) or rh_expr_blocks(cg, a.n[dp + 1]):
+                return True
+        return False
+    if tag == 15:
+        ga: int = sl_at(a, p, 4)
+        for i in range(pky(ga)):
+            if rh_expr_blocks(cg, stmt_at(a, ga, i)):
+                return True
+        return False
+    if tag == 17:
+        return rh_expr_blocks(cg, a.n[p + 2])
+    return False
+
+def rh_body_blocks(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 0 or tag == 12:
+            if rh_expr_blocks(cg, p):
+                return True
+        elif tag == 1:
+            if rh_expr_blocks(cg, a.n[p + 3]):
+                return True
+        elif tag == 3:
+            if a.n[a.n[p + 0]] != 5 or rh_expr_blocks(cg, a.n[p + 1]):
+                return True
+        elif tag == 4:
+            if rh_expr_blocks(cg, a.n[p + 0]) or rh_body_blocks(cg, sl_at(a, p, 1)):
+                return True
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                if rh_expr_blocks(cg, a.n[ec + 0]) or rh_body_blocks(cg, sl_at(a, ec, 1)):
+                    return True
+            if a.n[p + 5] != -4611686018427387904 and rh_body_blocks(cg, sl_at(a, p, 5)):
+                return True
+        elif tag == 5:
+            if rh_expr_blocks(cg, a.n[p + 0]) or rh_body_blocks(cg, sl_at(a, p, 1)):
+                return True
+        elif tag == 6:
+            if rh_expr_blocks(cg, a.n[p + 2]) or rh_body_blocks(cg, sl_at(a, p, 3)):
+                return True
+        elif tag == 11:
+            if p >= 0 and rh_expr_blocks(cg, p):
+                return True
+        else:
+            return True
+    return False
+
+def rh_op_throws(op: int) -> bool:
+    return op == 3 or op == 4 or op == 5 or op == 6 or op == 18 or op == 19
+
+def rh_expr_throws(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 8 or tag == 14 or tag == 13 or tag == 19 or tag == 21 or tag == 22 or tag == 9 or tag == 18 or tag == 10:
+        return True
+    if tag == 4 or tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23 or tag == 5:
+        return False
+    p: int = a.n[e + 1]
+    if tag == 6:
+        return rh_expr_throws(cg, a.n[p + 1])
+    if tag == 7:
+        return rh_op_throws(a.n[p + 0]) or rh_expr_throws(cg, a.n[p + 1]) or rh_expr_throws(cg, a.n[p + 2])
+    if tag == 16:
+        return rh_expr_throws(cg, a.n[p + 0]) or rh_expr_throws(cg, a.n[p + 1]) or rh_expr_throws(cg, a.n[p + 2])
+    if tag == 11 or tag == 20:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(el)):
+            if rh_expr_throws(cg, stmt_at(a, el, i)):
+                return True
+        return False
+    if tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            if rh_expr_throws(cg, a.n[dp + 0]) or rh_expr_throws(cg, a.n[dp + 1]):
+                return True
+        return False
+    if tag == 15:
+        ga: int = sl_at(a, p, 4)
+        for i in range(pky(ga)):
+            if rh_expr_throws(cg, stmt_at(a, ga, i)):
+                return True
+        return False
+    if tag == 17:
+        return rh_expr_throws(cg, a.n[p + 2])
+    return False
+
+def rh_body_throws(cg: Cg, s: int) -> bool:
+    for i in range(pky(s)):
+        if rh_stmt_throws(cg, stmt_at(cg.a, s, i)):
+            return True
+    return False
+
+def rh_stmt_throws(cg: Cg, st: int) -> bool:
+    a: Ast = cg.a
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag == 17 or tag == 18 or tag == 19:
+        return False
+    p: int = a.n[kn + 1]
+    if tag == 0:
+        return rh_expr_throws(cg, p)
+    if tag == 1:
+        return rh_expr_throws(cg, a.n[p + 3])
+    if tag == 3:
+        return rh_expr_throws(cg, a.n[p + 0]) or rh_expr_throws(cg, a.n[p + 1])
+    if tag == 11:
+        return p >= 0 and rh_expr_throws(cg, p)
+    if tag == 4:
+        if rh_expr_throws(cg, a.n[p + 0]) or rh_body_throws(cg, sl_at(a, p, 1)):
+            return True
+        ecs: int = sl_at(a, p, 3)
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            if rh_expr_throws(cg, a.n[ec + 0]) or rh_body_throws(cg, sl_at(a, ec, 1)):
+                return True
+        return a.n[p + 5] != -4611686018427387904 and rh_body_throws(cg, sl_at(a, p, 5))
+    if tag == 5:
+        return rh_expr_throws(cg, a.n[p + 0]) or rh_body_throws(cg, sl_at(a, p, 1))
+    if tag == 6:
+        return rh_expr_throws(cg, a.n[p + 2]) or rh_body_throws(cg, sl_at(a, p, 3))
+    if tag == 15 or tag == 16 or tag == 2:
+        return False
+    return True
+
+def rh_note(rw: RW, base: str, iv: str, node: int) -> None:
+    if rw.blocked or str_in(rw.re, base) or str_in(rw.re, iv) or len(rw.rb) >= 8:
+        return
+    for i in range(len(rw.rb)):
+        if rw.rb[i] == base and rw.ri[i] == iv:
+            return
+    rw.rb.append(base)
+    rw.ri.append(iv)
+    rw.rn.append(node)
+
+def rh_walk_expr(cg: Cg, rw: RW, e: int) -> None:
+    if rw.blocked:
+        return
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 8 or tag == 14 or tag == 13 or tag == 19 or tag == 21 or tag == 22:
+        rw.blocked = True
+        return
+    if tag == 4 or tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23 or tag == 5:
+        return
+    p: int = a.n[e + 1]
+    if tag == 10:
+        io: int = a.n[p + 0]
+        if a.n[io] == 10:
+            ip: int = a.n[io + 1]
+            ib: int = a.n[ip + 0]
+            ii: int = a.n[ip + 1]
+            if a.n[ib] == 5 and a.n[ii] == 5:
+                rh_note(rw, ast_name(cg, ib, 1), ast_name(cg, ii, 1), ip)
+                rh_walk_expr(cg, rw, a.n[p + 1])
+                rw.blocked = True
+                return
+        rh_walk_expr(cg, rw, io)
+        rh_walk_expr(cg, rw, a.n[p + 1])
+        rw.blocked = True
+    elif tag == 7:
+        op: int = a.n[p + 0]
+        rh_walk_expr(cg, rw, a.n[p + 1])
+        if op == 13 or op == 14:
+            rw.blocked = True
+            return
+        rh_walk_expr(cg, rw, a.n[p + 2])
+        if rh_op_throws(op):
+            rw.blocked = True
+    elif tag == 6:
+        rh_walk_expr(cg, rw, a.n[p + 1])
+    elif tag == 9:
+        rh_walk_expr(cg, rw, a.n[p + 0])
+        rw.blocked = True
+    elif tag == 16:
+        rh_walk_expr(cg, rw, a.n[p + 0])
+        rw.blocked = True
+    elif tag == 18:
+        rh_walk_expr(cg, rw, a.n[p + 0])
+        for k in [a.n[p + 1], a.n[p + 2], a.n[p + 3]]:
+            if k >= 0:
+                rh_walk_expr(cg, rw, k)
+        rw.blocked = True
+    elif tag == 11 or tag == 20:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(el)):
+            rh_walk_expr(cg, rw, stmt_at(a, el, i))
+    elif tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            rh_walk_expr(cg, rw, a.n[dp + 0])
+            rh_walk_expr(cg, rw, a.n[dp + 1])
+    elif tag == 15:
+        ga: int = sl_at(a, p, 4)
+        for i in range(pky(ga)):
+            rh_walk_expr(cg, rw, stmt_at(a, ga, i))
+    elif tag == 17:
+        rh_walk_expr(cg, rw, a.n[p + 2])
+
+def rh_walk_stmt(cg: Cg, rw: RW, st: int) -> None:
+    if rw.blocked:
+        return
+    a: Ast = cg.a
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    p: int = a.n[kn + 1]
+    if tag == 0:
+        rh_walk_expr(cg, rw, p)
+    elif tag == 1:
+        rh_walk_expr(cg, rw, a.n[p + 3])
+    elif tag == 3:
+        tg: int = a.n[p + 0]
+        if a.n[tg] != 5:
+            rh_walk_expr(cg, rw, tg)
+        rh_walk_expr(cg, rw, a.n[p + 1])
+    elif rh_stmt_throws(cg, st):
+        rw.blocked = True
+
+# `stmtContainsReturnOrRaise` / `stmtExitsThisLoop`.
+def rh_has_ret_raise(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 11 or tag == 12:
+            return True
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 4:
+            if rh_has_ret_raise(cg, sl_at(a, p, 1)):
+                return True
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                if rh_has_ret_raise(cg, sl_at(a, stmt_at(a, ecs, j), 1)):
+                    return True
+            if a.n[p + 5] != -4611686018427387904 and rh_has_ret_raise(cg, sl_at(a, p, 5)):
+                return True
+        elif tag == 5:
+            if rh_has_ret_raise(cg, sl_at(a, p, 1)):
+                return True
+        elif tag == 6:
+            if rh_has_ret_raise(cg, sl_at(a, p, 3)):
+                return True
+        elif tag == 13 or tag == 14:
+            return True
+    return False
+
+def rh_exits_loop(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        if rh_stmt_exits(cg, stmt_at(a, s, i)):
+            return True
+    return False
+
+def rh_stmt_exits(cg: Cg, st: int) -> bool:
+    a: Ast = cg.a
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag == 18 or tag == 19 or tag == 11 or tag == 12:
+        return True
+    if tag == 17:
+        return False
+    p: int = a.n[kn + 1]
+    if tag == 4:
+        if rh_exits_loop(cg, sl_at(a, p, 1)):
+            return True
+        ecs: int = sl_at(a, p, 3)
+        for j in range(pky(ecs)):
+            if rh_exits_loop(cg, sl_at(a, stmt_at(a, ecs, j), 1)):
+                return True
+        return a.n[p + 5] != -4611686018427387904 and rh_exits_loop(cg, sl_at(a, p, 5))
+    if tag == 5:
+        return rh_has_ret_raise(cg, sl_at(a, p, 1))
+    if tag == 6:
+        return rh_has_ret_raise(cg, sl_at(a, p, 3))
+    if tag == 13 or tag == 14:
+        return True
+    return False
+
+def lookup_hoisted(cg: Cg, base: str, idx: str) -> int:
+    i: int = len(cg.hr_base) - 1
+    while i >= 0:
+        if cg.hr_base[i] == base and cg.hr_idx[i] == idx:
+            return i
+        i = i - 1
+    return -1
+
+# `planInvariantRows`: taşınacak satırların iç `Index` düğümleri (`base[i]`).
+def plan_invariant_rows(cg: Cg, body: int) -> list[int]:
+    a: Ast = cg.a
+    rw: RW = RW()
+    collect_reassigned(cg, body, rw.re)
+    for i in range(pky(body)):
+        if rw.blocked:
+            break
+        st: int = stmt_at(a, body, i)
+        rh_walk_stmt(cg, rw, st)
+        if rh_stmt_exits(cg, st):
+            break
+    out: list[int] = []
+    for k in range(len(rw.rb)):
+        if len(out) >= 8:
+            break
+        if lookup_hoisted(cg, rw.rb[k], rw.ri[k]) >= 0:
+            continue
+        li: int = lv_find(cg, rw.rb[k])
+        if li < 0 or cg.lv_heap[li] != HK_LIST:
+            continue
+        t: TI = cg.lv_ti[li]
+        if t.eh < 0 or cg.ehs[t.eh].heap != HK_LIST:
+            continue
+        out.append(rw.rn[k])
+    return out
+
+def emit_planned_row_hoists(cg: Cg, rows: list[int]) -> None:
+    a: Ast = cg.a
+    for r in rows:
+        if len(cg.hr_base) >= 8:
+            return
+        v: Val = gen_index(cg, r)
+        cg.hr_base.append(ast_name(cg, a.n[r + 0], 1))
+        cg.hr_idx.append(ast_name(cg, a.n[r + 1], 1))
+        cg.hr_val.append(v)
+
 # `genWhile` (satır taşıma planı ve str uzunluk önbelleği yalnız indeksleme içeren gövdelerde devreye girer: 4.3c — burada indeksleme zaten kapsam dışı).
 def gen_while(cg: Cg, w: int) -> None:
     a: Ast = cg.a
+    hoist_mark: int = len(cg.hr_base)
+    body: int = sl_at(a, w, 1)
+    ce: int = a.n[w + 0]
+    planned: list[int] = []
+    if not (rh_expr_blocks(cg, ce) or rh_body_blocks(cg, body)):
+        planned = plan_invariant_rows(cg, body)
     cond_l: str = new_label(cg, "while_cond")
     body_l: str = new_label(cg, "while_body")
     end_l: str = new_label(cg, "while_end")
-    body: int = sl_at(a, w, 1)
+    back_l: str = cond_l
+    if len(planned) > 0:
+        back_l = new_label(cg, "while_back")
     scope: McSnap = mc_loop_scope(cg, body)
     jmp(cg, cond_l)
     label(cg, cond_l)
-    cv: Val = gen_expr(cg, a.n[w + 0])
-    jnz(cg, cv.text, body_l, end_l)
+    cv: Val = gen_expr(cg, ce)
+    if len(planned) == 0:
+        jnz(cg, cv.text, body_l, end_l)
+    else:
+        first_l: str = new_label(cg, "while_hoist")
+        jnz(cg, cv.text, first_l, end_l)
+        label(cg, first_l)
+        emit_planned_row_hoists(cg, planned)
+        jmp(cg, body_l)
     label(cg, body_l)
     cg.loop_brk.append(end_l)
-    cg.loop_cont.append(cond_l)
+    cg.loop_cont.append(back_l)
     gen_stmts(cg, body)
     cg.loop_brk.pop()
     cg.loop_cont.pop()
-    jmp(cg, cond_l)
+    jmp(cg, back_l)
+    if len(planned) > 0:
+        label(cg, back_l)
+        cb: Val = gen_expr(cg, ce)
+        jnz(cg, cb.text, body_l, end_l)
     label(cg, end_l)
     mc_restore(cg, scope)
+    while len(cg.hr_base) > hoist_mark:
+        cg.hr_base.pop()
+        cg.hr_idx.pop()
+        cg.hr_val.pop()
 
 # `rangeStepLiteral`: argüman yok -> 1; int / negatif int değişmezi -> değeri; çalışma zamanı adımı (sıfır denetimi `ValueError`: 4.5) kapsam dışı.
 def range_step(cg: Cg, args: int) -> int:
@@ -3930,6 +4739,9 @@ def gen_for_range(cg: Cg, f: int) -> None:
     mc_invalidate_slot(cg, slot)
     body: int = sl_at(a, f, 3)
     scope: McSnap = mc_loop_scope(cg, body)
+    sb_l: str = cg.be_list
+    sb_i: str = cg.be_idx
+    detect_for_bounds(cg, f)
     jmp(cg, cond_l)
     label(cg, cond_l)
     cur: str = new_temp(cg)
@@ -3955,6 +4767,8 @@ def gen_for_range(cg: Cg, f: int) -> None:
     store_l(cg, nx, slot)
     jmp(cg, cond_l)
     label(cg, end_l)
+    cg.be_list = sb_l
+    cg.be_idx = sb_i
     mc_restore(cg, scope)
 
 def gen_loop_jump(cg: Cg, is_break: bool) -> None:
@@ -6719,6 +7533,8 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
     for i in range(len(loose)):
+        cg.sib = loose
+        cg.sib_i = i
         gen_stmt(cg, loose[i])
     drain_function_arena(cg)
     release_all_locals(cg)

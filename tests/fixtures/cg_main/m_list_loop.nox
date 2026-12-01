@@ -1,0 +1,68 @@
+# Selfhost 4.4b-2d-2: `$main`de döngü içi liste indeksleme — `for ri in range(len(nums))` ve sayaçlı `while` (`len(...)` ya da bilinen
+# değişmez uzunluğu) sınır elemesi, sayaçlı `while`da negatif-olmayan indeks kanıtı (normalleştirme yok), elemesiz döngüde tam denetim,
+# `list[list[int]]` satır taşıma (döngü sonrası taşınmış satır bırakılır) (`while_hoist`/`while_back`), alan alıcılı `append` (`self.items.append`) ve `list[bool]` eklemesi; eleme/kanıt olmaması gereken döngüler.
+class Bag:
+    items: list[int]
+
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+
+nums: list[int] = [3, 1, 4, 1, 5]
+cnt: int = 0
+for ri in range(len(nums)):
+    cnt = cnt + nums[ri]
+print(cnt)
+ri = 0
+print(nums[ri])
+cj: int = 0
+while cj < len(nums):
+    cnt = cnt + nums[cj]
+    cj = cj + 1
+print(cnt)
+seq: list[int] = [7, 8, 9]
+mark: int = 0
+while mark < 3:
+    cnt = cnt + seq[mark]
+    mark = mark + 1
+print(cnt)
+w2: int = 0
+while w2 < 2:
+    cnt = cnt + seq[w2 + 1]
+    w2 = w2 + 1
+print(cnt)
+grid: list[list[int]] = [[1, 2], [3, 4]]
+sq: int = 0
+gi: int = 0
+while gi < 2:
+    gj: int = 0
+    while gj < 2:
+        sq = sq + grid[gi][gj]
+        gj = gj + 1
+    gi = gi + 1
+print(sq)
+gi = 1
+print(grid[gi][1])
+# Eleme/kanıt YOK: uzunluk değişmezi uyuşmuyor, döngüde yeniden atanan liste, adım 2, başlangıç 1.
+m2: int = 0
+while m2 < 2:
+    cnt = cnt + seq[m2]
+    m2 = m2 + 1
+alt: list[int] = [1, 2, 3]
+for q2 in range(len(alt)):
+    cnt = cnt + alt[q2]
+    alt = [5, 5, 5]
+st2: int = 0
+while st2 < len(nums):
+    cnt = cnt + nums[st2]
+    st2 = st2 + 2
+p1: int = 1
+while p1 < len(nums):
+    cnt = cnt + nums[p1]
+    p1 = p1 + 1
+print(cnt)
+holder: Bag = Bag([1])
+holder.items.append(2)
+print(len(holder.items))
+bits: list[bool] = [True]
+bits.append(False)
+print(bits[1])

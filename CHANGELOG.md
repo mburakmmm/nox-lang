@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.139] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2d-2 (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de döngü içi liste indekslemeyi üretir: `for i in range(len(xs))` ve sayaçlı `while` (`i: int = 0` … `i < len(xs)` ya da son değişmez listenin uzunluğu … son deyim `i = i + 1`) için sınır denetimi elemesi (`detectBoundsElideCtx`/`detectWhileBoundsElideCtx`), sayaçlı `while`da negatif-olmayan indeks kanıtı (`countedNonNegIndex`; normalleştirme yok), `list[list[T]]` döngü-değişmez satır taşıma (`planInvariantRows`/`emitPlannedRowHoists`: `while_hoist` girişi + `while_back` koşul tekrarı, döngü sonunda bırakma). Ayrıca alan alıcılı `append` (`self.items.append(x)`: liste işaretçisi alan adresinden yeniden yüklenir), dar depolama tipli eleman eklemesi (`list[bool]`; `convert` hedefi `elemValueQtype`), liste tipli alan okuma. Kapı: `cg_main/m_list_loop` (eleme/kanıt/taşıma olan ve olmaması gereken döngüler) iki backend'de birebir; `cg_main` 27/27; 18 yeni mutant (1 eşdeğer kaldırıldı) + v2.2.138'de bayatlayan 3 mutant çapası onarıldı.
+
 ## [2.2.138] - 2026-12-01
 
 ### Eklenenler
