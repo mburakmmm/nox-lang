@@ -30642,3 +30642,10 @@ Kullanıcı onayıyla (`project/selfhost-typecheck-devir-notu-2026-11-26.md` §8
 - **Satır taşıma:** `while` gövdesinin düz önekinde (hata üretebilecek ilk ifadeye, çağrıya, `and`/`or` sağ tarafına ya da döngüden çıkışa kadar) `base[i][k]` biçimindeki ve `base`/`i` gövdede atanmayan `list[list[T]]` satırları (en çok 8) koşul doğruyken `while_hoist` bloğunda bir kez yüklenir; geri dönüş `while_back`te koşulu yeniden üretir. Koşul ya da gövde çağrı/`del`/`assign` (kimlik dışı hedef) vb. içerirse plan boştur.
 - **`append`:** alıcı `obj.field` (sınıf örneği) ise liste işaretçisi alan adresinden yeniden yüklenir; dar depolama tipli eleman (`list[bool]` `b`) değer tipi `w` üzerinden dönüştürülür.
 - **Kapı:** `tests/fixtures/cg_main/m_list_loop.nox` iki backend'de `--expect main` birebir.
+
+### 3.572 v2.2.140 — Selfhost Aşama 4.4b-2d-3a: sözlük değişmez/yerelleri, `d[k]`, `len(d)` (2026-12-01)
+- **Değişmez:** `{k: v, ...}` anahtar ve değerleri sırayla üretilir (takma ad ise retain), `DictInfo` ilk çiftin tiplerinden kurulur; `nox_dict_new` + değer bırakma kurulumu (liste değerde `nox_dict_set_value_release` + `$List_*_release`, sözlük değerde `nox_dict_set_value_release_dict` + iç bileşim `anahtar_str<<2 | değer_str<<1 | değer_arc`) + çift başına `nox_dict_set` (yükler `extuw`/`cast` ile 8 bayta).
+- **Hedef tipli:** `{}` hedefin `DictInfo`suyla `nox_dict_new`; değer tipi liste/sözlük olan hedefte değer değişmezleri bu tipe hedefli üretilir (`{"a": []}`).
+- **`d[k]`:** varlık son-arama önbelleği satır içi yoklamasıyla (`dict_shared`/`last_idx`/`entries`; wasm'da doğrudan çağrı) denetlenir; yoksa `KeyError("key not found")` kurulur, satır yazılır, `nox_raise`, anahtar ve geçici taban bırakılır, yayılır. Okuma ödünçtür; geçici tabanda yığın değer (str/sınıf/liste/sözlük) bırakmadan önce retain edilir.
+- **`len(d)`:** `nox_dict_len`. Sözlük tipli yereller, argümanlar ve dönüşler `$main`de desteklenir; sözlüğe atama (`d[k] = v`), metodlar ve `in` sonraki dilimlerde.
+- **Kapı:** `tests/fixtures/cg_main/m_dict.nox` iki backend'de `--expect main` birebir.

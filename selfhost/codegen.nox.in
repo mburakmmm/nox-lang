@@ -1285,6 +1285,8 @@ class Val:
     elem_fixed: int
     # 4.4b-2d: büyüyebilen arena tutamacı (`Value.growable_arena`, "" = yok).
     ga: str
+    # 4.4b-2d-3: sözlük betimleyicisi (`Value.dict_info`, `Cg.dis` indeksi, -1 = yok).
+    di: int
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1298,6 +1300,7 @@ class Val:
         self.elem_is_str = False
         self.elem_fixed = -1
         self.ga = ""
+        self.di = -1
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
@@ -1307,6 +1310,7 @@ def val_ti(v: Val) -> TI:
     t.eh = v.eh
     t.elem_is_str = v.elem_is_str
     t.elem_fixed = v.elem_fixed
+    t.di = v.di
     return t
 
 def val_of_ti(text: str, t: TI) -> Val:
@@ -1317,6 +1321,7 @@ def val_of_ti(text: str, t: TI) -> Val:
     v.eh = t.eh
     v.elem_is_str = t.elem_is_str
     v.elem_fixed = t.elem_fixed
+    v.di = t.di
     return v
 
 def val_s(text: str, qt: int) -> Val:
@@ -1412,6 +1417,8 @@ def gen_expr(cg: Cg, e: int) -> Val:
         return gen_field_read(cg, a.n[e + 1])
     if tag == {{T:Expr.list_lit}}:
         return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]), e)
+    if tag == {{T:Expr.dict_lit}}:
+        return gen_dict_lit(cg, pk(a.n[e + 1], a.n[e + 2]), -1)
     if tag == {{T:Expr.index}}:
         return gen_index(cg, a.n[e + 1])
     if tag == {{T:Expr.unary}}:
@@ -1808,6 +1815,11 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
 # ---- 4.4b-2c listeler (`expr.genListLit`/`genEmptyListLit`, `Codegen.emitListHeaderInit`, `calls.genCall` `len` dalı) ----
 LIST_HEADER_SIZE: int = 24
 LIST_CAP_OFF: int = 8
+# `shared/abi_layout.zig` sözlük düzeni (`dict_inline`).
+DICT_ENTRIES_OFF: int = 0
+DICT_LAST_IDX_OFF: int = 56
+DICT_SHARED_OFF: int = 106
+DICT_ENTRY_VALUE_OFF: int = 8
 
 # `inlining.simpleLiteralListQtype` != null: tüm elemanlar aynı türden int/float/bool değişmezi.
 def simple_literal_list(cg: Cg, el: int) -> bool:
@@ -1840,6 +1852,13 @@ def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
         raise unsup(cg, "list:ternary-target")
     if a.n[e] == {{T:Expr.list_lit}} and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:
         return gen_empty_list_lit(cg, t, ga)
+    if a.n[e] == {{T:Expr.dict_lit}} and t.heap == HK_DICT:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        if pky(ps) == 0:
+            return gen_empty_dict_lit(cg, t)
+        # İç içe boş değişmez (`{"a": []}`): sözlüğün değer tipi değer değişmezlerine hedef olur.
+        if t.di >= 0 and cg.dis[t.di].val_ti >= 0:
+            return gen_dict_lit(cg, ps, cg.dis[t.di].val_ti)
     return gen_expr(cg, e)
 
 # `ga`: hedef yerelin büyüyebilen arenası (GG.18; "" = yok): `nox_arena_alloc`.
@@ -1980,6 +1999,8 @@ def gen_index(cg: Cg, ix: int) -> Val:
         obj = cg.hr_val[hv]
     else:
         obj = gen_expr(cg, oe)
+    if obj.heap == HK_DICT:
+        return gen_dict_get(cg, oe, obj, ie)
     if obj.heap != HK_LIST:
         raise unsup(cg, "index:kind")
     iv: Val = gen_expr(cg, ie)
@@ -2040,6 +2061,242 @@ def finish_list_index(cg: Cg, oe: int, obj: Val, it: str) -> Val:
         emit_inline_retain(cg, res, cg.ehs[obj.eh].heap)
     release_if_temporary(cg, oe, obj)
     return val_of_ti(res, elem_ti(cg, obj))
+
+# ---- 4.4b-2d-3a sözlük (`expr.genDictLit`/`genEmptyDictLit`, `calls.emitDictInstallValueRelease`, `stmt.genDictGet`, `dict_inline`) ----
+# `expr.toPayload`: değer 8 baytlık sözlük yüküne.
+def to_payload(cg: Cg, v: Val) -> Val:
+    q: int = v.qt
+    if q == QT_L:
+        return v
+    if q == QT_W or q == QT_B or q == QT_SB or q == QT_H or q == QT_SH:
+        t: str = new_temp(cg)
+        op1(cg, t, QT_L, "extuw", v.text)
+        return val_s(t, QT_L)
+    if q == QT_D:
+        t2: str = new_temp(cg)
+        op1(cg, t2, QT_L, "cast", v.text)
+        return val_s(t2, QT_L)
+    return val_s("0", QT_L)
+
+# `expr.fromPayload`
+def from_payload(cg: Cg, p: str, q: int) -> Val:
+    if q == QT_L:
+        return val_s(p, QT_L)
+    if q == QT_W or q == QT_B or q == QT_SB or q == QT_H or q == QT_SH:
+        t: str = new_temp(cg)
+        op1(cg, t, QT_W, "copy", p)
+        return val_s(t, QT_W)
+    if q == QT_D:
+        t2: str = new_temp(cg)
+        op1(cg, t2, QT_D, "cast", p)
+        return val_s(t2, QT_D)
+    return val_s("0", QT_NONE)
+
+# `abi.dictValueValue`: sözlükten okunan değerin betimleyicisi.
+def dict_value_value(cg: Cg, di: int, text: str, q: int) -> Val:
+    d: DI = cg.dis[di]
+    if d.val_ti >= 0 and (d.val_heap == HK_LIST or d.val_heap == HK_DICT):
+        v: Val = val_of_ti(text, cg.tis[d.val_ti])
+        v.qt = q
+        return v
+    h: int = HK_NONE
+    if d.val_is_str:
+        h = HK_STR
+    elif d.val_is_class:
+        h = HK_CLASS
+    r: Val = Val(text, q, h)
+    if d.val_is_class:
+        r.cls = d.val_cls
+    return r
+
+# `abi.typeInfoOfValue` (sözlük betimleyicisi için).
+def dict_val_ti(v: Val) -> TI:
+    t: TI = val_ti(v)
+    t.qt = v.qt
+    t.fixed = v.fixed
+    return t
+
+# `calls.emitDictInstallValueRelease`: liste/sözlük değerli sözlüğe değer bırakma işlevi kurulur.
+def emit_dict_install_value_release(cg: Cg, d: str, di: int) -> None:
+    dd: DI = cg.dis[di]
+    if dd.val_heap == HK_LIST:
+        vt: TI = cg.tis[dd.val_ti]
+        cg.ehs.append(EH(HK_LIST, "", vt.elem_qt, vt.eh, False, -1, -1))
+        fnm: str = release_fn_name_for(cg, len(cg.ehs) - 1)
+        call(cg, "", QT_NONE, "$nox_dict_set_value_release", [QT_L, QT_L], [d, "$" + fnm + "_release"])
+    elif dd.val_heap == HK_DICT:
+        it: TI = cg.tis[dd.val_ti]
+        if it.di < 0:
+            raise unsup(cg, "dict:inner-info")
+        inner: DI = cg.dis[it.di]
+        combo: int = 0
+        if inner.key_is_str:
+            combo = combo + 4
+        if inner.val_is_str:
+            combo = combo + 2
+        if dict_val_is_arc(inner):
+            combo = combo + 1
+        call(cg, "", QT_NONE, "$nox_dict_set_value_release_dict", [QT_L, QT_W], [d, str(combo)])
+
+# `genEmptyDictLit` (hedef tipli `{}`).
+def gen_empty_dict_lit(cg: Cg, t: TI) -> Val:
+    if t.di < 0:
+        raise unsup(cg, "dict:empty-no-info")
+    d: str = new_temp(cg)
+    call(cg, d, QT_L, "$nox_dict_new", [QT_L, QT_W], ["%rt", b01(cg.dis[t.di].key_is_str)])
+    emit_dict_install_value_release(cg, d, t.di)
+    v: Val = Val(d, QT_L, HK_DICT)
+    v.di = t.di
+    return v
+
+# `genDictLitHint` (`vh`: değer hedef tipi `Cg.tis` indeksi, -1 = yok).
+def gen_dict_lit(cg: Cg, ps: int, vh: int) -> Val:
+    a: Ast = cg.a
+    n: int = pky(ps)
+    if n == 0:
+        raise unsup(cg, "dict:empty-no-target")
+    kvs: list[Val] = []
+    vvs: list[Val] = []
+    for i in range(n):
+        dp: int = stmt_at(a, ps, i)
+        ke: int = a.n[dp + {{O:DictPair.key}}]
+        ve: int = a.n[dp + {{O:DictPair.value}}]
+        k0: Val = gen_expr(cg, ke)
+        kvs.append(retain_if_aliasing(cg, ke, k0))
+        v0: Val = val_s("0", QT_L)
+        if vh >= 0:
+            v0 = gen_expr_target_list(cg, ve, cg.tis[vh], "")
+        else:
+            v0 = gen_expr(cg, ve)
+        vvs.append(retain_if_aliasing(cg, ve, v0))
+    di: int = make_dict_info(cg, dict_val_ti(kvs[0]), dict_val_ti(vvs[0]))
+    dd: DI = cg.dis[di]
+    ks: str = b01(kvs[0].heap == HK_STR)
+    vs: str = b01(vvs[0].heap == HK_STR)
+    vc: str = b01(dict_val_is_arc(dd))
+    d: str = new_temp(cg)
+    call(cg, d, QT_L, "$nox_dict_new", [QT_L, QT_W], ["%rt", ks])
+    emit_dict_install_value_release(cg, d, di)
+    for i in range(n):
+        kp: Val = to_payload(cg, kvs[i])
+        vp: Val = to_payload(cg, vvs[i])
+        call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", d, ks, vs, vc, kp.text, vp.text])
+    r: Val = Val(d, QT_L, HK_DICT)
+    r.di = di
+    return r
+
+# `dict_inline.probe`: son-arama önbelleği isabet yoklaması; [isabet etiketi, yavaş etiket, girdi adresi].
+def dict_probe(cg: Cg, obj: str, key: str) -> list[str]:
+    hit: str = new_label(cg, "dict_hit")
+    slow: str = new_label(cg, "dict_slow")
+    c1: str = new_label(cg, "dict_chk")
+    c2: str = new_label(cg, "dict_chk")
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "add", obj, DICT_SHARED_OFF)
+    sh: str = new_temp(cg)
+    load_narrow(cg, sh, sa, "ub", False)
+    jnz(cg, sh, slow, c1)
+    label(cg, c1)
+    li: str = new_temp(cg)
+    la: str = new_temp(cg)
+    op2imm(cg, la, QT_L, "add", obj, DICT_LAST_IDX_OFF)
+    load_l(cg, li, la)
+    ln: str = new_temp(cg)
+    lna: str = new_temp(cg)
+    op2imm(cg, lna, QT_L, "add", obj, DICT_ENTRIES_OFF + 8)
+    load_l(cg, ln, lna)
+    inr: str = new_temp(cg)
+    op2(cg, inr, QT_W, "cultl", li, ln)
+    jnz(cg, inr, c2, slow)
+    label(cg, c2)
+    base: str = new_temp(cg)
+    load_l(cg, base, obj)
+    off: str = new_temp(cg)
+    op2imm(cg, off, QT_L, "shl", li, 4)
+    e: str = new_temp(cg)
+    op2(cg, e, QT_L, "add", base, off)
+    k: str = new_temp(cg)
+    load_l(cg, k, e)
+    eq: str = new_temp(cg)
+    op2(cg, eq, QT_W, "ceql", k, key)
+    jnz(cg, eq, hit, slow)
+    return [hit, slow, e]
+
+# `dict_inline.contains` (`.w` sonuç); wasm hedefinde doğrudan çağrı.
+def dict_contains(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
+    if is_wasm(cg):
+        call(cg, dst, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, ks, key])
+        return
+    pr: list[str] = dict_probe(cg, obj, key)
+    dn: str = new_label(cg, "dict_done")
+    label(cg, pr[0])
+    jmp(cg, dn)
+    label(cg, pr[1])
+    sv: str = new_temp(cg)
+    call(cg, sv, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, ks, key])
+    jmp(cg, dn)
+    label(cg, dn)
+    phi(cg, dst, QT_W, pr[0], "1", pr[1], sv)
+
+# `dict_inline.get` (`.l` yük).
+def dict_get_inline(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
+    if is_wasm(cg):
+        call(cg, dst, QT_L, "$nox_dict_get", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, ks, key])
+        return
+    pr: list[str] = dict_probe(cg, obj, key)
+    dn: str = new_label(cg, "dict_done")
+    label(cg, pr[0])
+    va: str = new_temp(cg)
+    op2imm(cg, va, QT_L, "add", pr[2], DICT_ENTRY_VALUE_OFF)
+    hv: str = new_temp(cg)
+    load_l(cg, hv, va)
+    jmp(cg, dn)
+    label(cg, pr[1])
+    sv: str = new_temp(cg)
+    call(cg, sv, QT_L, "$nox_dict_get", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, ks, key])
+    jmp(cg, dn)
+    label(cg, dn)
+    phi(cg, dst, QT_L, pr[0], hv, pr[1], sv)
+
+# `stmt.genDictGet`: varlık denetimi + `KeyError` (soğuk olmayan dal; Zig `qbeJnz`) + ödünç okuma (geçici tabanda yığın değeri retain).
+def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
+    if obj.di < 0:
+        raise unsup(cg, "dict:no-info")
+    dd: DI = cg.dis[obj.di]
+    kv0: Val = gen_expr(cg, ke)
+    kp: Val = to_payload(cg, kv0)
+    ks: str = b01(dd.key_is_str)
+    ct: str = new_temp(cg)
+    dict_contains(cg, ct, obj.text, ks, kp.text)
+    el: str = new_label(cg, "dict_get_err")
+    okl: str = new_label(cg, "dict_get_ok")
+    jnz(cg, ct, okl, el)
+    label(cg, el)
+    msg: Val = Val(emit_string_literal_text(cg, "key not found"), QT_L, HK_STR)
+    msg.pinned = True
+    kci: int = rc_cls(cg, "KeyError")
+    if kci < 0:
+        raise unsup(cg, "index:no-keyerror")
+    ko: Val = construct_from_values(cg, "KeyError", cg.cis[kci], -1, [msg], "", "")
+    exc_line_store(cg, ko.text, "KeyError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ko.text, str(cg.raise_line)])
+    release_if_temporary(cg, ke, kv0)
+    release_if_temporary(cg, oe, obj)
+    emit_propagate_body(cg)
+    label(cg, okl)
+    pt: str = new_temp(cg)
+    dict_get_inline(cg, pt, obj.text, ks, kp.text)
+    cv: Val = from_payload(cg, pt, dd.val_qt)
+    release_if_temporary(cg, ke, kv0)
+    if is_temporary_expr(cg, oe):
+        if dd.val_is_str:
+            emit_inline_retain(cg, cv.text, HK_STR)
+        elif dd.val_is_class:
+            emit_inline_retain(cg, cv.text, HK_CLASS)
+        elif dd.val_heap == HK_LIST or dd.val_heap == HK_DICT:
+            emit_inline_retain(cg, cv.text, dd.val_heap)
+    release_if_temporary(cg, oe, obj)
+    return dict_value_value(cg, obj.di, cv.text, cv.qt)
 
 # `calls.genListAppend` (yerel liste alıcısı; alan/global alıcı ve dar depolama tipli eleman sonraki dilimde).
 def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
@@ -2130,10 +2387,14 @@ def gen_len(cg: Cg, c: int) -> Val:
         raise unsup(cg, "len:arity")
     e: int = stmt_at(a, args, 0)
     v: Val = gen_expr(cg, e)
-    if v.heap != HK_LIST:
+    if v.heap != HK_LIST and v.heap != HK_DICT:
         raise unsup(cg, "len:kind")
     r: str = new_temp(cg)
-    load_l(cg, r, v.text)
+    if v.heap == HK_DICT:
+        # v1.149.0: `len(d)` = `d.len()`.
+        call(cg, r, QT_L, "$nox_dict_len", [QT_L], [v.text])
+    else:
+        load_l(cg, r, v.text)
     release_if_temporary(cg, e, v)
     return val_s(r, QT_L)
 
@@ -2202,6 +2463,8 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HK_CLASS
     if t.heap == HK_LIST:
         return HK_LIST
+    if t.heap == HK_DICT:
+        return HK_DICT
     raise unsup(cg, "call:heap-kind")
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
@@ -3739,7 +4002,7 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + {{O:VarDecl.type_expr}}])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST:
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT:
                 raise unsup(cg, "local:heap")
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
