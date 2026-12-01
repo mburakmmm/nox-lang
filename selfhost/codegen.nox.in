@@ -1540,6 +1540,320 @@ def gen_call(cg: Cg, c: int) -> Val:
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
 
+# ---- 4.4b-2d-3f `xs[i] = v` (`stmt.genListAssign`) ve liste metodları (`calls.genList*`: sort/pop/reverse/clear/copy/insert/remove/index/count) ----
+# `genListAssign`: önce değer (eleman tipine hedefli; takma ad retain), sonra indeks, uzunluk + sınır denetimi (`IndexError`; değer ve geçici taban
+# bırakılır); yığın elemanda eski eleman okunur, yenisi yazılır, eski bırakılır.
+def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
+    a: Ast = cg.a
+    oe: int = a.n[ix + {{O:Index.obj}}]
+    ie: int = a.n[ix + {{O:Index.index}}]
+    tgt: TI = elem_ti(cg, obj)
+    lv0: Val = val_s("0", QT_L)
+    if a.n[ve] == {{T:Expr.none_lit}} and tgt.heap != HK_NONE:
+        lv0 = val_of_ti("0", tgt)
+    else:
+        lv0 = gen_expr_target_list(cg, ve, tgt, "")
+    val: Val = convert(cg, retain_if_aliasing(cg, ve, lv0), obj.elem_qt)
+    vo: Val = Val(val.text, val.qt, val.heap)
+    vo.cls = val.cls
+    vo.elem_qt = val.elem_qt
+    vo.eh = val.eh
+    vo.elem_is_str = val.elem_is_str
+    vo.elem_fixed = val.elem_fixed
+    vo.di = val.di
+    vo.pinned = val.pinned
+    vo.fresh = True
+    iv: Val = gen_expr(cg, ie)
+    lt: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_l(cg, lt, obj.text)
+    cg.mem_tag = 0
+    it: str = normalize_neg_index(cg, ie, iv.text, lt)
+    aob: str = new_temp(cg)
+    op2(cg, aob, QT_W, "cugel", it, lt)
+    el: str = new_label(cg, "list_assign_err")
+    okl: str = new_label(cg, "list_assign_ok")
+    jnz_cold(cg, aob, el, okl)
+    cs: int = begin_cold(cg)
+    label(cg, el)
+    msg: Val = Val(emit_string_literal_text(cg, "list index out of range"), QT_L, HK_STR)
+    msg.pinned = True
+    ici: int = rc_cls(cg, "IndexError")
+    if ici < 0:
+        raise unsup(cg, "index:no-indexerror")
+    io: Val = construct_from_values(cg, "IndexError", cg.cis[ici], -1, [msg], "", "")
+    exc_line_store(cg, io.text, "IndexError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", io.text, str(cg.raise_line)])
+    release_if_temporary(cg, oe, obj)
+    release_if_temporary(cg, ve, vo)
+    emit_propagate_body(cg)
+    stash_cold(cg, cs)
+    label(cg, okl)
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, obj.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    needs: bool = obj.elem_is_str or (obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap))
+    if needs:
+        old: str = new_temp(cg)
+        load_l(cg, old, ad)
+        store(cg, obj.elem_qt, val.text, ad)
+        release_value_if_set(cg, old, list_elem_rel_ti(cg, obj))
+    else:
+        cg.mem_tag = 2
+        store(cg, obj.elem_qt, val.text, ad)
+        cg.mem_tag = 0
+    release_if_temporary(cg, oe, obj)
+
+# Eleman bırakma tipi (`releaseValueIfSet(eh.heap, eh.elem_qtype, eh.class_name, eh.nested, eh.dict_info)`; `eh` yoksa str).
+def list_elem_rel_ti(cg: Cg, obj: Val) -> TI:
+    if obj.eh < 0:
+        return TI(QT_L, HK_STR)
+    h: EH = cg.ehs[obj.eh]
+    t: TI = TI(QT_L, h.heap)
+    t.cls = h.cls
+    t.elem_qt = h.elem_qt
+    t.eh = h.nested
+    t.elem_is_str = h.elem_is_str
+    t.di = h.di
+    return t
+
+# `releaseListElem`: yalnız `eh` yığın yönetimliyse.
+def release_list_elem(cg: Cg, obj: Val, elem: str) -> None:
+    if obj.eh < 0 or not is_heap_managed(cg.ehs[obj.eh].heap):
+        return
+    release_value_if_set(cg, elem, list_elem_rel_ti(cg, obj))
+
+# `listKindLit`: 0 skaler, 1 `str`, 2 ARC işaretçisi.
+def list_kind_lit(cg: Cg, obj: Val) -> str:
+    if obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):
+        if cg.ehs[obj.eh].heap == HK_STR:
+            return "1"
+        return "2"
+    if obj.elem_is_str:
+        return "1"
+    return "0"
+
+# `loadListElemValueAt`
+def load_elem_at(cg: Cg, obj: Val, idx: str) -> Val:
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, idx, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, obj.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    raw: str = new_temp(cg)
+    load_list_elem(cg, raw, obj.elem_qt, ad)
+    return val_of_ti(raw, elem_ti(cg, obj))
+
+def val_none() -> Val:
+    return val_s("0", QT_NONE)
+
+# `genMethodCall` liste dalı (adı tanınmayan metod `append`e gider).
+def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    if m == "append":
+        return gen_list_append(cg, oe, obj, args)
+    if cg.conc:
+        raise unsup(cg, "list-method:dyn-share")
+    esz: str = str(qt_size(obj.elem_qt))
+    if m == "sort":
+        if pky(args) != 0:
+            raise unsup(cg, "sort:args")
+        lt: str = new_temp(cg)
+        load_l(cg, lt, obj.text)
+        dt: str = emit_list_data(cg, obj.text)
+        fsym: str = "$nox_list_sort_int"
+        if obj.elem_qt == QT_D:
+            fsym = "$nox_list_sort_float"
+        elif obj.elem_is_str:
+            fsym = "$nox_list_sort_str"
+        call(cg, "", QT_NONE, fsym, [QT_L, QT_L], [dt, lt])
+        release_if_temporary(cg, oe, obj)
+        return val_none()
+    if m == "pop":
+        if pky(args) == 1:
+            return gen_list_pop_at(cg, oe, obj, stmt_at(a, args, 0))
+        return gen_list_pop(cg, oe, obj)
+    if m == "reverse":
+        call(cg, "", QT_NONE, "$nox_list_reverse", [QT_L, QT_L], [obj.text, esz])
+        release_if_temporary(cg, oe, obj)
+        return val_none()
+    if m == "clear":
+        gen_list_clear(cg, obj)
+        release_if_temporary(cg, oe, obj)
+        return val_none()
+    if m == "copy":
+        ct: str = new_temp(cg)
+        call(cg, ct, QT_L, "$nox_list_copy", [QT_L, QT_L, QT_L, QT_W], ["%rt", obj.text, esz, list_kind_lit(cg, obj)])
+        release_if_temporary(cg, oe, obj)
+        fv: Val = val_of_ti(ct, val_ti(obj))
+        fv.qt = QT_L
+        return fv
+    if m == "insert":
+        if pky(args) != 2:
+            raise unsup(cg, "insert:args")
+        ix0: Val = convert(cg, gen_expr(cg, stmt_at(a, args, 0)), QT_L)
+        gen_list_append_e(cg, oe, obj, stmt_at(a, args, 1))
+        fr: Val = gen_expr(cg, oe)
+        call(cg, "", QT_NONE, "$nox_list_move_last", [QT_L, QT_L, QT_L], [fr.text, ix0.text, esz])
+        release_if_temporary(cg, oe, fr)
+        return val_none()
+    if m == "remove" or m == "index" or m == "count":
+        return gen_list_search(cg, oe, obj, m, args)
+    return gen_list_append(cg, oe, obj, args)
+
+# `genListPop`: boşsa soğuk `IndexError`; `len` önce azaltılır, son eleman (sahipliği çağırana geçer) okunur.
+def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
+    lt: str = new_temp(cg)
+    load_l(cg, lt, obj.text)
+    em: str = new_temp(cg)
+    op2imm(cg, em, QT_W, "ceql", lt, 0)
+    el: str = new_label(cg, "list_pop_err")
+    okl: str = new_label(cg, "list_pop_ok")
+    jnz_cold(cg, em, el, okl)
+    cs: int = begin_cold(cg)
+    label(cg, el)
+    msg: Val = Val(emit_string_literal_text(cg, "cannot pop from an empty list"), QT_L, HK_STR)
+    msg.pinned = True
+    ici: int = rc_cls(cg, "IndexError")
+    if ici < 0:
+        raise unsup(cg, "index:no-indexerror")
+    io: Val = construct_from_values(cg, "IndexError", cg.cis[ici], -1, [msg], "", "")
+    exc_line_store(cg, io.text, "IndexError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", io.text, str(cg.raise_line)])
+    release_if_temporary(cg, oe, obj)
+    emit_propagate_body(cg)
+    stash_cold(cg, cs)
+    label(cg, okl)
+    nl: str = new_temp(cg)
+    op2imm(cg, nl, QT_L, "sub", lt, 1)
+    store_l(cg, nl, obj.text)
+    bo: str = new_temp(cg)
+    op2imm(cg, bo, QT_L, "mul", nl, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, obj.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    res: str = new_temp(cg)
+    load_list_elem(cg, res, obj.elem_qt, ad)
+    release_if_temporary(cg, oe, obj)
+    return val_of_ti(res, elem_ti(cg, obj))
+
+# `genListPopAt` + `emitListRemoveAtChecked`.
+def gen_list_pop_at(cg: Cg, oe: int, obj: Val, ie: int) -> Val:
+    ix: Val = convert(cg, gen_expr(cg, ie), QT_L)
+    lt: str = new_temp(cg)
+    load_l(cg, lt, obj.text)
+    it: str = normalize_neg_index(cg, ie, ix.text, lt)
+    bad: str = new_temp(cg)
+    op2(cg, bad, QT_W, "cugel", it, lt)
+    emit_cold_error(cg, bad, "IndexError", "list index out of range", [oe], [obj])
+    ev: Val = load_elem_at(cg, obj, it)
+    call(cg, "", QT_NONE, "$nox_list_remove_at", [QT_L, QT_L, QT_L], [obj.text, it, str(qt_size(obj.elem_qt))])
+    release_if_temporary(cg, oe, obj)
+    return ev
+
+# `genListClear` (yığın elemanlar tek tek bırakılır, `len` 0).
+def gen_list_clear(cg: Cg, obj: Val) -> None:
+    if obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):
+        isl: str = new_temp(cg)
+        alloc(cg, isl, 8, 8)
+        store_imm_l(cg, 0, isl)
+        lt: str = new_temp(cg)
+        load_l(cg, lt, obj.text)
+        cl: str = new_label(cg, "clear_cond")
+        bl: str = new_label(cg, "clear_body")
+        dl: str = new_label(cg, "clear_done")
+        jmp(cg, cl)
+        label(cg, cl)
+        ix: str = new_temp(cg)
+        load_l(cg, ix, isl)
+        cont: str = new_temp(cg)
+        op2(cg, cont, QT_W, "csltl", ix, lt)
+        jnz(cg, cont, bl, dl)
+        label(cg, bl)
+        ev: Val = load_elem_at(cg, obj, ix)
+        release_list_elem(cg, obj, ev.text)
+        i2: str = new_temp(cg)
+        op2imm(cg, i2, QT_L, "add", ix, 1)
+        store_l(cg, i2, isl)
+        jmp(cg, cl)
+        label(cg, dl)
+    store_imm_l(cg, 0, obj.text)
+
+# `genListSearchOp`: `remove`/`index` bulunamazsa `ValueError`; `remove` elemanı bırakır.
+def gen_list_search(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    if pky(args) != 1:
+        raise unsup(cg, "list-search:args")
+    xe: int = stmt_at(a, args, 0)
+    x: Val = gen_expr(cg, xe)
+    if m == "count":
+        n: str = emit_list_count(cg, obj, x)
+        release_if_temporary(cg, xe, x)
+        release_if_temporary(cg, oe, obj)
+        return val_s(n, QT_L)
+    ix: str = emit_list_find(cg, obj, x)
+    bad: str = new_temp(cg)
+    op2imm(cg, bad, QT_W, "csltl", ix, 0)
+    msg: str = "list.index(x): x is not in the list"
+    if m == "remove":
+        msg = "list.remove(x): x is not in the list"
+    emit_cold_error(cg, bad, "ValueError", msg, [oe, xe], [obj, x])
+    if m == "remove":
+        ev: Val = load_elem_at(cg, obj, ix)
+        call(cg, "", QT_NONE, "$nox_list_remove_at", [QT_L, QT_L, QT_L], [obj.text, ix, str(qt_size(obj.elem_qt))])
+        release_list_elem(cg, obj, ev.text)
+        release_if_temporary(cg, xe, x)
+        release_if_temporary(cg, oe, obj)
+        return val_none()
+    release_if_temporary(cg, xe, x)
+    release_if_temporary(cg, oe, obj)
+    return val_s(ix, QT_L)
+
+# `emitListCount`
+def emit_list_count(cg: Cg, coll: Val, x: Val) -> str:
+    isl: str = new_temp(cg)
+    alloc(cg, isl, 8, 8)
+    csl: str = new_temp(cg)
+    alloc(cg, csl, 8, 8)
+    store_imm_l(cg, 0, isl)
+    store_imm_l(cg, 0, csl)
+    lt: str = new_temp(cg)
+    load_l(cg, lt, coll.text)
+    cl: str = new_label(cg, "count_cond")
+    bl: str = new_label(cg, "count_body")
+    il: str = new_label(cg, "count_inc")
+    nl: str = new_label(cg, "count_next")
+    dl: str = new_label(cg, "count_done")
+    jmp(cg, cl)
+    label(cg, cl)
+    ix: str = new_temp(cg)
+    load_l(cg, ix, isl)
+    ccm: str = new_temp(cg)
+    op2(cg, ccm, QT_W, "csltl", ix, lt)
+    jnz(cg, ccm, bl, dl)
+    label(cg, bl)
+    ev: Val = load_elem_at(cg, coll, ix)
+    eq: str = emit_value_eq(cg, ev, x)
+    jnz(cg, eq, il, nl)
+    label(cg, il)
+    c0: str = new_temp(cg)
+    load_l(cg, c0, csl)
+    c1: str = new_temp(cg)
+    op2imm(cg, c1, QT_L, "add", c0, 1)
+    store_l(cg, c1, csl)
+    jmp(cg, nl)
+    label(cg, nl)
+    i2: str = new_temp(cg)
+    op2imm(cg, i2, QT_L, "add", ix, 1)
+    store_l(cg, i2, isl)
+    jmp(cg, cl)
+    label(cg, dl)
+    res: str = new_temp(cg)
+    load_l(cg, res, csl)
+    return res
+
 # ---- 4.4b-2d-3e `d[k] = v` (`stmt.genAssign` `.index` dalı, `genDictAssign`, `dict_inline.setScalar`) ve `in` (`expr.genIn`, `emitListFind`) ----
 def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
     a: Ast = cg.a
@@ -1547,7 +1861,8 @@ def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
         raise unsup(cg, "assign:dyn-share")
     obj: Val = gen_expr(cg, a.n[ix + {{O:Index.obj}}])
     if obj.heap == HK_LIST:
-        raise unsup(cg, "assign:list-index")
+        gen_list_assign(cg, obj, ix, ve)
+        return
     gen_dict_assign(cg, obj, ix, ve)
 
 # `genDictAssign`: önce değer (hedef tipli; takma ad retain), sonra anahtar; skaler anahtar/değerde satır içi önbellek güncellemesi.
@@ -2566,8 +2881,8 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     obj: Val = gen_expr(cg, oe)
     if obj.heap == HK_STR:
         return gen_str_method(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
-    if obj.heap == HK_LIST and ast_name(cg, att, {{O:Attribute.attr}}) == "append":
-        return gen_list_append(cg, oe, obj, args)
+    if obj.heap == HK_LIST:
+        return gen_list_method(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
     if obj.heap != HK_CLASS:
         raise unsup(cg, "method:recv-kind")
     ci: int = ci_find(cg, obj.cls)
@@ -2770,6 +3085,7 @@ def elem_ti(cg: Cg, v: Val) -> TI:
         t.elem_qt = h.elem_qt
         t.eh = h.nested
         t.elem_is_str = h.elem_is_str
+        t.di = h.di
     elif v.elem_is_str:
         t.heap = HK_STR
     t.fixed = v.elem_fixed
@@ -3330,9 +3646,13 @@ def gen_str_index(cg: Cg, oe: int, ie: int, obj: Val, cop: int, ch: int) -> Val:
 
 # `calls.genListAppend` (yerel liste alıcısı; alan/global alıcı ve dar depolama tipli eleman sonraki dilimde).
 def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
-    a: Ast = cg.a
     if pky(args) != 1:
         raise unsup(cg, "append:arity")
+    return gen_list_append_e(cg, oe, obj, stmt_at(cg.a, args, 0))
+
+# `genListAppend` çekirdeği (`ae`: eklenen değerin ifadesi; `insert` de kullanır).
+def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
+    a: Ast = cg.a
     if cg.conc:
         raise unsup(cg, "append:dyn-share")
     recv: str = ""
@@ -3350,7 +3670,6 @@ def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
                         op2imm(cg, recv, QT_L, "add", base.text, cg.cis[bci].f_off[bfi])
     elif a.n[oe] != {{T:Expr.identifier}}:
         raise unsup(cg, "append:recv")
-    ae: int = stmt_at(a, args, 0)
     v0: Val = gen_expr_target_list(cg, ae, elem_ti(cg, obj), "")
     v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)
     esz: int = qt_size(obj.elem_qt)

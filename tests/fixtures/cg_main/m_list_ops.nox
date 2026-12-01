@@ -1,0 +1,52 @@
+# Selfhost 4.4b-2d-3f: `$main`de `xs[i] = v` (`genListAssign`: değer-önce sırası, sınır denetimi + `IndexError` soğuk yolu, negatif indeks,
+# yığın elemanda eski elemanın bırakılması, hedef tipli boş değişmez) ve liste metodları: `sort` (int/float/str), `pop()`/`pop(i)`, `reverse`,
+# `clear` (yığın elemanlar tek tek bırakılır), `copy`, `insert`, `remove`/`index`/`count` (`ValueError` soğuk yolu). Geçici alıcı bırakılır.
+def mk() -> list[int]:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return [4, 2, 9]
+
+zz_xs: list[int] = [5, 1, 4]
+zz_xs[0] = 7
+zz_xs[0 - 1] = 8
+print(zz_xs[0] + zz_xs[2])
+zz_ws: list[str] = ["b", "a", "c"]
+zz_nw: str = "z"
+zz_ws[1] = zz_nw
+zz_ws[2] = "q" + "r"
+print(zz_ws[1])
+zz_ll: list[list[int]] = [[1]]
+zz_ll[0] = []
+print(len(zz_ll[0]))
+zz_bs: list[bool] = [True, False]
+zz_bs[1] = True
+print(zz_bs[1])
+zz_xs.sort()
+print(zz_xs[0])
+zz_fs: list[float] = [2.5, 1.5]
+zz_fs.sort()
+print(zz_fs[0])
+zz_ws.sort()
+print(zz_ws[0])
+print(zz_xs.pop())
+zz_top: str = zz_ws.pop()
+print(zz_top)
+print(zz_xs.pop(0))
+zz_xs.reverse()
+zz_cp: list[str] = zz_ws.copy()
+print(len(zz_cp))
+zz_ws.clear()
+print(len(zz_ws))
+zz_xs.insert(0, 3)
+zz_xs.insert(0 - 1, 6)
+print(zz_xs[0])
+zz_cp.remove("qr")
+print(len(zz_cp))
+zz_ns: list[int] = [1, 2, 2, 3]
+print(zz_ns.index(2))
+print(zz_ns.count(2))
+zz_ns.remove(1)
+print(len(zz_ns))
+print(mk().pop())
+mk().sort()
