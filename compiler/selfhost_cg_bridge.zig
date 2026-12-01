@@ -16,6 +16,8 @@ pub const Mode = enum(i64) {
     per_fn = 1,
     /// Çağrı analizi dökümü (`cg-diff analysis`, 4.4a; `codegen.writeCallAnalysis` ile aynı metin).
     analysis = 2,
+    /// `explain` kayıtları (`cg-diff explain`, 4.4c-2; `writeExplainRecords` metni, yol yerine `<file>`). Bayrak sözcüğü = kullanıcı deyim sayısı.
+    explain = 3,
 };
 
 pub const Result = union(enum) {
@@ -38,6 +40,17 @@ pub fn optFlags(opts: frontend.EmitOptions) i64 {
 pub fn emit(a: std.mem.Allocator, nrt: glue.Runtime, flat: ast_flat.Flat, mode: Mode, opts: frontend.EmitOptions) !Result {
     const api = nrt.codegen();
     const st = api.emit(@intFromEnum(mode), flat.body_start, flat.body_len, optFlags(opts));
+    return switch (st) {
+        0 => .{ .ir = try api.text(a, 0) },
+        2 => .{ .unsupported = try api.text(a, 1) },
+        else => error.InternalError,
+    };
+}
+
+/// Kip 3: `explain` metni (`user_len` = modül gövdesinin sonundaki kullanıcı deyimleri; öncesi prelude).
+pub fn emitExplain(a: std.mem.Allocator, nrt: glue.Runtime, flat: ast_flat.Flat, user_len: usize) !Result {
+    const api = nrt.codegen();
+    const st = api.emit(@intFromEnum(Mode.explain), flat.body_start, flat.body_len, @intCast(user_len));
     return switch (st) {
         0 => .{ .ir = try api.text(a, 0) },
         2 => .{ .unsupported = try api.text(a, 1) },

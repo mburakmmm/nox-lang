@@ -1419,7 +1419,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
                     continue;
                 };
             },
-            .explain => zigExplainText(aa, zmod, user_mod.body.len, backend, path) catch {
+            .explain => zigExplainText(aa, zmod, user_mod.body.len, backend, "<file>") catch {
                 zig_err += 1;
                 if (list) try out.print("ZIG_ERR {s}\n", .{path});
                 continue;
@@ -1436,14 +1436,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox checker error: {t}\n", .{ sub, path, err });
             continue;
         };
-        if (kind == .explain) {
-            // K4: Nox sahiplik analizi + `explain` dilim 4.4'te; araç ve referans hattı 4.0'dan beri hazır.
-            unsupported += 1;
-            try why_hist.put(why_arena.allocator(), "explain:ownership-4.4", (why_hist.get("explain:ownership-4.4") orelse 0) + 1);
-            if (list) try out.print("UNSUPPORTED {s}: explain:ownership-4.4\n", .{path});
-            continue;
-        }
-        const res = cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, .{}) catch |err| {
+        // 4.4c-2: `explain` Nox kip 3 (yol `<file>` etiketiyle; kullanıcı deyim sayısı prelude sınırını verir).
+        const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, .{})) catch |err| {
             nox_err += 1;
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
             continue;

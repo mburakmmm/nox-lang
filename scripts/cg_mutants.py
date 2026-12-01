@@ -19,6 +19,8 @@ GATES = [
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--expect", "*_eq", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox", "tests/fixtures/cg_class/k_[!a]*.nox"],
     # 4.4a-1: çağrı analizi dökümü (`must_not_raise`/`heap_readonly`/özyineleme/satır içi; sembol başına satır + çağrılanlar).
     ["{BIN}", "cg-diff", "analysis", "--summary", "tests/fixtures/cg_call/*.nox"],
+    # 4.4c-2: yerel tahsis kararları (`explain` metni).
+    ["{BIN}", "cg-diff", "explain", "--summary", "tests/fixtures/cg_call/*.nox", "tests/golden/ownership_cases/*.nox"],
 ]
 
 CG = "codegen.nox"
@@ -298,17 +300,34 @@ MUTANTS = [
     ("len-release", CG, "    load_l(cg, r, v.text)\n    release_if_temporary(cg, e, v)\n    return val_s(r, QT_L)", "    load_l(cg, r, v.text)\n    return val_s(r, QT_L)"),
     ("store-narrow", CG, "    if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:\n        store_narrow(", "    if qt == QT_H or qt == QT_SH:\n        store_narrow("),
     # 4.4c-1 (v2.2.135): GG.20 `escaping_params` (`computeParamEscapes`; `cg-diff analysis` `pe` satırları).
-    ("pe-len-safe", CG, '    if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):\n        return', "    if False:\n        return"),
+    ("pe-len-safe", CG, '    if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):\n        return\n    mo: str', "    if False:\n        return\n    mo: str"),
     ("pe-recv-seed", CG, "        if is_ident(cg, ro, name):\n            pe_seed(pe, f, pi)", "        if False:\n            pe_seed(pe, f, pi)"),
-    ("pe-final", CG, "if mj >= 0 and method_is_final(cg, rcls, attr):", "if mj >= 0:"),
+    ("pe-final", CG, "                if mj >= 0 and method_is_final(cg, rcls, attr):\n                    mo = cg.cis[ci].m_owner[mj] + \"_\" + attr\n    pe_expr(", "                if mj >= 0:\n                    mo = cg.cis[ci].m_owner[mj] + \"_\" + attr\n    pe_expr("),
     ("pe-final-shift", CG, "pe_edge(cg, pe, mo, i + 1, f, pi)", "pe_edge(cg, pe, mo, i, f, pi)"),
-    ("pe-extern-safe", CG, "if direct and ed >= 0 and not extern_retains(cg, ed, i):", "if False:"),
-    ("pe-retains", CG, "if direct and ed >= 0 and not extern_retains(cg, ed, i):", "if direct and ed >= 0:"),
-    ("pe-proven", CG, "            tgt: str = proven_target(cg, pe, ce, i)", '            tgt: str = ""'),
+    ("pe-extern-safe", CG, "        if direct and ed >= 0 and not extern_retains(cg, ed, i):\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\":", "        if False:\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\":"),
+    ("pe-retains", CG, "        if direct and ed >= 0 and not extern_retains(cg, ed, i):\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\":", "        if direct and ed >= 0:\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\":"),
+    ("pe-proven", CG, "            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\":\n                pe_edge(", '            tgt: str = ""\n            if tgt != \"\":\n                pe_edge('),
     ("pe-free-edge", CG, "            pe_edge(cg, pe, ast_name(cg, ce, 1), i, f, pi)", "            pe_seed(pe, f, pi)"),
     ("pe-propagate", CG, "                m2_put(pe.bad, 0, dk, 1)\n                work.append(d)", "                m2_put(pe.bad, 0, dk, 1)"),
     ("pe-attr-safe", CG, "        if not is_ident(cg, o, name):\n            pe_expr(cg, pe, f, pi, name, o, cn, cc)", "        if True:\n            pe_expr(cg, pe, f, pi, name, o, cn, cc)"),
     ("pe-index-direct", CG, "        if not is_ident(cg, o2, name):", "        if True:"),
     ("pe-for-iter", CG, "            if not is_ident(cg, it, name):\n                pe_expr", "            if True:\n                pe_expr"),
     ("pe-final-desc", CG, "        if jm >= 0 and o.m_owner[jm] != owner:\n            return False", "        if False:\n            return False"),
+    # 4.4c-2 (v2.2.136): `classifyVarDecl` / `localNeverEscapes(Growable)` / `explainVarDecl` (`cg-diff explain`).
+    ("ex-len-safe", CG, '    if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):\n        return False', "    if False:\n        return False"),
+    ("ex-append-ok", CG, '== "append" and pky(args) == 1:\n                return le_unsafe(', '== "appendx" and pky(args) == 1:\n                return le_unsafe('),
+    ("ex-growable-strict", CG, "    if g:\n        return le_any_unsafe(cg, le, args, name, g)", "    if False:\n        return le_any_unsafe(cg, le, args, name, g)"),
+    ("ex-extern-safe", CG, "        if direct and ed >= 0 and not extern_retains(cg, ed, i):\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\" and not pe_escapes", "        if False:\n            continue\n        if direct:\n            tgt: str = proven_target(cg, pe, ce, i)\n            if tgt != \"\" and not pe_escapes"),
+    ("ex-free-safe", CG, "if direct and free_fn and not pe_escapes(cg, pe, ast_name(cg, ce, 1), i):", "if False:"),
+    ("ex-final-safe", CG, "if direct and mo != \"\" and not pe_escapes(cg, pe, mo, i + 1):", "if False:"),
+    ("ex-size-cap", CG, "if size <= MAX_STACK_ALLOC_SIZE and running[0] + size <= MAX_PROMOTED_FRAME_SIZE and le_stmts_safe(", "if running[0] + size <= MAX_PROMOTED_FRAME_SIZE and le_stmts_safe("),
+    ("ex-budget", CG, "                running[0] = running[0] + size\n                return size", "                return size"),
+    ("ex-class-safe", CG, "        if not class_safe_for_stack(info):\n            return -1", "        if False:\n            return -1"),
+    ("ex-attr-safe", CG, "        if is_ident(cg, o, name):\n            return False\n        return le_unsafe(cg, le, o, name, g)", "        if False:\n            return False\n        return le_unsafe(cg, le, o, name, g)"),
+    ("ex-index-safe", CG, "        if not is_ident(cg, io, name) and le_unsafe(cg, le, io, name, g):", "        if le_unsafe(cg, le, io, name, g):"),
+    ("ex-closure", CG, "if closure_mentions_stmts(cg, fb, name) or not le_stmts_safe(cg, le, fb, 0, name, g):", "if not le_stmts_safe(cg, le, fb, 0, name, g):"),
+    # ex-lambda eşdeğer mutant (kaldırıldı): denetleyici lambda ifadelerini iç `def`e indirir; kontrol sonrası AST'de `lambda` düğümü bu analizde görülmez.
+    # ex-reassign eşdeğer mutant (kaldırıldı): tanımlayıcı atama hedefi `le_unsafe`in tanımlayıcı dalında zaten güvensiz sayılır.
+    ("ex-reason-arena", CG, 'rs.append("growable-arena candidate (scalar elements, .append() is safe) -> arena")', 'rs.append("growable-arena candidate -> arena")'),
+    # ex-elem-scalar eşdeğer mutant (kaldırıldı): `list[str]` tipinin eleman betimleyicisi (`eh`) her zaman doludur; `elem_is_str` denetimi fazlalık.
 ]

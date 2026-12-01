@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.136] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4c-2 (yalnız `noxc-nightly`):** Nox kod üreteci yerel tahsis kararlarını taşır: `classifyVarDecl` (basit değişmez liste / sınıf örneği -> yığın, nesne başına 3072 bayt ve çerçeve başına 24576 bayt bütçesi; skaler elemanlı liste ya da bütçeyi aşan güvenli sınıf -> büyüyebilen arena; diğerleri ARC), `localNeverEscapes` (`len`, alan erişimi, indeks tabanı, `for` yinelenen güvenli; metod alıcısı, yeniden bağlama, `try`/`with`/`lowlevel`/`defer`, adı anan iç `def`/lambda kaçış; kaçmayan parametreye — serbest işlev, tek hedefli işlev yereli, kesin son metod — ya da `retains`siz extern'e geçiş güvenli), `localNeverEscapesGrowable` (yalnız `x.append(...)` serbest, çağrı sınırı yok), `explainVarDecl` gerekçeleri. `cg-diff explain` artık Nox metnini karşılaştırır (kip 3; yol yerine `<file>` etiketi). Kapı: ownership golden'ları + `cg_call`/`cg_main`/`cg_class` fixture'ları 54/54 birebir; 17 yeni mutant (3 eşdeğer kaldırıldı). Bilinen fark: `@derive` sentetiği deyimlerinin satır numarası (denetleyici; 4 dosya), explain kapısının dışında.
+
 ## [2.2.135] - 2026-12-01
 
 ### Eklenenler

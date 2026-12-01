@@ -23,7 +23,8 @@
 | 4.4b-2b metod çağrıları | v2.2.133 | ✔ `genMethodCall` sınıf alıcısı: doğrudan (`must_not_raise`) / vtable dolaylı; `m_methods` iki backend birebir; 8/8 mutant (meth-owner eşdeğer: kalıtımdaki her sınıf vtable'lı) |
 | 4.4b-2c liste değişmez + yerelleri | v2.2.134 | ✔ `genListLit`/`genEmptyListLit`/`emitListHeaderInit`, liste yerelleri (`lv_ti` tam TypeInfo), `len(list)`, dar `store`; `m_lists` iki backend birebir, `u_list_promote`; 15/15 mutant (list-cap eşdeğer) |
 | 4.4c-1 parametre kaçış analizi | v2.2.135 | ✔ GG.20 `escaping_params` (tohum/kenar, iç içe def, tek hedefli işlev yereli, final metod, extern retains) + `cg-diff analysis` `pe` satırları; `cg_call/b_escape` + depo 1224 birebir; 13/13 mutant |
-| 4.4c-2 | — | sıradaki: `classifyVarDecl`/`localNeverEscapes`/`localNeverEscapesGrowable` + Nox `cg-diff explain`; sonra 4.4c-3 `$main` yığın/arena üretimi (`materializeConstructSite`, `function_arena`, `drainFunctionArena`) |
+| 4.4c-2 yerel tahsis kararları | v2.2.136 | ✔ `classifyVarDecl`/`localNeverEscapes(Growable)`/`explainVarDecl`, Nox `cg-diff explain` (kip 3, `<file>` etiketi); ownership + cg fixture'ları 54/54; 17/17 mutant (3 eşdeğer). AÇIK: `@derive` sentetiği satır numaraları (denetleyici; 4 dosya explain'de farklı) |
+| 4.4c-3 | — | sıradaki: `$main` yığın/arena üretimi (`registerLocalStackSlots`/`materializeConstructSite`, `function_arena` + `drainFunctionArena`, `pending_stack_slot`, `is_stack_local`/arena yerellerinin bırakılmaması), `local_stack_guard` kaldırılır |
 | 4.4b-2d | — | sıradaki: liste indeksleme (IndexError yolu), `append`, sözlük değişmez/yerelleri, str/sözlük `len`, str metodları, `func_consumed`/`init_consumed` |
 | 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
