@@ -1,0 +1,88 @@
+# Selfhost 4.4b-2d-3c: `$main`de tüketen klon seçimi (B1/I6). Parametresini son kullanımda bir kurucuya/alana/listeye devreden işlev, metod ve
+# (basit olmayan, istisnasız) `__init__` için taze yığın argümanı varsa `<sembol>_c` çağrılır; tüketilen konumdaki takma ad argüman retain edilir,
+# tüketilen taze argüman çağrıdan sonra bırakılmaz. Taze argüman yoksa klon seçilmez.
+class Pair:
+    left: str
+    right: str
+
+    def __init__(self, left: str, right: str) -> None:
+        self.left = left
+        self.right = right
+
+class Holder:
+    name: str
+    size: int
+
+    def __init__(self, name: str) -> None:
+        w: int = 2
+        self.size = w
+        self.name = name
+
+class Bag:
+    items: list[str]
+
+    def __init__(self) -> None:
+        self.items = []
+
+    def put(self, s: str) -> None:
+        self.items.append(s)
+
+class Early:
+    name: str
+
+    def __init__(self, name: str) -> None:
+        w: int = 9
+        if w > 5:
+            return
+        self.name = name
+
+class Risky:
+    name: str
+    v: int
+
+    def __init__(self, name: str) -> None:
+        self.v = int("7")
+        self.name = name
+
+def loopy(s: str, out: list[str]) -> None:
+    t: int = 0
+    while t < 2:
+        out.append(s)
+        t = t + 1
+
+def again(s: str, out: list[str]) -> None:
+    s = "z"
+    out.append(s)
+
+def keep(items: list[str], s: str) -> int:
+    items.append(s)
+    return len(items)
+
+def pair(a: str, b: str) -> Pair:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return Pair(a, b)
+
+zz_w: str = "w"
+zz_names: list[str] = ["n"]
+print(keep(zz_names, "x" + "y"))
+print(keep(zz_names, zz_w))
+zz_p: Pair = pair("p" + "q", zz_w)
+print(zz_p.left)
+zz_q: Pair = pair(zz_w, zz_w)
+print(zz_q.right)
+zz_h: Holder = Holder("a" + "b")
+print(zz_h.name)
+zz_h2: Holder = Holder(zz_w)
+print(zz_h2.size)
+zz_b: Bag = Bag()
+zz_b.put("c" + "d")
+zz_b.put(zz_w)
+print(len(zz_b.items))
+loopy("e" + "f", zz_names)
+again("g" + "h", zz_names)
+zz_e: Early = Early("i" + "j")
+zz_r: Risky = Risky("k" + "l")
+print(zz_r.v)
+print(len(zz_names))

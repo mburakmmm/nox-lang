@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.142] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2d-3c (yalnız `noxc-nightly`):** Nox kod üreteci tüketen klon analizini (`computeInitConsumed`/`computeFuncConsumed`, `findCtorMoveSite` parametre kipi, `ctorMoveKey`/`storeMoveKey`, `nameReassignedAfterDecl`, `bodyHasEarlyExitOrGuard`) taşır ve `$main`de kullanıcı işlevi, metod ve kurucu çağrılarında taze yığın argümanıyla `<sembol>_c` klonunu seçer (`consumeCallArgs`: takma ad argüman retain'i, tüketilen argümanın bırakılmaması). Kapı: `cg_main/m_consume` iki backend'de birebir; `cg_main` 30/30; 14 yeni mutant + bayatlayan 4 çapa onarıldı.
+
 ## [2.2.141] - 2026-12-01
 
 ### Eklenenler

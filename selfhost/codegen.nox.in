@@ -328,6 +328,13 @@ class Cg:
     sl_len: list[str]
     sl_asc: list[str]
     scan_names: list[str]
+    # 4.4b-2d-3c: `func_consumed`/`init_consumed` (anahtar, tüketim bayrakları '0'/'1' dizgesi, `unk` = Nox analizi tamamlayamadı).
+    fc_key: list[str]
+    fc_flags: list[str]
+    fc_unk: list[bool]
+    ic_key: list[str]
+    ic_flags: list[str]
+    ic_unk: list[bool]
     # 4.4a-2: çağrı analizi (`must_not_raise` vb.; `ca_ok` = sınıflar tam kayıtlı ve analiz başarılı), Zig `functions`/`func_defs` (ad -> FuncDef düğümü,
     # aynı ad yeniden konursa SONUNCUSU) ve `extern_functions` (ad -> ExternDef düğümü).
     ca: CA
@@ -445,6 +452,12 @@ class Cg:
         self.sl_len = []
         self.sl_asc = []
         self.scan_names = []
+        self.fc_key = []
+        self.fc_flags = []
+        self.fc_unk = []
+        self.ic_key = []
+        self.ic_flags = []
+        self.ic_unk = []
         self.ca = CA()
         self.ca_ok = False
         self.fn_fd = Map2()
@@ -1298,6 +1311,8 @@ class Val:
     di: int
     # `Value.always_fresh`: tabandan bağımsız taze değer (`s[i]`): takma ad sayılmaz, geçici olarak bırakılır.
     fresh: bool
+    # Yığın yuvası / arena kaynaklı olabilir (`is_stack_slot`/`arena`): tüketen klon seçiminde muhafazakâr kapsam dışı.
+    sa: bool
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1313,6 +1328,7 @@ class Val:
         self.ga = ""
         self.di = -1
         self.fresh = False
+        self.sa = False
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
@@ -1424,6 +1440,7 @@ def gen_expr(cg: Cg, e: int) -> Val:
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
         lvv: Val = val_of_ti(t, cg.lv_ti[li])
         lvv.ga = cg.lv_ga[li]
+        lvv.sa = cg.lv_ga[li] != "" or cg.lv_stk[li]
         return lvv
     if tag == {{T:Expr.attribute}}:
         return gen_field_read(cg, a.n[e + 1])
@@ -1486,6 +1503,7 @@ def prepare_calls(cg: Cg, body: int) -> None:
         cg.ca = call_analysis(cg, body)
         cg.pe = compute_param_escapes(cg, body)
         cg.ca_ok = True
+        compute_consumed(cg, body)
     except CgUnsupported:
         cg.ca_ok = False
 
@@ -1521,6 +1539,534 @@ def gen_call(cg: Cg, c: int) -> Val:
         # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
+
+# ---- 4.4b-2d-3c tüketen klonlar (`optimizations.computeInitConsumed`/`computeFuncConsumed`/`findCtorMoveSite`, `calls.consumeCallArgs`) ----
+# Analiz Nox'ta tamamlanamazsa (çözülemeyen tip, kayıtsız sınıf) anahtar `unk` işaretlenir: çağrı sitesinde taze yığın argümanı varsa kapsam dışı.
+def cs_find(keys: list[str], key: str) -> int:
+    i: int = len(keys) - 1
+    while i >= 0:
+        if keys[i] == key:
+            return i
+        i = i - 1
+    return -1
+
+def cs_put(keys: list[str], flags: list[str], unk: list[bool], key: str, fl: str, u: bool) -> None:
+    i: int = cs_find(keys, key)
+    if i >= 0:
+        flags[i] = fl
+        unk[i] = u
+        return
+    keys.append(key)
+    flags.append(fl)
+    unk.append(u)
+
+# `consumeCallArgs` (ve kurucunun `init_consumed` dalı): seçilirse tüketilen konumdaki takma ad argümanlar retain edilir (`vals` güncellenir) ve bayrak
+# dizgesi döner; aksi halde "".
+def consume_args(cg: Cg, keys: list[str], flags: list[str], unk: list[bool], key: str, args: int, vals: list[Val], why: str) -> str:
+    fi: int = cs_find(keys, key)
+    if fi < 0:
+        return ""
+    if unk[fi]:
+        for i in range(len(vals)):
+            if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
+                raise unsup(cg, why)
+        return ""
+    fl: str = flags[fi]
+    if len(fl) != len(vals):
+        return ""
+    any_fresh: bool = False
+    for i in range(len(vals)):
+        if fl[i] != "1":
+            continue
+        v: Val = vals[i]
+        if v.sa:
+            raise unsup(cg, why + "-slot")
+        if not v.pinned and is_heap_managed(v.heap) and (v.fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
+            any_fresh = True
+    if not any_fresh:
+        return ""
+    for i in range(len(vals)):
+        if fl[i] != "1":
+            continue
+        v2: Val = vals[i]
+        e: int = stmt_at(cg.a, args, i)
+        if not (not v2.pinned and is_heap_managed(v2.heap) and (v2.fresh or is_temporary_expr(cg, e))):
+            vals[i] = retain_if_aliasing(cg, e, v2)
+    return fl
+
+# `releaseTemporaryArgsExcept`: tüketilen konumlar dışındaki geçici argümanlar bırakılır.
+def release_temporary_args_except(cg: Cg, args: int, vals: list[Val], fl: str) -> None:
+    for i in range(len(vals)):
+        if fl != "" and fl[i] == "1":
+            continue
+        release_if_temporary(cg, stmt_at(cg.a, args, i), vals[i])
+
+def mentions(cg: Cg, e: int, name: str) -> bool:
+    cg.scan_b = utf8_bytes(name)
+    return expr_uses(cg, e, 2)
+
+# `bodyHasNestedFuncDef` (birebir; `bodies_have_nested_def` try/with/lowlevel'i de muhafazakâr sayar).
+def has_nested_fd(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.func_def}}:
+            return True
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.if_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:IfStmt.then_body}})):
+                return True
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if has_nested_fd(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}})):
+                    return True
+            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}} and has_nested_fd(cg, sl_at(a, p, {{O:IfStmt.else_body}})):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:WhileStmt.body}})):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:ForStmt.body}})):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:TryStmt.try_body}})):
+                return True
+            xcs: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                if has_nested_fd(cg, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}})):
+                    return True
+            if a.n[p + {{O:TryStmt.finally_body}}] != {{NONE}} and has_nested_fd(cg, sl_at(a, p, {{O:TryStmt.finally_body}})):
+                return True
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:LowLevelStmt.body}})):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if has_nested_fd(cg, sl_at(a, p, {{O:WithStmt.body}})):
+                return True
+    return False
+
+# `nameReassignedAfterDecl`
+def name_reassigned(cg: Cg, s: int, name: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.func_def}}:
+            return True
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[p + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}} and ast_name(cg, tg, 1) == name:
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if ast_name(cg, p, {{O:ForStmt.var_name}}) == name or name_reassigned(cg, sl_at(a, p, {{O:ForStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if name_reassigned(cg, sl_at(a, p, {{O:IfStmt.then_body}}), name):
+                return True
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if name_reassigned(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), name):
+                    return True
+            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}} and name_reassigned(cg, sl_at(a, p, {{O:IfStmt.else_body}}), name):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if name_reassigned(cg, sl_at(a, p, {{O:WhileStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if name_reassigned(cg, sl_at(a, p, {{O:TryStmt.try_body}}), name):
+                return True
+            xcs: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + {{O:ExceptClause.bind_name}}] != {{NONE}} and ast_name(cg, xc, {{O:ExceptClause.bind_name}}) == name:
+                    return True
+                if name_reassigned(cg, sl_at(a, xc, {{O:ExceptClause.body}}), name):
+                    return True
+            if a.n[p + {{O:TryStmt.finally_body}}] != {{NONE}} and name_reassigned(cg, sl_at(a, p, {{O:TryStmt.finally_body}}), name):
+                return True
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            if name_reassigned(cg, sl_at(a, p, {{O:LowLevelStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[p + {{O:WithStmt.binding}}] != {{NONE}} and ast_name(cg, p, {{O:WithStmt.binding}}) == name:
+                return True
+            if name_reassigned(cg, sl_at(a, p, {{O:WithStmt.body}}), name):
+                return True
+    return False
+
+# `bodyHasEarlyExitOrGuard`
+def body_has_early_exit(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.return_stmt}} or tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.try_stmt}} or tag == {{T:StmtKind.with_stmt}} or tag == {{T:StmtKind.defer_stmt}} or tag == {{T:StmtKind.lowlevel_stmt}} or tag == {{T:StmtKind.func_def}}:
+            return True
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.if_stmt}}:
+            if body_has_early_exit(cg, sl_at(a, p, {{O:IfStmt.then_body}})):
+                return True
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if body_has_early_exit(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}})):
+                    return True
+            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}} and body_has_early_exit(cg, sl_at(a, p, {{O:IfStmt.else_body}})):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if body_has_early_exit(cg, sl_at(a, p, {{O:WhileStmt.body}})):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if body_has_early_exit(cg, sl_at(a, p, {{O:ForStmt.body}})):
+                return True
+    return False
+
+# `MoveItem` listesi (`stmt` -1 = deyim yok; `ctx` 0 = üst bağlam, döngü/try/with/lowlevel gövdesi başına yeni sayı).
+class MV:
+    st: list[int]
+    men: list[bool]
+    ctx: list[int]
+    decl: list[bool]
+    nxt: int
+
+    def __init__(self) -> None:
+        self.st = []
+        self.men = []
+        self.ctx = []
+        self.decl = []
+        self.nxt = 1
+
+def mv_add(mv: MV, st: int, men: bool, ctx: int, decl: bool) -> None:
+    mv.st.append(st)
+    mv.men.append(men)
+    mv.ctx.append(ctx)
+    mv.decl.append(decl)
+
+# `moveItemsFromBody`
+def move_items(cg: Cg, s: int, name: str, ctx: int, mv: MV) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            mv_add(mv, st, mentions(cg, a.n[p + {{O:VarDecl.value}}], name), ctx, ast_name(cg, p, {{O:VarDecl.name}}) == name)
+        elif tag == {{T:StmtKind.assign}}:
+            mv_add(mv, st, mentions(cg, a.n[p + {{O:Assign.target}}], name) or mentions(cg, a.n[p + {{O:Assign.value}}], name), ctx, False)
+        elif tag == {{T:StmtKind.expr_stmt}}:
+            mv_add(mv, st, mentions(cg, p, name), ctx, False)
+        elif tag == {{T:StmtKind.return_stmt}}:
+            mv_add(mv, st, p >= 0 and mentions(cg, p, name), ctx, False)
+        elif tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+            mv_add(mv, -1, mentions(cg, p, name), ctx, False)
+        elif tag == {{T:StmtKind.defer_stmt}}:
+            cg.scan_b = utf8_bytes(name)
+            mv_add(mv, -1, call_uses(cg, a.n[p + {{O:DeferStmt.call}}], 2), ctx, False)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            mv_add(mv, -1, mentions(cg, a.n[p + {{O:IfStmt.cond}}], name), ctx, False)
+            move_items(cg, sl_at(a, p, {{O:IfStmt.then_body}}), name, ctx, mv)
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                mv_add(mv, -1, mentions(cg, a.n[ec + {{O:ElifClause.cond}}], name), ctx, False)
+                move_items(cg, sl_at(a, ec, {{O:ElifClause.body}}), name, ctx, mv)
+            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}}:
+                move_items(cg, sl_at(a, p, {{O:IfStmt.else_body}}), name, ctx, mv)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            lc: int = mv.nxt
+            mv.nxt = mv.nxt + 1
+            mv_add(mv, -1, mentions(cg, a.n[p + {{O:WhileStmt.cond}}], name), lc, False)
+            move_items(cg, sl_at(a, p, {{O:WhileStmt.body}}), name, lc, mv)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            mv_add(mv, -1, mentions(cg, a.n[p + {{O:ForStmt.iterable}}], name), ctx, False)
+            fc: int = mv.nxt
+            mv.nxt = mv.nxt + 1
+            move_items(cg, sl_at(a, p, {{O:ForStmt.body}}), name, fc, mv)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            tc: int = mv.nxt
+            mv.nxt = mv.nxt + 1
+            move_items(cg, sl_at(a, p, {{O:TryStmt.try_body}}), name, tc, mv)
+            xcs: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                move_items(cg, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}}), name, tc, mv)
+            if a.n[p + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                move_items(cg, sl_at(a, p, {{O:TryStmt.finally_body}}), name, tc, mv)
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            llc: int = mv.nxt
+            mv.nxt = mv.nxt + 1
+            move_items(cg, sl_at(a, p, {{O:LowLevelStmt.body}}), name, llc, mv)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            mv_add(mv, -1, mentions(cg, a.n[p + {{O:WithStmt.ctx_expr}}], name), ctx, False)
+            wc: int = mv.nxt
+            mv.nxt = mv.nxt + 1
+            move_items(cg, sl_at(a, p, {{O:WithStmt.body}}), name, wc, mv)
+
+# `ctorMoveKey`: basit `__init__`li kurucu çağrısında `name` tek kimlik argümanıysa (ve parametresi `__init__`te tam bir kez saklanıyorsa) argüman
+# düğümü; aksi halde -1.
+def ctor_move_key(cg: Cg, e: int, name: str) -> int:
+    a: Ast = cg.a
+    if a.n[e] != {{T:Expr.call}}:
+        return -1
+    c: int = a.n[e + 1]
+    ce: int = a.n[c + {{O:Call.callee}}]
+    if a.n[ce] != {{T:Expr.identifier}}:
+        return -1
+    cname: str = ast_name(cg, ce, 1)
+    ci: int = ci_find(cg, cname)
+    if ci < 0:
+        return -1
+    info: CI = cg.cis[ci]
+    if not info.registered:
+        raise unsup(cg, "consume:class")
+    if not (info.has_init and info.si_ok):
+        return -1
+    if info.init_owner != cname:
+        return -1
+    if not info.init_ok:
+        raise unsup(cg, "consume:init-type")
+    args: int = sl_at(a, c, {{O:Call.args}})
+    if len(info.init_params) != pky(args):
+        return -1
+    found: int = -1
+    for k in range(pky(args)):
+        ar: int = stmt_at(a, args, k)
+        if a.n[ar] == {{T:Expr.identifier}} and ast_name(cg, ar, 1) == name:
+            if found >= 0:
+                return -1
+            found = k
+        elif mentions(cg, ar, name):
+            return -1
+    if found < 0:
+        return -1
+    stores: int = 0
+    for q in range(len(info.si_param)):
+        if info.si_param[q] == found:
+            stores = stores + 1
+    if stores != 1:
+        return -1
+    return stmt_at(a, args, found)
+
+# `storeMoveKey`: `xs.append(name)` ve `hedef.alan/eleman = name`.
+def store_move_key(cg: Cg, st: int, name: str) -> int:
+    a: Ast = cg.a
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    tag: int = a.n[kn]
+    if tag == {{T:StmtKind.expr_stmt}}:
+        e: int = a.n[kn + 1]
+        if a.n[e] != {{T:Expr.call}}:
+            return -1
+        c: int = a.n[e + 1]
+        ce: int = a.n[c + {{O:Call.callee}}]
+        if a.n[ce] != {{T:Expr.attribute}}:
+            return -1
+        at: int = a.n[ce + 1]
+        args: int = sl_at(a, c, {{O:Call.args}})
+        if ast_name(cg, at, {{O:Attribute.attr}}) != "append" or pky(args) != 1:
+            return -1
+        ar: int = stmt_at(a, args, 0)
+        if a.n[ar] != {{T:Expr.identifier}} or ast_name(cg, ar, 1) != name:
+            return -1
+        if mentions(cg, a.n[at + {{O:Attribute.obj}}], name):
+            return -1
+        return ar
+    if tag == {{T:StmtKind.assign}}:
+        p: int = a.n[kn + 1]
+        tg: int = a.n[p + {{O:Assign.target}}]
+        if a.n[tg] != {{T:Expr.attribute}} and a.n[tg] != {{T:Expr.index}}:
+            return -1
+        vl: int = a.n[p + {{O:Assign.value}}]
+        if a.n[vl] != {{T:Expr.identifier}} or ast_name(cg, vl, 1) != name:
+            return -1
+        if mentions(cg, tg, name):
+            return -1
+        return vl
+    return -1
+
+# `stmtMoveKey`
+def stmt_move_key(cg: Cg, st: int, name: str) -> int:
+    a: Ast = cg.a
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    tag: int = a.n[kn]
+    ck: int = -1
+    if tag == {{T:StmtKind.return_stmt}}:
+        if a.n[kn + 1] >= 0:
+            ck = ctor_move_key(cg, a.n[kn + 1], name)
+    elif tag == {{T:StmtKind.var_decl}}:
+        ck = ctor_move_key(cg, a.n[a.n[kn + 1] + {{O:VarDecl.value}}], name)
+    elif tag == {{T:StmtKind.assign}}:
+        p: int = a.n[kn + 1]
+        if not mentions(cg, a.n[p + {{O:Assign.target}}], name):
+            ck = ctor_move_key(cg, a.n[p + {{O:Assign.value}}], name)
+    elif tag == {{T:StmtKind.expr_stmt}}:
+        ck = ctor_move_key(cg, a.n[kn + 1], name)
+    if ck >= 0:
+        return ck
+    return store_move_key(cg, st, name)
+
+# `findCtorMoveSite(..., is_param = true)`
+def param_move_site(cg: Cg, body: int, name: str) -> int:
+    if has_nested_fd(cg, body):
+        return -1
+    mv: MV = MV()
+    move_items(cg, body, name, 0, mv)
+    last: int = -1
+    ndecl: int = 0
+    for i in range(len(mv.st)):
+        if mv.men[i]:
+            last = i
+        if mv.decl[i]:
+            ndecl = ndecl + 1
+            if ndecl > 1:
+                return -1
+    if last < 0 or mv.st[last] < 0:
+        return -1
+    if mv.ctx[last] != 0 or ndecl > 0:
+        return -1
+    if name_reassigned(cg, body, name):
+        return -1
+    return stmt_move_key(cg, mv.st[last], name)
+
+# `consumedForParams` (`p0`: ilk değerlendirilecek parametre indeksi; metodda 1 = `self` atlanır).
+def consumed_for_params(cg: Cg, fd: int, p0: int, key: str) -> None:
+    a: Ast = cg.a
+    body: int = sl_at(a, fd, {{O:FuncDef.body}})
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    try:
+        if has_nested_fd(cg, body):
+            return
+        fl: str = ""
+        n_on: int = 0
+        for k in range(p0, pky(ps)):
+            p: int = stmt_at(a, ps, k)
+            t: TI = resolve_type(cg, a.n[p + {{O:Param.type_expr}}])
+            on: bool = False
+            if is_heap_managed(t.heap) and t.heap != HK_BOXED:
+                on = param_move_site(cg, body, ast_name(cg, p, {{O:Param.name}})) >= 0
+            if on:
+                fl = fl + "1"
+                n_on = n_on + 1
+            else:
+                fl = fl + "0"
+        if n_on > 0:
+            cs_put(cg.fc_key, cg.fc_flags, cg.fc_unk, key, fl, False)
+    except CgUnsupported:
+        cs_put(cg.fc_key, cg.fc_flags, cg.fc_unk, key, "", True)
+
+# `computeInitConsumed`
+def init_consumed_for(cg: Cg, cd: int) -> None:
+    a: Ast = cg.a
+    name: str = cd_name(cg, cd)
+    ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+    m: int = -1
+    for i in range(pky(ms)):
+        if fd_name(cg, stmt_at(a, ms, i)) == "__init__":
+            m = stmt_at(a, ms, i)
+    if m < 0:
+        return
+    ci: int = ci_find(cg, name)
+    if ci < 0:
+        return
+    info: CI = cg.cis[ci]
+    try:
+        if not info.registered:
+            raise unsup(cg, "consume:class")
+        if not info.has_init or info.si_ok:
+            return
+        j: int = ca_find(cg, cg.ca, name + "___init__")
+        if j < 0 or not cg.ca.mnr[j]:
+            return
+        if info.init_owner != name:
+            return
+        ps: int = sl_at(a, m, {{O:FuncDef.params}})
+        if pky(ps) < 1:
+            return
+        if not info.init_ok:
+            raise unsup(cg, "consume:init-type")
+        if len(info.init_params) != pky(ps) - 1:
+            return
+        body: int = sl_at(a, m, {{O:FuncDef.body}})
+        if body_has_early_exit(cg, body):
+            return
+        fl: str = ""
+        n_on: int = 0
+        for k in range(pky(ps) - 1):
+            pn: str = ast_name(cg, stmt_at(a, ps, 1 + k), {{O:Param.name}})
+            t: TI = info.init_params[k]
+            on: bool = False
+            if is_heap_managed(t.heap) and t.heap != HK_BOXED:
+                key: int = param_move_site(cg, body, pn)
+                if key >= 0:
+                    for q in range(pky(body)):
+                        if stmt_move_key(cg, stmt_at(a, body, q), pn) == key:
+                            on = True
+            if on:
+                fl = fl + "1"
+                n_on = n_on + 1
+            else:
+                fl = fl + "0"
+        if n_on > 0:
+            cs_put(cg.ic_key, cg.ic_flags, cg.ic_unk, name, fl, False)
+    except CgUnsupported:
+        cs_put(cg.ic_key, cg.ic_flags, cg.ic_unk, name, "", True)
+
+# `classConsumedFor`
+def class_consumed_for(cg: Cg, cd: int) -> None:
+    a: Ast = cg.a
+    if pky(sl_at(a, cd, {{O:ClassDef.type_params}})) != 0:
+        return
+    name: str = cd_name(cg, cd)
+    ci: int = ci_find(cg, name)
+    if ci < 0:
+        return
+    info: CI = cg.cis[ci]
+    if info.has_vtable:
+        return
+    ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+    for i in range(pky(ms)):
+        m: int = stmt_at(a, ms, i)
+        mn: str = fd_name(cg, m)
+        if a.n[m + {{O:FuncDef.is_async}}] != 0 or mn == "__init__" or pky(sl_at(a, m, {{O:FuncDef.params}})) < 1:
+            continue
+        mj: int = ci_method(info, mn)
+        if mj < 0 or info.m_owner[mj] != name:
+            continue
+        consumed_for_params(cg, m, 1, name + "_" + mn)
+
+# `funcConsumedFor`
+def func_consumed_for(cg: Cg, fd: int) -> None:
+    if is_generic_fn(cg, fd) or cg.a.n[fd + {{O:FuncDef.is_async}}] != 0:
+        return
+    consumed_for_params(cg, fd, 0, fd_name(cg, fd))
+
+# `exceptions.computeMustNotRaise` sonu: `init_consumed` (sınıflar, sonra örneklenen sınıflar), ardından `computeFuncConsumed`.
+def compute_consumed(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.class_def}}:
+            init_consumed_for(cg, a.n[kn + 1])
+    for j in range(len(cg.ck.inst_cds)):
+        init_consumed_for(cg, cg.ck.inst_cds[j])
+    for i in range(pky(body)):
+        kn2: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn2] == {{T:StmtKind.func_def}}:
+            func_consumed_for(cg, a.n[kn2 + 1])
+        elif a.n[kn2] == {{T:StmtKind.class_def}}:
+            class_consumed_for(cg, a.n[kn2 + 1])
+    for j in range(len(cg.ck.inst_fds)):
+        func_consumed_for(cg, cg.ck.inst_fds[j])
+    for j in range(len(cg.ck.inst_cds)):
+        class_consumed_for(cg, cg.ck.inst_cds[j])
 
 # ---- 4.4b-2 kurucu (`calls.genConstruct`/`genConstructFromValues`, `ownership.emitClassAlloc`), alan okuma (`expr.genFieldRead`) ----
 def gen_construct(cg: Cg, c: int, name: str) -> Val:
@@ -1622,19 +2168,23 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
             if not consumed[i]:
                 release_if_temporary(cg, stmt_at(a, args, i), vals[i])
     elif info.has_init:
-        # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze yığın argümanında seçilebilir — 4.4b'nin tüketim dilimine dek kapsam dışı.
+        # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze argüman tüketilen konumdaysa seçilir; takma ad argümanlar retain edilir.
+        cf: str = ""
         if args >= 0:
-            for i in range(len(vals)):
-                if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
-                    raise unsup(cg, "ctor:consume")
+            cf = consume_args(cg, cg.ic_key, cg.ic_flags, cg.ic_unk, info.init_owner, args, vals, "ctor:consume")
+        if cf != "":
+            cg.defined.append(info.init_owner + "___init___c")
         qs: list[int] = [QT_L, QT_L]
         ts: list[str] = ["%rt", t]
         for i in range(len(vals)):
             qs.append(vals[i].qt)
             ts.append(vals[i].text)
-        call(cg, "", QT_NONE, "$" + info.init_owner + "___init__", qs, ts)
+        isym: str = "$" + info.init_owner + "___init__"
+        if cf != "":
+            isym = isym + "_c"
+        call(cg, "", QT_NONE, isym, qs, ts)
         if args >= 0:
-            release_temporary_args(cg, args, vals)
+            release_temporary_args_except(cg, args, vals, cf)
         # `ClassInfo.init_is_safe`: `<Sınıf>___init__` (sınıfın KENDİ adıyla) `must_not_raise`te.
         j: int = ca_find(cg, cg.ca, name + "___init__")
         if j < 0 or not cg.ca.mnr[j]:
@@ -1652,6 +2202,7 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
             emit_exception_check(cg)
     r: Val = Val(t, QT_L, HK_CLASS)
     r.cls = name
+    r.sa = st_slot != "" or ar_h != ""
     return r
 
 # `emitClassAlloc` (barındırılan 64 bit: havuz sınıfına sığan boyutta serbest-liste başı satır içi çekilir, aksi halde `nox_rc_alloc`).
@@ -1790,11 +2341,12 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     if rt.qt != QT_NONE:
         call_val_heap(cg, rt)
         res = new_temp(cg)
+    mcf: str = ""
     if not info.has_vtable:
-        # `consumeCallArgs(<sahip>_<metod>)`: taze yığın argümanında tüketen `_c` klonu seçilebilir (`func_consumed`) — kapsam dışı.
-        for i in range(len(vals)):
-            if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
-                raise unsup(cg, "call:consume")
+        # `consumeCallArgs(<sahip>_<metod>)`: tüketen `_c` klonu (`func_consumed`).
+        mcf = consume_args(cg, cg.fc_key, cg.fc_flags, cg.fc_unk, owner + "_" + attr, args, vals, "call:consume")
+        if mcf != "":
+            cg.defined.append(owner + "_" + attr + "_c")
     qs: list[int] = [QT_L, QT_L]
     ts: list[str] = ["%rt", obj.text]
     for i in range(len(vals)):
@@ -1810,10 +2362,12 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
         fp: str = new_temp(cg)
         load_l(cg, fp, sa)
         call(cg, res, rt.qt, fp, qs, ts)
+    elif mcf != "":
+        call(cg, res, rt.qt, "$" + owner + "_" + attr + "_c", qs, ts)
     else:
         call(cg, res, rt.qt, "$" + owner + "_" + attr, qs, ts)
     release_if_temporary(cg, oe, obj)
-    release_temporary_args(cg, args, vals)
+    release_temporary_args_except(cg, args, vals, mcf)
     if info.has_vtable:
         emit_exception_check(cg)
     else:
@@ -1884,6 +2438,7 @@ def gen_empty_list_lit(cg: Cg, t: TI, ga: str) -> Val:
     v: Val = val_of_ti(r, t)
     v.qt = QT_L
     v.heap = HK_LIST
+    v.sa = ga != ""
     return v
 
 def literal_has_empty(cg: Cg, e: int) -> bool:
@@ -1941,6 +2496,7 @@ def gen_list_lit(cg: Cg, el: int, key: int) -> Val:
         op2imm(cg, addr, QT_L, "add", t, LIST_HEADER_SIZE + esz * i)
         store(cg, eq, vals[i].text, addr)
     r: Val = Val(t, QT_L, HK_LIST)
+    r.sa = si >= 0 or ai >= 0
     r.elem_qt = eq
     r.eh = eh
     r.elem_is_str = first.heap == HK_STR
@@ -2750,17 +3306,19 @@ def gen_user_call(cg: Cg, c: int, name: str) -> Val:
     if rt.qt != QT_NONE:
         rh = call_val_heap(cg, rt)
         res = new_temp(cg)
-    # `consumeCallArgs`: taze (geçici, sabitlenmemiş) yığın argümanı varsa tüketen klon (`_c`) seçilebilir — `func_consumed` 4.4b'de.
-    for i in range(len(vals)):
-        if vals[i].heap != HEAP_NONE and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
-            raise unsup(cg, "call:consume")
+    # `consumeCallArgs`: taze yığın argümanı tüketilen konumdaysa tüketen klon (`<sembol>_c`, `func_consumed`).
+    fcf: str = consume_args(cg, cg.fc_key, cg.fc_flags, cg.fc_unk, name, args, vals, "call:consume")
+    fsym: str = user_fn_name(cg, name)
+    if fcf != "":
+        fsym = fsym + "_c"
+        cg.defined.append(fsym)
     qs: list[int] = [QT_L]
     ts: list[str] = ["%rt"]
     for i in range(len(vals)):
         qs.append(vals[i].qt)
         ts.append(vals[i].text)
-    call(cg, res, rt.qt, "$" + user_fn_name(cg, name), qs, ts)
-    release_temporary_args(cg, args, vals)
+    call(cg, res, rt.qt, "$" + fsym, qs, ts)
+    release_temporary_args_except(cg, args, vals, fcf)
     if j < 0 or not cg.ca.mnr[j]:
         emit_exception_check(cg)
     if rt.qt == QT_NONE:
