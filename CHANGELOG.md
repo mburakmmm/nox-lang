@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.149] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4 son parça (yalnız `noxc-nightly`):** Nox kod üreteci yığın tipli satır içi açmayı (`genInlinedCall`) üretir: liste/sınıf/sözlük parametre ve dönüşleri, callee üst düzeyinde yığına/arenaya terfi eden yereller (GG.19, `$main` ile ortak bütçe), callee'nin yeniden atadığı yığın parametresinin sahiplenilmesi (v2.2.143 kuralı), son kullanımda sahiplik taşıma (`markMoveSites` yerel kipi, `active_param_moves`), yığın dönüşünde retain, yığın/arena yerellerinin bırakılmaması. Kurucu çağrısının satır içi gövdedeki korunması (`ctor:in-inline`) kaldırıldı. Kapı: `cg_main/m_inline_heap` iki backend'de birebir; `cg_main` 39/39; `inline:heap-kind` veren 39 korpus dosyasında fark 0 ve üretilen `$main` 0 → 22; 13 yeni mutant + bayatlayan 6 çapa onarıldı (19/19). GG.16 çağrılar arası yığın yuvası kapsam dışı kaldı.
+
 ## [2.2.148] - 2026-12-01
 
 ### Eklenenler

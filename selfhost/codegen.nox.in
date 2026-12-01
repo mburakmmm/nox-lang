@@ -332,6 +332,12 @@ class Cg:
     scan_names: list[str]
     # `print_class_stack` (kendine dönen sınıf yazdırılırken `Ad(...)`).
     pcs: list[str]
+    # `promoted_stack_total` (`$main` ve satır içi siteler ortak), `move_sites`, `active_param_moves` (tanımlayıcı düğüm indeksleri).
+    promo: list[int]
+    # `returnNeedsRetain`in `v0.always_fresh` girdisi.
+    rn_fresh: bool
+    mv_sites: list[int]
+    apm: list[int]
     # 4.4b-2d-3c: `func_consumed`/`init_consumed` (anahtar, tüketim bayrakları '0'/'1' dizgesi, `unk` = Nox analizi tamamlayamadı).
     fc_key: list[str]
     fc_flags: list[str]
@@ -458,6 +464,10 @@ class Cg:
         self.sl_asc = []
         self.scan_names = []
         self.pcs = []
+        self.promo = [0]
+        self.rn_fresh = False
+        self.mv_sites = []
+        self.apm = []
         self.fc_key = []
         self.fc_flags = []
         self.fc_unk = []
@@ -3215,26 +3225,87 @@ def stmt_move_key(cg: Cg, st: int, name: str) -> int:
 
 # `findCtorMoveSite(..., is_param = true)`
 def param_move_site(cg: Cg, body: int, name: str) -> int:
+    return find_ctor_move_site(cg, body, name, True)
+
+# `findCtorMoveSite`: `name`in tek taşıma noktasının anahtarı (tanımlayıcı düğümü) ya da -1. Parametre kipinde son anma üst bağlamda olmalı ve bildirim
+# olmamalı; yerel kipte bildirim son anmadan önce, aynı bağlamda, kendi değerinde adı anmayan taze bir ifadeyle yapılmış olmalı.
+def find_ctor_move_site(cg: Cg, body: int, name: str, is_param: bool) -> int:
     if has_nested_fd(cg, body):
         return -1
     mv: MV = MV()
     move_items(cg, body, name, 0, mv)
     last: int = -1
-    ndecl: int = 0
+    d: int = -1
     for i in range(len(mv.st)):
         if mv.men[i]:
             last = i
         if mv.decl[i]:
-            ndecl = ndecl + 1
-            if ndecl > 1:
+            if d >= 0:
                 return -1
+            d = i
     if last < 0 or mv.st[last] < 0:
         return -1
-    if mv.ctx[last] != 0 or ndecl > 0:
-        return -1
+    if is_param:
+        if mv.ctx[last] != 0 or d >= 0:
+            return -1
+    else:
+        if d < 0 or d >= last or mv.ctx[d] != mv.ctx[last]:
+            return -1
+        dst: int = mv.st[d]
+        if dst < 0:
+            return -1
+        dk: int = cg.a.n[dst + {{O:Stmt.kind}}]
+        if cg.a.n[dk] != {{T:StmtKind.var_decl}}:
+            return -1
+        dve: int = cg.a.n[cg.a.n[dk + 1] + {{O:VarDecl.value}}]
+        if not is_temporary_expr(cg, dve) or mentions(cg, dve, name):
+            return -1
     if name_reassigned(cg, body, name):
         return -1
     return stmt_move_key(cg, mv.st[last], name)
+
+# `markMoveSites`: gövdedeki (iç içe bloklar dahil) her `var_decl` adının taşıma noktası `move_sites`e (idempotent).
+def mark_move_sites(cg: Cg, full: int) -> None:
+    mark_move_sites_in(cg, full, full)
+
+def mark_move_sites_in(cg: Cg, s: int, full: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            k: int = find_ctor_move_site(cg, full, ast_name(cg, p, {{O:VarDecl.name}}), False)
+            if k >= 0 and not int_in(cg.mv_sites, k):
+                cg.mv_sites.append(k)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            mark_move_sites_in(cg, sl_at(a, p, {{O:IfStmt.then_body}}), full)
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                mark_move_sites_in(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), full)
+            if a.n[p + {{O:IfStmt.else_body}}] != {{NONE}}:
+                mark_move_sites_in(cg, sl_at(a, p, {{O:IfStmt.else_body}}), full)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            mark_move_sites_in(cg, sl_at(a, p, {{O:WhileStmt.body}}), full)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            mark_move_sites_in(cg, sl_at(a, p, {{O:ForStmt.body}}), full)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            mark_move_sites_in(cg, sl_at(a, p, {{O:TryStmt.try_body}}), full)
+            xcs: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                mark_move_sites_in(cg, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}}), full)
+            if a.n[p + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                mark_move_sites_in(cg, sl_at(a, p, {{O:TryStmt.finally_body}}), full)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            mark_move_sites_in(cg, sl_at(a, p, {{O:WithStmt.body}}), full)
+
+def int_in(xs: list[int], v: int) -> bool:
+    for i in range(len(xs)):
+        if xs[i] == v:
+            return True
+    return False
 
 # `consumedForParams` (`p0`: ilk değerlendirilecek parametre indeksi; metodda 1 = `self` atlanır).
 def consumed_for_params(cg: Cg, fd: int, p0: int, key: str) -> None:
@@ -3374,9 +3445,6 @@ def gen_construct(cg: Cg, c: int, name: str) -> Val:
     ci: int = ci_find(cg, name)
     if not cg.cis[ci].registered:
         raise unsup(cg, "ctor:class")
-    if cg.inl_on:
-        # Satır içi açılan gövdede B1/I6 taşıma noktaları (`markMoveSites`) kurucu argümanlarını etkiler: kapsam dışı.
-        raise unsup(cg, "ctor:in-inline")
     args: int = call_args_plain(cg, c)
     ce: int = a.n[c + {{O:Call.callee}}]
     sti: int = site_index(cg.st_key, ce)
@@ -4499,7 +4567,7 @@ def register_local_stack_slots(cg: Cg, stmts: list[int]) -> None:
     body: int = ast_stmt_list(a, stmts)
     le: LE = LE(cg.pe)
     cg.pe.cur_ps = -1
-    running: list[int] = [0]
+    running: list[int] = cg.promo
     for i in range(len(stmts)):
         kn2: int = a.n[stmts[i] + {{O:Stmt.kind}}]
         if a.n[kn2] != {{T:StmtKind.var_decl}}:
@@ -4548,8 +4616,13 @@ def call_val_heap(cg: Cg, t: TI) -> int:
     raise unsup(cg, "call:heap-kind")
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
-def inline_ty(cg: Cg, heap: int) -> None:
+# Extern çağrısı argüman/dönüş tipi: skaler ve `str` (yığın değerli extern argümanı FFI kaçış/retain kuralları ister).
+def extern_ty(cg: Cg, heap: int) -> None:
     if heap != HK_NONE and heap != HK_STR:
+        raise unsup(cg, "inline:heap-kind")
+
+def inline_ty(cg: Cg, heap: int) -> None:
+    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT:
         raise unsup(cg, "inline:heap-kind")
 
 # `genExprForTarget` (4.4a-2 alt kümesi): yığın hedefe çıplak `None` -> `"0"`; aksi halde `genExpr`.
@@ -4637,14 +4710,14 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     vals: list[Val] = []
     for i in range(pky(args)):
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
-        inline_ty(cg, call_val_heap(cg, pt))
+        extern_ty(cg, call_val_heap(cg, pt))
         vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
     rt: TI = resolve_type(cg, a.n[ed + {{O:ExternDef.return_type}}])
     rh: int = HEAP_NONE
     res: str = ""
     if rt.qt != QT_NONE:
         rh = call_val_heap(cg, rt)
-        inline_ty(cg, rh)
+        extern_ty(cg, rh)
         res = new_temp(cg)
     qs: list[int] = []
     ts: list[str] = []
@@ -4734,6 +4807,16 @@ class IS:
     r_slot: str
     r_qt: int
     r_heap: int
+    # 4.4 satır içi turu: tam tip bilgisi (parametre/yerel/sonuç) ve GG.19 inşa siteleri (`InlineConstructSite`: ad, düğüm anahtarı, kayıt gerekir mi,
+    # aday (>= 0 sabit yığın boyutu, -2 büyüyebilen arena), tutamaç).
+    p_ti: list[TI]
+    l_ti: list[TI]
+    r_ti: TI
+    cs_name: list[str]
+    cs_key: list[int]
+    cs_reg: list[bool]
+    cs_cand: list[int]
+    cs_h: list[str]
 
     def __init__(self, key: int, fd: int) -> None:
         self.key = key
@@ -4749,6 +4832,14 @@ class IS:
         self.r_slot = ""
         self.r_qt = QT_NONE
         self.r_heap = HK_NONE
+        self.p_ti = []
+        self.l_ti = []
+        self.r_ti = TI(QT_NONE, HK_NONE)
+        self.cs_name = []
+        self.cs_key = []
+        self.cs_reg = []
+        self.cs_cand = []
+        self.cs_h = []
 
 def site_find(cg: Cg, key: int) -> int:
     for i in range(len(cg.sites)):
@@ -4942,7 +5033,9 @@ def alloc_inline_slot(cg: Cg, qt: int, heap: int, is_param: bool) -> str:
         store_l(cg, "0", slot)
     return slot
 
-# `registerInlineSite`. Callee yerelleri `collectLocals` ile (yerel tablosu geçici olarak boşaltılıp geri konur).
+# `registerInlineSite`. Callee yerelleri `collectLocals` ile (yerel tablosu geçici olarak boşaltılıp geri konur); yuva sıfırlaması yerelin kendi `is_param`ına
+# göre (döngü değişkeni). GG.19: callee üst düzeyindeki `var_decl` adayları `$main` ile ORTAK yığın bütçesiyle (`promoted_stack_total`) sınıflandırılır ve
+# hemen gerçekleştirilir (yığın yuvası ya da işlev arenası).
 def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     if site_find(cg, key) >= 0:
         return
@@ -4957,6 +5050,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
         s.p_slot.append(alloc_inline_slot(cg, t.qt, t.heap, True))
         s.p_qt.append(t.qt)
         s.p_heap.append(t.heap)
+        s.p_ti.append(t)
     sn: list[str] = cg.lv_name
     ss: list[str] = cg.lv_slot
     sq: list[int] = cg.lv_qt
@@ -4991,6 +5085,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cn: list[str] = cg.lv_name
     cq: list[int] = cg.lv_qt
     ch: list[int] = cg.lv_heap
+    ct: list[TI] = cg.lv_ti
+    cp: list[bool] = cg.lv_param
     cg.lv_name = sn
     cg.lv_slot = ss
     cg.lv_qt = sq
@@ -5004,15 +5100,51 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     for i in range(len(cn)):
         inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
-        s.l_slot.append(alloc_inline_slot(cg, cq[i], ch[i], False))
+        s.l_slot.append(alloc_inline_slot(cg, cq[i], ch[i], cp[i]))
         s.l_qt.append(cq[i])
         s.l_heap.append(ch[i])
+        s.l_ti.append(ct[i])
     rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
     s.r_qt = rt.qt
+    s.r_ti = rt
     if rt.qt != QT_NONE:
         inline_ty(cg, call_val_heap(cg, rt))
         s.r_heap = rt.heap
         s.r_slot = alloc_inline_slot(cg, rt.qt, rt.heap, False)
+    body: int = sl_at(a, fd, {{O:FuncDef.body}})
+    le: LE = LE(cg.pe)
+    sv_ps: int = cg.pe.cur_ps
+    cg.pe.cur_ps = ps
+    class_params(cg, ps, le.cn, le.cc)
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] != {{T:StmtKind.var_decl}}:
+            continue
+        vd: int = a.n[kn + 1]
+        cand: int = classify_var_decl(cg, le, body, i, vd, cg.promo)
+        if cand == -1:
+            continue
+        ve: int = a.n[vd + {{O:VarDecl.value}}]
+        ck: int = ve
+        if a.n[ve] == {{T:Expr.call}}:
+            ck = a.n[a.n[ve + 1] + {{O:Call.callee}}]
+        h: str = ""
+        if cand >= 0:
+            h = new_temp(cg)
+            alloc(cg, h, 8, cand)
+        else:
+            if cg.fn_arena == "":
+                ah: str = new_temp(cg)
+                call(cg, ah, QT_L, "$nox_arena_create", [QT_L], ["%rt"])
+                cg.fn_arena = ah
+            h = cg.fn_arena
+        empty_list: bool = a.n[ve] == {{T:Expr.list_lit}} and pky(pk(a.n[ve + 1], a.n[ve + 2])) == 0
+        s.cs_name.append(ast_name(cg, vd, {{O:VarDecl.name}}))
+        s.cs_key.append(ck)
+        s.cs_reg.append(not empty_list)
+        s.cs_cand.append(cand)
+        s.cs_h.append(h)
+    cg.pe.cur_ps = sv_ps
     cg.sites.append(s)
 
 def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pin: bool) -> None:
@@ -5101,10 +5233,11 @@ def release_named_locals_except(cg: Cg, names: list[str], exc: str) -> None:
         if li < 0:
             continue
         if exc != "" and names[i] == exc:
-            if not cg.lv_param[li] and is_heap_managed(cg.lv_heap[li]):
+            if not cg.lv_param[li] and cg.lv_ga[li] == "" and is_heap_managed(cg.lv_heap[li]):
                 store_imm_l(cg, 0, cg.lv_slot[li])
             continue
-        if cg.lv_param[li]:
+        # `releaseOneLocalIfManaged`: parametre, arena ve yığın yerelleri bireysel bırakılmaz.
+        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li]:
             continue
         if is_heap_managed(cg.lv_heap[li]):
             release_local_slot(cg, li)
@@ -5113,6 +5246,8 @@ def release_named_locals_except(cg: Cg, names: list[str], exc: str) -> None:
 def return_needs_retain(cg: Cg, e: int) -> bool:
     a: Ast = cg.a
     tag: int = a.n[e]
+    if cg.rn_fresh:
+        return False
     if tag == {{T:Expr.identifier}}:
         li: int = lv_find(cg, ast_name(cg, e, 1))
         if li < 0:
@@ -5132,8 +5267,10 @@ def gen_inline_return(cg: Cg, e: int) -> None:
         raise unsup(cg, "stmt:return")
     if e >= 0:
         v0: Val = gen_arg_for_target(cg, e, cg.inl_rti)
-        if v0.heap == HEAP_STR and return_needs_retain(cg, e):
-            emit_inline_retain(cg, v0.text, HK_STR)
+        cg.rn_fresh = v0.fresh
+        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):
+            emit_inline_retain(cg, v0.text, v0.heap)
+        cg.rn_fresh = False
         v: Val = convert(cg, v0, cg.inl_rqt)
         exc: str = ""
         if cg.a.n[e] == {{T:Expr.identifier}}:
@@ -5161,7 +5298,9 @@ def mc_copy_alias(cg: Cg, src: str, dst: str) -> None:
     for i in range(len(keys)):
         mc_put(cg, keys[i], texts[i], qts[i])
 
-# `genInlinedCall` (B1/I6 parametre taşıması yalnız kurucuya aktarılan yığın parametrelerde: kurucular 4.4b-2).
+# `genInlinedCall`: argümanlar parametre yuvalarına; parametreler (ödünç) ve yereller gölgelenir; callee'nin YENİDEN ATADIĞI yığın parametresi retain edilip
+# sahipli olur (v2.2.143); GG.19 inşa siteleri gövde süresince kaydedilir; B1/I6 parametre taşımaları (taze argüman, kurucuya/depoya son kullanım);
+# gövde; yereller bırakılır; `mod_cache` takma adları; geri yükleme; taşınmayan geçici argümanlar bırakılır, taşınanın yuvası bırakılır; sonuç.
 def gen_inlined_call(cg: Cg, c: int, s: IS) -> Val:
     a: Ast = cg.a
     fd: int = s.fd
@@ -5181,7 +5320,7 @@ def gen_inlined_call(cg: Cg, c: int, s: IS) -> Val:
             if ai >= 0:
                 al = cg.lv_slot[ai]
         alias.append(al)
-        v0: Val = gen_arg_for_target(cg, e, TI(s.p_qt[i], s.p_heap[i]))
+        v0: Val = gen_arg_for_target(cg, e, s.p_ti[i])
         v0s.append(v0)
         v: Val = convert(cg, v0, s.p_qt[i])
         store(cg, s.p_qt[i], v.text, s.p_slot[i])
@@ -5192,23 +5331,82 @@ def gen_inlined_call(cg: Cg, c: int, s: IS) -> Val:
         owned.append(s.p_name[i])
         pin: bool = s.p_heap[i] == HK_STR and always_pinned_str(cg, stmt_at(a, args, i), 0)
         lv_push(cg, s.p_name[i], s.p_slot[i], s.p_qt[i], s.p_heap[i], True, pin)
+        cg.lv_ti[len(cg.lv_ti) - 1] = s.p_ti[i]
     for i in range(len(s.l_name)):
         owned.append(s.l_name[i])
         lv_push(cg, s.l_name[i], s.l_slot[i], s.l_qt[i], s.l_heap[i], False, False)
+        k: int = len(cg.lv_ti) - 1
+        cg.lv_ti[k] = s.l_ti[i]
+        for q in range(len(s.cs_name)):
+            if s.cs_name[q] == s.l_name[i]:
+                if s.cs_cand[q] >= 0:
+                    cg.lv_stk[k] = True
+                else:
+                    cg.lv_ga[k] = s.cs_h[q]
+                break
+    # v2.2.143 `ownReassignedParams`: yeniden atanan yığın parametresi girişte retain edilip sahipli yerel olur.
+    for i in range(len(s.p_name)):
+        if not str_in(reassigned, s.p_name[i]):
+            continue
+        pi: int = lv_find(cg, s.p_name[i])
+        if pi < 0 or not is_heap_managed(cg.lv_heap[pi]):
+            continue
+        rt0: str = new_temp(cg)
+        load(cg, rt0, cg.lv_qt[pi], cg.lv_qt[pi], cg.lv_slot[pi])
+        emit_inline_retain(cg, rt0, cg.lv_heap[pi])
+        cg.lv_param[pi] = False
+        cg.lv_pin[pi] = False
     sv_on: bool = cg.inl_on
     sv_done: str = cg.inl_done
     sv_rslot: str = cg.inl_rslot
     sv_rqt: int = cg.inl_rqt
     sv_rti: TI = cg.inl_rti
     sv_owned: list[str] = cg.inl_owned
-    cg.inl_rti = TI(s.r_qt, s.r_heap)
+    cg.inl_rti = s.r_ti
     done: str = new_label(cg, "inline_done")
     cg.inl_on = True
     cg.inl_done = done
     cg.inl_rslot = s.r_slot
     cg.inl_rqt = s.r_qt
     cg.inl_owned = owned
+    st_n: int = len(cg.st_key)
+    ar_n: int = len(cg.ar_key)
+    for q in range(len(s.cs_name)):
+        if not s.cs_reg[q]:
+            continue
+        if s.cs_cand[q] >= 0:
+            cg.st_key.append(s.cs_key[q])
+            cg.st_slot.append(s.cs_h[q])
+            cg.st_names.append(s.cs_name[q])
+        else:
+            cg.ar_key.append(s.cs_key[q])
+            cg.ar_h.append(s.cs_h[q])
+    moved: list[bool] = []
+    apm_n: int = len(cg.apm)
+    mark_move_sites(cg, body)
+    for i in range(len(s.p_name)):
+        mvd: bool = False
+        if is_heap_managed(s.p_heap[i]) and s.p_heap[i] != HK_BOXED and not str_in(reassigned, s.p_name[i]):
+            av: Val = v0s[i]
+            if not av.pinned and (av.fresh or is_temporary_expr(cg, stmt_at(a, args, i))):
+                if av.sa:
+                    # Zig yalnız yığın yuvasını dışlar (arena değil); Nox `sa` ikisini ayırmaz: muhafazakâr kapsam dışı.
+                    raise unsup(cg, "inline:move-slot")
+                mk: int = find_ctor_move_site(cg, body, s.p_name[i], True)
+                if mk >= 0:
+                    cg.apm.append(mk)
+                    mvd = True
+        moved.append(mvd)
     gen_stmts(cg, body)
+    while len(cg.apm) > apm_n:
+        cg.apm.pop()
+    while len(cg.st_key) > st_n:
+        cg.st_key.pop()
+        cg.st_slot.pop()
+        cg.st_names.pop()
+    while len(cg.ar_key) > ar_n:
+        cg.ar_key.pop()
+        cg.ar_h.pop()
     release_named_locals_except(cg, owned, "")
     jmp(cg, done)
     label(cg, done)
@@ -5222,11 +5420,21 @@ def gen_inlined_call(cg: Cg, c: int, s: IS) -> Val:
     cg.inl_rti = sv_rti
     cg.inl_owned = sv_owned
     lv_truncate(cg, n0)
-    release_temporary_args(cg, args, v0s)
+    for i in range(len(v0s)):
+        if not moved[i]:
+            release_if_temporary(cg, stmt_at(a, args, i), v0s[i])
+    for i in range(len(s.p_name)):
+        if not moved[i]:
+            continue
+        cur: str = new_temp(cg)
+        load_l(cg, cur, s.p_slot[i])
+        release_value_if_set(cg, cur, s.p_ti[i])
     if s.r_slot != "":
         t: str = new_temp(cg)
         load(cg, t, s.r_qt, s.r_qt, s.r_slot)
-        return Val(t, s.r_qt, hk_val(s.r_heap))
+        r: Val = val_of_ti(t, s.r_ti)
+        r.qt = s.r_qt
+        return r
     return val_s("0", QT_W)
 
 def gen_unary(cg: Cg, u: int) -> Val:
@@ -6044,6 +6252,14 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
         li: int = lv_find(cg, ast_name(cg, e, 1))
         if li >= 0 and cg.lv_pin[li]:
             return v
+        # B1/I6: son kullanımda sahiplik TAŞIMA (`move_sites` yerel / `active_param_moves` parametre): retain yok, yuva sıfırlanır.
+        if li >= 0:
+            ls: bool = int_in(cg.mv_sites, e)
+            ps_: bool = int_in(cg.apm, e)
+            if (ls or ps_) and not v.fresh and is_heap_managed(v.heap) and v.heap != HK_BOXED and cg.lv_ga[li] == "" and not cg.lv_stk[li] and (ps_ or not cg.lv_param[li]):
+                store_imm_l(cg, 0, cg.lv_slot[li])
+                mc_invalidate_slot(cg, cg.lv_slot[li])
+                return v
     if not v.fresh and is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
         emit_inline_retain(cg, v.text, v.heap)
     return v
@@ -9885,6 +10101,9 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     cg.lv_ga = lga
     llp: list[bool] = []
     cg.lv_loop = llp
+    cg.promo = [0]
+    cg.mv_sites = []
+    cg.apm = []
     sts: list[IS] = []
     cg.sites = sts
     mk: list[str] = []

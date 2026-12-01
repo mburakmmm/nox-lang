@@ -1,0 +1,86 @@
+# Selfhost tur v2.2.149: `$main`de yığın tipli satır içi açma (`genInlinedCall`): liste/sınıf/sözlük parametreleri (ödünç) ve dönüşleri, callee üst
+# düzeyindeki yığına/arenaya terfi eden yereller (GG.19, `$main` ile ortak bütçe), parametre döndürmede retain (`returnNeedsRetain`), taze argümanın
+# kurucuya son kullanımda TAŞINMASI (`active_param_moves`), callee yerelinin kurucuya taşınması (`markMoveSites`), yeniden atanan str parametresinin
+# sahiplenilmesi (v2.2.143) ve yığın yerellerin `releaseNamedLocalsExcept` ile bırakılmaması.
+class Leaf:
+    v: int
+
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+class Holder:
+    h: Leaf
+
+    def __init__(self, h: Leaf) -> None:
+        self.h = h
+
+class Pair:
+    a: Leaf
+    b: Leaf
+
+    def __init__(self, a: Leaf, b: Leaf) -> None:
+        self.a = a
+        self.b = b
+
+def total(xs: list[int]) -> int:
+    return xs[0] + xs[1]
+
+def ident(xs: list[int]) -> list[int]:
+    return xs
+
+def first_name(ws: list[str]) -> str:
+    return ws[0]
+
+def wrap(l: Leaf) -> Holder:
+    return Holder(l)
+
+def mk_pair() -> Pair:
+    a: Leaf = Leaf(1)
+    return Pair(a, Leaf(2))
+
+def point_sum(x: int) -> int:
+    p: Leaf = Leaf(x)
+    q: list[int] = [x, x + 1]
+    return p.v + q[1]
+
+def lsum() -> int:
+    ys: list[int] = [1, 2, 3, 4]
+    return total(ys)
+
+def lone() -> int:
+    q: Leaf = Leaf(4)
+    return q.v
+
+def bang(s: str) -> str:
+    s = s + "!"
+    return s
+
+def count_keys(d: dict[str, int]) -> int:
+    return len(d)
+
+def leaf_of(h: Holder) -> Leaf:
+    return h.h
+
+zz_xs: list[int] = [3, 4]
+print(total(zz_xs))
+zz_al: list[int] = ident(zz_xs)
+print(len(zz_al))
+zz_ws: list[str] = ["n", "m"]
+print(first_name(zz_ws))
+zz_h: Holder = wrap(Leaf(5))
+print(zz_h.h.v)
+zz_l: Leaf = Leaf(6)
+zz_h2: Holder = wrap(zz_l)
+print(zz_h2.h.v)
+zz_p: Pair = mk_pair()
+print(zz_p.a.v + zz_p.b.v)
+print(point_sum(10))
+zz_s: str = "hey"
+print(bang(zz_s))
+print(bang("a" + "b"))
+zz_d: dict[str, int] = {"k": 1}
+print(count_keys(zz_d))
+zz_lf: Leaf = leaf_of(zz_h)
+print(zz_lf.v)
+print(lsum())
+print(lone())
