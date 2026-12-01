@@ -171,7 +171,7 @@ MUTANTS = [
     ("str-append-mention", CG, "        if expr_uses(cg, rights[i], 2):\n            return False", "        if False:\n            return False"),
     ("release-slot-zero", CG, "release_value_if_set(cg, p, t)\n    store_imm_l(cg, 0, slot)", "release_value_if_set(cg, p, t)\n    store_imm_l(cg, 1, slot)"),
     ("str-from-local-retain", CG, "        return retain_if_aliasing(cg, arg, v)", "        return v"),
-    ("none-local", CG, 'nv: Val = Val("0", cg.lv_qt[li], cg.lv_heap[li])', 'nv: Val = Val("1", cg.lv_qt[li], cg.lv_heap[li])'),
+    ("none-local", CG, '        return val_of_ti("0", cg.lv_ti[li])', '        return val_of_ti("1", cg.lv_ti[li])'),
     ("release-all-skip", CG, "    release_all_locals(cg)\n", "    pass\n"),
     # 4.4a-1 (v2.2.129): çağrı analizi (`buildFuncSafetyInfoMap`/`collectRaiseInfo*`/`computeMustNotRaise`/`markRecursiveFuncs`/`isFuncInlineEligible`).
     ("an-poison", CG, "        m2_put(po, 0, k, 1)\n        return\n    if csym", "        return\n    if csym"),
@@ -270,11 +270,11 @@ MUTANTS = [
     ("field-release-obj", CG, "    release_if_temporary(cg, oe, obj)\n    v: Val = val_of_ti(res, ft)", "    v: Val = val_of_ti(res, ft)"),
     ("stack-guard", CG, "        if not cg.cis[ci].registered or class_safe_for_stack(cg.cis[ci]):", "        if False:"),
     ("stack-guard-del", CG, '    if info.del_owner != "":\n        return False\n    for k in range(len(info.f_ti)):', "    for k in range(len(info.f_ti)):"),
-    ("ident-cls", CG, "        lvv.cls = cg.lv_cls[li]\n", "        pass\n"),
-    ("release-local-cls", CG, "    t.cls = cg.lv_cls[li]\n    release_slot_ti(", "    release_slot_ti("),
+    ("ident-cls", CG, "        return val_of_ti(t, cg.lv_ti[li])", "        return Val(t, cg.lv_qt[li], cg.lv_heap[li])"),
+    ("release-local-cls", CG, "    release_slot_ti(cg, cg.lv_slot[li], cg.lv_ti[li])", "    release_slot_ti(cg, cg.lv_slot[li], TI(QT_L, cg.lv_heap[li]))"),
     ("release-temp-class", CG, "    if is_heap_managed(v.heap) and not v.pinned and is_temporary_expr(cg, e):", "    if v.heap == HEAP_STR and not v.pinned and is_temporary_expr(cg, e):"),
     ("defined-methods", CG, '            cg.defined.append(cg.cis[k].name + "_" + fd_name(cg, stmt_at(a, ms, m)))', "            pass"),
-    ("local-class-cls", CG, "            cg.lv_cls[len(cg.lv_cls) - 1] = t.cls", "            pass"),
+    ("local-class-cls", CG, "            cg.lv_ti[len(cg.lv_ti) - 1] = t", "            pass"),
     # 4.4b-2b (v2.2.133): sınıf metod çağrıları (`genMethodCall`: doğrudan / vtable).
     # meth-owner eşdeğer mutant (kaldırıldı): tekli/çoklu kalıtıma katılan her sınıf vtable'lıdır; doğrudan yolda sahip = alıcının sınıfı.
     ("meth-vt-off", CG, "        op2imm(cg, va, QT_L, \"add\", obj.text, TAG_SIZE)\n        vp: str", "        op2imm(cg, va, QT_L, \"add\", obj.text, 0)\n        vp: str"),
@@ -284,5 +284,17 @@ MUTANTS = [
     ("meth-recv-release", CG, "    release_if_temporary(cg, oe, obj)\n    release_temporary_args(cg, args, vals)\n    if info.has_vtable:", "    release_temporary_args(cg, args, vals)\n    if info.has_vtable:"),
     ("meth-arg-convert", CG, "        vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt))\n    rt: TI = resolve_type(cg, a.n[fd + ", "        vals.append(gen_arg_for_target(cg, stmt_at(a, args, i), pt))\n    rt: TI = resolve_type(cg, a.n[fd + "),
     ("meth-self-arg", CG, '    ts: list[str] = ["%rt", obj.text]', '    ts: list[str] = ["%rt", "0"]'),
-    ("meth-ret-cls", CG, "        return val_s(\"0\", QT_W)\n    return val_of_ti(res, rt)\n\n# `local_escape", "        return val_s(\"0\", QT_W)\n    return Val(res, rt.qt, rt.heap)\n\n# `local_escape"),
+    ("meth-ret-cls", CG, "        return val_s(\"0\", QT_W)\n    return val_of_ti(res, rt)\n\n# ---- 4.4b-2c listeler", "        return val_s(\"0\", QT_W)\n    return Val(res, rt.qt, rt.heap)\n\n# ---- 4.4b-2c listeler"),
+    # 4.4b-2c (v2.2.134): liste değişmezleri/yerelleri (`genListLit`/`genEmptyListLit`/`emitListHeaderInit`), `len(list)`, dar `store`.
+    # list-cap eşdeğer mutant (kaldırıldı): değişmez ve boş listelerde kapasite her zaman uzunluğa eşittir.
+    ("list-data-ptr", CG, "    op2imm(cg, ia, QT_L, \"add\", lt, LIST_HEADER_SIZE)", "    op2imm(cg, ia, QT_L, \"add\", lt, LIST_DATA_OFF)"),
+    ("list-payload", CG, "    payload: int = LIST_HEADER_SIZE + esz * n", "    payload: int = LIST_HEADER_SIZE + esz * n + 8"),
+    ("list-elem-off", CG, "        op2imm(cg, addr, QT_L, \"add\", t, LIST_HEADER_SIZE + esz * i)", "        op2imm(cg, addr, QT_L, \"add\", t, LIST_DATA_OFF + esz * i)"),
+    ("list-elem-retain", CG, "        vals.append(retain_if_aliasing(cg, e, v0))", "        vals.append(v0)"),
+    ("list-elem-storage", CG, "    eq: int = elem_storage_qt(first.qt, first.fixed, first.heap)", "    eq: int = first.qt"),
+    ("list-eh", CG, "    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR:\n        eh = eh_of(cg, val_ti(first))", "    if first.heap == HK_CLASS or first.heap == HK_LIST:\n        eh = eh_of(cg, val_ti(first))"),
+    ("list-empty-target", CG, "    if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:", "    if False:"),
+    ("list-guard", CG, "            if simple_literal_list(cg, el) or (lt.heap == HK_LIST and lt.eh < 0 and not lt.elem_is_str):", "            if False:"),
+    ("len-release", CG, "    load_l(cg, r, v.text)\n    release_if_temporary(cg, e, v)\n    return val_s(r, QT_L)", "    load_l(cg, r, v.text)\n    return val_s(r, QT_L)"),
+    ("store-narrow", CG, "    if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:\n        store_narrow(", "    if qt == QT_H or qt == QT_SH:\n        store_narrow("),
 ]

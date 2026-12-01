@@ -1,0 +1,45 @@
+# Selfhost 4.4b-2c: `$main`de liste değişmezleri ve yerelleri (Zig'in kesin ARC kullandığı durumlar: `list[str]`/`list[Sınıf]` üst düzey yereller,
+# iç blokta skaler liste), boş `[]` hedef tipten, `len`, takma ad retain'i, yeniden atamada eski listenin (`List_*_release`) bırakılması, geçici liste
+# argümanı/dönüşü, listeden liste.
+class Item:
+    name: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+def count_all(xs: list[str]) -> int:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return len(xs) + t
+
+def make_names(k: int) -> list[str]:
+    t: int = 0
+    while t < k:
+        t = t + 1
+    return ["m", "n"]
+
+ls_a: list[str] = ["a", "b", "c"]
+print(len(ls_a))
+ls_b: list[str] = ls_a
+print(len(ls_b))
+ls_a = ["x"]
+print(len(ls_a))
+ls_e: list[str] = []
+print(len(ls_e))
+ls_i: list[Item] = [Item("p"), Item("q")]
+print(len(ls_i))
+print(count_all(ls_a))
+print(len(make_names(2)))
+ls_m: list[str] = make_names(1)
+print(len(ls_m))
+ls_n: list[list[str]] = [ls_a, ls_b]
+print(len(ls_n))
+if len(ls_a) > 0:
+    ls_k: list[int] = [1, 2, 3]
+    print(len(ls_k))
+    ls_f: list[float] = [1.5, 2.5]
+    print(len(ls_f))
+    ls_t: list[bool] = [True, False, True]
+    print(len(ls_t))
+print(len(["t1", "t2"]))

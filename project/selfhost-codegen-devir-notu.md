@@ -21,7 +21,8 @@
 | 4.4a-3 GG.2 satır içi açma | v2.2.131 | ✔ `prepareInlineSites`/`registerInlineSite`/`genInlinedCall` + satır içi `return` (blok kesme `blk_ret`), GG.14 sabitlenmiş dize parametresi, `copyModCacheAlias`; yerel tablosuna `lv_param`/`lv_pin`; `m_inline` + `m_func` iki backend birebir; 20/20 mutant |
 | 4.4b-2a kurucu + sınıf yerelleri | v2.2.132 | ✔ `genConstruct` (havuz tahsisi, basit `__init__`, `__init__` çağrısı + başarısız örnek bırakma), `init_params`/`computeSimpleInit`, sınıf yerelleri (`lv_cls`), `genFieldRead`; Zig'in terfi edebileceği yereller `local:stack-promote`; `m_ctor` iki backend birebir, `u_stack_promote`; 29/29 mutant. Tuzak: Zig `genConstructFromValues` ARC yolunda bir geçici harcar |
 | 4.4b-2b metod çağrıları | v2.2.133 | ✔ `genMethodCall` sınıf alıcısı: doğrudan (`must_not_raise`) / vtable dolaylı; `m_methods` iki backend birebir; 8/8 mutant (meth-owner eşdeğer: kalıtımdaki her sınıf vtable'lı) |
-| 4.4b-2c | — | sıradaki: liste/sözlük değişmezleri + yerelleri (+ len/indeks/append), `func_consumed`/`init_consumed` (`call:consume`/`ctor:consume`), str metodları |
+| 4.4b-2c liste değişmez + yerelleri | v2.2.134 | ✔ `genListLit`/`genEmptyListLit`/`emitListHeaderInit`, liste yerelleri (`lv_ti` tam TypeInfo), `len(list)`, dar `store`; `m_lists` iki backend birebir, `u_list_promote`; 15/15 mutant (list-cap eşdeğer) |
+| 4.4b-2d | — | sıradaki: liste indeksleme (IndexError yolu), `append`, sözlük değişmez/yerelleri, str/sözlük `len`, str metodları, `func_consumed`/`init_consumed` |
 | 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
 ## Mimari (4.0'da kurulan)

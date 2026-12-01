@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4b-2b (`$main` skaler/str/sınıf yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-2c (`$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -276,7 +276,8 @@ class Cg:
     lv_slot: list[str]
     lv_qt: list[int]
     lv_heap: list[int]
-    lv_cls: list[str]
+    # 4.4b-2c: yerelin tam tipi (sınıf adı, liste eleman betimleyicisi).
+    lv_ti: list[TI]
     # 4.4a-3: `VarInfo.is_param` (satır içi açılan callee parametresi: kapsam sonunda bırakılmaz, `return p` retain ister) ve `is_pinned_str`.
     lv_param: list[bool]
     lv_pin: list[bool]
@@ -373,7 +374,7 @@ class Cg:
         self.lv_slot = []
         self.lv_qt = []
         self.lv_heap = []
-        self.lv_cls = []
+        self.lv_ti = []
         self.lv_param = []
         self.lv_pin = []
         self.sites = []
@@ -847,6 +848,10 @@ def load_l(cg: Cg, dst: str, addr: str) -> None:
     load(cg, dst, QT_L, QT_L, addr)
 
 def store(cg: Cg, qt: int, value: str, addr: str) -> None:
+    # Depolama tipleri (`b`/`sb`/`h`/`sh`: bool liste elemanı vb.): QBE `storeb`/`storeh`, LLVM `trunc` + dar `store` (`qbeStoreB`/`qbeStoreH`).
+    if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:
+        store_narrow(cg, value, addr, qt == QT_H or qt == QT_SH, False)
+        return
     if cg.backend == BK_QBE:
         w(cg, "    store" + qname(qt) + " " + value + ", " + addr + "\n")
         return
@@ -1229,6 +1234,11 @@ class Val:
     pinned: bool
     # 4.4b-2: `heap` artık `HK_*` ile aynı kodlar (HEAP_NONE = HK_NONE, HEAP_STR = HK_STR; sınıf HK_CLASS); `cls` sınıf adı ("" = yok).
     cls: str
+    # 4.4b-2c liste değeri: eleman depolama tipi, `ElemHeapInfo` havuz indeksi (-1 = skaler eleman), `elem_is_str`, eleman sabit genişliği.
+    elem_qt: int
+    eh: int
+    elem_is_str: bool
+    elem_fixed: int
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1237,16 +1247,29 @@ class Val:
         self.fixed = -1
         self.pinned = False
         self.cls = ""
+        self.elem_qt = 0
+        self.eh = -1
+        self.elem_is_str = False
+        self.elem_fixed = -1
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
     t: TI = TI(QT_L, v.heap)
     t.cls = v.cls
+    t.elem_qt = v.elem_qt
+    t.eh = v.eh
+    t.elem_is_str = v.elem_is_str
+    t.elem_fixed = v.elem_fixed
     return t
 
 def val_of_ti(text: str, t: TI) -> Val:
     v: Val = Val(text, t.qt, t.heap)
     v.cls = t.cls
+    v.fixed = t.fixed
+    v.elem_qt = t.elem_qt
+    v.eh = t.eh
+    v.elem_is_str = t.elem_is_str
+    v.elem_fixed = t.elem_fixed
     return v
 
 def val_s(text: str, qt: int) -> Val:
@@ -1335,11 +1358,11 @@ def gen_expr(cg: Cg, e: int) -> Val:
             raise unsup(cg, "expr:ident-nonlocal")
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
-        lvv: Val = Val(t, cg.lv_qt[li], cg.lv_heap[li])
-        lvv.cls = cg.lv_cls[li]
-        return lvv
+        return val_of_ti(t, cg.lv_ti[li])
     if tag == 9:
         return gen_field_read(cg, a.n[e + 1])
+    if tag == 11:
+        return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]))
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1414,6 +1437,8 @@ def gen_call(cg: Cg, c: int) -> Val:
     if a.n[callee] != 5:
         raise unsup(cg, "call:callee")
     name: str = ast_name(cg, callee, 1)
+    if name == "len":
+        return gen_len(cg, c)
     if is_call_builtin(name):
         raise unsup(cg, "call:builtin")
     if ci_find(cg, name) >= 0:
@@ -1702,6 +1727,119 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
         return val_s("0", QT_W)
     return val_of_ti(res, rt)
 
+# ---- 4.4b-2c listeler (`expr.genListLit`/`genEmptyListLit`, `Codegen.emitListHeaderInit`, `calls.genCall` `len` dalı) ----
+LIST_HEADER_SIZE: int = 24
+LIST_CAP_OFF: int = 8
+
+# `inlining.simpleLiteralListQtype` != null: tüm elemanlar aynı türden int/float/bool değişmezi.
+def simple_literal_list(cg: Cg, el: int) -> bool:
+    a: Ast = cg.a
+    if pky(el) == 0:
+        return False
+    t0: int = a.n[stmt_at(a, el, 0)]
+    if t0 != 0 and t0 != 1 and t0 != 2:
+        return False
+    for i in range(pky(el)):
+        if a.n[stmt_at(a, el, i)] != t0:
+            return False
+    return True
+
+def emit_list_header_init(cg: Cg, lt: str, n: int, cap: int) -> None:
+    store_imm_l(cg, n, lt)
+    ca: str = new_temp(cg)
+    op2imm(cg, ca, QT_L, "add", lt, LIST_CAP_OFF)
+    store_imm_l(cg, cap, ca)
+    ia: str = new_temp(cg)
+    op2imm(cg, ia, QT_L, "add", lt, LIST_HEADER_SIZE)
+    da: str = new_temp(cg)
+    op2imm(cg, da, QT_L, "add", lt, LIST_DATA_OFF)
+    store_l(cg, ia, da)
+
+# `genExprForTarget`in liste dalları: boş `[]` hedef tipten; iç içe boş değişmez ve liste hedefli üçlü kapsam dışı.
+def gen_expr_target_list(cg: Cg, e: int, t: TI) -> Val:
+    a: Ast = cg.a
+    if a.n[e] == 16 and (t.heap == HK_LIST or t.heap == HK_DICT):
+        raise unsup(cg, "list:ternary-target")
+    if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:
+        return gen_empty_list_lit(cg, t)
+    return gen_expr(cg, e)
+
+def gen_empty_list_lit(cg: Cg, t: TI) -> Val:
+    r: str = new_temp(cg)
+    call(cg, r, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(LIST_HEADER_SIZE)])
+    emit_list_header_init(cg, r, 0, 0)
+    v: Val = val_of_ti(r, t)
+    v.qt = QT_L
+    v.heap = HK_LIST
+    return v
+
+def literal_has_empty(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    if a.n[e] == 11:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        if pky(el) == 0:
+            return True
+        for i in range(pky(el)):
+            if literal_has_empty(cg, stmt_at(a, el, i)):
+                return True
+        return False
+    if a.n[e] == 12:
+        return True
+    return False
+
+def gen_list_lit(cg: Cg, el: int) -> Val:
+    a: Ast = cg.a
+    n: int = pky(el)
+    if n == 0:
+        raise unsup(cg, "list:empty-no-target")
+    for i in range(n):
+        if literal_has_empty(cg, stmt_at(a, el, i)):
+            raise unsup(cg, "list:nested-empty")
+    vals: list[Val] = []
+    for i in range(n):
+        e: int = stmt_at(a, el, i)
+        v0: Val = gen_expr(cg, e)
+        if v0.heap != HK_NONE and v0.heap != HK_STR and v0.heap != HK_CLASS and v0.heap != HK_LIST:
+            raise unsup(cg, "list:elem-kind")
+        vals.append(retain_if_aliasing(cg, e, v0))
+    first: Val = vals[0]
+    eq: int = elem_storage_qt(first.qt, first.fixed, first.heap)
+    eh: int = -1
+    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR:
+        eh = eh_of(cg, val_ti(first))
+    esz: int = qt_size(eq)
+    payload: int = LIST_HEADER_SIZE + esz * n
+    t: str = new_temp(cg)
+    call(cg, t, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(payload)])
+    emit_list_header_init(cg, t, n, n)
+    for i in range(n):
+        addr: str = new_temp(cg)
+        op2imm(cg, addr, QT_L, "add", t, LIST_HEADER_SIZE + esz * i)
+        store(cg, eq, vals[i].text, addr)
+    r: Val = Val(t, QT_L, HK_LIST)
+    r.elem_qt = eq
+    r.eh = eh
+    r.elem_is_str = first.heap == HK_STR
+    r.elem_fixed = first.fixed
+    return r
+
+# `len(x)` (liste: başlıktaki uzunluk; str/sözlük `len`i sonraki dilimde).
+def gen_len(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "len:dyn-share")
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 1:
+        raise unsup(cg, "len:arity")
+    e: int = stmt_at(a, args, 0)
+    v: Val = gen_expr(cg, e)
+    if v.heap != HK_LIST:
+        raise unsup(cg, "len:kind")
+    r: str = new_temp(cg)
+    load_l(cg, r, v.text)
+    release_if_temporary(cg, e, v)
+    return val_s(r, QT_L)
+
 # `local_escape.classSafeForStackAlloc`.
 def class_safe_for_stack(info: CI) -> bool:
     if info.del_owner != "":
@@ -1720,7 +1858,15 @@ def local_stack_guard(cg: Cg, stmts: list[int]) -> None:
         kn: int = a.n[stmts[i] + 0]
         if a.n[kn] != 1:
             continue
-        ve: int = a.n[a.n[kn + 1] + 3]
+        vd: int = a.n[kn + 1]
+        ve: int = a.n[vd + 3]
+        if a.n[ve] == 11:
+            # GG.17 (basit değişmez liste -> yığın) / GG.18 (skaler elemanlı -> büyüyebilen arena): kaçış analizi 4.4c.
+            el: int = pk(a.n[ve + 1], a.n[ve + 2])
+            lt: TI = resolve_type(cg, a.n[vd + 2])
+            if simple_literal_list(cg, el) or (lt.heap == HK_LIST and lt.eh < 0 and not lt.elem_is_str):
+                raise unsup(cg, "local:stack-promote")
+            continue
         if a.n[ve] != 8:
             continue
         ce: int = a.n[a.n[ve + 1] + 0]
@@ -1742,6 +1888,8 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HEAP_STR
     if t.heap == HK_CLASS:
         return HK_CLASS
+    if t.heap == HK_LIST:
+        return HK_LIST
     raise unsup(cg, "call:heap-kind")
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
@@ -1756,7 +1904,7 @@ def gen_arg_for_target(cg: Cg, e: int, t: TI) -> Val:
         nv: Val = Val("0", t.qt, hp)
         nv.cls = t.cls
         return nv
-    return gen_expr(cg, e)
+    return gen_expr_target_list(cg, e, t)
 
 # Çağrı argümanları: değerlendirme sırası permütasyonu (`eval_order`, anahtar sözcüklü argümanlar) ve `kwarg` düğümleri kapsam dışı.
 def call_args_plain(cg: Cg, c: int) -> int:
@@ -2140,7 +2288,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     ss: list[str] = cg.lv_slot
     sq: list[int] = cg.lv_qt
     sh: list[int] = cg.lv_heap
-    sc: list[str] = cg.lv_cls
+    sc: list[TI] = cg.lv_ti
     sp: list[bool] = cg.lv_param
     si: list[bool] = cg.lv_pin
     n1: list[str] = []
@@ -2153,8 +2301,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_slot = n2
     cg.lv_qt = n3
     cg.lv_heap = n4
-    n7: list[str] = []
-    cg.lv_cls = n7
+    n7: list[TI] = []
+    cg.lv_ti = n7
     cg.lv_param = n5
     cg.lv_pin = n6
     collect_locals(cg, sl_at(a, fd, 8))
@@ -2165,7 +2313,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_slot = ss
     cg.lv_qt = sq
     cg.lv_heap = sh
-    cg.lv_cls = sc
+    cg.lv_ti = sc
     cg.lv_param = sp
     cg.lv_pin = si
     for i in range(len(cn)):
@@ -2183,7 +2331,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.sites.append(s)
 
 def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pin: bool) -> None:
-    cg.lv_cls.append("")
+    cg.lv_ti.append(TI(qt, heap))
     cg.lv_name.append(name)
     cg.lv_slot.append(slot)
     cg.lv_qt.append(qt)
@@ -2197,7 +2345,7 @@ def lv_truncate(cg: Cg, n: int) -> None:
         cg.lv_slot.pop()
         cg.lv_qt.pop()
         cg.lv_heap.pop()
-        cg.lv_cls.pop()
+        cg.lv_ti.pop()
         cg.lv_param.pop()
         cg.lv_pin.pop()
 
@@ -3063,10 +3211,8 @@ def gen_stmt(cg: Cg, st: int) -> None:
 # `genExprForTarget` (yerel hedef): yığın hedefe `None` değişmezi null (0) değerdir; diğerleri `genExpr`.
 def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
     if cg.a.n[e] == 4 and cg.lv_heap[li] != HK_NONE:
-        nv: Val = Val("0", cg.lv_qt[li], cg.lv_heap[li])
-        nv.cls = cg.lv_cls[li]
-        return nv
-    return gen_expr(cg, e)
+        return val_of_ti("0", cg.lv_ti[li])
+    return gen_expr_target_list(cg, e, cg.lv_ti[li])
 
 def gen_stmts(cg: Cg, s: int) -> None:
     for i in range(pky(s)):
@@ -3091,7 +3237,7 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_slot.append("")
     cg.lv_qt.append(qt)
     cg.lv_heap.append(heap)
-    cg.lv_cls.append("")
+    cg.lv_ti.append(TI(qt, heap))
     cg.lv_param.append(False)
     cg.lv_pin.append(False)
 
@@ -3121,9 +3267,7 @@ def release_slot_ti(cg: Cg, slot: str, t: TI) -> None:
 
 # Yerelin yuvası (`releaseSlotIfSet(entry)`: sınıf yerelinde `$Sınıf_release`).
 def release_local_slot(cg: Cg, li: int) -> None:
-    t: TI = TI(QT_L, cg.lv_heap[li])
-    t.cls = cg.lv_cls[li]
-    release_slot_ti(cg, cg.lv_slot[li], t)
+    release_slot_ti(cg, cg.lv_slot[li], cg.lv_ti[li])
 
 # `ownership.emitInlineRetain` (str: sabitlenmiş eşik üstünde artış atlanır).
 def emit_inline_retain(cg: Cg, ptr: str, heap: int) -> None:
@@ -3232,14 +3376,14 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + 2])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS:
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST:
                 raise unsup(cg, "local:heap")
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
             if t.qt == QT_NONE:
                 raise unsup(cg, "local:none")
             lv_add(cg, ast_name(cg, pay, 0), t.qt, t.heap)
-            cg.lv_cls[len(cg.lv_cls) - 1] = t.cls
+            cg.lv_ti[len(cg.lv_ti) - 1] = t
         elif tag == 6:
             if not is_range_call(cg, a.n[pay + 2]):
                 raise unsup(cg, "for:non-range")
@@ -6244,8 +6388,8 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     cg.lv_slot = ls
     cg.lv_qt = lq
     cg.lv_heap = lh
-    lcl: list[str] = []
-    cg.lv_cls = lcl
+    lcl: list[TI] = []
+    cg.lv_ti = lcl
     lpa: list[bool] = []
     lpi: list[bool] = []
     cg.lv_param = lpa

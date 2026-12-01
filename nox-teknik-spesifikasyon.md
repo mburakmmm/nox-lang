@@ -30612,3 +30612,7 @@ Kullanıcı onayıyla (`project/selfhost-typecheck-devir-notu-2026-11-26.md` §8
 - **Kapsam:** yalnız `noxc-nightly`; `genMethodCall`in sınıf alıcılı yolu: imza sahip sınıfın (`methods[attr].owner`) metod tanımından, `has_vtable` ise `obj + TAG_SIZE` vtable işaretçisi ve `slot * 8` üzerinden dolaylı çağrı + koşulsuz `emitExceptionCheck`, değilse `$Sahip_metod` + `must_not_raise` ile denetim atlama; alıcı ve argümanların `releaseIfTemporary`si denetimden önce. Davranış değişikliği yok.
 - **Kapsam dışı (why):** `method:super`, `method:__nox_flat`, `method:recv-kind` (str/liste/sözlük/görev/kanal alıcıları), `method:field-call` (işlev tipli alan), `call:consume`, `method:dyn-share`, `call:intrinsic` (`nox.http.serve*`/`nox.thread.start`/`pool_run`).
 
+### 3.566 v2.2.134 — Selfhost Aşama 4.4b-2c: liste değişmezleri ve yerelleri (2026-12-01)
+- **Kapsam:** yalnız `noxc-nightly`; `genListLit` (ARC yolu), `genEmptyListLit` (`genExprForTarget` boş `[]`), `emitListHeaderInit`, liste yerelleri (`releaseSlotIfSet` -> `List_*_release` kuyruğu), `len(list)`, `qbeStore` dar depolama tipleri. Üst düzey `x: list[T] = [...]`: basit değişmez liste (GG.17) ya da skaler elemanlı tip (GG.18) Zig'de terfi edebildiğinden `local:stack-promote`. Davranış değişikliği yok.
+- **Kapsam dışı (why):** `list:ternary-target`, `list:nested-empty`, `list:elem-kind` (sözlük/kapanış elemanı), `len:kind` (str/sözlük), liste indeksleme, `append` ve diğer liste metodları, liste yazdırma, sözlükler (4.4b-2d).
+

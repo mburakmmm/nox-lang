@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.134] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2c (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de liste değişmezlerini ve liste yerellerini üretir: `genListLit` (eleman takma ad retain'i, depolama tipi — bool elemanlar 1 bayt —, `ElemHeapInfo`, `nox_rc_alloc` + başlık `len/cap/data`), hedef tipten boş `[]`, liste tipli yereller (yerel tablosu artık tam `TypeInfo` taşır: kapsam sonu / yeniden atama `List_*_release`), liste argüman/dönüşü, `len(list)`; seam `store` dar depolama tiplerini (`b`/`h`) Zig gibi yazar. Kapsam dışı (why): Zig'in yığına/arenaya terfi edebileceği üst düzey basit/skaler listeler (`local:stack-promote`, 4.4c), indeksleme/`append`/liste yazdırma, sözlükler, str/sözlük `len`i (4.4b-2d). Kapı: `cg_main/m_lists` iki backend'de birebir, `u_list_promote` kapsam dışı; 10 yeni + 5 güncellenen mutant (1 eşdeğer kaldırıldı).
+
 ## [2.2.133] - 2026-12-01
 
 ### Eklenenler
