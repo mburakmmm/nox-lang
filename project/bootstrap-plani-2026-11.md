@@ -83,4 +83,6 @@ Toplam: tek geliştirici için ~6-8 ay; AI destekli paralel çalışmayla ~3-4 a
 1. **Kapsam:** "yalnızca ön yüz Nox'ta" (A) mı, "tam self-hosting" (A+B+C+D) mi? **Öneri:** A ile başla, A1+A2 sonunda B'ye geçiş kararını yeniden ver.
 2. **Zaman iştahı:** önce Aşama 0 (yığın/performans/kıyas) tek başına da değerli (genel amaçlı Nox performansı); **önerilen ilk karar: Aşama 0'ı başlatmak.**
 3. **Zig tohumunun kaderi:** süresiz "bootstrap-only" mi, yoksa belirli bir sürümden sonra mı kaldırılacak? **Öneri:** süresiz tut (yeniden bootstrap güvencesi).
+   **Güncelleme (2026-12-01, kullanıcı):** hedef Zig'siz sistem ve CI — bu soru yeniden açıldı; bkz. `noxc-nightly-selfhost-plani-2026-11.md`
+   §9.5 Aşama 7.3 (tohum = önceki sürümün Nox `noxc` ikilisi, Zig tohumu yalnız arşiv yedeği; karar `[K]` bekliyor).
 4. **Özellik dondurma:** bootstrap sırasında yeni dil özelliği eklenecekse hem Zig hem Nox derleyicide mi yapılacak? **Öneri:** yeni özellikler "Zig'de önce, diferansiyel testle Nox'a" kuralıyla.

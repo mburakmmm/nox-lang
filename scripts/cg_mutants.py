@@ -352,4 +352,22 @@ MUTANTS = [
     ("ctor-stack-site", CG, "    if st_slot != \"\":\n        t = st_slot", "    if False:\n        t = st_slot"),
     ("drain-main", CG, "    drain_function_arena(cg)\n    release_all_locals(cg)", "    release_all_locals(cg)"),
     ("drain-exc", CG, "    drain_function_arena(cg)\n    call(cg, \"\", QT_NONE, \"$nox_unhandled_exception\"", "    call(cg, \"\", QT_NONE, \"$nox_unhandled_exception\""),
+    # 4.4b-2d (v2.2.138): liste indeks okuma (`genIndex`) ve `append` (`genListAppend`).
+    # idx-neg-skip eşdeğer: negatif sabit `-1` tekli eksi olarak ayrıştırılır, `int_lit` her zaman >= 0.
+    ("idx-neg-and", CG, '        op2(cg, al, QT_L, "and", sg, lt)', '        op2(cg, al, QT_L, "or", sg, lt)'),
+    ("idx-bound-op", CG, '    op2(cg, oob, QT_W, "cugel", it, lt)', '    op2(cg, oob, QT_W, "csgel", it, lt)'),
+    ("idx-msg", CG, '"list index out of range"', '"index out of range"'),
+    ("idx-line-store", CG, '    exc_line_store(cg, ie_obj.text, "IndexError", cg.raise_line)\n', ''),
+    ("idx-raise-line", CG, '["%rt", ie_obj.text, str(cg.raise_line)]', '["%rt", ie_obj.text, "0"]'),
+    ("raise-line-set", CG, "    cg.raise_line = a.n[st + 1]\n", ""),
+    ("idx-scale", CG, "        if sh == 0:\n            op2imm(cg, dst, QT_L, \"add\", idx, 0)", "        if sh == 0:\n            op2imm(cg, dst, QT_L, \"shl\", idx, 0)"),
+    ("idx-tmp-retain", CG, "    if is_temporary_expr(cg, oe) and obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):", "    if False:"),
+    # idx-elem-str eşdeğer: `list[str]` tanımlayıcısı her zaman `eh` (heap=str) taşır; `elem_is_str` dalı Zig paritesi için tutulur.
+    ("app-cap-off", CG, "    op2imm(cg, ca, QT_L, \"add\", lst, LIST_CAP_OFF)", "    op2imm(cg, ca, QT_L, \"add\", lst, 16)"),
+    ("app-full-op", CG, '    op2(cg, full, QT_W, "csgel", lt, ct)', '    op2(cg, full, QT_W, "csgtl", lt, ct)'),
+    ("app-arena-grow", CG, '    if obj.ga != "":\n        call(cg, grown', '    if False:\n        call(cg, grown'),
+    ("app-ga-local", CG, "        lvv.ga = cg.lv_ga[li]\n", ""),
+    ("app-retain", CG, "    v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)", "    v: Val = convert(cg, v0, obj.elem_qt)"),
+    ("app-len-inc", CG, "    op2imm(cg, nl, QT_L, \"add\", lt, 1)", "    op2imm(cg, nl, QT_L, \"add\", lt, 2)"),
+    ("app-oom", CG, '    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)\n', ''),
 ]

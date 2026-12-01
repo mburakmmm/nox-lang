@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.138] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4b-2d-1 (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de liste indeks okumayı (`genIndex` liste dalı: uzunluk yükü, negatif indeks normalleştirmesi — sabit negatif-olmayan indekste yok, `cugel` sınır denetimi, soğuk yolda `IndexError("list index out of range")` kurulumu + `line` alanı deposu + `nox_raise` + arena boşaltma/yakalanmayan istisna çıkışı, ölçekli bayt ofseti, geçici liste tabanında eleman retain'i) ve `append`i (`genListAppend`: ARC liste `nox_list_grow`, büyüyebilen arena listesi `nox_arena_list_grow`, büyüme/OOM soğuk yolları, takma ad retain'i) üretir; deyim satırı (`current_raise_line`) izlenir. Döngü içi indeksleme (sınır elemesi/negatif-olmayan kanıtı), alan/global alıcılı `append` ve dar depolama tipli eleman sonraki dilimde. Kapı: `cg_main/m_list_index` (yığın, arena ve ARC listeleri; int/float/bool/str/sınıf elemanları) iki backend'de birebir; 15 yeni mutant (2 eşdeğer kaldırıldı).
+- **Plan:** `project/noxc-nightly-selfhost-plani-2026-11.md` §9.5 Aşama 7 — Zig araç zincirinden bağımsızlık (kullanım + CI Zig'siz, runtime hedef başına önceden derlenmiş nesne); `bootstrap-plani-2026-11.md` karar 3 yeniden açıldı.
+
 ## [2.2.137] - 2026-12-01
 
 ### Düzeltilenler

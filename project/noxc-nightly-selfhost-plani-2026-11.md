@@ -214,6 +214,37 @@ Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800
 - [ ] 6.5 Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi.
 - [ ] 6.6 `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi; o güne dek derleyici `build.zig` ile kalır.
 
+## 9.5 Aşama 7 — Zig araç zincirinden bağımsızlık
+
+Kaynak karar: kullanıcı, 2026-12-01. **Hedef:** Nox'u kurmak, kullanmak ve CI'ı (derleyici/stdlib/test işleri) koşmak için sistemde Zig gerekmez.
+Çalışma zamanı (runtime) Zig kaynaklı kalabilir; hedef başına **önceden derlenmiş nesne** olarak dağıtılır (Go/Rust'ın önceden derlenmiş std modeli).
+Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı onay).
+
+**Bugünkü durum (2026-12-01 envanteri, 7.0'da tamamlanacak):**
+- Runtime zaten hedef başına önceden derleniyor: `zig-out/lib/noxrt-<hedef>.o` (macOS arm64/x64, Linux x64/arm64/riscv64, Android, iOS + simülatör,
+  freestanding, wasm32 varyantları), `noxclibs-<hedef>.a`, `compiler-rt-wasm32*.a`. Üretimleri `zig build` ile yapılıyor.
+- Kullanıcı makinesinde Zig: LLVM yolunun C sürücüsü (`main.zig` `ccDriver`) — Unix'te `clang` önce, yoksa `zig cc`; Windows'ta `zig cc` önce
+  (MinGW hedefi), `clang` yedek. Masaüstü çapraz derleme LLVM yolu `zig cc -target` (v2.0.177 kararı).
+- Derleyici: Zig tohumu (`compiler/`); `noxc-nightly` Nox bileşenlerini Zig sürücü/köprüleriyle bağlıyor (Aşama 4–6 bunları devralıyor).
+- Testler: `zig build test` (Zig birim testleri, golden/fixture/IR anlık görüntü koşucuları), `cg-diff`/`ck-diff` farksal araçları Zig'de.
+- LSP/bindgen Zig'de (5.4).
+
+- [ ] 7.0 Zig bağımlılık envanterinin tamamlanması (derleme / test / dağıtım / kullanıcı zamanı) ve "Zig'siz" kabul ölçütünün yazılması.
+- [ ] 7.1 Runtime yapıtları sürüm sözleşmesi: hedef matrisi sürüm yayınına eklenir (SHA256 + imza); her nesneye `abi_layout` sürüm/hash damgası;
+  `noxc` bağlamadan önce damgayı doğrular, uyumsuzsa açık hata (sessizce yanlış runtime bağlanmaz).
+- [ ] 7.2 `zig cc` kullanımının kaldırılması: Unix'te `clang`/`cc` tek resmi sürücü; çapraz derleme `clang -target` + sysroot ya da yalnız önceden
+  derlenmiş runtime + hedef bağlayıcı. `[K]` Windows ve çapraz hedefler için resmi araç zinciri (ör. LLVM-MinGW).
+- [ ] 7.3 Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
+  Zig tohumu yalnız arşiv yedeği. `[K]` `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir.
+- [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
+  özgü Zig birim testleri runtime işinde kalır.
+- [ ] 7.5 CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
+  "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
+- [ ] 7.6 `[K]` LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).
+- [ ] 7.7 (Uzun vade, ayrı onay) Runtime'ın Nox'a taşınması (native-runtime readiness R4+) — tamamlanınca Zig "runtime build" işinden de düşer.
+
+**Sıra:** 7.0 → 7.1 + 7.2 (Aşama 6'dan bağımsız, hemen başlayabilir) → Aşama 6 sabit nokta → 7.3 → 7.4 + 7.5 → 7.6 → 7.7.
+
 ## 10. Performans/bellek bütçeleri (kapı ölçütleri)
 
 | Bileşen | Süre (Zig'e göre) | Bellek | Ölçüm |
@@ -254,4 +285,5 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 3 Tip denetleyici | 17 | 2 | **sürüyor** — 3.1 (v2.2.66) ve 3.2 (v2.2.67–68) bitti; 3.3 `[~]` (v2.2.68 dilim A: skaler tipli ifade/deyim + kullanıcı işlevleri, kapsam-kapılı farksal); sıradaki 3.3 dilim B (for/range, liste/sözlük) |
 | 4 Sahiplik + codegen | 13 | 0 | açık |
 | 5 Sürücü | 5 | 0 | açık |
+| 7 Zig bağımsızlığı | 8 | 0 | açık — eklendi 2026-12-01 (kullanıcı kararı); 7.1/7.2 Aşama 6'dan bağımsız başlayabilir |
 | 6 Sabit nokta | 5 | 0 | açık |

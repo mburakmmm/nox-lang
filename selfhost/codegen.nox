@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4c-3 (GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4b-2d-1 ($main liste indeks okuma + `append`; GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + liste indeks/append + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -305,6 +305,8 @@ class Cg:
     inl_rti: TI
     inl_owned: list[str]
     blk_ret: bool
+    # `current_raise_line`: üretilen deyimin kaynak satırı (`IndexError` vb. satır deposu ve `nox_raise` argümanı).
+    raise_line: int
     # 4.4b-2: modül eşzamanlılık kullanıyor (async ya da çoklu-işçi havuzu): paylaşım-yetenekli sınıf bariyerleri (`dyn_classes`) olası.
     conc: bool
     loop_brk: list[str]
@@ -410,6 +412,7 @@ class Cg:
         self.inl_rti = TI(0, 0)
         self.inl_owned = []
         self.blk_ret = False
+        self.raise_line = 0
         self.conc = False
         self.loop_brk = []
         self.loop_cont = []
@@ -1264,6 +1267,8 @@ class Val:
     eh: int
     elem_is_str: bool
     elem_fixed: int
+    # 4.4b-2d: büyüyebilen arena tutamacı (`Value.growable_arena`, "" = yok).
+    ga: str
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1276,6 +1281,7 @@ class Val:
         self.eh = -1
         self.elem_is_str = False
         self.elem_fixed = -1
+        self.ga = ""
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
@@ -1383,11 +1389,15 @@ def gen_expr(cg: Cg, e: int) -> Val:
             raise unsup(cg, "expr:ident-nonlocal")
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
-        return val_of_ti(t, cg.lv_ti[li])
+        lvv: Val = val_of_ti(t, cg.lv_ti[li])
+        lvv.ga = cg.lv_ga[li]
+        return lvv
     if tag == 9:
         return gen_field_read(cg, a.n[e + 1])
     if tag == 11:
         return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]), e)
+    if tag == 10:
+        return gen_index(cg, a.n[e + 1])
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1553,7 +1563,7 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
                 store(cg, QT_W, "0", addr)
             else:
                 store_imm_l(cg, 0, addr)
-    if info.has_init and info.si_ok and info.init_owner == name:
+    if info.has_init and info.si_ok and info.init_owner == name and args >= 0:
         # v1.142.15 basit `__init__` satır içi: alan depoları doğrudan; parametre argümanı `retainIfAliasing` ile alana devredilir.
         consumed: list[bool] = []
         for i in range(len(vals)):
@@ -1578,16 +1588,18 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
                 release_if_temporary(cg, stmt_at(a, args, i), vals[i])
     elif info.has_init:
         # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze yığın argümanında seçilebilir — 4.4b'nin tüketim dilimine dek kapsam dışı.
-        for i in range(len(vals)):
-            if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
-                raise unsup(cg, "ctor:consume")
+        if args >= 0:
+            for i in range(len(vals)):
+                if is_heap_managed(vals[i].heap) and not vals[i].pinned and is_temporary_expr(cg, stmt_at(a, args, i)):
+                    raise unsup(cg, "ctor:consume")
         qs: list[int] = [QT_L, QT_L]
         ts: list[str] = ["%rt", t]
         for i in range(len(vals)):
             qs.append(vals[i].qt)
             ts.append(vals[i].text)
         call(cg, "", QT_NONE, "$" + info.init_owner + "___init__", qs, ts)
-        release_temporary_args(cg, args, vals)
+        if args >= 0:
+            release_temporary_args(cg, args, vals)
         # `ClassInfo.init_is_safe`: `<Sınıf>___init__` (sınıfın KENDİ adıyla) `must_not_raise`te.
         j: int = ca_find(cg, cg.ca, name + "___init__")
         if j < 0 or not cg.ca.mnr[j]:
@@ -1717,6 +1729,8 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
                 raise unsup(cg, "method:" + rn)
     args: int = call_args_plain(cg, c)
     obj: Val = gen_expr(cg, oe)
+    if obj.heap == HK_LIST and ast_name(cg, att, 1) == "append":
+        return gen_list_append(cg, oe, obj, args)
     if obj.heap != HK_CLASS:
         raise unsup(cg, "method:recv-kind")
     ci: int = ci_find(cg, obj.cls)
@@ -1885,6 +1899,171 @@ def gen_list_lit(cg: Cg, el: int, key: int) -> Val:
     r.elem_is_str = first.heap == HK_STR
     r.elem_fixed = first.fixed
     return r
+
+# `abi.elemValueQtype`: dar depolama tipleri değer olarak `w`.
+def elem_value_qt(q: int) -> int:
+    if q == QT_B or q == QT_SB or q == QT_H or q == QT_SH:
+        return QT_W
+    return q
+
+# `valueFromElemDescriptor` -> eleman `TypeInfo`su.
+def elem_ti(cg: Cg, v: Val) -> TI:
+    t: TI = TI(elem_value_qt(v.elem_qt), HK_NONE)
+    if v.eh >= 0:
+        h: EH = cg.ehs[v.eh]
+        t.heap = h.heap
+        t.cls = h.cls
+        t.elem_qt = h.elem_qt
+        t.eh = h.nested
+        t.elem_is_str = h.elem_is_str
+    elif v.elem_is_str:
+        t.heap = HK_STR
+    t.fixed = v.elem_fixed
+    return t
+
+# `optimizations.emitScaledByteOffset`.
+def emit_scaled_byte_offset(cg: Cg, dst: str, idx: str, esz: int) -> None:
+    if esz > 0 and (esz & (esz - 1)) == 0:
+        sh: int = bit_len(esz) - 1
+        if sh == 0:
+            op2imm(cg, dst, QT_L, "add", idx, 0)
+        else:
+            op2imm(cg, dst, QT_L, "shl", idx, sh)
+        return
+    op2imm(cg, dst, QT_L, "mul", idx, esz)
+
+# `exceptions.emitExceptionLineStore`: sınıfın `line` alanı varsa satır yazılır.
+def exc_line_store(cg: Cg, obj: str, cls: str, line: int) -> None:
+    ci: int = rc_cls(cg, cls)
+    if ci < 0:
+        return
+    fi: int = ci_field(cg.cis[ci], "line")
+    if fi < 0:
+        return
+    addr: str = new_temp(cg)
+    op2imm(cg, addr, QT_L, "add", obj, cg.cis[ci].f_off[fi])
+    store(cg, cg.cis[ci].f_ti[fi].qt, str(line), addr)
+
+# `expr.genIndex` liste dalı (sınır denetimi + `IndexError` soğuk yolu). Döngü içi sınır elemesi (`bounds_elide_ctx`), negatif-olmayan indeks
+# kanıtı (`nonneg_names`) ve satır kaldırma (`hoisted_rows`) yalnız döngü gövdelerinde etkin: döngü içi indeksleme sonraki dilimde.
+def gen_index(cg: Cg, ix: int) -> Val:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "index:dyn-share")
+    if len(cg.loop_brk) > 0:
+        raise unsup(cg, "index:in-loop")
+    oe: int = a.n[ix + 0]
+    ie: int = a.n[ix + 1]
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap != HK_LIST:
+        raise unsup(cg, "index:kind")
+    iv: Val = gen_expr(cg, ie)
+    lt: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_l(cg, lt, obj.text)
+    cg.mem_tag = 0
+    it: str = iv.text
+    if not (a.n[ie] == 0 and a.n[ie + 1] >= 0):
+        sg: str = new_temp(cg)
+        op2(cg, sg, QT_L, "sar", it, "63")
+        al: str = new_temp(cg)
+        op2(cg, al, QT_L, "and", sg, lt)
+        adj: str = new_temp(cg)
+        op2(cg, adj, QT_L, "add", it, al)
+        it = adj
+    oob: str = new_temp(cg)
+    op2(cg, oob, QT_W, "cugel", it, lt)
+    el: str = new_label(cg, "list_idx_err")
+    okl: str = new_label(cg, "list_idx_ok")
+    jnz_cold(cg, oob, el, okl)
+    cs: int = begin_cold(cg)
+    label(cg, el)
+    msg: Val = Val(emit_string_literal_text(cg, "list index out of range"), QT_L, HK_STR)
+    msg.pinned = True
+    ici: int = rc_cls(cg, "IndexError")
+    if ici < 0:
+        raise unsup(cg, "index:no-indexerror")
+    ie_obj: Val = construct_from_values(cg, "IndexError", cg.cis[ici], -1, [msg], "", "")
+    exc_line_store(cg, ie_obj.text, "IndexError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ie_obj.text, str(cg.raise_line)])
+    release_if_temporary(cg, oe, obj)
+    emit_propagate_body(cg)
+    stash_cold(cg, cs)
+    label(cg, okl)
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, obj.text)
+    addr: str = new_temp(cg)
+    op2(cg, addr, QT_L, "add", dt, bo)
+    res: str = new_temp(cg)
+    load_list_elem(cg, res, obj.elem_qt, addr)
+    if is_temporary_expr(cg, oe) and obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):
+        emit_inline_retain(cg, res, cg.ehs[obj.eh].heap)
+    release_if_temporary(cg, oe, obj)
+    return val_of_ti(res, elem_ti(cg, obj))
+
+# `calls.genListAppend` (yerel liste alıcısı; alan/global alıcı ve dar depolama tipli eleman sonraki dilimde).
+def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
+    a: Ast = cg.a
+    if pky(args) != 1:
+        raise unsup(cg, "append:arity")
+    if a.n[oe] != 5:
+        raise unsup(cg, "append:recv")
+    if obj.elem_qt == QT_B or obj.elem_qt == QT_SB or obj.elem_qt == QT_H or obj.elem_qt == QT_SH:
+        raise unsup(cg, "append:narrow")
+    ae: int = stmt_at(a, args, 0)
+    v0: Val = gen_expr_target_list(cg, ae, elem_ti(cg, obj), "")
+    v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)
+    esz: int = qt_size(obj.elem_qt)
+    lst: str = obj.text
+    lt: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_l(cg, lt, lst)
+    cg.mem_tag = 0
+    ca: str = new_temp(cg)
+    op2imm(cg, ca, QT_L, "add", lst, LIST_CAP_OFF)
+    ct: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_l(cg, ct, ca)
+    cg.mem_tag = 0
+    full: str = new_temp(cg)
+    op2(cg, full, QT_W, "csgel", lt, ct)
+    gl: str = new_label(cg, "append_grow")
+    wl: str = new_label(cg, "append_write")
+    jnz_cold(cg, full, gl, wl)
+    cs: int = begin_cold(cg)
+    label(cg, gl)
+    grown: str = new_temp(cg)
+    if obj.ga != "":
+        call(cg, grown, QT_L, "$nox_arena_list_grow", [QT_L, QT_L, QT_L], [obj.ga, lst, str(esz)])
+    else:
+        call(cg, grown, QT_L, "$nox_list_grow", [QT_L, QT_L, QT_L], ["%rt", lst, str(esz)])
+    gf: str = new_temp(cg)
+    op2(cg, gf, QT_W, "ceql", grown, "0")
+    oom: str = new_label(cg, "append_oom")
+    jnz(cg, gf, oom, wl)
+    label(cg, oom)
+    nq: list[int] = []
+    nt: list[str] = []
+    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)
+    ret(cg, True, "0")
+    stash_cold(cg, cs)
+    label(cg, wl)
+    bo: str = new_temp(cg)
+    op2imm(cg, bo, QT_L, "mul", lt, esz)
+    dt: str = emit_list_data(cg, lst)
+    addr: str = new_temp(cg)
+    op2(cg, addr, QT_L, "add", dt, bo)
+    cg.mem_tag = 2
+    store(cg, obj.elem_qt, v.text, addr)
+    cg.mem_tag = 0
+    nl: str = new_temp(cg)
+    op2imm(cg, nl, QT_L, "add", lt, 1)
+    cg.mem_tag = 1
+    store_l(cg, nl, lst)
+    cg.mem_tag = 0
+    release_if_temporary(cg, oe, obj)
+    return val_s("0", QT_W)
 
 # `len(x)` (liste: başlıktaki uzunluk; str/sözlük `len`i sonraki dilimde).
 def gen_len(cg: Cg, c: int) -> Val:
@@ -2118,10 +2297,14 @@ def emit_exception_check(cg: Cg) -> None:
     cl: str = new_label(cg, "exc_continue")
     jnz(cg, pending, pl, cl)
     label(cg, pl)
+    emit_propagate_body(cg)
+    label(cg, cl)
+
+# `emitPropagateBody` (`$main`, `in_main`: boşaltmalar + yakalanmayan istisna + varsayılan dönüş); `emitRaisePropagate` aynı gövde.
+def emit_propagate_body(cg: Cg) -> None:
     drain_function_arena(cg)
     call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
     ret(cg, True, "0")
-    label(cg, cl)
 
 # `drainFunctionArena`.
 def drain_function_arena(cg: Cg) -> None:
@@ -3257,6 +3440,7 @@ def sref_is(a: Ast, v: int, s: str) -> bool:
 
 def gen_stmt(cg: Cg, st: int) -> None:
     a: Ast = cg.a
+    cg.raise_line = a.n[st + 1]
     if stmt_rewritten(cg.ck, st):
         raise unsup(cg, "rw:stmt")
     kn: int = a.n[st + 0]
