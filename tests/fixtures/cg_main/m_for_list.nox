@@ -1,0 +1,56 @@
+# Selfhost tur v2.2.148: `$main`de `for x in xs` (`genForList`): ödünç döngü değişkeni (`is_param`; kapsam sonu bırakması yok), gizli indeks yereli
+# (`$idx_<ad>`, işlev girişinde), skaler/bool/str/sınıf/iç içe liste elemanları, `break`/`continue`, iç içe döngü, gizli yerele alınan iterable
+# (`hoist`: çağrı sonucu), döngü değişkeni adı sonradan `var_decl` ile yeniden bildirilince sahipli yuva (`unifyLoopVarLocals`: eski bırakılır,
+# yeni retain edilir) ve döngü içinde `s[i]` str önbelleği.
+class C:
+    n: int
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+def mk() -> list[str]:
+    t: int = 0
+    while t < 1:
+        t = t + 1
+    return ["p", "q"]
+
+zz_xs: list[int] = [1, 2, 3, 4]
+zz_tot: int = 0
+for zz_x in zz_xs:
+    if zz_x == 2:
+        continue
+    if zz_x == 4:
+        break
+    zz_tot = zz_tot + zz_x
+print(zz_tot)
+zz_ws: list[str] = ["ab", "cd"]
+zz_acc: str = ""
+for zz_w in zz_ws:
+    zz_acc = zz_acc + zz_w
+print(zz_acc)
+zz_cs: list[C] = [C(5), C(6)]
+zz_sum: int = 0
+for zz_c in zz_cs:
+    zz_sum = zz_sum + zz_c.n
+print(zz_sum)
+zz_bs: list[bool] = [True, False]
+for zz_b in zz_bs:
+    print(zz_b)
+zz_ll: list[list[int]] = [[1, 2], [3]]
+zz_cnt: int = 0
+for zz_row in zz_ll:
+    for zz_v in zz_row:
+        zz_cnt = zz_cnt + zz_v
+print(zz_cnt)
+for zz_m in mk():
+    print(zz_m)
+for zz_y in zz_ws:
+    print(zz_y)
+zz_y: str = "own"
+print(zz_y)
+zz_key: str = "hello"
+zz_hits: int = 0
+for zz_e in zz_xs:
+    if zz_key[zz_e] == "l":
+        zz_hits = zz_hits + 1
+print(zz_hits)

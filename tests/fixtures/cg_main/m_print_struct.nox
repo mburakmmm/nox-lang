@@ -1,0 +1,64 @@
+# Selfhost tur v2.2.148: `$main`de yapısal `print` (`genPrint`/`genPrintFragment`): `None` korumalı liste/sınıf/sözlük, `[a, b]` (str elemanlar
+# tırnaklı, iç içe liste), `{k: v}` (str/int anahtar), sınıf `Ad(alan=değer)` (iç içe sınıf ve liste alanı), `__repr__` çağrısı, kendine dönen
+# sınıfta `Ad(...)`, çok argümanlı `print`te yapısal parçalar ve kutulu `int | None` (`d.get(k)`).
+class Pt:
+    x: int
+    y: float
+
+    def __init__(self, x: int, y: float) -> None:
+        self.x = x
+        self.y = y
+
+class Box:
+    name: str
+    pts: list[Pt]
+    ok: bool
+
+    def __init__(self, name: str, pts: list[Pt], ok: bool) -> None:
+        self.name = name
+        self.pts = pts
+        self.ok = ok
+
+class Tag:
+    t: str
+
+    def __init__(self, t: str) -> None:
+        self.t = t
+
+    def __repr__(self) -> str:
+        return "<" + self.t + ">"
+
+class Node:
+    val: int
+    kids: list[Node]
+
+    def __init__(self, val: int) -> None:
+        self.val = val
+        self.kids = []
+
+zz_nums: list[int] = [1, 2, 3]
+print(zz_nums)
+zz_ws: list[str] = ["a", "b"]
+print(zz_ws)
+zz_ll: list[list[int]] = [[1], [2, 3]]
+print(zz_ll)
+zz_fl: list[float] = [1.5]
+print(zz_fl)
+zz_bl: list[bool] = [True, False]
+print(zz_bl)
+zz_d: dict[str, int] = {"a": 1, "b": 2}
+print(zz_d)
+zz_d2: dict[int, str] = {1: "x"}
+print(zz_d2)
+zz_p: Pt = Pt(1, 2.5)
+print(zz_p)
+zz_b: Box = Box("bx", [Pt(3, 0.5)], True)
+print(zz_b)
+zz_t: Tag = Tag("q")
+print(zz_t)
+print([Tag("r"), Tag("s")])
+zz_n: Node = Node(7)
+print(zz_n)
+print("v", zz_nums, zz_d, zz_p)
+print(zz_d.get("a"))
+print(zz_d.get("zz"))

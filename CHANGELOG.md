@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.148] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4 kalanlar turu (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de liste üzerinde `for` döngüsünü (`genForList`: ödünç döngü değişkeni, gizli indeks yereli, çağrı sonucu iterable için gizli yerel, `unifyLoopVarLocals` ile sahipli döngü değişkeni, `break`/`continue`) ve yapısal `print`i (`None` korumalı Optional, `[...]`, `{k: v}`, `Sınıf(alan=...)`, tuple, `__repr__`/`__str__`, kendine dönen sınıfta `Ad(...)`; çok argümanlı `print` parçaları dahil) üretir. Satır içi açma kaydı yeni yerel tablosunu da (döngü değişkeni işareti) geçici olarak değiştirir. Kapı: `cg_main/m_for_list`, `m_print_struct` iki backend'de birebir; `cg_main` 38/38; 20 yeni mutant + bayatlayan 2 çapa onarıldı. Yığın tipli satır içi açma ayrı tura ertelendi (gereken analizler spec §3.580'de).
+
 ## [2.2.147] - 2026-12-01
 
 ### Eklenenler

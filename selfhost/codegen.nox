@@ -284,6 +284,8 @@ class Cg:
     # 4.4c-3: `VarInfo.is_stack_local` / `growable_arena` (tutamaç, "" = yok).
     lv_stk: list[bool]
     lv_ga: list[str]
+    # `LocalDecl.loop_var` (`for x in xs` döngü değişkeni; `unifyLoopVarLocals`).
+    lv_loop: list[bool]
     # 4.4c-3 `registerLocalStackSlots`: yığın inşa siteleri (`stack_construct_sites`: liste değişmezi/kurucu çağrısı düğümü -> yuva), arena siteleri
     # (`arena_local_construct_sites`), `stack_local_names`, `growable_arena_names`, işlev arenası (`function_arena`, "" = yok), parametre kaçış analizi.
     st_key: list[int]
@@ -330,6 +332,8 @@ class Cg:
     sl_len: list[str]
     sl_asc: list[str]
     scan_names: list[str]
+    # `print_class_stack` (kendine dönen sınıf yazdırılırken `Ad(...)`).
+    pcs: list[str]
     # 4.4b-2d-3c: `func_consumed`/`init_consumed` (anahtar, tüketim bayrakları '0'/'1' dizgesi, `unk` = Nox analizi tamamlayamadı).
     fc_key: list[str]
     fc_flags: list[str]
@@ -417,6 +421,7 @@ class Cg:
         self.lv_pin = []
         self.lv_stk = []
         self.lv_ga = []
+        self.lv_loop = []
         self.st_key = []
         self.st_slot = []
         self.ar_key = []
@@ -454,6 +459,7 @@ class Cg:
         self.sl_len = []
         self.sl_asc = []
         self.scan_names = []
+        self.pcs = []
         self.fc_key = []
         self.fc_flags = []
         self.fc_unk = []
@@ -1435,12 +1441,80 @@ def gen_print_general(cg: Cg, args: int) -> None:
     if end_e >= 0:
         release_if_temporary(cg, end_e, end_v)
 
-# `genPrintFragment` alt kümesi (düz skaler): int `%lld` parçası, float `nox_float_to_str` (satır sonu yok), bool `True`/`False` parçası.
+# `genPrintFragment`: Optional olabilen değer `None` korumalı, aksi halde ham parça.
 def gen_print_fragment(cg: Cg, v: Val) -> None:
-    if v.heap != HK_NONE or v.fixed >= 0:
+    if print_may_be_null(v):
+        gen_print_guarded(cg, v, True)
+        return
+    gen_print_frag_raw(cg, v)
+
+# `printMayBeNull`
+def print_may_be_null(v: Val) -> bool:
+    return v.heap == HK_STR or v.heap == HK_LIST or v.heap == HK_CLASS or v.heap == HK_BOXED or v.heap == HK_DICT
+
+# `genPrintNullGuarded` (`frag`: satır sonu yok; kutulu skalerde iç değer yüklenir).
+def gen_print_guarded(cg: Cg, v: Val, frag: bool) -> None:
+    isn: str = new_temp(cg)
+    op2imm(cg, isn, QT_W, "ceql", v.text, 0)
+    nl: str = new_label(cg, "print_none")
+    vl: str = new_label(cg, "print_some")
+    dl: str = new_label(cg, "print_opt_done")
+    jnz(cg, isn, nl, vl)
+    label(cg, nl)
+    q: list[int] = [QT_L]
+    call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "None")])
+    if not frag:
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+    jmp(cg, dl)
+    label(cg, vl)
+    iv: Val = v
+    if v.heap == HK_BOXED:
+        inner: str = new_temp(cg)
+        load(cg, inner, v.elem_qt, v.elem_qt, v.text)
+        iv = val_s(inner, v.elem_qt)
+    if frag:
+        gen_print_frag_raw(cg, iv)
+    else:
+        gen_print_line_raw(cg, iv)
+    jmp(cg, dl)
+    label(cg, dl)
+
+# `genPrintRaw` (satır sonu ile).
+def gen_print_line_raw(cg: Cg, v: Val) -> None:
+    q: list[int] = [QT_L]
+    if v.heap == HK_LIST or v.heap == HK_CLASS or v.heap == HK_DICT:
+        gen_print_frag_raw(cg, v)
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
+        return
+    if v.heap == HK_STR:
+        gen_print_raw_str(cg, v.text)
+        return
+    gen_print(cg, v)
+
+# `genPrintFragmentRaw`: sözlük/liste/sınıf yapısal, str tırnaklı, düz int/bool/float parça biçimleri.
+def gen_print_frag_raw(cg: Cg, v: Val) -> None:
+    if v.heap == HK_DICT:
+        gen_print_dict(cg, v)
+        return
+    if v.heap == HK_LIST:
+        if cg.conc:
+            raise unsup(cg, "print:dyn-share")
+        gen_print_list(cg, v)
+        return
+    if v.heap == HK_CLASS:
+        gen_print_class(cg, v)
+        return
+    if v.fixed >= 0:
         raise unsup(cg, "print:frag-kind")
     q: list[int] = [QT_L]
-    if v.qt == QT_L:
+    if v.qt == QT_L and v.heap == HK_STR:
+        qu: str = intern_fmt_string(cg, "'")
+        call(cg, "", QT_NONE, "$printf", q, [qu])
+        call(cg, "", QT_NONE, "$nox_print_str", q, [v.text])
+        call(cg, "", QT_NONE, "$printf", q, [qu])
+    elif v.heap != HK_NONE:
+        raise unsup(cg, "print:frag-kind")
+    elif v.qt == QT_L:
         call_variadic(cg, "", QT_NONE, "$printf", [QT_L], ["$fmt_int_frag"], [QT_L], [v.text])
     elif v.qt == QT_D:
         fs: str = new_temp(cg)
@@ -1462,10 +1536,187 @@ def gen_print_fragment(cg: Cg, v: Val) -> None:
     else:
         raise unsup(cg, "print:frag-kind")
 
+# `genPrintList`: `[e1, e2, ...]` (eleman ofseti `mul`, elemanlar özyinelemeli parça).
+def gen_print_list(cg: Cg, v: Val) -> None:
+    q: list[int] = [QT_L]
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_lbracket"])
+    lt: str = new_temp(cg)
+    load_l(cg, lt, v.text)
+    isl: str = new_temp(cg)
+    alloc(cg, isl, 8, 8)
+    store_imm_l(cg, 0, isl)
+    cl: str = new_label(cg, "printlist_cond")
+    bl: str = new_label(cg, "printlist_body")
+    el: str = new_label(cg, "printlist_end")
+    jmp(cg, cl)
+    label(cg, cl)
+    ic: str = new_temp(cg)
+    load_l(cg, ic, isl)
+    ct: str = new_temp(cg)
+    op2(cg, ct, QT_W, "csltl", ic, lt)
+    jnz(cg, ct, bl, el)
+    label(cg, bl)
+    nf: str = new_temp(cg)
+    op2imm(cg, nf, QT_W, "cnel", ic, 0)
+    cml: str = new_label(cg, "printlist_comma")
+    scl: str = new_label(cg, "printlist_skipcomma")
+    jnz(cg, nf, cml, scl)
+    label(cg, cml)
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_comma_sp"])
+    jmp(cg, scl)
+    label(cg, scl)
+    off: str = new_temp(cg)
+    op2imm(cg, off, QT_L, "mul", ic, qt_size(v.elem_qt))
+    dt: str = emit_list_data(cg, v.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, off)
+    ev: str = new_temp(cg)
+    load_list_elem(cg, ev, v.elem_qt, ad)
+    gen_print_fragment(cg, val_of_ti(ev, elem_ti(cg, v)))
+    inx: str = new_temp(cg)
+    op2imm(cg, inx, QT_L, "add", ic, 1)
+    store_l(cg, inx, isl)
+    jmp(cg, cl)
+    label(cg, el)
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_rbracket"])
+
+# `genPrintDict`: `{k: v, ...}` (`nox_dict_entry_key`/`_value`; paylaşım kipinin sahipli okuması kapsam dışı).
+def gen_print_dict(cg: Cg, v: Val) -> None:
+    if v.di < 0:
+        raise unsup(cg, "print:dict-info")
+    if cg.conc:
+        raise unsup(cg, "print:dyn-share")
+    dd: DI = cg.dis[v.di]
+    q: list[int] = [QT_L]
+    call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "{")])
+    lt: str = new_temp(cg)
+    call(cg, lt, QT_L, "$nox_dict_len", [QT_L], [v.text])
+    isl: str = new_temp(cg)
+    alloc(cg, isl, 8, 8)
+    store_imm_l(cg, 0, isl)
+    cl: str = new_label(cg, "printdict_cond")
+    bl: str = new_label(cg, "printdict_body")
+    el: str = new_label(cg, "printdict_end")
+    jmp(cg, cl)
+    label(cg, cl)
+    ic: str = new_temp(cg)
+    load_l(cg, ic, isl)
+    ct: str = new_temp(cg)
+    op2(cg, ct, QT_W, "csltl", ic, lt)
+    jnz(cg, ct, bl, el)
+    label(cg, bl)
+    nf: str = new_temp(cg)
+    op2imm(cg, nf, QT_W, "cnel", ic, 0)
+    cml: str = new_label(cg, "printdict_comma")
+    scl: str = new_label(cg, "printdict_skipcomma")
+    jnz(cg, nf, cml, scl)
+    label(cg, cml)
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_comma_sp"])
+    jmp(cg, scl)
+    label(cg, scl)
+    kr: str = new_temp(cg)
+    call(cg, kr, QT_L, "$nox_dict_entry_key", [QT_L, QT_L], [v.text, ic])
+    kc: Val = from_payload(cg, kr, dd.key_qt)
+    kh: int = HK_NONE
+    if dd.key_is_str:
+        kh = HK_STR
+    gen_print_fragment(cg, Val(kc.text, kc.qt, kh))
+    call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, ": ")])
+    vr: str = new_temp(cg)
+    call(cg, vr, QT_L, "$nox_dict_entry_value", [QT_L, QT_L], [v.text, ic])
+    vc: Val = from_payload(cg, vr, dd.val_qt)
+    gen_print_fragment(cg, dict_value_value(cg, v.di, vc.text, vc.qt))
+    inx: str = new_temp(cg)
+    op2imm(cg, inx, QT_L, "add", ic, 1)
+    store_l(cg, inx, isl)
+    jmp(cg, cl)
+    label(cg, el)
+    call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "}")])
+
+# `genPrintClass`: tuple `(a, b)`/`(a,)`, `__repr__`/`__str__` (parametresiz, str dönen) çağrısı, kendine dönen sınıfta `Ad(...)`, aksi halde
+# `Ad(alan=değer, ...)` (alan değerleri özyinelemeli parça; sözlük alanı betimleyicisiz).
+def gen_print_class(cg: Cg, v: Val) -> None:
+    ci: int = ci_find(cg, v.cls)
+    if ci < 0 or not cg.cis[ci].registered:
+        raise unsup(cg, "print:class")
+    if cg.conc:
+        raise unsup(cg, "print:dyn-share")
+    info: CI = cg.cis[ci]
+    q: list[int] = [QT_L]
+    if str_starts(v.cls, "tuple__"):
+        call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "(")])
+        for k in range(len(info.f_ti)):
+            if k != 0:
+                call(cg, "", QT_NONE, "$printf", q, ["$fmt_comma_sp"])
+            ta: str = new_temp(cg)
+            op2imm(cg, ta, QT_L, "add", v.text, info.f_off[k])
+            tv: str = new_temp(cg)
+            load(cg, tv, info.f_ti[k].qt, info.f_ti[k].qt, ta)
+            tfv: Val = val_of_ti(tv, info.f_ti[k])
+            tfv.di = -1
+            gen_print_fragment(cg, tfv)
+        if len(info.f_ti) == 1:
+            call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, ",")])
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_rparen"])
+        return
+    mj: int = ci_method(info, "__repr__")
+    mname: str = "__repr__"
+    if mj < 0:
+        mj = ci_method(info, "__str__")
+        mname = "__str__"
+    if mj >= 0:
+        owner: str = info.m_owner[mj]
+        fd: int = method_fd(cg, owner, mname)
+        if fd < 0:
+            raise unsup(cg, "print:repr-def")
+        rti: TI = resolve_type(cg, cg.a.n[fd + 6])
+        if pky(sl_at(cg.a, fd, 4)) == 1 and rti.heap == HK_STR:
+            res: str = new_temp(cg)
+            if info.has_vtable:
+                va: str = new_temp(cg)
+                op2imm(cg, va, QT_L, "add", v.text, TAG_SIZE)
+                vp: str = new_temp(cg)
+                load_l(cg, vp, va)
+                rsa: str = new_temp(cg)
+                op2imm(cg, rsa, QT_L, "add", vp, info.m_slot[mj] * 8)
+                fp: str = new_temp(cg)
+                load_l(cg, fp, rsa)
+                call(cg, res, QT_L, fp, [QT_L, QT_L], ["%rt", v.text])
+                emit_exception_check(cg)
+            else:
+                call(cg, res, QT_L, "$" + owner + "_" + mname, [QT_L, QT_L], ["%rt", v.text])
+                j: int = ca_find(cg, cg.ca, owner + "_" + mname)
+                if j < 0 or not cg.ca.mnr[j]:
+                    emit_exception_check(cg)
+            call(cg, "", QT_NONE, "$nox_print_str", q, [res])
+            call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", res])
+            return
+    if str_in(cg.pcs, v.cls):
+        call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, v.cls + "(...)")])
+        return
+    cg.pcs.append(v.cls)
+    call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, v.cls + "(")])
+    for k in range(len(info.f_ti)):
+        if k != 0:
+            call(cg, "", QT_NONE, "$printf", q, ["$fmt_comma_sp"])
+        call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, info.f_name[k] + "=")])
+        fa: str = new_temp(cg)
+        op2imm(cg, fa, QT_L, "add", v.text, info.f_off[k])
+        fv: str = new_temp(cg)
+        load(cg, fv, info.f_ti[k].qt, info.f_ti[k].qt, fa)
+        ffv: Val = val_of_ti(fv, info.f_ti[k])
+        ffv.di = -1
+        gen_print_fragment(cg, ffv)
+    call(cg, "", QT_NONE, "$printf", q, ["$fmt_rparen"])
+    cg.pcs.pop()
+
 # `expr.genPrint` (4.1b: str / int / bool / float; liste/sınıf/sözlük/kutulu ve sabit genişlik 4.2+).
 def gen_print(cg: Cg, v: Val) -> None:
     if v.heap == HEAP_STR:
         gen_print_null_guarded_str(cg, v.text)
+        return
+    if print_may_be_null(v):
+        gen_print_guarded(cg, v, False)
         return
     if v.heap != HEAP_NONE or v.fixed >= 0:
         raise unsup(cg, "print:value-kind")
@@ -1626,6 +1877,143 @@ def gen_call(cg: Cg, c: int) -> Val:
         # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
+
+# ---- 4.4 kalanlar turu (v2.2.148): `for x in xs` (`registration.collectLocals` for-liste dalı, `unifyLoopVarLocals`, `stmt.genFor`/`genForList`) ----
+# Döngü değişkeni listenin elemanına ÖDÜNÇ bir başvurudur (`is_param`: kapsam sonu bırakması yok); gizli indeks yereli `$idx_<ad>` işlev girişinde ayrılır.
+def collect_for_list_locals(cg: Cg, f: int) -> None:
+    a: Ast = cg.a
+    it: int = a.n[f + 2]
+    hs: int = a.n[f + 5]
+    src: TI = TI(QT_L, HK_NONE)
+    if hs != -4611686018427387904 and hs >= 0:
+        src = resolve_type(cg, a.n[hs + 2])
+        lv_add(cg, ast_name(cg, hs, 0), src.qt, src.heap)
+        cg.lv_ti[len(cg.lv_ti) - 1] = src
+    elif a.n[it] == 5:
+        li: int = lv_find(cg, ast_name(cg, it, 1))
+        if li < 0:
+            raise unsup(cg, "for:iterable")
+        src = cg.lv_ti[li]
+    else:
+        raise unsup(cg, "for:iterable")
+    if src.heap != HK_LIST:
+        raise unsup(cg, "for:iterable-kind")
+    lt: TI = TI(elem_value_qt(src.elem_qt), HK_NONE)
+    lt.fixed = src.elem_fixed
+    if src.eh >= 0:
+        h: EH = cg.ehs[src.eh]
+        lt.heap = h.heap
+        lt.cls = h.cls
+        lt.elem_qt = h.elem_qt
+        lt.eh = h.nested
+        lt.fs = h.fs
+    elif src.elem_is_str:
+        lt.heap = HK_STR
+    if lt.fixed >= 0:
+        raise unsup(cg, "local:fixed-int")
+    vn: str = ast_name(cg, f, 0)
+    lv_add(cg, vn, lt.qt, lt.heap)
+    k: int = len(cg.lv_ti) - 1
+    cg.lv_ti[k] = lt
+    cg.lv_param[k] = True
+    cg.lv_loop[k] = True
+    lv_add(cg, "$idx_" + vn, QT_L, HK_NONE)
+
+# `unifyLoopVarLocals`: aynı adda döngü-değişkeni-olmayan kayıt varsa döngü değişkeni sahipli olur.
+def unify_loop_var_locals(cg: Cg) -> None:
+    for i in range(len(cg.lv_name)):
+        if not cg.lv_loop[i]:
+            continue
+        for j in range(len(cg.lv_name)):
+            if i != j and cg.lv_name[j] == cg.lv_name[i] and not cg.lv_loop[j]:
+                cg.lv_param[i] = False
+                break
+
+# `genFor` (`hoist`: iterable gizli yerele bir `var_decl` gibi alınır) + `genForList`.
+def gen_for_list(cg: Cg, f: int) -> None:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "for:dyn-share")
+    it: int = a.n[f + 2]
+    hs: int = a.n[f + 5]
+    lname: str = ""
+    if hs != -4611686018427387904 and hs >= 0:
+        lname = ast_name(cg, hs, 0)
+        hl: int = lv_find(cg, lname)
+        hv: Val = convert(cg, retain_if_aliasing(cg, it, gen_expr_for_local(cg, it, hl)), cg.lv_qt[hl])
+        if is_heap_managed(cg.lv_heap[hl]) and not cg.lv_stk[hl] and cg.lv_ga[hl] == "":
+            release_local_slot(cg, hl)
+        store(cg, cg.lv_qt[hl], hv.text, cg.lv_slot[hl])
+        mc_invalidate_slot(cg, cg.lv_slot[hl])
+    elif a.n[it] == 5:
+        lname = ast_name(cg, it, 1)
+    else:
+        raise unsup(cg, "for:iterable")
+    lsi: int = lv_find(cg, lname)
+    if lsi < 0 or cg.lv_heap[lsi] != HK_LIST:
+        raise unsup(cg, "for:iterable-kind")
+    lst: TI = cg.lv_ti[lsi]
+    vn: str = ast_name(cg, f, 0)
+    vi: int = lv_find(cg, vn)
+    # Aynı döngü değişkeni farklı sınıf elemanlı listelerde yeniden kullanılırsa kayıt bu döngünün eleman sınıfına yeniden bağlanır.
+    if lst.eh >= 0 and cg.ehs[lst.eh].heap == HK_CLASS and cg.lv_heap[vi] == HK_CLASS and cg.lv_ti[vi].cls != cg.ehs[lst.eh].cls:
+        rb: TI = cg.lv_ti[vi]
+        nt: TI = TI(rb.qt, rb.heap)
+        nt.cls = cg.ehs[lst.eh].cls
+        nt.elem_qt = cg.ehs[lst.eh].elem_qt
+        nt.eh = cg.ehs[lst.eh].nested
+        nt.fs = cg.ehs[lst.eh].fs
+        nt.fixed = rb.fixed
+        cg.lv_ti[vi] = nt
+    isl: str = cg.lv_slot[lv_find(cg, "$idx_" + vn)]
+    store_imm_l(cg, 0, isl)
+    lp: str = new_temp(cg)
+    load_l(cg, lp, cg.lv_slot[lsi])
+    lt: str = new_temp(cg)
+    load_l(cg, lt, lp)
+    cl: str = new_label(cg, "forlist_cond")
+    bl: str = new_label(cg, "forlist_body")
+    el: str = new_label(cg, "forlist_end")
+    sl: str = new_label(cg, "forlist_step")
+    body: int = sl_at(a, f, 3)
+    sc_mark: int = enter_str_cache(cg, body, vn)
+    mc_invalidate_slot(cg, cg.lv_slot[vi])
+    scope: McSnap = mc_loop_scope(cg, body)
+    jmp(cg, cl)
+    label(cg, cl)
+    ic: str = new_temp(cg)
+    load_l(cg, ic, isl)
+    fcm: str = new_temp(cg)
+    op2(cg, fcm, QT_W, "csltl", ic, lt)
+    jnz(cg, fcm, bl, el)
+    label(cg, bl)
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, ic, qt_size(lst.elem_qt))
+    dt: str = emit_list_data(cg, lp)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    ev: str = new_temp(cg)
+    load_list_elem(cg, ev, lst.elem_qt, ad)
+    if not cg.lv_param[vi] and is_heap_managed(cg.lv_heap[vi]):
+        release_local_slot(cg, vi)
+        emit_inline_retain(cg, ev, cg.lv_heap[vi])
+    store(cg, cg.lv_qt[vi], ev, cg.lv_slot[vi])
+    cg.loop_brk.append(el)
+    cg.loop_cont.append(sl)
+    gen_stmts(cg, body)
+    cg.loop_brk.pop()
+    cg.loop_cont.pop()
+    jmp(cg, sl)
+    label(cg, sl)
+    ib: str = new_temp(cg)
+    load_l(cg, ib, isl)
+    inx: str = new_temp(cg)
+    op2imm(cg, inx, QT_L, "add", ib, 1)
+    store_l(cg, inx, isl)
+    jmp(cg, cl)
+    label(cg, el)
+    mc_restore(cg, scope)
+    exit_str_cache(cg, sc_mark)
 
 # ---- 4.5-öncesi tur (v2.2.147): sözlük metodları (`calls.genDictMethod`/`genDictGetLike`), `del` (`stmt.genDel`, `genListDelete`) ----
 # `emitKeyError` (soğuk OLMAYAN dal; Zig `qbeJnz` + etiket): `KeyError` (ileti: anahtar bulunamadı), satır, `nox_raise`, iki geçici bırakılır, yayılır.
@@ -4580,6 +4968,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     si: list[bool] = cg.lv_pin
     sk: list[bool] = cg.lv_stk
     sg: list[str] = cg.lv_ga
+    sl: list[bool] = cg.lv_loop
     n1: list[str] = []
     n2: list[str] = []
     n3: list[int] = []
@@ -4598,6 +4987,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     n9: list[str] = []
     cg.lv_stk = n8
     cg.lv_ga = n9
+    n10: list[bool] = []
+    cg.lv_loop = n10
     collect_locals(cg, sl_at(a, fd, 8))
     cn: list[str] = cg.lv_name
     cq: list[int] = cg.lv_qt
@@ -4611,6 +5002,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_pin = si
     cg.lv_stk = sk
     cg.lv_ga = sg
+    cg.lv_loop = sl
     for i in range(len(cn)):
         inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
@@ -4635,6 +5027,7 @@ def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pi
     cg.lv_pin.append(pin)
     cg.lv_stk.append(False)
     cg.lv_ga.append("")
+    cg.lv_loop.append(False)
 
 def lv_truncate(cg: Cg, n: int) -> None:
     while len(cg.lv_name) > n:
@@ -4647,6 +5040,7 @@ def lv_truncate(cg: Cg, n: int) -> None:
         cg.lv_pin.pop()
         cg.lv_stk.pop()
         cg.lv_ga.pop()
+        cg.lv_loop.pop()
 
 # GG.14 `exprAlwaysProducesPinnedString`: dize değişmezi ya da (derinlik <= 2) tüm `return`leri öyle olan bir işlev çağrısı.
 def always_pinned_str(cg: Cg, e: int, depth: int) -> bool:
@@ -5525,7 +5919,10 @@ def gen_stmt(cg: Cg, st: int) -> None:
             cg.nonneg.pop()
         return
     if tag == 6:
-        gen_for_range(cg, pay)
+        if is_range_call(cg, a.n[pay + 2]):
+            gen_for_range(cg, pay)
+        else:
+            gen_for_list(cg, pay)
         return
     if tag == 18 or tag == 19:
         gen_loop_jump(cg, tag == 18)
@@ -5571,6 +5968,7 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_pin.append(False)
     cg.lv_stk.append(False)
     cg.lv_ga.append("")
+    cg.lv_loop.append(False)
 
 # `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
 # (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
@@ -5716,9 +6114,10 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             lv_add(cg, ast_name(cg, pay, 0), t.qt, t.heap)
             cg.lv_ti[len(cg.lv_ti) - 1] = t
         elif tag == 6:
-            if not is_range_call(cg, a.n[pay + 2]):
-                raise unsup(cg, "for:non-range")
-            lv_add(cg, ast_name(cg, pay, 0), QT_L, HK_NONE)
+            if is_range_call(cg, a.n[pay + 2]):
+                lv_add(cg, ast_name(cg, pay, 0), QT_L, HK_NONE)
+            else:
+                collect_for_list_locals(cg, pay)
             collect_locals(cg, sl_at(a, pay, 3))
         elif tag == 4:
             collect_locals(cg, sl_at(a, pay, 1))
@@ -5734,6 +6133,7 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
 
 # `allocSlot`: `w` -> `alloc4 4`, diğerleri `alloc8 8` (skaler yuva sıfırlanmaz).
 def alloc_local_slots(cg: Cg) -> None:
+    unify_loop_var_locals(cg)
     for i in range(len(cg.lv_name)):
         slot: str = new_temp(cg)
         if cg.lv_qt[i] == QT_W:
@@ -5741,7 +6141,7 @@ def alloc_local_slots(cg: Cg) -> None:
         else:
             alloc(cg, slot, 8, 8)
         # Yığın yönetimli yuva "henüz atanmadı" (0) ile başlar (ilk atamadaki eski-değer bırakması null-güvenli).
-        if is_heap_managed(cg.lv_heap[i]):
+        if is_heap_managed(cg.lv_heap[i]) and not cg.lv_param[i]:
             store_l(cg, "0", slot)
         cg.lv_slot[i] = slot
         # `allocSlotEx`: `stack_local_names` / `growable_arena_names` ad ile.
@@ -9485,6 +9885,8 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     lga: list[str] = []
     cg.lv_stk = lsk
     cg.lv_ga = lga
+    llp: list[bool] = []
+    cg.lv_loop = llp
     sts: list[IS] = []
     cg.sites = sts
     mk: list[str] = []
