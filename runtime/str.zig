@@ -21,6 +21,7 @@
 const std = @import("std");
 const wasm_host = @import("wasm_host.zig");
 const arc = @import("alloc/arc.zig");
+const asap_mod = @import("alloc/asap.zig");
 const abi_layout = @import("abi_layout");
 const diag_sink = @import("diag_sink");
 const unicode = @import("unicode.zig");
@@ -29,6 +30,7 @@ const STR_HEADER_SIZE = abi_layout.STR_HEADER_SIZE;
 pub const ASCII_UNKNOWN = abi_layout.STR_ASCII_UNKNOWN;
 pub const ASCII_TRUE = abi_layout.STR_ASCII_TRUE;
 pub const ASCII_FALSE = abi_layout.STR_ASCII_FALSE;
+const ASCII_FALSE_UTF8 = abi_layout.STR_ASCII_FALSE_UTF8;
 
 /// `str_ptr`den ARC payload işaretçisine (`arc.*` fonksiyonlarının
 /// beklediği "gerçek" işaretçi) döner.
@@ -155,7 +157,18 @@ pub fn strByteLen(str_ptr: [*:0]const u8) u64 {
     return abi_layout.unpackStrLength(strHeaderField(str_ptr).*);
 }
 
+/// Dışarıya açık ascii-durumu: `UNKNOWN`/`TRUE`/`FALSE`. İç `STR_ASCII_FALSE_UTF8` (ascii değil + geçerli UTF-8,
+/// yalnızca bu dosya kullanır) `FALSE` olarak verilir — böylece durumu başka bir dizeye kopyalayan hiçbir yol
+/// "doğrulanmış UTF-8" işaretini YAYAMAZ (yeni dize bu işareti yalnızca `markValidUtf8` ile alır).
 pub fn strAsciiState(str_ptr: [*:0]const u8) u64 {
+    return normAsciiState(strAsciiStateRaw(str_ptr));
+}
+
+inline fn normAsciiState(state: u64) u64 {
+    return if (state == ASCII_FALSE_UTF8) ASCII_FALSE else state;
+}
+
+fn strAsciiStateRaw(str_ptr: [*:0]const u8) u64 {
     return abi_layout.unpackStrAsciiState(strHeaderField(str_ptr).*);
 }
 
@@ -517,7 +530,7 @@ pub export fn nox_str_append(rt: ?*anyopaque, a: ?[*:0]u8, b: ?[*:0]const u8) ?[
     const total = len_a + len_b;
     const cap_exp = abi_layout.unpackStrCapExp(hdr);
 
-    const ascii_a = abi_layout.unpackStrAsciiState(hdr);
+    const ascii_a = normAsciiState(abi_layout.unpackStrAsciiState(hdr));
     const ascii_b = strAsciiState(pb);
     const ascii_state: u64 = blk: {
         if (ascii_a == ASCII_FALSE or ascii_b == ASCII_FALSE) break :blk ASCII_FALSE;
@@ -915,6 +928,174 @@ pub export var nox_ascii_chars: [128]AsciiChar = blk: {
     break :blk t;
 };
 
+// ---- v2.2.153: ASCII-olmayan dizelerde codepoint erişimi (doğrulama önbelleği + seyrek indeks) ----
+//
+// Önceden `s[i]` her çağrıda dizeyi baştan UTF-8 doğrulayıp indekse kadar yürüyordu, `s[a:b]` ise dört tam geçiş
+// yapıyordu (10k codepoint'lik dizede rastgele erişim Python'dan ~760-950x yavaştı). Şimdi:
+//  * Doğrulama BİR KEZ yapılır ve başlığın kullanılmayan dördüncü ascii-durumuna (`ASCII_FALSE_UTF8`) yazılır
+//    (başlık düzeni/bit anlamları değişmez; derleyicinin satır içi `== TRUE` okuması bunu "ascii değil" görür).
+//  * `STR_INDEX_MIN_BYTES` ve üstü dizeler için her 64 codepoint'te bir bayt ofseti tutan seyrek indeks,
+//    `RuntimeState.str_index_cache`te (küçük, döngüsel, `STR_INDEX_SLOTS` girişli) saklanır.
+//
+// İndeks girişinin GÜVENLİĞİ (adres yeniden kullanımı): giriş `(adres, paketlenmiş başlık)` ile anahtarlanır ve yalnızca
+// başlık `ASCII_FALSE_UTF8` taşırken (ya da dize hiç serbest bırakılmayan pinned bir literal iken) eşleşir. Yeni tahsis edilen
+// her dize taze bir başlık alır (bu işareti hiçbir yapıcı yaymaz: `strAsciiState` onu `FALSE` verir); `STR_INDEX_MIN_BYTES`
+// ve üstü bir dize bu işareti YALNIZCA `indexedInfo` ile alır, o da önce aynı adresteki eski girişi siler. Böylece serbest
+// bırakılmış bir dizenin girişi, aynı adrese gelen yeni bir dizeyle asla eşleşmez. Yerinde ekleme (`nox_str_append`) başlığı
+// yeniden yazdığından (uzunluk + işaret düşer) girişi de geçersiz kılar. Önbellek yalnızca bir `WorkerPool` hiç kurulmamışken
+// (tek OS iş parçacığı) kullanılır; havuz kurulduktan sonra (`pool_ever_active` tek yönlüdür) hiç okunmaz.
+
+const STR_INDEX_MIN_BYTES: usize = 512;
+const STR_INDEX_SHIFT: u6 = 6;
+const STR_INDEX_MASK: usize = (@as(usize, 1) << STR_INDEX_SHIFT) - 1;
+const STR_INDEX_SLOTS: usize = 4;
+
+const StrIndexEntry = struct {
+    key_ptr: usize = 0,
+    key_header: i64 = 0,
+    cp_count: usize = 0,
+    offs: []u32 = &.{},
+};
+
+const StrIndexCache = struct {
+    entries: [STR_INDEX_SLOTS]StrIndexEntry = [_]StrIndexEntry{.{}} ** STR_INDEX_SLOTS,
+    next: usize = 0,
+};
+
+const Utf8Kind = enum { ascii, valid, invalid };
+/// `count`: ascii/geçersizde bayt sayısı, geçerlide codepoint sayısı. `offs`: varsa seyrek indeks (her 64 codepoint'in bayt ofseti).
+const Utf8Info = struct { kind: Utf8Kind, count: usize, offs: []const u32 = &.{} };
+
+inline fn utf8SeqLen(lead: u8) usize {
+    if (lead < 0x80) return 1;
+    if (lead < 0xE0) return 2;
+    if (lead < 0xF0) return 3;
+    return 4;
+}
+
+/// GEÇERLİ UTF-8 baytlarındaki codepoint sayısı (devam baytı olmayanları sayar; 32 baytlık SIMD + skaler kuyruk).
+fn countCodepointsValid(bytes: []const u8) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i + 32 <= bytes.len) : (i += 32) {
+        const v: AsciiVec = bytes[i..][0..32].*;
+        const cont: u32 = @bitCast((v & @as(AsciiVec, @splat(0xC0))) == @as(AsciiVec, @splat(0x80)));
+        n += 32 - @popCount(cont);
+    }
+    while (i < bytes.len) : (i += 1) {
+        if (bytes[i] & 0xC0 != 0x80) n += 1;
+    }
+    return n;
+}
+
+/// `pos`tan (bir codepoint başı) `n` codepoint ileri (geçerli UTF-8).
+fn advanceCps(bytes: []const u8, pos0: usize, n: usize) usize {
+    var pos = pos0;
+    var i: usize = 0;
+    while (i < n) : (i += 1) pos += utf8SeqLen(bytes[pos]);
+    return pos;
+}
+
+/// Geçerli UTF-8'de `k`. codepoint'in bayt ofseti (`k >= count` → `bytes.len`); indeks varsa O(64).
+fn cpByteOffset(bytes: []const u8, info: Utf8Info, k: usize) usize {
+    if (k >= info.count) return bytes.len;
+    if (info.offs.len != 0) return advanceCps(bytes, info.offs[k >> STR_INDEX_SHIFT], k & STR_INDEX_MASK);
+    return advanceCps(bytes, 0, k);
+}
+
+/// Pinned (literal / çalışma zamanı sabiti) dize mi? Bunlar asla serbest bırakılmaz; LLVM literalleri salt-okunur bellektedir
+/// (başlığa YAZILMAZ).
+fn strIsPinned(p: [*:0]const u8) bool {
+    const rc_word: *align(1) const i64 = @ptrCast(strArcPtr(p) - abi_layout.ARC_HEADER_SIZE);
+    return (rc_word.* & 0xFFFF_FFFF) >= @divTrunc(abi_layout.PINNED_REFCOUNT, 2);
+}
+
+/// `p` ascii değil ve geçerli UTF-8: başlığa `ASCII_FALSE_UTF8` yazar (pinned dizelere asla). Güvenlik kuralı için yukarıdaki
+/// bölüm notuna bkz.: `STR_INDEX_MIN_BYTES` ve üstü dizelerde yalnızca `indexedInfo`/havuz kipinde çağrılır.
+fn markValidUtf8(p: [*:0]const u8) void {
+    if (strIsPinned(p)) return;
+    setStrAsciiState(p, ASCII_FALSE_UTF8);
+}
+
+fn strIndexCacheDeinit(rt: ?*anyopaque) void {
+    const st: *asap_mod.RuntimeState = @ptrCast(@alignCast(rt orelse return));
+    const c: *StrIndexCache = @ptrCast(@alignCast(st.str_index_cache orelse return));
+    const a = st.baseAllocator();
+    for (&c.entries) |*e| {
+        if (e.offs.len != 0) a.free(e.offs);
+    }
+    a.destroy(c);
+    st.str_index_cache = null;
+}
+
+fn strIndexCacheOf(st: *asap_mod.RuntimeState) ?*StrIndexCache {
+    if (st.str_index_cache) |c| return @ptrCast(@alignCast(c));
+    const c = st.baseAllocator().create(StrIndexCache) catch return null;
+    c.* = .{};
+    st.str_index_cache = c;
+    st.str_index_deinit = &strIndexCacheDeinit;
+    return c;
+}
+
+/// Önbelleksiz yol: doğrula (işaret yoksa), istenirse işaretle, SIMD ile say.
+fn plainUtf8Info(p: [*:0]const u8, bytes: []const u8, raw: u64, may_mark: bool) Utf8Info {
+    if (raw != ASCII_FALSE_UTF8) {
+        if (!std.unicode.utf8ValidateSlice(bytes)) return .{ .kind = .invalid, .count = bytes.len };
+        if (may_mark) markValidUtf8(p);
+    }
+    return .{ .kind = .valid, .count = countCodepointsValid(bytes) };
+}
+
+/// Büyük dize + kullanılabilir önbellek: eşleşen girişi döner ya da (geçerliyse) indeksi kurar.
+fn indexedUtf8Info(st: *asap_mod.RuntimeState, p: [*:0]const u8, bytes: []const u8, raw: u64) Utf8Info {
+    const cache = strIndexCacheOf(st) orelse return plainUtf8Info(p, bytes, raw, false);
+    const key = @intFromPtr(p);
+    if (raw == ASCII_FALSE_UTF8 or strIsPinned(p)) {
+        const hdr = strHeaderField(p).*;
+        for (&cache.entries) |*e| {
+            if (e.key_ptr == key and e.key_header == hdr and e.offs.len != 0)
+                return .{ .kind = .valid, .count = e.cp_count, .offs = e.offs };
+        }
+    }
+    // Iska: bu adresteki eski (önceki bir sakinden kalmış olabilecek) girişi ÖNCE sil.
+    const a = st.baseAllocator();
+    for (&cache.entries) |*e| {
+        if (e.key_ptr == key) {
+            if (e.offs.len != 0) a.free(e.offs);
+            e.* = .{};
+        }
+    }
+    if (raw != ASCII_FALSE_UTF8 and !std.unicode.utf8ValidateSlice(bytes)) return .{ .kind = .invalid, .count = bytes.len };
+    markValidUtf8(p);
+    const count = countCodepointsValid(bytes);
+    const n_offs = (count + STR_INDEX_MASK) >> STR_INDEX_SHIFT;
+    const offs = a.alloc(u32, n_offs) catch return .{ .kind = .valid, .count = count };
+    var pos: usize = 0;
+    var cp: usize = 0;
+    while (pos < bytes.len) : (cp += 1) {
+        if (cp & STR_INDEX_MASK == 0) offs[cp >> STR_INDEX_SHIFT] = @intCast(pos);
+        pos += utf8SeqLen(bytes[pos]);
+    }
+    const e = &cache.entries[cache.next];
+    cache.next = (cache.next + 1) % STR_INDEX_SLOTS;
+    if (e.offs.len != 0) a.free(e.offs);
+    e.* = .{ .key_ptr = key, .key_header = strHeaderField(p).*, .cp_count = count, .offs = offs };
+    return .{ .kind = .valid, .count = count, .offs = offs };
+}
+
+/// `p`nin UTF-8 sınıfı + birim sayısı (+ büyük dizelerde seyrek indeks). Geçersiz UTF-8 bayt semantiğine düşer (eski davranış).
+fn utf8Info(rt: ?*anyopaque, p: [*:0]const u8) Utf8Info {
+    const bytes = nox_str_slice(p);
+    if (ensureAsciiResolved(p)) return .{ .kind = .ascii, .count = bytes.len };
+    const raw = strAsciiStateRaw(p);
+    if (bytes.len < STR_INDEX_MIN_BYTES or bytes.len > std.math.maxInt(u32)) return plainUtf8Info(p, bytes, raw, true);
+    const r = rt orelse return plainUtf8Info(p, bytes, raw, false);
+    const st: *asap_mod.RuntimeState = @ptrCast(@alignCast(r));
+    // Havuz kurulduysa önbellek bir daha hiç okunmaz: işaret güvenle yazılabilir.
+    if (st.pool_ever_active.load(.monotonic)) return plainUtf8Info(p, bytes, raw, true);
+    return indexedUtf8Info(st, p, bytes, raw);
+}
+
 /// Stdlib fazı §G: `s[i]` string indekslemesinin çalışma zamanı desteği.
 /// Sınır KONTROLÜ BURADA yapılMAZ — codegen'in `genIndex`i (QBE'de
 /// `nox_str_char_count`+karşılaştırma ile) `idx`nin GEÇERLİ olduğunu
@@ -936,23 +1117,19 @@ pub export fn nox_str_char_at(rt: ?*anyopaque, s: ?[*:0]const u8, idx: i64) ?[*:
         return @ptrCast(&nox_ascii_chars[p[@intCast(idx)]].ch);
     }
     const bytes = nox_str_slice(p);
-    if (std.unicode.Utf8View.init(bytes)) |view| {
-        var it = view.iterator();
-        var i: i64 = 0;
-        while (it.nextCodepointSlice()) |slice| {
-            if (i == idx) {
-                const ascii_state: u64 = if (slice.len == 1) ASCII_TRUE else ASCII_FALSE;
-                return allocStr(rt, slice, ascii_state);
-            }
-            i += 1;
-        }
-        return null;
-    } else |_| {
-        if (@as(usize, @intCast(idx)) >= bytes.len) return null;
-        const byte = bytes[@intCast(idx)];
+    const info = utf8Info(rt, p);
+    const k: usize = @intCast(idx);
+    if (k >= info.count) return null;
+    if (info.kind == .invalid) {
+        const byte = bytes[k];
         const ascii_state: u64 = if (byte < 0x80) ASCII_TRUE else ASCII_FALSE;
-        return allocStr(rt, bytes[@intCast(idx)..][0..1], ascii_state);
+        return allocStr(rt, bytes[k..][0..1], ascii_state);
     }
+    // v2.2.153: doğrulama başlıkta önbellekli, büyük dizede seyrek indeksten O(64) — eskiden her çağrı tam doğrulama + O(idx) yürüyüş.
+    const off = cpByteOffset(bytes, info, k);
+    const l = utf8SeqLen(bytes[off]);
+    if (l == 1) return @ptrCast(&nox_ascii_chars[bytes[off]].ch);
+    return allocStr(rt, bytes[off..][0..l], ASCII_FALSE_UTF8);
 }
 
 /// `for c in s` (v1.148.0): `s`in her karakterini (UTF-8 codepoint; geçersiz UTF-8'de bayt semantiği, `nox_str_char_at` ile
@@ -961,9 +1138,9 @@ pub export fn nox_str_char_at(rt: ?*anyopaque, s: ?[*:0]const u8, idx: i64) ?[*:
 pub export fn nox_str_chars(rt: ?*anyopaque, s: ?[*:0]const u8) ?*anyopaque {
     const p = s orelse return null;
     const bytes = nox_str_slice(p);
-    const ascii = ensureAsciiResolved(p);
-    const valid = ascii or std.unicode.utf8ValidateSlice(bytes);
-    const count: usize = if (valid and !ascii) (std.unicode.utf8CountCodepoints(bytes) catch bytes.len) else bytes.len;
+    const info = utf8Info(rt, p);
+    const valid = info.kind != .invalid;
+    const count: usize = info.count;
     const raw = arc.nox_list_new(rt, count, 8) orelse return null;
     const base: [*]u8 = @ptrCast(raw);
     const data = abi_layout.listData(base);
@@ -974,7 +1151,7 @@ pub export fn nox_str_chars(rt: ?*anyopaque, s: ?[*:0]const u8) ?*anyopaque {
             const elem: ?[*:0]u8 = if (slice.len == 1)
                 @ptrCast(&nox_ascii_chars[slice[0]].ch)
             else
-                allocStr(rt, slice, ASCII_FALSE);
+                allocStr(rt, slice, ASCII_FALSE_UTF8);
             @as(*align(1) i64, @ptrCast(data + 8 * out_i)).* = @bitCast(@as(u64, @intCast(@intFromPtr(elem))));
         }
     } else {
@@ -996,8 +1173,12 @@ pub export fn nox_str_char_count(s: ?[*:0]const u8) i64 {
     const p = s orelse return 0;
     if (ensureAsciiResolved(p)) return @intCast(strByteLen(p));
     const bytes = nox_str_slice(p);
-    const count = std.unicode.utf8CountCodepoints(bytes) catch return @intCast(bytes.len);
-    return @intCast(count);
+    // v2.2.153: doğrulanmış (`ASCII_FALSE_UTF8`) dizede doğrulamasız SIMD sayım. `rt` olmadığından büyük dizeler burada
+    // işaretlenmez (indeks önbelleği güvenlik kuralı, bkz. `utf8Info` bölüm notu).
+    if (strAsciiStateRaw(p) == ASCII_FALSE_UTF8) return @intCast(countCodepointsValid(bytes));
+    if (!std.unicode.utf8ValidateSlice(bytes)) return @intCast(bytes.len);
+    if (bytes.len < STR_INDEX_MIN_BYTES) markValidUtf8(p);
+    return @intCast(countCodepointsValid(bytes));
 }
 
 /// `compiler/codegen_qbe/optimizations.zig`nin `enterStrLenCacheScope`si
@@ -1008,6 +1189,155 @@ pub export fn nox_str_char_count(s: ?[*:0]const u8) i64 {
 pub export fn nox_str_is_ascii(s: ?[*:0]const u8) i64 {
     const p = s orelse return 1;
     return if (ensureAsciiResolved(p)) 1 else 0;
+}
+
+/// Test başvurusu: eski (v2.2.151) algoritma — codepoint dilimlerini baştan yürüyerek `s[lo:hi:step]`.
+fn refSliceUtf8(buf: []u8, bytes: []const u8, sp: SliceSpec) []const u8 {
+    var n: usize = 0;
+    var j: i64 = 0;
+    var it = std.unicode.Utf8View.initUnchecked(bytes).iterator();
+    // önce seçilenleri kaynak sırasıyla topla, negatif adımda ters çevir
+    var tmp: [4096]u8 = undefined;
+    var starts: [1024]usize = undefined;
+    var lens: [1024]usize = undefined;
+    var m: usize = 0;
+    var t: usize = 0;
+    while (it.nextCodepointSlice()) |cp| : (j += 1) {
+        if (!selectedAt(sp, j)) continue;
+        @memcpy(tmp[t..][0..cp.len], cp);
+        starts[m] = t;
+        lens[m] = cp.len;
+        t += cp.len;
+        m += 1;
+    }
+    var q: usize = 0;
+    while (q < m) : (q += 1) {
+        const src = if (sp.step > 0) q else m - 1 - q;
+        @memcpy(buf[n..][0..lens[src]], tmp[starts[src]..][0..lens[src]]);
+        n += lens[src];
+    }
+    return buf[0..n];
+}
+
+test "v2.2.153: buyuk ASCII-olmayan dizede indeks/dilim eski algoritmayla birebir (seyrek indeks + tek gecis)" {
+    const asap = @import("alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    // ~1.6 KB, karışık 1-4 baytlık codepoint'ler (indeks eşiğinin üstü)
+    var src: [2048]u8 = undefined;
+    const unit = "aÿ€😀ğü şİ🚀z";
+    var len: usize = 0;
+    while (len + unit.len <= 1600) : (len += unit.len) @memcpy(src[len..][0..unit.len], unit);
+    const bytes = src[0..len];
+    const n_cp = try std.unicode.utf8CountCodepoints(bytes);
+    try std.testing.expect(len >= STR_INDEX_MIN_BYTES);
+    const s = nox_str_from_bytes(rt, bytes) orelse return error.AllocFailed;
+    defer nox_str_release(rt, s);
+    try std.testing.expectEqual(@as(i64, @intCast(n_cp)), nox_str_char_count(s));
+    // her indeks
+    var it = std.unicode.Utf8View.initUnchecked(bytes).iterator();
+    var i: i64 = 0;
+    while (it.nextCodepointSlice()) |cp| : (i += 1) {
+        const c = nox_str_char_at(rt, s, i) orelse return error.ConvFailed;
+        try std.testing.expectEqualStrings(cp, nox_str_slice(c));
+        nox_str_release(rt, c);
+    }
+    try std.testing.expect(nox_str_char_at(rt, s, @intCast(n_cp)) == null);
+    try std.testing.expectEqual(ASCII_FALSE_UTF8, strAsciiStateRaw(s));
+    try std.testing.expectEqual(ASCII_FALSE, strAsciiState(s)); // işaret dışarı yayılmaz
+    // dilimler: çeşitli sınırlar ve adımlar
+    const cases = [_][3]i64{ .{ 0, 48, 1 }, .{ 70, 200, 1 }, .{ -50, -3, 1 }, .{ 5, 400, 3 }, .{ 300, 10, -3 }, .{ -1, -400, -7 }, .{ 0, 10000, 64 }, .{ 129, 130, 1 }, .{ 63, 65, 1 } };
+    var refbuf: [4096]u8 = undefined;
+    for (cases) |c| {
+        const sp = computeSlice(n_cp, c[0], true, c[1], true, c[2], true);
+        const want = refSliceUtf8(&refbuf, bytes, sp);
+        const got = nox_str_slice_op(rt, s, c[0], 1, c[1], 1, c[2], 1) orelse return error.ConvFailed;
+        try std.testing.expectEqualStrings(want, nox_str_slice(got));
+        try std.testing.expectEqual(@as(i64, @intCast(try std.unicode.utf8CountCodepoints(want))), nox_str_char_count(got));
+        nox_str_release(rt, got);
+    }
+    // varsayılan sınırlar (s[::-1])
+    {
+        const sp = computeSlice(n_cp, 0, false, 0, false, -1, true);
+        const want = refSliceUtf8(&refbuf, bytes, sp);
+        const got = nox_str_slice_op(rt, s, 0, 0, 0, 0, -1, 1) orelse return error.ConvFailed;
+        try std.testing.expectEqualStrings(want, nox_str_slice(got));
+        nox_str_release(rt, got);
+    }
+    // for c in s
+    const lst = nox_str_chars(rt, s) orelse return error.ConvFailed;
+    const lb: [*]u8 = @ptrCast(lst);
+    try std.testing.expectEqual(@as(i64, @intCast(n_cp)), @as(*align(1) i64, @ptrCast(lb)).*);
+    const ld = abi_layout.listData(lb);
+    var e: usize = 0;
+    while (e < n_cp) : (e += 1) {
+        const ep: [*:0]u8 = @ptrFromInt(@as(usize, @bitCast(@as(*align(1) i64, @ptrCast(ld + 8 * e)).*)));
+        if (e == 3) try std.testing.expectEqualStrings("😀", nox_str_slice(ep));
+        nox_str_release(rt, ep);
+    }
+    arc.nox_list_release_raw(rt, lst, 8);
+}
+
+test "v2.2.153: gecersiz UTF-8 bayt semantigi korunur; ayni adrese gelen yeni dize eski indeksi kullanmaz" {
+    const asap = @import("alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var a: [1024]u8 = undefined;
+    var b: [1024]u8 = undefined;
+    // a: 512 × "ğ"; b: aynı bayt uzunluğu, farklı codepoint düzeni (256 × "€" + 256 ASCII olmayan-dışı "é"...)
+    var k: usize = 0;
+    while (k < 512) : (k += 1) @memcpy(a[k * 2 ..][0..2], "ğ");
+    @memset(b[0..], 'x');
+    k = 0;
+    while (k < 300) : (k += 3) @memcpy(b[k..][0..3], "€");
+    // geçersiz: tek başına devam baytı
+    var bad: [600]u8 = undefined;
+    @memset(bad[0..], 'q');
+    bad[10] = 0x80;
+    bad[11] = 0xC3;
+    const sb = nox_str_from_bytes(rt, &bad) orelse return error.AllocFailed;
+    try std.testing.expectEqual(@as(i64, 600), nox_str_char_count(sb));
+    const cb = nox_str_char_at(rt, sb, 10) orelse return error.ConvFailed;
+    try std.testing.expectEqualSlices(u8, &.{0x80}, nox_str_slice(cb));
+    nox_str_release(rt, cb);
+    const slb = nox_str_slice_op(rt, sb, 9, 1, 13, 1, 0, 0) orelse return error.ConvFailed;
+    try std.testing.expectEqualSlices(u8, &.{ 'q', 0x80, 0xC3, 'q' }, nox_str_slice(slb));
+    nox_str_release(rt, slb);
+    nox_str_release(rt, sb);
+
+    var round: usize = 0;
+    while (round < 4) : (round += 1) {
+        const sa = nox_str_from_bytes(rt, &a) orelse return error.AllocFailed;
+        const ca = nox_str_char_at(rt, sa, 300) orelse return error.ConvFailed; // indeksi kurar
+        try std.testing.expectEqualStrings("ğ", nox_str_slice(ca));
+        nox_str_release(rt, ca);
+        const addr = @intFromPtr(sa);
+        nox_str_release(rt, sa);
+        // Aynı boyutta yeni dize büyük olasılıkla aynı adrese düşer: sonuç YİNE doğru olmalı.
+        const s2 = nox_str_from_bytes(rt, &b) orelse return error.AllocFailed;
+        _ = addr;
+        const c2 = nox_str_char_at(rt, s2, 99) orelse return error.ConvFailed;
+        try std.testing.expectEqualStrings("€", nox_str_slice(c2));
+        nox_str_release(rt, c2);
+        const c3 = nox_str_char_at(rt, s2, 150) orelse return error.ConvFailed;
+        try std.testing.expectEqualStrings("x", nox_str_slice(c3));
+        nox_str_release(rt, c3);
+        try std.testing.expectEqual(@as(i64, 1024 - 200), nox_str_char_count(s2));
+        nox_str_release(rt, s2);
+    }
+
+    // yerinde ekleme indeksi geçersiz kılar
+    var s3: [*:0]u8 = nox_str_from_bytes(rt, &a) orelse return error.AllocFailed;
+    const c4 = nox_str_char_at(rt, s3, 511) orelse return error.ConvFailed;
+    nox_str_release(rt, c4);
+    const tail = nox_str_from_bytes(rt, "€!") orelse return error.AllocFailed;
+    s3 = nox_str_append(rt, s3, tail).?;
+    nox_str_release(rt, tail);
+    const c5 = nox_str_char_at(rt, s3, 512) orelse return error.ConvFailed;
+    try std.testing.expectEqualStrings("€", nox_str_slice(c5));
+    nox_str_release(rt, c5);
+    try std.testing.expectEqual(@as(i64, 514), nox_str_char_count(s3));
+    nox_str_release(rt, s3);
 }
 
 test "nox_str_char_at gecerli indekste dogru karakteri doner (ASCII)" {
@@ -1499,10 +1829,10 @@ pub fn computeSlice(len_u: usize, lo_in: i64, has_lo: bool, hi_in: i64, has_hi: 
 pub export fn nox_str_slice_op(rt: ?*anyopaque, s: ?[*:0]const u8, lo: i64, has_lo: i32, hi: i64, has_hi: i32, step: i64, has_step: i32) ?[*:0]u8 {
     const p = s orelse return null;
     const bytes = nox_str_slice(p);
-    const ascii = ensureAsciiResolved(p);
-    const valid = ascii or std.unicode.utf8ValidateSlice(bytes);
-    const byte_mode = ascii or !valid;
-    const n_units: usize = if (byte_mode) bytes.len else (std.unicode.utf8CountCodepoints(bytes) catch bytes.len);
+    const info = utf8Info(rt, p);
+    const ascii = info.kind == .ascii;
+    const byte_mode = info.kind != .valid;
+    const n_units: usize = info.count;
     const sp = computeSlice(n_units, lo, has_lo != 0, hi, has_hi != 0, step, has_step != 0);
     const result_ascii: u64 = if (ascii) ASCII_TRUE else ASCII_UNKNOWN;
     if (sp.count == 0) return allocStr(rt, "", ASCII_TRUE);
@@ -1518,28 +1848,44 @@ pub export fn nox_str_slice_op(rt: ?*anyopaque, s: ?[*:0]const u8, lo: i64, has_
         if (ascii) setStrAsciiState(@ptrCast(buf), ASCII_TRUE);
         return @ptrCast(buf);
     }
-    // Geçerli, ASCII olmayan UTF-8: codepoint dilimleri iki geçişte işlenir.
-    var total: usize = 0;
-    var j: i64 = 0;
-    var it = std.unicode.Utf8View.initUnchecked(bytes).iterator();
-    while (it.nextCodepointSlice()) |cp| : (j += 1) {
-        if (selectedAt(sp, j)) total += cp.len;
+    // v2.2.153: geçerli, ASCII olmayan UTF-8 — yalnızca seçili aralık yürünür (indeksle başlangıca O(64) atlanır).
+    const start: usize = @intCast(sp.start);
+    if (sp.step == 1) {
+        const b0 = cpByteOffset(bytes, info, start);
+        const b1 = if (info.offs.len != 0) cpByteOffset(bytes, info, start + sp.count) else advanceCps(bytes, b0, sp.count);
+        const sub = bytes[b0..b1];
+        const st: u64 = if (isAsciiBytes(sub)) ASCII_TRUE else if (sub.len < STR_INDEX_MIN_BYTES) ASCII_FALSE_UTF8 else ASCII_FALSE;
+        return allocStr(rt, sub, st);
     }
+    const abs_step: usize = @intCast(if (sp.step > 0) sp.step else -sp.step);
+    const first_cp: usize = if (sp.step > 0) start else start - (sp.count - 1) * abs_step;
+    const b_first = cpByteOffset(bytes, info, first_cp);
+    var total: usize = 0;
+    var pos = b_first;
+    var k: usize = 0;
+    while (k < sp.count) : (k += 1) {
+        total += utf8SeqLen(bytes[pos]);
+        if (k + 1 < sp.count) pos = advanceCps(bytes, pos, abs_step);
+    }
+    // Sonuç geçerli UTF-8; ascii'liği bayt/codepoint sayısından bilinir (sonradan `len()` taraması gerekmez).
+    const res_state: u64 = if (total == sp.count) ASCII_TRUE else if (total < STR_INDEX_MIN_BYTES) ASCII_FALSE_UTF8 else ASCII_FALSE;
     const buf = nox_str_alloc_buf(rt, total) orelse return null;
     var write_pos: usize = 0;
     var write_end: usize = total;
-    j = 0;
-    it = std.unicode.Utf8View.initUnchecked(bytes).iterator();
-    while (it.nextCodepointSlice()) |cp| : (j += 1) {
-        if (!selectedAt(sp, j)) continue;
+    pos = b_first;
+    k = 0;
+    while (k < sp.count) : (k += 1) {
+        const l = utf8SeqLen(bytes[pos]);
         if (sp.step > 0) {
-            @memcpy(buf[write_pos..][0..cp.len], cp);
-            write_pos += cp.len;
+            @memcpy(buf[write_pos..][0..l], bytes[pos..][0..l]);
+            write_pos += l;
         } else {
-            write_end -= cp.len;
-            @memcpy(buf[write_end..][0..cp.len], cp);
+            write_end -= l;
+            @memcpy(buf[write_end..][0..l], bytes[pos..][0..l]);
         }
+        if (k + 1 < sp.count) pos = advanceCps(bytes, pos, abs_step);
     }
+    setStrAsciiState(@ptrCast(buf), res_state);
     return @ptrCast(buf);
 }
 

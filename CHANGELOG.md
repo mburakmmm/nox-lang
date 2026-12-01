@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.153] - 2026-12-02
+
+### Değiştirilenler
+- **Çalışma zamanı: ASCII olmayan `str` indeksleme/dilimleme darboğazı (perf raporu P0.1):** `nox_str_char_at` her `s[i]`de dizeyi baştan UTF-8 doğrulayıp yürüyordu, `nox_str_slice_op` dört tam geçiş yapıyordu. Artık doğrulama bir kez yapılıp başlığın kullanılmayan dördüncü ascii-durumuna (`STR_ASCII_FALSE_UTF8 = 3`, "ascii değil + geçerli UTF-8"; kullanıcı onayı 2026-12-02) yazılır; ≥512 baytlık dizeler için her 64 codepoint'te bir bayt ofseti tutan seyrek indeks `RuntimeState`te (4 girişli önbellek, yalnız havuzsuz programda) saklanır; dilim yalnız seçili aralığı tek geçişte yürür. Başlık düzeni/bit konumları/0-1-2 anlamları ve kod üreteci çıktısı DEĞİŞMEDİ (derleyici yalnız `== TRUE` okur). Ölçüm (ReleaseFast, `--release`, yük altında): `str_index_utf8_200k` ~76 s → ~13 ms, `str_slice_utf8_100k` ~61-112 s → ~11 ms, adımlı ters dilim 20k ~9-14 s → ~30 ms (Python 3 aynı makinede 30-75 / 108-218 / 11-71 ms). Geçersiz UTF-8'de bayt semantiği aynen korunur.
+
 ## [2.2.152] - 2026-12-01
 
 ### Değiştirilenler

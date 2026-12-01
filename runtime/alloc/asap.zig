@@ -586,6 +586,10 @@ pub const RuntimeState = struct {
     /// Faz 9.4: `nox.ffi.Callback` kutularının kayıt defteri (`stdlib_shims/ffi_cb.zig`; tembel) ve çıkışta onu boşaltan kanca. Kapatılan kutular kapanış-sonrası çağrıları yakalamak için bellekte kalır, çıkışta bırakılır.
     cb_boxes: ?*anyopaque = null,
     cb_deinit_hook: ?*const fn (?*anyopaque) callconv(.c) void = null,
+    /// v2.2.153: büyük ASCII-olmayan `str`lerin seyrek codepoint→bayt indeksi önbelleği (`str.zig` `StrIndexCache`; tembel,
+    /// `state.allocator()` ile). `nox_runtime_deinit` `str_index_deinit` ile boşaltır. Yalnızca havuz hiç kurulmamışken kullanılır.
+    str_index_cache: ?*anyopaque = null,
+    str_index_deinit: ?*const fn (?*anyopaque) void = null,
 
     /// UR-015 (v2.2.117): `--host-abi` bağlamında (`runtime/host.zig`) ayırıcı başarısızlığında çağrılır; o iş parçacığının bariyeri varsa geri dönmez
     /// (bariyere atlar), yoksa döner ve çağıran eski yoldan devam eder. Bağımsız programlarda null (sarmalayıcı vtable kullanılmaz, maliyet yok).
@@ -1088,6 +1092,7 @@ pub export fn nox_runtime_deinit(rt: ?*anyopaque) void {
         if (state.rcstat_on) dumpRcStats(state);
     }
     if (state.cb_deinit_hook) |hook| hook(rt);
+    if (state.str_index_deinit) |hook| hook(rt);
     if (comptime !is_freestanding) @import("../stdout_flush.zig").flushStdout();
     // Faz [YENİ] (bkz. plan dosyası "RuntimeState'in 80x büyümesini
     // düzeltme"): `pool_ext` (VARSA) `state.allocator()` İLE (`WorkerPool.

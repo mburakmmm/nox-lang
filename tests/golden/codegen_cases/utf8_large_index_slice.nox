@@ -1,0 +1,62 @@
+# v2.2.153: büyük ASCII-olmayan dizelerde seyrek codepoint indeksi + tek geçişli dilim (çalışma zamanı önbelleği).
+def checksum(s: str) -> int:
+    h: int = 0
+    i: int = 0
+    while i < len(s):
+        c: str = s[i]
+        if c == "ğ":
+            h = h + 1
+        elif c == "🚀":
+            h = h + 7
+        elif c == "a":
+            h = h + 3
+        i = i + 1
+    return h
+
+def run_bench() -> None:
+    s: str = "ğüş🚀aİ" * 300
+    n: int = len(s)
+    print(n)
+    print(s[0] + s[1] + s[3] + s[4] + s[n - 1] + s[-2] + s[1799] + s[1000])
+    acc: int = 0
+    i: int = 0
+    while i < 3000:
+        idx: int = (i * 7919) % n
+        if s[idx] == "🚀":
+            acc = acc + idx
+        i = i + 1
+    print(acc)
+    print(s[600:612])
+    print(s[-7:-1])
+    print(s[1795:])
+    print(s[10:40:7])
+    print(s[40:10:-7])
+    print(len(s[::-1]))
+    print(s[::-1][0:6])
+    print(len(s[5:1700:13]))
+    print(checksum(s[100:400]))
+    # yerinde büyüyen ekleme sonrası indeks yeniden kurulmalı
+    t: str = s + "x"
+    j: int = 0
+    while j < 5:
+        t = t + "€"
+        j = j + 1
+    print(len(t))
+    print(t[1800] + t[1801] + t[1805] + t[-1])
+    print(t[1798:1806])
+    # büyük literal (pinned, salt-okunur): başlığına yazılmaz
+    lit: str = "çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-çağrı-ölçüm-İŞ-🚀-ışık-ğüş-son"
+    print(len(lit))
+    print(lit[200] + lit[-1] + lit[-3] + lit[17])
+    print(lit[150:170])
+    # geçersiz UTF-8 yok: tek karakterli ASCII sonuçlar
+    k: int = 0
+    cnt: int = 0
+    for ch in s[0:120]:
+        if ch == "a":
+            cnt = cnt + 1
+        k = k + 1
+    print(k)
+    print(cnt)
+
+run_bench()

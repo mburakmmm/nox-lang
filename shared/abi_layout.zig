@@ -85,6 +85,13 @@ pub const STR_ASCII_SHIFT: u6 = 61;
 pub const STR_ASCII_UNKNOWN: u64 = 0;
 pub const STR_ASCII_TRUE: u64 = 1;
 pub const STR_ASCII_FALSE: u64 = 2;
+/// v2.2.153: dördüncü (önceden kullanılmayan) değer — KESİN ascii-DEĞİL **ve** geçerli UTF-8 olduğu
+/// doğrulanmış. Yalnızca `runtime/str.zig` yazar ve okur (doğrulamayı yinelememek ve büyük dizelerin
+/// seyrek codepoint indeksini `RuntimeState`te güvenle eşlemek için; bkz. `str.zig` `utf8Info`).
+/// Derleyicinin satır içi okuması (`(h >> 61) & 3 == STR_ASCII_TRUE`) bunu doğru biçimde
+/// "ascii değil" görür; `str.zig`nin `strAsciiState`i dışarıya `STR_ASCII_FALSE` olarak verir.
+/// Derleyici bu değeri ASLA yayınlamaz (literaller TRUE/FALSE taşır).
+pub const STR_ASCII_FALSE_UTF8: u64 = 3;
 
 /// `runtime/str.zig` VE derleyicinin `emitStringLiteral`ı (derleme
 /// ZAMANINDA bir literal İçin) TARAFINDAN PAYLAŞILAN, TEK bir paketleme
