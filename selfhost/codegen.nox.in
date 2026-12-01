@@ -1360,10 +1360,12 @@ def gen_print_call(cg: Cg, c: int) -> None:
     a: Ast = cg.a
     args: int = sl_at(a, c, {{O:Call.args}})
     if pky(args) != 1:
-        raise unsup(cg, "print:general")
+        gen_print_general(cg, args)
+        return
     e: int = stmt_at(a, args, 0)
     if a.n[e] == {{T:Expr.kwarg}}:
-        raise unsup(cg, "print:general")
+        gen_print_general(cg, args)
+        return
     if expr_rewritten(cg.ck, e):
         raise unsup(cg, "rw:expr")
     if a.n[e] == {{T:Expr.none_lit}}:
@@ -1374,6 +1376,89 @@ def gen_print_call(cg: Cg, c: int) -> None:
     gen_print(cg, v)
     # Geçici bir yığın değeri (birleştirme / `str(x)` sonucu) basıldıktan sonra bırakılır (`releaseIfTemporary`).
     release_if_temporary(cg, e, v)
+
+# `calls.genPrintGeneral`: `print(a, b, ...)`, `print()`, `sep=`/`end=`. Önce tüm argümanlar, sonra `sep`, `end` üretilir; parçalar " " (ya da `sep`)
+# ile ayrılır, sonda "\n" (ya da `end`). Parça alt kümesi: `None`, str, düz int/bool/float (liste/sınıf/sözlük/kutulu/sabit genişlik kapsam dışı).
+def gen_print_general(cg: Cg, args: int) -> None:
+    a: Ast = cg.a
+    pos: list[int] = []
+    sep_e: int = -1
+    end_e: int = -1
+    for i in range(pky(args)):
+        e: int = stmt_at(a, args, i)
+        if a.n[e] == {{T:Expr.kwarg}}:
+            kp: int = a.n[e + 1]
+            if ast_name(cg, kp, {{O:Kwarg.name}}) == "sep":
+                sep_e = a.n[kp + {{O:Kwarg.value}}]
+            else:
+                end_e = a.n[kp + {{O:Kwarg.value}}]
+        else:
+            pos.append(e)
+    vals: list[Val] = []
+    for i in range(len(pos)):
+        if a.n[pos[i]] == {{T:Expr.none_lit}}:
+            vals.append(val_s("0", QT_NONE))
+        else:
+            vals.append(gen_expr(cg, pos[i]))
+    sep_v: Val = val_s("", QT_L)
+    end_v: Val = val_s("", QT_L)
+    if sep_e >= 0:
+        sep_v = gen_expr(cg, sep_e)
+    if end_e >= 0:
+        end_v = gen_expr(cg, end_e)
+    fsp: str = intern_fmt_string(cg, " ")
+    fnl: str = intern_fmt_string(cg, "\n")
+    q: list[int] = [QT_L]
+    for i in range(len(vals)):
+        v: Val = vals[i]
+        if i > 0:
+            if sep_e >= 0:
+                call(cg, "", QT_NONE, "$nox_print_str", q, [sep_v.text])
+            else:
+                call(cg, "", QT_NONE, "$printf", q, [fsp])
+        if v.qt == QT_NONE:
+            call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "None")])
+        elif v.heap == HK_STR:
+            call(cg, "", QT_NONE, "$nox_print_str", q, [v.text])
+        else:
+            gen_print_fragment(cg, v)
+    if end_e >= 0:
+        call(cg, "", QT_NONE, "$nox_print_str", q, [end_v.text])
+    else:
+        call(cg, "", QT_NONE, "$printf", q, [fnl])
+    for i in range(len(pos)):
+        release_if_temporary(cg, pos[i], vals[i])
+    if sep_e >= 0:
+        release_if_temporary(cg, sep_e, sep_v)
+    if end_e >= 0:
+        release_if_temporary(cg, end_e, end_v)
+
+# `genPrintFragment` alt kümesi (düz skaler): int `%lld` parçası, float `nox_float_to_str` (satır sonu yok), bool `True`/`False` parçası.
+def gen_print_fragment(cg: Cg, v: Val) -> None:
+    if v.heap != HK_NONE or v.fixed >= 0:
+        raise unsup(cg, "print:frag-kind")
+    q: list[int] = [QT_L]
+    if v.qt == QT_L:
+        call_variadic(cg, "", QT_NONE, "$printf", [QT_L], ["$fmt_int_frag"], [QT_L], [v.text])
+    elif v.qt == QT_D:
+        fs: str = new_temp(cg)
+        call(cg, fs, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+        call(cg, "", QT_NONE, "$nox_print_str", q, [fs])
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", fs])
+    elif v.qt == QT_W:
+        tl: str = new_label(cg, "print_true")
+        fl: str = new_label(cg, "print_false")
+        dl: str = new_label(cg, "print_done")
+        jnz(cg, v.text, tl, fl)
+        label(cg, tl)
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_bool_true_frag"])
+        jmp(cg, dl)
+        label(cg, fl)
+        call(cg, "", QT_NONE, "$printf", q, ["$fmt_bool_false_frag"])
+        jmp(cg, dl)
+        label(cg, dl)
+    else:
+        raise unsup(cg, "print:frag-kind")
 
 # `expr.genPrint` (4.1b: str / int / bool / float; liste/sınıf/sözlük/kutulu ve sabit genişlik 4.2+).
 def gen_print(cg: Cg, v: Val) -> None:
@@ -1539,6 +1624,253 @@ def gen_call(cg: Cg, c: int) -> Val:
         # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
         raise unsup(cg, "call:local")
     return gen_user_call(cg, c, name)
+
+# ---- 4.5-öncesi tur (v2.2.147): sözlük metodları (`calls.genDictMethod`/`genDictGetLike`), `del` (`stmt.genDel`, `genListDelete`) ----
+# `emitKeyError` (soğuk OLMAYAN dal; Zig `qbeJnz` + etiket): `KeyError` (ileti: anahtar bulunamadı), satır, `nox_raise`, iki geçici bırakılır, yayılır.
+def emit_key_error(cg: Cg, ea: int, va: Val, eb: int, vb: Val) -> None:
+    msg: Val = Val(emit_string_literal_text(cg, "key not found"), QT_L, HK_STR)
+    msg.pinned = True
+    kci: int = rc_cls(cg, "KeyError")
+    if kci < 0:
+        raise unsup(cg, "index:no-keyerror")
+    ko: Val = construct_from_values(cg, "KeyError", cg.cis[kci], -1, [msg], "", "")
+    exc_line_store(cg, ko.text, "KeyError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ko.text, str(cg.raise_line)])
+    release_if_temporary(cg, ea, va)
+    release_if_temporary(cg, eb, vb)
+    emit_propagate_body(cg)
+
+# `boxScalar`: 8 baytlık kutu (`nox_rc_alloc`), değer içine yazılır; taze.
+def box_scalar(cg: Cg, v: Val, q: int) -> Val:
+    bx: str = new_temp(cg)
+    call(cg, bx, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", "8"])
+    store(cg, q, v.text, bx)
+    bv: Val = Val(bx, QT_L, HK_BOXED)
+    bv.elem_qt = q
+    bv.fresh = True
+    return bv
+
+# `genTernaryBranchForTarget` (daraltma yok): `mod_cache` anlık görüntüsü geri yüklenir; ödünç sonuç retain edilir; taze/sabit işaretleri silinir.
+def gen_branch_for_target(cg: Cg, e: int, t: TI) -> Val:
+    snap: McSnap = mc_snapshot(cg)
+    v0: Val = val_s("0", QT_L)
+    if cg.a.n[e] == {{T:Expr.none_lit}} and t.heap != HK_NONE:
+        v0 = val_of_ti("0", t)
+    else:
+        v0 = gen_expr_target_list(cg, e, t, "")
+    mc_restore(cg, snap)
+    v: Val = retain_if_aliasing(cg, e, v0)
+    v.fresh = False
+    v.pinned = False
+    return v
+
+# `genDictGetLike`: `get(k[, varsayılan])`, `pop(k[, varsayılan])`, `setdefault(k, varsayılan)`; sonuç sahipli.
+def gen_dict_get_like(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    is_get: bool = m == "get"
+    is_pop: bool = m == "pop"
+    n: int = pky(args)
+    if n < 1 or n > 2:
+        raise unsup(cg, "dict-method:arity")
+    if not is_get and not is_pop and n != 2:
+        raise unsup(cg, "dict-method:arity")
+    dd: DI = cg.dis[obj.di]
+    ke: int = stmt_at(a, args, 0)
+    kv0: Val = gen_expr(cg, ke)
+    kp: Val = to_payload(cg, kv0)
+    ks: str = b01(dd.key_is_str)
+    heap_value: bool = dd.val_is_str or dict_val_is_arc(dd)
+    hk: int = dd.val_heap
+    if dd.val_is_str:
+        hk = HK_STR
+    elif dd.val_is_class:
+        hk = HK_CLASS
+    ht: str = new_temp(cg)
+    dict_contains(cg, ht, obj.text, ks, kp.text)
+    fl: str = new_label(cg, "dict_found")
+    ml: str = new_label(cg, "dict_miss")
+    el: str = new_label(cg, "dict_end")
+    if is_pop and n == 1:
+        erl: str = new_label(cg, "dict_pop_err")
+        jnz(cg, ht, fl, erl)
+        label(cg, erl)
+        emit_key_error(cg, ke, kv0, oe, obj)
+        label(cg, fl)
+        pt: str = new_temp(cg)
+        call(cg, pt, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
+        cv: Val = from_payload(cg, pt, dd.val_qt)
+        release_if_temporary(cg, ke, kv0)
+        release_if_temporary(cg, oe, obj)
+        return dict_value_value(cg, obj.di, cv.text, cv.qt)
+    jnz(cg, ht, fl, ml)
+    label(cg, fl)
+    pt2: str = new_temp(cg)
+    if is_pop:
+        call(cg, pt2, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
+    else:
+        dict_get_inline(cg, pt2, obj.text, ks, kp.text)
+    cv2: Val = from_payload(cg, pt2, dd.val_qt)
+    fv: Val = dict_value_value(cg, obj.di, cv2.text, cv2.qt)
+    if not is_pop and heap_value:
+        emit_inline_retain(cg, fv.text, hk)
+    ftext: str = fv.text
+    fq: int = fv.qt
+    if is_get and n == 1:
+        if not heap_value:
+            bx: Val = box_scalar(cg, fv, dd.val_qt)
+            ftext = bx.text
+            fq = QT_L
+            fv = bx
+        else:
+            fq = QT_L
+    release_if_temporary(cg, ke, kv0)
+    fpred: str = cg.cur_label
+    jmp(cg, el)
+    label(cg, ml)
+    mtext: str = "0"
+    if n == 1:
+        release_if_temporary(cg, ke, kv0)
+    else:
+        dv0: Val = gen_branch_for_target(cg, stmt_at(a, args, 1), dict_val_ti(dict_value_value(cg, obj.di, "0", dd.val_qt)))
+        dv: Val = convert(cg, dv0, dd.val_qt)
+        mtext = dv.text
+        if m == "setdefault":
+            kv: Val = retain_if_aliasing(cg, ke, kv0)
+            kp2: Val = to_payload(cg, kv)
+            if heap_value:
+                emit_inline_retain(cg, dv.text, hk)
+            vp: Val = to_payload(cg, val_s(dv.text, dv.qt))
+            call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj.text, ks, b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp2.text, vp.text])
+        else:
+            release_if_temporary(cg, ke, kv0)
+    mpred: str = cg.cur_label
+    jmp(cg, el)
+    label(cg, el)
+    rt: str = new_temp(cg)
+    pq: int = fq
+    if is_get and n == 1:
+        pq = QT_L
+    phi(cg, rt, pq, fpred, ftext, mpred, mtext)
+    release_if_temporary(cg, oe, obj)
+    res: Val = val_of_ti(rt, val_ti(fv))
+    res.qt = pq
+    res.heap = fv.heap
+    res.fresh = fv.fresh
+    return res
+
+# `genDictMethod`
+def gen_dict_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    if obj.di < 0:
+        raise unsup(cg, "dict-method:info")
+    if cg.conc:
+        raise unsup(cg, "dict-method:dyn-share")
+    dd: DI = cg.dis[obj.di]
+    ks: str = b01(dd.key_is_str)
+    vs: str = b01(dd.val_is_str)
+    va: str = b01(dict_val_is_arc(dd))
+    if m == "contains":
+        if pky(args) != 1:
+            raise unsup(cg, "dict-method:arity")
+        ke: int = stmt_at(a, args, 0)
+        kv0: Val = gen_expr(cg, ke)
+        kp: Val = to_payload(cg, kv0)
+        r: str = new_temp(cg)
+        dict_contains(cg, r, obj.text, ks, kp.text)
+        release_if_temporary(cg, ke, kv0)
+        release_if_temporary(cg, oe, obj)
+        return val_s(r, QT_W)
+    if m == "get" or m == "pop" or m == "setdefault":
+        return gen_dict_get_like(cg, oe, obj, m, args)
+    if m == "clear":
+        call(cg, "", QT_NONE, "$nox_dict_clear", [QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", obj.text, ks, vs, va])
+        release_if_temporary(cg, oe, obj)
+        return val_s("0", QT_W)
+    if m == "update":
+        oe2: int = stmt_at(a, args, 0)
+        ot: Val = gen_expr(cg, oe2)
+        call(cg, "", QT_NONE, "$nox_dict_update", [QT_L, QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", obj.text, ot.text, ks, vs, va])
+        release_if_temporary(cg, oe2, ot)
+        release_if_temporary(cg, oe, obj)
+        return val_s("0", QT_W)
+    if m == "copy":
+        ct: str = new_temp(cg)
+        call(cg, ct, QT_L, "$nox_dict_new", [QT_L, QT_W], ["%rt", ks])
+        emit_dict_install_value_release(cg, ct, obj.di)
+        call(cg, "", QT_NONE, "$nox_dict_update", [QT_L, QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", ct, obj.text, ks, vs, va])
+        release_if_temporary(cg, oe, obj)
+        cv: Val = Val(ct, QT_L, HK_DICT)
+        cv.di = obj.di
+        return cv
+    if m == "len":
+        lr: str = new_temp(cg)
+        call(cg, lr, QT_L, "$nox_dict_len", [QT_L], [obj.text])
+        release_if_temporary(cg, oe, obj)
+        return val_s(lr, QT_L)
+    if m == "keys":
+        kst: int = elem_storage_qt(dd.key_qt, -1, HK_NONE)
+        kr: str = new_temp(cg)
+        call(cg, kr, QT_L, "$nox_dict_keys", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, str(qt_size(kst))])
+        release_if_temporary(cg, oe, obj)
+        kl: Val = Val(kr, QT_L, HK_LIST)
+        kl.elem_qt = kst
+        if dd.key_is_str:
+            kl.eh = eh_of(cg, TI(QT_L, HK_STR))
+        kl.elem_is_str = dd.key_is_str
+        return kl
+    if m == "values":
+        vst: int = elem_storage_qt(dd.val_qt, -1, HK_NONE)
+        vr: str = new_temp(cg)
+        call(cg, vr, QT_L, "$nox_dict_values", [QT_L, QT_L, QT_W, QT_W, QT_L], ["%rt", obj.text, vs, va, str(qt_size(vst))])
+        release_if_temporary(cg, oe, obj)
+        vlst: Val = Val(vr, QT_L, HK_LIST)
+        vlst.elem_qt = vst
+        if dd.val_is_str:
+            vlst.eh = eh_of(cg, TI(QT_L, HK_STR))
+        elif dd.val_is_class:
+            ct2: TI = TI(QT_L, HK_CLASS)
+            ct2.cls = dd.val_cls
+            vlst.eh = eh_of(cg, ct2)
+        elif dd.val_ti >= 0:
+            vt: TI = cg.tis[dd.val_ti]
+            cg.ehs.append(EH(vt.heap, "", vt.elem_qt, vt.eh, vt.elem_is_str, -1, vt.di))
+            vlst.eh = len(cg.ehs) - 1
+        vlst.elem_is_str = dd.val_is_str
+        return vlst
+    raise unsup(cg, "dict-method:" + m)
+
+# `genDel`: `del d[k]` (`nox_dict_remove`; yoksa `KeyError`) / `del xs[i]` (`genListDelete`).
+def gen_del(cg: Cg, e: int) -> None:
+    a: Ast = cg.a
+    if a.n[e] != {{T:Expr.index}}:
+        raise unsup(cg, "del:target")
+    if cg.conc:
+        raise unsup(cg, "del:dyn-share")
+    ix: int = a.n[e + 1]
+    oe: int = a.n[ix + {{O:Index.obj}}]
+    ie: int = a.n[ix + {{O:Index.index}}]
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap == HK_LIST:
+        iv: Val = convert(cg, gen_expr(cg, ie), QT_L)
+        ev: Val = list_remove_at_checked(cg, oe, obj, ie, iv.text)
+        release_list_elem(cg, obj, ev.text)
+        release_if_temporary(cg, oe, obj)
+        return
+    if obj.heap != HK_DICT or obj.di < 0:
+        raise unsup(cg, "del:kind")
+    dd: DI = cg.dis[obj.di]
+    kv0: Val = gen_expr(cg, ie)
+    kp: Val = to_payload(cg, kv0)
+    rm: str = new_temp(cg)
+    call(cg, rm, QT_W, "$nox_dict_remove", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L], ["%rt", obj.text, b01(dd.key_is_str), b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp.text])
+    erl: str = new_label(cg, "dict_del_err")
+    okl: str = new_label(cg, "dict_del_ok")
+    jnz(cg, rm, okl, erl)
+    label(cg, erl)
+    emit_key_error(cg, ie, kv0, oe, obj)
+    label(cg, okl)
+    release_if_temporary(cg, ie, kv0)
+    release_if_temporary(cg, oe, obj)
 
 # ---- 4.4b-2d-3f `xs[i] = v` (`stmt.genListAssign`) ve liste metodları (`calls.genList*`: sort/pop/reverse/clear/copy/insert/remove/index/count) ----
 # `genListAssign`: önce değer (eleman tipine hedefli; takma ad retain), sonra indeks, uzunluk + sınır denetimi (`IndexError`; değer ve geçici taban
@@ -1742,15 +2074,20 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
 # `genListPopAt` + `emitListRemoveAtChecked`.
 def gen_list_pop_at(cg: Cg, oe: int, obj: Val, ie: int) -> Val:
     ix: Val = convert(cg, gen_expr(cg, ie), QT_L)
+    ev: Val = list_remove_at_checked(cg, oe, obj, ie, ix.text)
+    release_if_temporary(cg, oe, obj)
+    return ev
+
+# `emitListRemoveAtChecked`: sınır denetimi (soğuk `IndexError`, geçici taban bırakılır) + eleman okuma + `nox_list_remove_at`.
+def list_remove_at_checked(cg: Cg, oe: int, obj: Val, ie: int, idx: str) -> Val:
     lt: str = new_temp(cg)
     load_l(cg, lt, obj.text)
-    it: str = normalize_neg_index(cg, ie, ix.text, lt)
+    it: str = normalize_neg_index(cg, ie, idx, lt)
     bad: str = new_temp(cg)
     op2(cg, bad, QT_W, "cugel", it, lt)
     emit_cold_error(cg, bad, "IndexError", "list index out of range", [oe], [obj])
     ev: Val = load_elem_at(cg, obj, it)
     call(cg, "", QT_NONE, "$nox_list_remove_at", [QT_L, QT_L, QT_L], [obj.text, it, str(qt_size(obj.elem_qt))])
-    release_if_temporary(cg, oe, obj)
     return ev
 
 # `genListClear` (yığın elemanlar tek tek bırakılır, `len` 0).
@@ -1949,6 +2286,17 @@ def emit_value_eq(cg: Cg, l0: Val, r0: Val) -> str:
         rs: str = new_temp(cg)
         op2imm(cg, rs, QT_W, "cnew", et, 0)
         return rs
+    if (l0.heap == HK_LIST or l0.heap == HK_CLASS) and r0.heap == l0.heap:
+        if cg.conc:
+            raise unsup(cg, "eq:dyn-share")
+        qt_: str = new_temp(cg)
+        esym: str = ""
+        if l0.heap == HK_CLASS:
+            esym = "$" + l0.cls + "_eq"
+        else:
+            esym = "$" + eq_fn_name_list(cg, l0.elem_qt, l0.eh, l0.elem_is_str) + "_eq"
+        call(cg, qt_, QT_W, esym, [QT_L, QT_L, QT_L], ["%rt", l0.text, r0.text])
+        return qt_
     if l0.heap != HK_NONE or r0.heap != HK_NONE:
         raise unsup(cg, "in:elem-kind")
     common: int = QT_L
@@ -2881,6 +3229,8 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     obj: Val = gen_expr(cg, oe)
     if obj.heap == HK_STR:
         return gen_str_method(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
+    if obj.heap == HK_DICT:
+        return gen_dict_method(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
     if obj.heap == HK_LIST:
         return gen_list_method(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
     if obj.heap != HK_CLASS:
@@ -3414,17 +3764,7 @@ def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     okl: str = new_label(cg, "dict_get_ok")
     jnz(cg, ct, okl, el)
     label(cg, el)
-    msg: Val = Val(emit_string_literal_text(cg, "key not found"), QT_L, HK_STR)
-    msg.pinned = True
-    kci: int = rc_cls(cg, "KeyError")
-    if kci < 0:
-        raise unsup(cg, "index:no-keyerror")
-    ko: Val = construct_from_values(cg, "KeyError", cg.cis[kci], -1, [msg], "", "")
-    exc_line_store(cg, ko.text, "KeyError", cg.raise_line)
-    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ko.text, str(cg.raise_line)])
-    release_if_temporary(cg, ke, kv0)
-    release_if_temporary(cg, oe, obj)
-    emit_propagate_body(cg)
+    emit_key_error(cg, ke, kv0, oe, obj)
     label(cg, okl)
     pt: str = new_temp(cg)
     dict_get_inline(cg, pt, obj.text, ks, kp.text)
@@ -5164,6 +5504,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
     if tag == {{T:StmtKind.if_stmt}}:
         gen_if(cg, pay)
         return
+    if tag == {{T:StmtKind.del_stmt}}:
+        gen_del(cg, pay)
+        return
     if tag == {{T:StmtKind.while_stmt}}:
         sb_l: str = cg.be_list
         sb_i: str = cg.be_idx
@@ -5384,7 +5727,7 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
                 collect_locals(cg, sl_at(a, pay, {{O:IfStmt.else_body}}))
         elif tag == {{T:StmtKind.while_stmt}}:
             collect_locals(cg, sl_at(a, pay, {{O:WhileStmt.body}}))
-        elif tag != {{T:StmtKind.expr_stmt}} and tag != {{T:StmtKind.assign}} and tag != {{T:StmtKind.return_stmt}}:
+        elif tag != {{T:StmtKind.expr_stmt}} and tag != {{T:StmtKind.assign}} and tag != {{T:StmtKind.return_stmt}} and tag != {{T:StmtKind.del_stmt}}:
             raise unsup(cg, "local:stmt-" + str(tag))
 
 # `allocSlot`: `w` -> `alloc4 4`, diğerleri `alloc8 8` (skaler yuva sıfırlanmaz).
@@ -9199,7 +9542,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
             if name_in_functions(cg, body, ast_name(cg, a.n[kn + 1], {{O:VarDecl.name}})):
                 raise unsup(cg, "main:module-global")
             loose.append(st)
-        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}}:
+        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}} or tag == {{T:StmtKind.del_stmt}}:
             loose.append(st)
         else:
             raise unsup(cg, "main:stmt-" + str(tag))

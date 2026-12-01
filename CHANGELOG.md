@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.147] - 2026-12-01
+
+### Eklenenler
+- **Selfhost Aşama 4.4 turu (yalnız `noxc-nightly`, tek sürümde dört alt dilim):** Nox kod üreteci `$main`de sözlük metodlarını (`contains`, `get`/`pop`/`setdefault` — skaler `get(k)` kutulu Optional, `pop(k)` `KeyError` — `clear`, `update`, `copy`, `len`, `keys`, `values`), `del d[k]`/`del xs[i]`, sınıf ve liste elemanlı listelerde eşitlik tabanlı `in`/`index`/`count`/`remove` (`$Sınıf_eq`, `$List_*_eq`) ve çok argümanlı `print`i (`sep=`/`end=`; skaler/str/`None` parçaları) üretir. Kapı: `cg_main/m_dict_methods` ve `m_print_general` iki backend'de birebir; `cg_main` 36/36; 26 yeni mutant (1 eşdeğer kaldırıldı) + bayatlayan 4 çapa onarıldı; `u_print_kw` artık üretildiği için `m_print_kw` oldu.
+
 ## [2.2.146] - 2026-12-01
 
 ### Eklenenler
