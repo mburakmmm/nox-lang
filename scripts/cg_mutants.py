@@ -21,9 +21,12 @@ GATES = [
     ["{BIN}", "cg-diff", "analysis", "--summary", "tests/fixtures/cg_call/*.nox"],
     # 4.4c-2: yerel tahsis kararları (`explain` metni).
     ["{BIN}", "cg-diff", "explain", "--summary", "tests/fixtures/cg_call/*.nox", "tests/golden/ownership_cases/*.nox"],
+    # v2.2.137: denetleyici `@derive` sentetiği satır paritesi (`-g` `dbgloc`).
+    ["{BIN}", "ck-diff", "ir", "-g", "--summary", "tests/fixtures/ck_close/derive_*.nox", "tests/golden/codegen_cases/dataclass_derive.nox"],
 ]
 
 CG = "codegen.nox"
+TC = "typecheck.nox"
 
 MUTANTS = [
     # 4.0 (v2.2.119): dikiş, veri bölümü, `$main`, print hızlı yolu.
@@ -254,7 +257,7 @@ MUTANTS = [
     ("inl-param-release", CG, "        if cg.lv_param[li]:\n            continue\n        if is_heap_managed(cg.lv_heap[li]):", "        if is_heap_managed(cg.lv_heap[li]):"),
     ("inl-alias-pin", CG, "        if li >= 0 and cg.lv_pin[li]:\n            return v", "        if False:\n            return v"),
     # 4.4b-2a (v2.2.132): kurucu (`genConstruct`/`genConstructFromValues`/`emitClassAlloc`), sınıf yerelleri, alan okuma, yığın terfisi koruması.
-    ("ctor-burn-temp", CG, "    new_temp(cg)\n    t: str = emit_class_alloc(cg, info.total_size)", "    t: str = emit_class_alloc(cg, info.total_size)"),
+    ("ctor-burn-temp", CG, "        new_temp(cg)\n        t = emit_class_alloc(cg, info.total_size)", "        t = emit_class_alloc(cg, info.total_size)"),
     ("ctor-class-id", CG, "store_imm_l(cg, info.class_id, t)", "store_imm_l(cg, info.class_id + 1, t)"),
     ("ctor-vtable", CG, 'store_l(cg, "$" + name + "_vtable", va)', 'store_l(cg, "$" + name + "_vt", va)'),
     ("ctor-zero-fields", CG, "        if info.layout == LM_DEFAULT:\n            store_imm_l(cg, 0, addr)", "        if info.layout == LM_DEFAULT:\n            pass"),
@@ -263,14 +266,14 @@ MUTANTS = [
     ("ctor-simple-consumed", CG, "                consumed[pi] = True", "                pass"),
     ("ctor-simple-lit", CG, "                lv: Val = convert(cg, gen_arg_for_target(cg, info.si_lit[k], ft), ft.qt)\n                store(cg, ft.qt, lv.text, fa)", "                lv: Val = convert(cg, gen_arg_for_target(cg, info.si_lit[k], ft), ft.qt)"),
     ("ctor-init-owner", CG, 'call(cg, "", QT_NONE, "$" + info.init_owner + "___init__", qs, ts)', 'call(cg, "", QT_NONE, "$" + name + "___init__", qs, ts)'),
-    ("ctor-safe-skip", CG, "        if j < 0 or not cg.ca.mnr[j]:\n            pend: str", "        if False:\n            pend: str"),
+    ("ctor-safe-skip", CG, "        if j < 0 or not cg.ca.mnr[j]:\n            # Başarısız örneğin", "        if False:\n            # Başarısız örneğin"),
     ("ctor-safe-name", CG, 'ca_find(cg, cg.ca, name + "___init__")', 'ca_find(cg, cg.ca, info.init_owner + "___init__")'),
     ("ctor-fail-release", CG, "            release_value_if_set(cg, t, class_ti(cg, name))", "            pass"),
     ("calloc-pool-rc", CG, "    store_imm_l(cg, 1, head)", "    store_imm_l(cg, 0, head)"),
     ("calloc-slow-only", CG, "    if idx < 0:\n        t0: str", "    if True:\n        t0: str"),
     ("field-temp-retain", CG, "    if is_temporary_expr(cg, oe) and is_heap_managed(ft.heap):\n        emit_inline_retain(cg, res, ft.heap)", "    if False:\n        emit_inline_retain(cg, res, ft.heap)"),
     ("field-release-obj", CG, "    release_if_temporary(cg, oe, obj)\n    v: Val = val_of_ti(res, ft)", "    v: Val = val_of_ti(res, ft)"),
-    ("stack-guard", CG, "        if not cg.cis[ci].registered or class_safe_for_stack(cg.cis[ci]):", "        if False:"),
+    # stack-guard kaldırıldı (v2.2.137): `local_stack_guard` yerini gerçek terfiye (`register_local_stack_slots`) bıraktı; bkz. reg-*/slot-*/drain-* mutantları.
     ("stack-guard-del", CG, '    if info.del_owner != "":\n        return False\n    for k in range(len(info.f_ti)):', "    for k in range(len(info.f_ti)):"),
     ("ident-cls", CG, "        return val_of_ti(t, cg.lv_ti[li])", "        return Val(t, cg.lv_qt[li], cg.lv_heap[li])"),
     ("release-local-cls", CG, "    release_slot_ti(cg, cg.lv_slot[li], cg.lv_ti[li])", "    release_slot_ti(cg, cg.lv_slot[li], TI(QT_L, cg.lv_heap[li]))"),
@@ -296,7 +299,7 @@ MUTANTS = [
     ("list-elem-storage", CG, "    eq: int = elem_storage_qt(first.qt, first.fixed, first.heap)", "    eq: int = first.qt"),
     ("list-eh", CG, "    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR:\n        eh = eh_of(cg, val_ti(first))", "    if first.heap == HK_CLASS or first.heap == HK_LIST:\n        eh = eh_of(cg, val_ti(first))"),
     ("list-empty-target", CG, "    if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:", "    if False:"),
-    ("list-guard", CG, "            if simple_literal_list(cg, el) or (lt.heap == HK_LIST and lt.eh < 0 and not lt.elem_is_str):", "            if False:"),
+    # list-guard kaldırıldı (v2.2.137): `local_stack_guard` yerini gerçek terfiye (`register_local_stack_slots`) bıraktı; bkz. reg-*/slot-*/drain-* mutantları.
     ("len-release", CG, "    load_l(cg, r, v.text)\n    release_if_temporary(cg, e, v)\n    return val_s(r, QT_L)", "    load_l(cg, r, v.text)\n    return val_s(r, QT_L)"),
     ("store-narrow", CG, "    if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:\n        store_narrow(", "    if qt == QT_H or qt == QT_SH:\n        store_narrow("),
     # 4.4c-1 (v2.2.135): GG.20 `escaping_params` (`computeParamEscapes`; `cg-diff analysis` `pe` satırları).
@@ -330,4 +333,23 @@ MUTANTS = [
     # ex-reassign eşdeğer mutant (kaldırıldı): tanımlayıcı atama hedefi `le_unsafe`in tanımlayıcı dalında zaten güvensiz sayılır.
     ("ex-reason-arena", CG, 'rs.append("growable-arena candidate (scalar elements, .append() is safe) -> arena")', 'rs.append("growable-arena candidate -> arena")'),
     # ex-elem-scalar eşdeğer mutant (kaldırıldı): `list[str]` tipinin eleman betimleyicisi (`eh`) her zaman doludur; `elem_is_str` denetimi fazlalık.
+    # v2.2.137: `@derive` sentetiği satırları (Zig sentez metni satır numaraları; `typecheck.nox`).
+    ("drv-stub-start", TC, "    ck.drv_ln = 1\n    if (w & 1) != 0:", "    ck.drv_ln = 0\n    if (w & 1) != 0:"),
+    ("drv-else-line", TC, "        # `else:` satırı\n        drv_l(ck)\n", "        # `else:` satırı\n"),
+    ("drv-dedent", TC, "                a.n[k_st + 1] = l_end2", "                a.n[k_st + 1] = l_for2"),
+    ("drv-for-line", TC, "            l_for: int = drv_l(ck)", "            l_for: int = ck.drv_ln"),
+    ("drv-static-dec", TC, "        l_dfv: int = drv_l(ck)\n", "        l_dfv: int = ck.drv_ln\n"),
+    # 4.4c-3 (v2.2.137): `$main` yığın/arena terfisi (`registerLocalStackSlots`/`materializeConstructSite`, site tüketimi, `drainFunctionArena`).
+    ("reg-stack-size", CG, "            alloc(cg, slot, 8, cand)", "            alloc(cg, slot, 8, cand + 8)"),
+    ("reg-arena-create", CG, 'call(cg, ah, QT_L, "$nox_arena_create", [QT_L], ["%rt"])', 'call(cg, ah, QT_L, "$nox_arena_new", [QT_L], ["%rt"])'),
+    ("slot-flag", CG, "        cg.lv_stk[i] = str_in(cg.st_names, cg.lv_name[i])", "        cg.lv_stk[i] = False"),
+    ("ga-flag", CG, "                cg.lv_ga[i] = cg.ga_h[g]", "                pass"),
+    ("decl-skip-stack", CG, "        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)", "        if is_heap_managed(cg.lv_heap[li]) and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)"),
+    ("relall-skip-stack", CG, "and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == \"\":", "and not cg.lv_param[li] and cg.lv_ga[li] == \"\":"),
+    ("list-stack-site", CG, "        t = cg.st_slot[si]\n", "        t = new_temp(cg)\n"),
+    ("list-arena-site", CG, "call(cg, t, QT_L, \"$nox_arena_alloc\", [QT_L, QT_L], [cg.ar_h[ai], str(payload)])", "call(cg, t, QT_L, \"$nox_rc_alloc\", [QT_L, QT_L], [\"%rt\", str(payload)])"),
+    ("empty-arena", CG, "    if ga != \"\":\n        call(cg, r, QT_L, \"$nox_arena_alloc\"", "    if False:\n        call(cg, r, QT_L, \"$nox_arena_alloc\""),
+    ("ctor-stack-site", CG, "    if st_slot != \"\":\n        t = st_slot", "    if False:\n        t = st_slot"),
+    ("drain-main", CG, "    drain_function_arena(cg)\n    release_all_locals(cg)", "    release_all_locals(cg)"),
+    ("drain-exc", CG, "    drain_function_arena(cg)\n    call(cg, \"\", QT_NONE, \"$nox_unhandled_exception\"", "    call(cg, \"\", QT_NONE, \"$nox_unhandled_exception\""),
 ]

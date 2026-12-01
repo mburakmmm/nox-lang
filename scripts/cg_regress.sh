@@ -119,9 +119,11 @@ for bk in qbe llvm; do
 done
 # Çekili golden IR anlık görüntüleri (`tests/golden/codegen_ir_diff_test.zig` ile aynı yükleyici; QBE).
 add_job "snap" "$BIN cg-diff snap --per-fn --summary tests/golden/codegen_cases/*.nox tests/golden/ownership_cases/*.nox"
-# 4.4c-2: `explain` paritesi (yerel yığın/arena/ARC kararları + gerekçeleri). `@derive` sentetiği içeren dosyalar hariç: sentetik deyimlerin satır
-# numarası denetleyicide farklıdır (Zig metin üretip yeniden ayrıştırır) — bkz. devir notu açık işler.
+# 4.4c-2/3: `explain` paritesi (yerel yığın/arena/ARC kararları + gerekçeleri + satırlar; v2.2.137'den beri `@derive` sentetiği dahil tüm depo).
 add_job "explain" "$BIN cg-diff explain --summary tests/golden/ownership_cases/*.nox tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
+add_job "explain repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff explain --summary"
+# v2.2.137: denetleyici satır paritesi (`-g` `dbgloc`) — `@derive` sentetiği dosyaları.
+add_job "ck lines derive" "$BIN ck-diff ir -g --summary tests/fixtures/ck_close/derive_*.nox tests/golden/codegen_cases/dataclass_derive.nox | sed -e 's/^ck-diff: ir/cg-diff: ckir/' -e 's/diff_ir=/diff=/'"
 # 4.4a-1: çağrı analizi (`must_not_raise`/`heap_readonly`/özyineleme/satır içi) — dal fixture'ı + tüm depo korpusu (yalnız kurulum; ucuz).
 add_job "analysis" "$BIN cg-diff analysis --summary tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
 add_job "analysis repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff analysis --summary"

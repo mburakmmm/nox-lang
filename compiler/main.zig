@@ -1117,12 +1117,17 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
         var limit: usize = std.math.maxInt(usize);
         // v2.2.114: `--dump-dir D`: fark olan her dosya için `D/<ad>.zig.ir` ve `D/<ad>.nox.ir` yazılır (tam IR ile hata ayıklama).
         var dump_dir: ?[]const u8 = null;
+        // v2.2.137: `-g`: iki taraf da `dbgloc` ile üretilir — denetleyicinin (sentetik dahil) HER deyim satırı karşılaştırılır.
+        var debug = false;
         var files_start: usize = 1;
         while (files_start < rest.len) {
             const arg = rest[files_start];
             if (std.mem.eql(u8, arg, "--dump-dir") and files_start + 1 < rest.len) {
                 dump_dir = rest[files_start + 1];
                 files_start += 2;
+            } else if (std.mem.eql(u8, arg, "-g")) {
+                debug = true;
+                files_start += 1;
             } else if (std.mem.eql(u8, arg, "--summary")) {
                 summary = true;
                 files_start += 1;
@@ -1172,7 +1177,8 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
                 }
                 continue;
             };
-            const zig_ir = frontend.emit(aa, zmod, &z_an, cfg, .{}, .{}) catch {
+            const eopts: frontend.EmitOptions = .{ .debug_source_path = if (debug) path else null };
+            const zig_ir = frontend.emit(aa, zmod, &z_an, cfg, eopts, .{}) catch {
                 zig_err += 1;
                 if (list) try sw.interface.print("ZIG_ERR {s}\n", .{path});
                 if (!summary) {
@@ -1190,7 +1196,7 @@ fn cmdCkDiff(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, rest: []c
                 }
                 continue;
             };
-            const nox_ir = frontend.emit(aa, nox_out.module, &nox_out.analysis, cfg, .{}, .{}) catch |err| {
+            const nox_ir = frontend.emit(aa, nox_out.module, &nox_out.analysis, cfg, eopts, .{}) catch |err| {
                 nox_err += 1;
                 if (list) try sw.interface.print("NOX_EMIT_ERR {s}: {s}\n", .{ path, @errorName(err) });
                 if (!summary) {

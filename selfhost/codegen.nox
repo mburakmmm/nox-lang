@@ -3,7 +3,7 @@
 # noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
-# Durum: dilim 4.4c-2 (GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
+# Durum: dilim 4.4c-3 (GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
 # sınıf düzeni + `$X_release`/`$X_vtable`/release ve ad dispatch'leri/`$List_*_release` (4.2a), `$X_trace`/`$X_gc_free` + dispatch'leri, jenerik/nitelikli
 # sınıf tip adları (4.2b), `$X_eq` + `List_*_eq`/`Dict_*_eq` + çoklu kalıtım düzeni (4.2c); diğer her yapı `why` etiketiyle kapsam dışıdır. Plan: project/selfhost-asama4-plani-2026-11-29.md (K1–K7); durum: project/selfhost-codegen-devir-notu.md.
 # Girdi (K1): Nox denetleyicisinin süreç içi, denetim SONRASI AST'si (`loaded_ast()`) + `Ck` durumu (`ck_current()`); flat AST -> Zig köprüsü kullanılmaz.
@@ -13,7 +13,7 @@ from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list
-from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias
+from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
 
@@ -281,6 +281,20 @@ class Cg:
     # 4.4a-3: `VarInfo.is_param` (satır içi açılan callee parametresi: kapsam sonunda bırakılmaz, `return p` retain ister) ve `is_pinned_str`.
     lv_param: list[bool]
     lv_pin: list[bool]
+    # 4.4c-3: `VarInfo.is_stack_local` / `growable_arena` (tutamaç, "" = yok).
+    lv_stk: list[bool]
+    lv_ga: list[str]
+    # 4.4c-3 `registerLocalStackSlots`: yığın inşa siteleri (`stack_construct_sites`: liste değişmezi/kurucu çağrısı düğümü -> yuva), arena siteleri
+    # (`arena_local_construct_sites`), `stack_local_names`, `growable_arena_names`, işlev arenası (`function_arena`, "" = yok), parametre kaçış analizi.
+    st_key: list[int]
+    st_slot: list[str]
+    ar_key: list[int]
+    ar_h: list[str]
+    st_names: list[str]
+    ga_names: list[str]
+    ga_h: list[str]
+    fn_arena: str
+    pe: PE
     # 4.4a-3 GG.2: `inline_sites` (çağrı düğümü -> ön-tahsisli yuvalar) ve etkin `inline_return_target` (`inl_on`); `blk_ret`: satır içi `return`
     # bulunduğu bloğun kalanını keser (Zig `genStmts` erken döner).
     sites: list[IS]
@@ -377,6 +391,17 @@ class Cg:
         self.lv_ti = []
         self.lv_param = []
         self.lv_pin = []
+        self.lv_stk = []
+        self.lv_ga = []
+        self.st_key = []
+        self.st_slot = []
+        self.ar_key = []
+        self.ar_h = []
+        self.st_names = []
+        self.ga_names = []
+        self.ga_h = []
+        self.fn_arena = ""
+        self.pe = PE()
         self.sites = []
         self.inl_on = False
         self.inl_done = ""
@@ -1362,7 +1387,7 @@ def gen_expr(cg: Cg, e: int) -> Val:
     if tag == 9:
         return gen_field_read(cg, a.n[e + 1])
     if tag == 11:
-        return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]))
+        return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]), e)
     if tag == 6:
         return gen_unary(cg, a.n[e + 1])
     if tag == 7:
@@ -1414,6 +1439,7 @@ def prepare_calls(cg: Cg, body: int) -> None:
             cg.defined.append(cg.cis[k].name + "_" + fd_name(cg, stmt_at(a, ms, m)))
     try:
         cg.ca = call_analysis(cg, body)
+        cg.pe = compute_param_escapes(cg, body)
         cg.ca_ok = True
     except CgUnsupported:
         cg.ca_ok = False
@@ -1461,8 +1487,14 @@ def gen_construct(cg: Cg, c: int, name: str) -> Val:
         # Satır içi açılan gövdede B1/I6 taşıma noktaları (`markMoveSites`) kurucu argümanlarını etkiler: kapsam dışı.
         raise unsup(cg, "ctor:in-inline")
     args: int = call_args_plain(cg, c)
+    ce: int = a.n[c + 0]
+    sti: int = site_index(cg.st_key, ce)
+    ari: int = site_index(cg.ar_key, ce)
     if set_has(cg, cg.flat, name):
-        # R2-C.1/C.2: düz enum `Ad(tag)` tahsissiz; değer etiketin kendisi.
+        # R2-C.1/C.2: düz enum `Ad(tag)` tahsissiz; değer etiketin kendisi. Zig'de bu sitenin yığın yuvası tüketilmeden bekler (sonraki kurucuya
+        # sızabilir): kapsam dışı.
+        if sti >= 0 or ari >= 0:
+            raise unsup(cg, "ctor:flat-site")
         if pky(args) != 1:
             raise unsup(cg, "ctor:arity")
         tg: Val = convert(cg, gen_expr(cg, stmt_at(a, args, 0)), QT_L)
@@ -1476,13 +1508,27 @@ def gen_construct(cg: Cg, c: int, name: str) -> Val:
     for i in range(pky(args)):
         ip: TI = info.init_params[i]
         vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), ip), ip.qt))
-    return construct_from_values(cg, name, info, args, vals)
+    st_slot: str = ""
+    ar_h: str = ""
+    if sti >= 0:
+        st_slot = cg.st_slot[sti]
+    elif ari >= 0:
+        ar_h = cg.ar_h[ari]
+    return construct_from_values(cg, name, info, args, vals, st_slot, ar_h)
 
-def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val]) -> Val:
+# `st_slot`: `pending_stack_slot` (GG.15/17 yığın yuvası), `ar_h`: `pending_arena_handle` (GG.19).
+def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val], st_slot: str, ar_h: str) -> Val:
     a: Ast = cg.a
-    # Zig: arena dalı için ayrılan geçici, ARC dalında kullanılmadan harcanır (numaralandırma paritesi).
-    new_temp(cg)
-    t: str = emit_class_alloc(cg, info.total_size)
+    t: str = ""
+    if st_slot != "":
+        t = st_slot
+    elif ar_h != "":
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [ar_h, str(info.total_size)])
+    else:
+        # Zig: arena dalı için ayrılan geçici, ARC dalında kullanılmadan harcanır (numaralandırma paritesi).
+        new_temp(cg)
+        t = emit_class_alloc(cg, info.total_size)
     store_imm_l(cg, info.class_id, t)
     if info.has_vtable:
         va: str = new_temp(cg)
@@ -1545,15 +1591,17 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
         # `ClassInfo.init_is_safe`: `<Sınıf>___init__` (sınıfın KENDİ adıyla) `must_not_raise`te.
         j: int = ca_find(cg, cg.ca, name + "___init__")
         if j < 0 or not cg.ca.mnr[j]:
-            pend: str = new_temp(cg)
-            call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
-            rl: str = new_label(cg, "ctor_init_failed")
-            cl: str = new_label(cg, "ctor_init_cont")
-            jnz(cg, pend, rl, cl)
-            label(cg, rl)
-            release_value_if_set(cg, t, class_ti(cg, name))
-            jmp(cg, cl)
-            label(cg, cl)
+            # Başarısız örneğin bırakılması arena örneğinde atlanır (yığın yuvasında Zig yine üretir).
+            if ar_h == "":
+                pend: str = new_temp(cg)
+                call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+                rl: str = new_label(cg, "ctor_init_failed")
+                cl: str = new_label(cg, "ctor_init_cont")
+                jnz(cg, pend, rl, cl)
+                label(cg, rl)
+                release_value_if_set(cg, t, class_ti(cg, name))
+                jmp(cg, cl)
+                label(cg, cl)
             emit_exception_check(cg)
     r: Val = Val(t, QT_L, HK_CLASS)
     r.cls = name
@@ -1756,17 +1804,21 @@ def emit_list_header_init(cg: Cg, lt: str, n: int, cap: int) -> None:
     store_l(cg, ia, da)
 
 # `genExprForTarget`in liste dalları: boş `[]` hedef tipten; iç içe boş değişmez ve liste hedefli üçlü kapsam dışı.
-def gen_expr_target_list(cg: Cg, e: int, t: TI) -> Val:
+def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
     a: Ast = cg.a
     if a.n[e] == 16 and (t.heap == HK_LIST or t.heap == HK_DICT):
         raise unsup(cg, "list:ternary-target")
     if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:
-        return gen_empty_list_lit(cg, t)
+        return gen_empty_list_lit(cg, t, ga)
     return gen_expr(cg, e)
 
-def gen_empty_list_lit(cg: Cg, t: TI) -> Val:
+# `ga`: hedef yerelin büyüyebilen arenası (GG.18; "" = yok): `nox_arena_alloc`.
+def gen_empty_list_lit(cg: Cg, t: TI, ga: str) -> Val:
     r: str = new_temp(cg)
-    call(cg, r, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(LIST_HEADER_SIZE)])
+    if ga != "":
+        call(cg, r, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [ga, str(LIST_HEADER_SIZE)])
+    else:
+        call(cg, r, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(LIST_HEADER_SIZE)])
     emit_list_header_init(cg, r, 0, 0)
     v: Val = val_of_ti(r, t)
     v.qt = QT_L
@@ -1787,7 +1839,8 @@ def literal_has_empty(cg: Cg, e: int) -> bool:
         return True
     return False
 
-def gen_list_lit(cg: Cg, el: int) -> Val:
+# `key`: değişmezin ifade düğümü (`stack_construct_sites`/`arena_local_construct_sites` anahtarı).
+def gen_list_lit(cg: Cg, el: int, key: int) -> Val:
     a: Ast = cg.a
     n: int = pky(el)
     if n == 0:
@@ -1809,8 +1862,18 @@ def gen_list_lit(cg: Cg, el: int) -> Val:
         eh = eh_of(cg, val_ti(first))
     esz: int = qt_size(eq)
     payload: int = LIST_HEADER_SIZE + esz * n
-    t: str = new_temp(cg)
-    call(cg, t, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(payload)])
+    t: str = ""
+    si: int = site_index(cg.st_key, key)
+    ai: int = site_index(cg.ar_key, key)
+    if si >= 0:
+        # GG.17: yığın yuvası (tahsis yok).
+        t = cg.st_slot[si]
+    elif ai >= 0:
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [cg.ar_h[ai], str(payload)])
+    else:
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(payload)])
     emit_list_header_init(cg, t, n, n)
     for i in range(n):
         addr: str = new_temp(cg)
@@ -1850,33 +1913,48 @@ def class_safe_for_stack(info: CI) -> bool:
             return False
     return True
 
-# `registerLocalStackSlots`/`classifyVarDecl` (GG.17/18/19): üst düzey `x: T = Sınıf(...)` örneği yığına/arenaya terfi edebilir (kaçış analizi 4.4c).
-# Zig'in kesin ARC kullandığı durum (sınıfın yığın yönetimli alanı ya da `__del__`i var) dışında kapsam dışı.
-def local_stack_guard(cg: Cg, stmts: list[int]) -> None:
+# `local_escape.registerLocalStackSlots` (`$main`: parametre yok): üst düzey `var_decl` adaylarını `classifyVarDecl` ile sınıflandırır ve
+# `materializeConstructSite` ile yuvaları/arenayı hemen üretir (GG.17 `alloc8` yuvası, GG.18/19 işlev arenası `nox_arena_create`).
+def register_local_stack_slots(cg: Cg, stmts: list[int]) -> None:
     a: Ast = cg.a
     for i in range(len(stmts)):
         kn: int = a.n[stmts[i] + 0]
-        if a.n[kn] != 1:
+        if a.n[kn] == 1 and not cg.ca_ok:
+            raise unsup(cg, "escape:analysis")
+    body: int = ast_stmt_list(a, stmts)
+    le: LE = LE(cg.pe)
+    cg.pe.cur_ps = -1
+    running: list[int] = [0]
+    for i in range(len(stmts)):
+        kn2: int = a.n[stmts[i] + 0]
+        if a.n[kn2] != 1:
             continue
-        vd: int = a.n[kn + 1]
+        vd: int = a.n[kn2 + 1]
+        cand: int = classify_var_decl(cg, le, body, i, vd, running)
+        if cand == -1:
+            continue
         ve: int = a.n[vd + 3]
-        if a.n[ve] == 11:
-            # GG.17 (basit değişmez liste -> yığın) / GG.18 (skaler elemanlı -> büyüyebilen arena): kaçış analizi 4.4c.
-            el: int = pk(a.n[ve + 1], a.n[ve + 2])
-            lt: TI = resolve_type(cg, a.n[vd + 2])
-            if simple_literal_list(cg, el) or (lt.heap == HK_LIST and lt.eh < 0 and not lt.elem_is_str):
-                raise unsup(cg, "local:stack-promote")
-            continue
-        if a.n[ve] != 8:
-            continue
-        ce: int = a.n[a.n[ve + 1] + 0]
-        if a.n[ce] != 5:
-            continue
-        ci: int = ci_find(cg, ast_name(cg, ce, 1))
-        if ci < 0:
-            continue
-        if not cg.cis[ci].registered or class_safe_for_stack(cg.cis[ci]):
-            raise unsup(cg, "local:stack-promote")
+        key: int = ve
+        if a.n[ve] == 8:
+            key = a.n[a.n[ve + 1] + 0]
+        name: str = ast_name(cg, vd, 0)
+        if cand >= 0:
+            slot: str = new_temp(cg)
+            alloc(cg, slot, 8, cand)
+            cg.st_key.append(key)
+            cg.st_slot.append(slot)
+            cg.st_names.append(name)
+        else:
+            if cg.fn_arena == "":
+                ah: str = new_temp(cg)
+                call(cg, ah, QT_L, "$nox_arena_create", [QT_L], ["%rt"])
+                cg.fn_arena = ah
+            empty_list: bool = a.n[ve] == 11 and pky(pk(a.n[ve + 1], a.n[ve + 2])) == 0
+            if not empty_list:
+                cg.ar_key.append(key)
+                cg.ar_h.append(cg.fn_arena)
+            cg.ga_names.append(name)
+            cg.ga_h.append(cg.fn_arena)
 
 # Argüman/dönüş tipi: 4.4a-2'de skaler (sabit genişlik hariç) ve `str`. `Val.heap` karşılığı.
 def call_val_heap(cg: Cg, t: TI) -> int:
@@ -1904,7 +1982,7 @@ def gen_arg_for_target(cg: Cg, e: int, t: TI) -> Val:
         nv: Val = Val("0", t.qt, hp)
         nv.cls = t.cls
         return nv
-    return gen_expr_target_list(cg, e, t)
+    return gen_expr_target_list(cg, e, t, "")
 
 # Çağrı argümanları: değerlendirme sırası permütasyonu (`eval_order`, anahtar sözcüklü argümanlar) ve `kwarg` düğümleri kapsam dışı.
 def call_args_plain(cg: Cg, c: int) -> int:
@@ -2040,9 +2118,21 @@ def emit_exception_check(cg: Cg) -> None:
     cl: str = new_label(cg, "exc_continue")
     jnz(cg, pending, pl, cl)
     label(cg, pl)
+    drain_function_arena(cg)
     call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
     ret(cg, True, "0")
     label(cg, cl)
+
+# `drainFunctionArena`.
+def drain_function_arena(cg: Cg) -> None:
+    if cg.fn_arena != "":
+        call(cg, "", QT_NONE, "$nox_arena_destroy", [QT_L, QT_L], ["%rt", cg.fn_arena])
+
+def site_index(keys: list[int], k: int) -> int:
+    for i in range(len(keys)):
+        if keys[i] == k:
+            return i
+    return -1
 
 # ---- 4.4a-3 GG.2 satır içi açma (`inlining.prepareInlineSites`/`collectInlineSites*`/`registerInlineSite`/`allocInlineSlot`/`genInlinedCall`,
 # `stmt.genStmts` satır içi `return` dalı). Callee parametre/yerel/dönüş tipleri 4.4a-3'te skaler (sabit genişlik hariç) ve `str`. ----
@@ -2291,6 +2381,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     sc: list[TI] = cg.lv_ti
     sp: list[bool] = cg.lv_param
     si: list[bool] = cg.lv_pin
+    sk: list[bool] = cg.lv_stk
+    sg: list[str] = cg.lv_ga
     n1: list[str] = []
     n2: list[str] = []
     n3: list[int] = []
@@ -2305,6 +2397,10 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_ti = n7
     cg.lv_param = n5
     cg.lv_pin = n6
+    n8: list[bool] = []
+    n9: list[str] = []
+    cg.lv_stk = n8
+    cg.lv_ga = n9
     collect_locals(cg, sl_at(a, fd, 8))
     cn: list[str] = cg.lv_name
     cq: list[int] = cg.lv_qt
@@ -2316,6 +2412,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_ti = sc
     cg.lv_param = sp
     cg.lv_pin = si
+    cg.lv_stk = sk
+    cg.lv_ga = sg
     for i in range(len(cn)):
         inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
@@ -2338,6 +2436,8 @@ def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pi
     cg.lv_heap.append(heap)
     cg.lv_param.append(is_param)
     cg.lv_pin.append(pin)
+    cg.lv_stk.append(False)
+    cg.lv_ga.append("")
 
 def lv_truncate(cg: Cg, n: int) -> None:
     while len(cg.lv_name) > n:
@@ -2348,6 +2448,8 @@ def lv_truncate(cg: Cg, n: int) -> None:
         cg.lv_ti.pop()
         cg.lv_param.pop()
         cg.lv_pin.pop()
+        cg.lv_stk.pop()
+        cg.lv_ga.pop()
 
 # GG.14 `exprAlwaysProducesPinnedString`: dize değişmezi ya da (derinlik <= 2) tüm `return`leri öyle olan bir işlev çağrısı.
 def always_pinned_str(cg: Cg, e: int, depth: int) -> bool:
@@ -3172,7 +3274,7 @@ def gen_stmt(cg: Cg, st: int) -> None:
         li: int = lv_find(cg, ast_name(cg, pay, 0))
         ve: int = a.n[pay + 3]
         v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_local(cg, ve, li)), cg.lv_qt[li])
-        if is_heap_managed(cg.lv_heap[li]):
+        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "":
             release_local_slot(cg, li)
         store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
         mc_invalidate_slot(cg, cg.lv_slot[li])
@@ -3212,7 +3314,7 @@ def gen_stmt(cg: Cg, st: int) -> None:
 def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
     if cg.a.n[e] == 4 and cg.lv_heap[li] != HK_NONE:
         return val_of_ti("0", cg.lv_ti[li])
-    return gen_expr_target_list(cg, e, cg.lv_ti[li])
+    return gen_expr_target_list(cg, e, cg.lv_ti[li], cg.lv_ga[li])
 
 def gen_stmts(cg: Cg, s: int) -> None:
     for i in range(pky(s)):
@@ -3240,6 +3342,8 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_ti.append(TI(qt, heap))
     cg.lv_param.append(False)
     cg.lv_pin.append(False)
+    cg.lv_stk.append(False)
+    cg.lv_ga.append("")
 
 # `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
 # (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
@@ -3252,7 +3356,7 @@ def release_all_locals(cg: Cg) -> None:
         if not first:
             continue
         li: int = lv_find(cg, cg.lv_name[i])
-        if is_heap_managed(cg.lv_heap[li]):
+        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
             release_local_slot(cg, li)
 
 # `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
@@ -3413,6 +3517,11 @@ def alloc_local_slots(cg: Cg) -> None:
         if is_heap_managed(cg.lv_heap[i]):
             store_l(cg, "0", slot)
         cg.lv_slot[i] = slot
+        # `allocSlotEx`: `stack_local_names` / `growable_arena_names` ad ile.
+        cg.lv_stk[i] = str_in(cg.st_names, cg.lv_name[i])
+        for g in range(len(cg.ga_names)):
+            if cg.ga_names[g] == cg.lv_name[i]:
+                cg.lv_ga[i] = cg.ga_h[g]
 
 def is_range_call(cg: Cg, e: int) -> bool:
     a: Ast = cg.a
@@ -6394,6 +6503,10 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     lpi: list[bool] = []
     cg.lv_param = lpa
     cg.lv_pin = lpi
+    lsk: list[bool] = []
+    lga: list[str] = []
+    cg.lv_stk = lsk
+    cg.lv_ga = lga
     sts: list[IS] = []
     cg.sites = sts
     mk: list[str] = []
@@ -6418,11 +6531,12 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     call(cg, "%rt", QT_L, init_sym, none_q, none_t)
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
-    local_stack_guard(cg, loose)
+    register_local_stack_slots(cg, loose)
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
     for i in range(len(loose)):
         gen_stmt(cg, loose[i])
+    drain_function_arena(cg)
     release_all_locals(cg)
     call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
     end_label: str = new_label(cg, "fn_end")

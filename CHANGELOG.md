@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.137] - 2026-12-01
+
+### Düzeltilenler
+- **Selfhost denetleyici (`noxc-nightly`):** `@dataclass`/`@derive` sentetiği deyimlerinin, metodlarının ve `@staticmethod` dekoratörlerinin satır numaraları Zig ile aynı: Zig sentetiği `class __Stub:` metni olarak üretip yeniden ayrıştırdığı için satırlar o metindeki konumdur (`for k, v in d.items()` açılımının yerelleri gövde sonrası DEDENT satırını alır, `else:` bir satır tüketir); Nox artık aynı sayacı tutar (önceden sınıf satırını veriyordu). Yalnız satır bilgisini (`-g`, explain, ileride `raise` satırları) etkiler.
+- **`noxc-nightly ck-diff ir -g`:** iki taraf `dbgloc` ile üretilir — denetleyicinin (sentetik dahil) her deyim satırı karşılaştırılır.
+
+### Eklenenler
+- **Selfhost Aşama 4.4c-3 (yalnız `noxc-nightly`):** Nox kod üreteci `$main`de yığın/arena terfisini üretir: `registerLocalStackSlots` + `materializeConstructSite` (kaçmayan sınıf örneği / basit değişmez liste -> `alloc8` yığın yuvası, tahsis ve bırakma yok; tavanı ya da çerçeve bütçesini aşan skaler liste / boş `[]` -> işlev arenası `nox_arena_create` + `nox_arena_alloc`), arena/yığın yerellerinin kapsam sonu ve yeniden bildirimde bırakılmaması, `$main` sonunda ve istisna çıkışında `nox_arena_destroy`. `local:stack-promote` kapsam dışılığı kalktı. Kapı: `cg_main/m_promote` (+ `m_stack_promote`/`m_list_promote`, eski `u_`) iki backend'de birebir; `cg-diff explain` artık tüm depoda 1226/1226 (derive düzeltmesiyle); 20 yeni mutant (5'i denetleyicide).
+
+### Bilinen açık işler
+- `@derive("json")` iç içe `list[list[T]]` / `dict[str, list[T]]` alanlarında Nox denetleyicisinin sentetiği Zig kod üreteciyle derlenemiyor (`ck-diff ir` NOX_EMIT_ERR). `ck-diff ir -g` depo genelinde 33 dosyada başka satır farkları gösteriyor (lambda indirgemesi, jeneratör açılımı, `-g` ile FFI geri-çağrı trampolin sırası).
+
 ## [2.2.136] - 2026-12-01
 
 ### Eklenenler

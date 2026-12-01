@@ -1,0 +1,35 @@
+# v2.2.137: `@derive` sentetiği satır paritesi (`ck-diff ir -g`): liste/sözlük/Optional/iç içe sınıf alanlarının JSON okuma/yazma deyimleri,
+# `for k, v in d.items()` açılımı (yereller gövde sonrası DEDENT satırını alır), `else:` satırı, `order`/`copy` ve kalıtılan dataclass.
+# (İç içe `list[list[T]]`/`dict[str, list[T]]` alanlarında Nox derive çıktısı ayrı bir açık iştir — bkz. devir notu.)
+import nox.json
+
+@dataclass
+@derive("json", "order", "copy")
+class Inner:
+    n: int
+    tag: str
+
+@dataclass
+@derive("json")
+class Shapes:
+    xs: list[int]
+    names: dict[str, str]
+    maybe: int | None
+    inner: Inner
+
+@dataclass
+class Base:
+    a: int
+
+@dataclass
+@derive("copy")
+class Child(Base):
+    b: str
+
+s: Shapes = Shapes([1, 2], {"k": "v"}, None, Inner(1, "t"))
+txt: str = s.to_json()
+back: Shapes = Shapes.from_json(txt)
+print(len(back.xs))
+print(Inner(1, "a") < Inner(2, "b"))
+c: Child = Child(1, "x").copy()
+print(c.b)

@@ -241,6 +241,8 @@ class Ck:
     ext_cnt: int
     # Zig `derive.Pass.counter`: `@derive` adları (`__e<id>`/`__o<id>`) kendi sayacından; `ext_cnt`i (`__nox_el_N` ...) kaydırmaz.
     drv_cnt: int
+    # Zig `derive.expandClass` sentez metni (`class __Stub:` = 1. satır) satır sayacı: sentetik deyim/def/dekoratör satırları bu metindeki konumdur.
+    drv_ln: int
     lazy_for_iter: int
     cleanup_gens: Map2
     nested_async_cnt: int
@@ -443,6 +445,7 @@ class Ck:
         self.cls_meth_owners = Map2()
         self.ext_cnt = 0
         self.drv_cnt = 0
+        self.drv_ln = 0
         self.lazy_for_iter = -1
         self.cleanup_gens = Map2()
         self.nested_async_cnt = 0
@@ -16295,6 +16298,11 @@ def drv_type_check_no_func(ck: Ck, a: Ast, te: int, line: int) -> None:
         for i in range(pky(args)):
             drv_type_check_no_func(ck, a, stmt_at(a, args, i), line)
 
+# Sentez metninin bir sonraki satırı (Zig `SrcBuf.line`).
+def drv_l(ck: Ck) -> int:
+    ck.drv_ln = ck.drv_ln + 1
+    return ck.drv_ln
+
 def drv_mk_qual_call(a: Ast, segs: list[str], args: list[int]) -> int:
     cur: int = mk_ident_node(a, segs[0])
     for i in range(1, len(segs)):
@@ -16311,16 +16319,16 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
     if tag == {{T:TypeExpr.simple}}:
         nsr: int = pk(a.n[te + 1], a.n[te + 2])
         if sref_eq(a, nsr, "int"):
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_int", ast_expr_list(a, [e]))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_int", ast_expr_list(a, [e]))), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "float"):
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_float", ast_expr_list(a, [e]))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_float", ast_expr_list(a, [e]))), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "bool"):
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_bool", ast_expr_list(a, [e]))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_bool", ast_expr_list(a, [e]))), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "str"):
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_string", ast_expr_list(a, [e]))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_string", ast_expr_list(a, [e]))), drv_l(ck), -1))
             return
         nsym: int = sym_of(ck, a, nsr)
         we: int = m2_get(wants, 0, nsym)
@@ -16336,7 +16344,7 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
             mp_sref(ck, a, nsr)
             mp(ck, "' needs @derive(\"json\") too")
             raise mk_fail(ck, "TypeMismatch")
-        out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, e, "write_json", ast_expr_list(a, [mk_ident_node(a, "w")]))), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, e, "write_json", ast_expr_list(a, [mk_ident_node(a, "w")]))), drv_l(ck), -1))
         return
     if tag == {{T:TypeExpr.generic}}:
         gp: int = a.n[te + 1]
@@ -16345,12 +16353,13 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
         if sref_eq(a, gn, "list") and pky(gargs) == 1:
             evn: str = "__e" + str(drv_id)
             evsr: int = syn(a, evn)
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_array", pk(0, 0))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_array", pk(0, 0))), drv_l(ck), -1))
+            l_for: int = drv_l(ck)
             fstmts: list[int] = []
             drv_gen_write(ck, a, fstmts, mk_ident_node(a, evn), stmt_at(a, gargs, 0), wants, line)
             fb: int = ast_stmt_list(a, fstmts)
-            out.append(mk_Stmt(a, mk_StmtKind_for_stmt(a, mk_ForStmt(a, pkx(evsr), pky(evsr), e, pkx(fb), pky(fb), 0, 0, -1)), line, -1))
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_array", pk(0, 0))), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_for_stmt(a, mk_ForStmt(a, pkx(evsr), pky(evsr), e, pkx(fb), pky(fb), 0, 0, -1)), l_for, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_array", pk(0, 0))), drv_l(ck), -1))
             return
         if sref_eq(a, gn, "dict") and pky(gargs) == 2:
             a0: int = stmt_at(a, gargs, 0)
@@ -16364,18 +16373,25 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
                 vsr: int = syn(a, vnm)
                 inf_sr: int = syn(a, "__infer")
                 inf_te: int = mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr))
-                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_object", pk(0, 0))), line, -1))
+                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_object", pk(0, 0))), drv_l(ck), -1))
+                l_for2: int = drv_l(ck)
                 f0sr: int = syn(a, "f0")
                 f1sr: int = syn(a, "f1")
+                # `for __k, __v in ...` açılımının yerelleri Zig'de gövde sonrası DEDENT belirtecinin satırını (= `w.end_object()` satırı) alır: sonra yamalanır.
+                k_st: int = mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(ksr), pky(ksr), inf_te, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, tnm), pkx(f0sr), pky(f0sr))), 0, 0, 0, 0)), line, -1)
+                v_st: int = mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(vsr), pky(vsr), inf_te, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, tnm), pkx(f1sr), pky(f1sr))), 0, 0, 0, 0)), line, -1)
                 fstmts2: list[int] = [
-                    mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(ksr), pky(ksr), inf_te, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, tnm), pkx(f0sr), pky(f0sr))), 0, 0, 0, 0)), line, -1),
-                    mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(vsr), pky(vsr), inf_te, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, tnm), pkx(f1sr), pky(f1sr))), 0, 0, 0, 0)), line, -1),
-                    mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_key", ast_expr_list(a, [mk_ident_node(a, knm)]))), line, -1),
+                    k_st,
+                    v_st,
+                    mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_key", ast_expr_list(a, [mk_ident_node(a, knm)]))), drv_l(ck), -1),
                 ]
                 drv_gen_write(ck, a, fstmts2, mk_ident_node(a, vnm), stmt_at(a, gargs, 1), wants, line)
                 fb2: int = ast_stmt_list(a, fstmts2)
-                out.append(mk_Stmt(a, mk_StmtKind_for_stmt(a, mk_ForStmt(a, pkx(tsr), pky(tsr), mk_attr_call_node(a, e, "items", pk(0, 0)), pkx(fb2), pky(fb2), 0, 0, -1)), line, -1))
-                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_object", pk(0, 0))), line, -1))
+                out.append(mk_Stmt(a, mk_StmtKind_for_stmt(a, mk_ForStmt(a, pkx(tsr), pky(tsr), mk_attr_call_node(a, e, "items", pk(0, 0)), pkx(fb2), pky(fb2), 0, 0, -1)), l_for2, -1))
+                l_end2: int = drv_l(ck)
+                a.n[k_st + {{O:Stmt.line}}] = l_end2
+                a.n[v_st + {{O:Stmt.line}}] = l_end2
+                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_object", pk(0, 0))), l_end2, -1))
                 return
         ck.cur_line = line
         mp(ck, "@derive(\"json\"): unsupported field type ")
@@ -16385,13 +16401,16 @@ def drv_gen_write(ck: Ck, a: Ast, out: list[int], e: int, te: int, wants: Map2, 
     if tag == {{T:TypeExpr.optional}}:
         onm: str = "__o" + str(drv_id)
         osr: int = syn(a, onm)
-        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(osr), pky(osr), te, e, 0, 0, 0, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(osr), pky(osr), te, e, 0, 0, 0, 0)), drv_l(ck), -1))
+        l_if: int = drv_l(ck)
         cond: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.eq}}, mk_ident_node(a, onm), mk_Expr_none_lit(a), 0, 0, 0, 0))
-        tb: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_null", pk(0, 0))), line, -1)])
+        tb: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_null", pk(0, 0))), drv_l(ck), -1)])
+        # `else:` satırı
+        drv_l(ck)
         estmts: list[int] = []
         drv_gen_write(ck, a, estmts, mk_ident_node(a, onm), a.n[te + 1], wants, line)
         eb: int = ast_stmt_list(a, estmts)
-        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, cond, pkx(tb), pky(tb), 0, 0, pkx(eb), pky(eb), 0, -1, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, cond, pkx(tb), pky(tb), 0, 0, pkx(eb), pky(eb), 0, -1, 0)), l_if, -1))
         return
     ck.cur_line = line
     fail2(ck, "TypeMismatch", "@derive(\"json\"): unsupported field type")
@@ -16404,16 +16423,16 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
     if tag == {{T:TypeExpr.simple}}:
         nsr: int = pk(a.n[te + 1], a.n[te + 2])
         if sref_eq(a, nsr, "int"):
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_int"], [e]), 0, 0, 0, 0)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_int"], [e]), 0, 0, 0, 0)), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "float"):
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_float"], [e]), 0, 0, 0, 0)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_float"], [e]), 0, 0, 0, 0)), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "bool"):
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_bool"], [e]), 0, 0, 0, 0)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_bool"], [e]), 0, 0, 0, 0)), drv_l(ck), -1))
             return
         if sref_eq(a, nsr, "str"):
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_str"], [e]), 0, 0, 0, 0)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, drv_mk_qual_call(a, ["nox", "json", "read_str"], [e]), 0, 0, 0, 0)), drv_l(ck), -1))
             return
         nsym: int = sym_of(ck, a, nsr)
         we: int = m2_get(wants, 0, nsym)
@@ -16430,7 +16449,7 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
             mp(ck, "' needs @derive(\"json\") too")
             raise mk_fail(ck, "TypeMismatch")
         fcall: int = mk_attr_call_node(a, mk_ident_node(a, sref_str(a, nsr)), "from_json_value", ast_expr_list(a, [e]))
-        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, fcall, 0, 0, 0, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, fcall, 0, 0, 0, 0)), drv_l(ck), -1))
         return
     jvsr: int = syn(a, "JsonValue")
     jv_te: int = mk_TypeExpr_simple(a, pkx(jvsr), pky(jvsr))
@@ -16447,17 +16466,18 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
             xnm: str = "__x" + id_s
             lvsr: int = syn(a, lvn)
             iisr: int = syn(a, inm)
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(lvsr), pky(lvsr), jv_te, e, 0, 0, 0, 0)), line, -1))
-            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_array"], [mk_ident_node(a, lvn)])), line, -1))
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_list_lit(a, 0, 0), 0, 0, 0, 0)), line, -1))
-            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(iisr), pky(iisr), i_te, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(lvsr), pky(lvsr), jv_te, e, 0, 0, 0, 0)), drv_l(ck), -1))
+            out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_array"], [mk_ident_node(a, lvn)])), drv_l(ck), -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_list_lit(a, 0, 0), 0, 0, 0, 0)), drv_l(ck), -1))
+            out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(iisr), pky(iisr), i_te, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)), drv_l(ck), -1))
+            l_wh: int = drv_l(ck)
             wcond: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, inm), drv_mk_qual_call(a, ["nox", "json", "array_len"], [mk_ident_node(a, lvn)]), 0, 0, 0, 0))
             wstmts: list[int] = []
             drv_gen_read(ck, a, wstmts, xnm, drv_mk_qual_call(a, ["nox", "json", "array_get"], [mk_ident_node(a, lvn), mk_ident_node(a, inm)]), stmt_at(a, gargs, 0), wants, line)
-            wstmts.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, target), "append", ast_expr_list(a, [mk_ident_node(a, xnm)]))), line, -1))
-            wstmts.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, inm), mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_ident_node(a, inm), mk_Expr_int_lit(a, 1), 0, 0, 0, 0)), {{NONE}})), line, -1))
+            wstmts.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, target), "append", ast_expr_list(a, [mk_ident_node(a, xnm)]))), drv_l(ck), -1))
+            wstmts.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, inm), mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_ident_node(a, inm), mk_Expr_int_lit(a, 1), 0, 0, 0, 0)), {{NONE}})), drv_l(ck), -1))
             wb: int = ast_stmt_list(a, wstmts)
-            out.append(mk_Stmt(a, mk_StmtKind_while_stmt(a, mk_WhileStmt(a, wcond, pkx(wb), pky(wb), -1)), line, -1))
+            out.append(mk_Stmt(a, mk_StmtKind_while_stmt(a, mk_WhileStmt(a, wcond, pkx(wb), pky(wb), -1)), l_wh, -1))
             return
         if sref_eq(a, gn, "dict") and pky(gargs) == 2:
             a0: int = stmt_at(a, gargs, 0)
@@ -16468,18 +16488,19 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
                 dvsr: int = syn(a, dvn)
                 jjsr: int = syn(a, jnm)
                 dsr: int = syn(a, "dict")
-                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(dvsr), pky(dvsr), jv_te, e, 0, 0, 0, 0)), line, -1))
-                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_object"], [mk_ident_node(a, dvn), mk_Expr_string_lit(a, pkx(dsr), pky(dsr))])), line, -1))
-                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_dict_lit(a, 0, 0), 0, 0, 0, 0)), line, -1))
-                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(jjsr), pky(jjsr), i_te, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)), line, -1))
+                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(dvsr), pky(dvsr), jv_te, e, 0, 0, 0, 0)), drv_l(ck), -1))
+                out.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_object"], [mk_ident_node(a, dvn), mk_Expr_string_lit(a, pkx(dsr), pky(dsr))])), drv_l(ck), -1))
+                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_dict_lit(a, 0, 0), 0, 0, 0, 0)), drv_l(ck), -1))
+                out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(jjsr), pky(jjsr), i_te, mk_Expr_int_lit(a, 0), 0, 0, 0, 0)), drv_l(ck), -1))
+                l_wh2: int = drv_l(ck)
                 wcond2: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, jnm), drv_mk_qual_call(a, ["nox", "json", "object_len"], [mk_ident_node(a, dvn)]), 0, 0, 0, 0))
                 wstmts2: list[int] = []
                 drv_gen_read(ck, a, wstmts2, xnm2, drv_mk_qual_call(a, ["nox", "json", "object_value"], [mk_ident_node(a, dvn), mk_ident_node(a, jnm)]), stmt_at(a, gargs, 1), wants, line)
                 kcall: int = drv_mk_qual_call(a, ["nox", "json", "object_key"], [mk_ident_node(a, dvn), mk_ident_node(a, jnm)])
-                wstmts2.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_index(a, mk_Index(a, mk_ident_node(a, target), kcall)), mk_ident_node(a, xnm2), {{NONE}})), line, -1))
-                wstmts2.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, jnm), mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_ident_node(a, jnm), mk_Expr_int_lit(a, 1), 0, 0, 0, 0)), {{NONE}})), line, -1))
+                wstmts2.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_index(a, mk_Index(a, mk_ident_node(a, target), kcall)), mk_ident_node(a, xnm2), {{NONE}})), drv_l(ck), -1))
+                wstmts2.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, jnm), mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.add}}, mk_ident_node(a, jnm), mk_Expr_int_lit(a, 1), 0, 0, 0, 0)), {{NONE}})), drv_l(ck), -1))
                 wb2: int = ast_stmt_list(a, wstmts2)
-                out.append(mk_Stmt(a, mk_StmtKind_while_stmt(a, mk_WhileStmt(a, wcond2, pkx(wb2), pky(wb2), -1)), line, -1))
+                out.append(mk_Stmt(a, mk_StmtKind_while_stmt(a, mk_WhileStmt(a, wcond2, pkx(wb2), pky(wb2), -1)), l_wh2, -1))
                 return
         ck.cur_line = line
         mp(ck, "@derive(\"json\"): unsupported field type ")
@@ -16491,26 +16512,28 @@ def drv_gen_read(ck: Ck, a: Ast, out: list[int], target: str, e: int, te: int, w
         ovn: str = "__ov" + id_o
         xnm3: str = "__x" + id_o
         ovsr: int = syn(a, ovn)
-        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(ovsr), pky(ovsr), jv_te, e, 0, 0, 0, 0)), line, -1))
-        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_none_lit(a), 0, 0, 0, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(ovsr), pky(ovsr), jv_te, e, 0, 0, 0, 0)), drv_l(ck), -1))
+        out.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, mk_Expr_none_lit(a), 0, 0, 0, 0)), drv_l(ck), -1))
+        l_if3: int = drv_l(ck)
         icond: int = mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, drv_mk_qual_call(a, ["nox", "json", "is_null"], [mk_ident_node(a, ovn)])))
         tstmts: list[int] = []
         drv_gen_read(ck, a, tstmts, xnm3, mk_ident_node(a, ovn), a.n[te + 1], wants, line)
-        tstmts.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, target), mk_ident_node(a, xnm3), {{NONE}})), line, -1))
+        tstmts.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, target), mk_ident_node(a, xnm3), {{NONE}})), drv_l(ck), -1))
         tb3: int = ast_stmt_list(a, tstmts)
-        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, icond, pkx(tb3), pky(tb3), 0, 0, {{NONE}}, 0, 0, -1, 0)), line, -1))
+        out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, icond, pkx(tb3), pky(tb3), 0, 0, {{NONE}}, 0, 0, -1, 0)), l_if3, -1))
         return
     ck.cur_line = line
     fail2(ck, "TypeMismatch", "@derive(\"json\"): unsupported field type")
 
-def drv_mk_method(a: Ast, name_s: str, ps: list[int], ret_te: int, body_stmts: list[int], is_static: bool, line: int) -> int:
+# `line` = `def` satırı, `dec_line` = `@staticmethod` satırı (sentez metnindeki konumlar).
+def drv_mk_method(a: Ast, name_s: str, ps: list[int], ret_te: int, body_stmts: list[int], is_static: bool, line: int, dec_line: int) -> int:
     nsr: int = syn(a, name_s)
     psl: int = ast_stmt_list(a, ps)
     bsl: int = ast_stmt_list(a, body_stmts)
     dec_sl: int = pk(0, 0)
     if is_static:
         stsr: int = syn(a, "staticmethod")
-        dec_sl = ast_stmt_list(a, [mk_Decorator(a, pkx(stsr), pky(stsr), 0, 0, line)])
+        dec_sl = ast_stmt_list(a, [mk_Decorator(a, pkx(stsr), pky(stsr), 0, 0, dec_line)])
     return mk_FuncDef(a, pkx(nsr), pky(nsr), 0, 0, pkx(psl), pky(psl), ret_te, 0, pkx(bsl), pky(bsl), 0, pkx(dec_sl), pky(dec_sl), {{NONE}}, 0, 0, 0, 0, 0, 0, line)
 
 def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: Map2, f_pool: list[int], done: Map2, json_imp: bool, line: int) -> None:
@@ -16620,11 +16643,14 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
     str_sr: int = syn(a, "str")
     str_te: int = mk_TypeExpr_simple(a, pkx(str_sr), pky(str_sr))
     gen_m: list[int] = []
+    # Sentez metni `class __Stub:` (1. satır) ile başlar.
+    ck.drv_ln = 1
     if (w & 1) != 0:
         ips: list[int] = [self_p]
         for fd2 in fields:
             drv_type_check_no_func(ck, a, a.n[fd2 + {{O:FieldDecl.type_expr}}], line)
             ips.append(mk_Param(a, a.n[fd2 + {{O:FieldDecl.name}}], a.n[fd2 + {{O:FieldDecl.name}} + 1], 0, 0, 0, 0, a.n[fd2 + {{O:FieldDecl.type_expr}}], 0, {{NONE}}))
+        l_init: int = drv_l(ck)
         ibody: list[int] = []
         if base_has_dc:
             sargs: list[int] = []
@@ -16632,13 +16658,13 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
                 bfd: int = fields[bi]
                 sargs.append(mk_Expr_identifier(a, a.n[bfd + {{O:FieldDecl.name}}], a.n[bfd + {{O:FieldDecl.name}} + 1]))
             sup_cal: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "super"), 0, 0, 0, 0, {{NONE}}, 0, 0, 0))
-            ibody.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, sup_cal, "__init__", ast_expr_list(a, sargs))), line, -1))
+            ibody.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, sup_cal, "__init__", ast_expr_list(a, sargs))), drv_l(ck), -1))
         for oi in range(own_start, len(fields)):
             ofd: int = fields[oi]
             fn0: int = a.n[ofd + {{O:FieldDecl.name}}]
             fn1: int = a.n[ofd + {{O:FieldDecl.name}} + 1]
-            ibody.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), fn0, fn1)), mk_Expr_identifier(a, fn0, fn1), {{NONE}})), line, -1))
-        gen_m.append(drv_mk_method(a, "__init__", ips, none_te, ibody, False, line))
+            ibody.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), fn0, fn1)), mk_Expr_identifier(a, fn0, fn1), {{NONE}})), drv_l(ck), -1))
+        gen_m.append(drv_mk_method(a, "__init__", ips, none_te, ibody, False, l_init, 0))
     if (w & 2) != 0:
         for om in ["__lt__", "__le__", "__gt__", "__ge__"]:
             if drv_has_method(a, cd, om):
@@ -16660,6 +16686,7 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
                 raise mk_fail(ck, "TypeMismatch")
         osr: int = syn(a, "o")
         op_p: int = mk_Param(a, pkx(osr), pky(osr), 0, 0, 0, 0, cls_te, 0, {{NONE}})
+        l_lt: int = drv_l(ck)
         lt_body: list[int] = []
         for fd4 in fields:
             fn0: int = a.n[fd4 + {{O:FieldDecl.name}}]
@@ -16670,16 +16697,20 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             sf2: int = mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), fn0, fn1))
             of2: int = mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "o"), fn0, fn1))
             lt_e: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, sf2, of2, 0, 0, 0, 0))
-            tb_l: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_return_stmt(a, lt_e), line, -1)])
-            lt_body.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, ne_c, pkx(tb_l), pky(tb_l), 0, 0, {{NONE}}, 0, 0, -1, 0)), line, -1))
-        lt_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_bool_lit(a, 0)), line, -1))
-        gen_m.append(drv_mk_method(a, "__lt__", [self_p, op_p], bool_te, lt_body, False, line))
+            l_ifo: int = drv_l(ck)
+            tb_l: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_return_stmt(a, lt_e), drv_l(ck), -1)])
+            lt_body.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, ne_c, pkx(tb_l), pky(tb_l), 0, 0, {{NONE}}, 0, 0, -1, 0)), l_ifo, -1))
+        lt_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_bool_lit(a, 0)), drv_l(ck), -1))
+        gen_m.append(drv_mk_method(a, "__lt__", [self_p, op_p], bool_te, lt_body, False, l_lt, 0))
         le_ret: int = mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, "o"), mk_ident_node(a, "self"), 0, 0, 0, 0))))
-        gen_m.append(drv_mk_method(a, "__le__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, le_ret), line, -1)], False, line))
+        l_le: int = drv_l(ck)
+        gen_m.append(drv_mk_method(a, "__le__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, le_ret), drv_l(ck), -1)], False, l_le, 0))
         gt_ret: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, "o"), mk_ident_node(a, "self"), 0, 0, 0, 0))
-        gen_m.append(drv_mk_method(a, "__gt__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, gt_ret), line, -1)], False, line))
+        l_gt: int = drv_l(ck)
+        gen_m.append(drv_mk_method(a, "__gt__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, gt_ret), drv_l(ck), -1)], False, l_gt, 0))
         ge_ret: int = mk_Expr_unary(a, mk_Unary(a, {{E:UnaryOp.not_}}, mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, mk_ident_node(a, "self"), mk_ident_node(a, "o"), 0, 0, 0, 0))))
-        gen_m.append(drv_mk_method(a, "__ge__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, ge_ret), line, -1)], False, line))
+        l_ge: int = drv_l(ck)
+        gen_m.append(drv_mk_method(a, "__ge__", [self_p, op_p], bool_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, ge_ret), drv_l(ck), -1)], False, l_ge, 0))
     if (w & 4) != 0:
         if drv_has_method(a, cd, "copy"):
             ck.cur_line = line
@@ -16692,7 +16723,8 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             cargs.append(mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), a.n[fd5 + {{O:FieldDecl.name}}], a.n[fd5 + {{O:FieldDecl.name}} + 1])))
         cal_c: int = ast_expr_list(a, cargs)
         cret: int = mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_c), pky(cal_c), 0, 0, {{NONE}}, 0, 0, 0))
-        gen_m.append(drv_mk_method(a, "copy", [self_p], cls_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, cret), line, -1)], False, line))
+        l_cp: int = drv_l(ck)
+        gen_m.append(drv_mk_method(a, "copy", [self_p], cls_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, cret), drv_l(ck), -1)], False, l_cp, 0))
     if (w & 8) != 0:
         for jm in ["to_json", "write_json", "from_json", "from_json_value"]:
             if drv_has_method(a, cd, jm):
@@ -16711,25 +16743,29 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
         jw_te: int = mk_TypeExpr_qualified(a, njw_st, 3)
         wsr: int = syn(a, "w")
         w_p: int = mk_Param(a, pkx(wsr), pky(wsr), 0, 0, 0, 0, jw_te, 0, {{NONE}})
-        wj_body: list[int] = [mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_object", pk(0, 0))), line, -1)]
+        l_wj: int = drv_l(ck)
+        wj_body: list[int] = [mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "begin_object", pk(0, 0))), drv_l(ck), -1)]
         for fd6 in fields:
             fn0: int = a.n[fd6 + {{O:FieldDecl.name}}]
             fn1: int = a.n[fd6 + {{O:FieldDecl.name}} + 1]
-            wj_body.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_key", ast_expr_list(a, [mk_Expr_string_lit(a, fn0, fn1)]))), line, -1))
+            wj_body.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "write_key", ast_expr_list(a, [mk_Expr_string_lit(a, fn0, fn1)]))), drv_l(ck), -1))
             drv_gen_write(ck, a, wj_body, mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "self"), fn0, fn1)), a.n[fd6 + {{O:FieldDecl.type_expr}}], wants, line)
-        wj_body.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_object", pk(0, 0))), line, -1))
-        gen_m.append(drv_mk_method(a, "write_json", [self_p, w_p], none_te, wj_body, False, line))
+        wj_body.append(mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "end_object", pk(0, 0))), drv_l(ck), -1))
+        gen_m.append(drv_mk_method(a, "write_json", [self_p, w_p], none_te, wj_body, False, l_wj, 0))
+        l_tj: int = drv_l(ck)
         tj_body: list[int] = [
-            mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(wsr), pky(wsr), jw_te, drv_mk_qual_call(a, ["nox", "json", "JsonWriter"], []), 0, 0, 0, 0)), line, -1),
-            mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "self"), "write_json", ast_expr_list(a, [mk_ident_node(a, "w")]))), line, -1),
-            mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "build", pk(0, 0))), line, -1),
+            mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(wsr), pky(wsr), jw_te, drv_mk_qual_call(a, ["nox", "json", "JsonWriter"], []), 0, 0, 0, 0)), drv_l(ck), -1),
+            mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "self"), "write_json", ast_expr_list(a, [mk_ident_node(a, "w")]))), drv_l(ck), -1),
+            mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_attr_call_node(a, mk_ident_node(a, "w"), "build", pk(0, 0))), drv_l(ck), -1),
         ]
-        gen_m.append(drv_mk_method(a, "to_json", [self_p], str_te, tj_body, False, line))
+        gen_m.append(drv_mk_method(a, "to_json", [self_p], str_te, tj_body, False, l_tj, 0))
         jvsr2: int = syn(a, "JsonValue")
         jv_te2: int = mk_TypeExpr_simple(a, pkx(jvsr2), pky(jvsr2))
         vsr2: int = syn(a, "v")
         v_p: int = mk_Param(a, pkx(vsr2), pky(vsr2), 0, 0, 0, 0, jv_te2, 0, {{NONE}})
-        fjv_body: list[int] = [mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_object"], [mk_ident_node(a, "v"), mk_Expr_string_lit(a, pkx(csr), pky(csr))])), line, -1)]
+        l_dfv: int = drv_l(ck)
+        l_fjv: int = drv_l(ck)
+        fjv_body: list[int] = [mk_Stmt(a, mk_StmtKind_expr_stmt(a, drv_mk_qual_call(a, ["nox", "json", "expect_object"], [mk_ident_node(a, "v"), mk_Expr_string_lit(a, pkx(csr), pky(csr))])), drv_l(ck), -1)]
         ctor_args: list[int] = []
         for fi7 in range(len(fields)):
             fd7: int = fields[fi7]
@@ -16740,12 +16776,14 @@ def drv_expand_class(ck: Ck, a: Ast, cd: int, c_map: Map2, wants: Map2, all_fs: 
             drv_gen_read(ck, a, fjv_body, tgt, drv_mk_qual_call(a, ["nox", "json", gname], [mk_ident_node(a, "v"), fn_lit]), ft7, wants, line)
             ctor_args.append(mk_ident_node(a, tgt))
         cal_fjv: int = ast_expr_list(a, ctor_args)
-        fjv_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_fjv), pky(cal_fjv), 0, 0, {{NONE}}, 0, 0, 0))), line, -1))
-        gen_m.append(drv_mk_method(a, "from_json_value", [v_p], cls_te, fjv_body, True, line))
+        fjv_body.append(mk_Stmt(a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, cname_s), pkx(cal_fjv), pky(cal_fjv), 0, 0, {{NONE}}, 0, 0, 0))), drv_l(ck), -1))
+        gen_m.append(drv_mk_method(a, "from_json_value", [v_p], cls_te, fjv_body, True, l_fjv, l_dfv))
         ssr2: int = syn(a, "s")
         s_p: int = mk_Param(a, pkx(ssr2), pky(ssr2), 0, 0, 0, 0, str_te, 0, {{NONE}})
         fj_ret: int = mk_attr_call_node(a, mk_ident_node(a, cname_s), "from_json_value", ast_expr_list(a, [drv_mk_qual_call(a, ["nox", "json", "parse"], [mk_ident_node(a, "s")])]))
-        gen_m.append(drv_mk_method(a, "from_json", [s_p], cls_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, fj_ret), line, -1)], True, line))
+        l_dfj: int = drv_l(ck)
+        l_fj: int = drv_l(ck)
+        gen_m.append(drv_mk_method(a, "from_json", [s_p], cls_te, [mk_Stmt(a, mk_StmtKind_return_stmt(a, fj_ret), drv_l(ck), -1)], True, l_fj, l_dfj))
     if len(gen_m) == 0:
         return
     ms_orig: int = sl_at(a, cd, {{O:ClassDef.methods}})

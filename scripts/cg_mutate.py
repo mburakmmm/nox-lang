@@ -123,7 +123,8 @@ def gate(binp):
             else:
                 files.append(a)
         rc, out = run(files, env=env)
-        summ = [l for l in out.splitlines() if l.startswith("cg-diff: ")]
+        # `ck-diff ir` kapısı (v2.2.137, denetleyici satır paritesi): özet `diff_ir=` alanı `diff=` olarak okunur.
+        summ = [l.replace(" diff_ir=", " diff=") for l in out.splitlines() if l.startswith(("cg-diff: ", "ck-diff: "))]
         res.append((rc, summ[-1] if summ else out.strip()[-200:]))
     return res
 
