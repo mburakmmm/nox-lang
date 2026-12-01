@@ -1,0 +1,29 @@
+# v2.2.154: nox.zlib.crc32 hızlı yol (aarch64 `crc32x` 3 akış + GF(2) birleştirme / diğer hedeflerde slice-by-16).
+# Beklenen değerler Python `zlib.crc32` ile üretildi; çok bloklu (>24 KB), hizasız parçalı devam ve
+# gömülü NUL'lu str (uzunluk str başlığından; eski `std.mem.span` NUL'da keserdi) kapsanır.
+import nox.zlib
+import nox.strings
+
+print(nox.zlib.crc32_str("The quick brown fox jumps over the lazy dog"))
+print(nox.zlib.crc32_str(""), nox.zlib.crc32_str("a"), nox.zlib.crc32_str("abc"))
+
+blob: str = nox.strings.repeat("The quick brown fox jumps over the lazy dog. 0123456789! ", 70000)
+print(len(blob), nox.zlib.crc32_str(blob))
+
+mid: str = nox.strings.repeat("nox-crc ", 9001)
+print(len(mid), nox.zlib.crc32_str(mid))
+head: str = mid[0:24577]
+tail: str = mid[24577:]
+print(nox.zlib.crc32_str(tail, nox.zlib.crc32_str(head)) == nox.zlib.crc32_str(mid))
+odd: str = mid[3:]
+print(nox.zlib.crc32_str(odd))
+
+nul: str = "ab\x00cd"
+print(len(nul), nox.zlib.crc32_str(nul))
+
+big: list[int] = []
+i: int = 0
+while i < 70001:
+    big.append((i * 131 + i // 7) % 256)
+    i = i + 1
+print(nox.zlib.crc32(big), nox.zlib.crc32(big[1:], nox.zlib.crc32(big[0:1])))

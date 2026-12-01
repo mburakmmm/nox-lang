@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.154] - 2026-12-02
+
+### Değiştirilenler
+- **`nox.zlib.crc32`/`crc32_str` hızlandırıldı (perf raporu P0.2):** `std.hash.Crc32` (bayt başına tek tablo) yerine aarch64'te `crc32x` komutu (3 bağımsız akış + GF(2) kaydırmayla birleştirme; CRC uzantısı derleme zamanında biliniyorsa doğrudan, Linux/Android'de ≥ 256 KB girdide `/proc/self/auxv` `AT_HWCAP` ham sistem çağrısıyla çalışma zamanında), diğer tüm hedeflerde slice-by-16. `crc32_str`/`adler32_str` uzunluğu `std.mem.span` taraması yerine str başlığından O(1) okur (gömülü NUL'lu str artık tam hesaplanır). Sonuçlar zlib ile bit-birebir. `zlib_crc32_4mb_x10` (M4, ReleaseFast): 75,3 ms → 2,45 ms (C libz 1,60 ms, Python 1,60 ms). Yeni golden: `zlib_crc32_fast`.
+
 ## [2.2.153] - 2026-12-02
 
 ### Değiştirilenler
