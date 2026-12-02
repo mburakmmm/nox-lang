@@ -1,7 +1,9 @@
-# Kapsam dışı olmalı (4.7a): eşzamansız modülde modül globali (`sharedGlobalsKind`, havuz ginit/gdeinit sarmalayıcıları sonraki dilimde).
-zz_base: int = 2
+# Kapsam dışı olmalı (4.7b): eşzamansız modülde yeniden atanan `str` global yönlendirilir (`routed_strs`: kilitli hücre okuma/yazma, sonraki dilim).
+zz_name: str = "a"
 
-async def scaled(n: int) -> int:
-    return n * zz_base
+async def rename(s: str) -> int:
+    zz_name = s
+    return len(zz_name)
 
-print(await spawn scaled(4))
+print(await spawn rename("bb"))
+print(zz_name)

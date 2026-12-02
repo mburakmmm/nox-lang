@@ -1,0 +1,13 @@
+# Selfhost 4.7b: eşzamansız modülde yeniden atanmayan globaller (`sharedGlobalsKind` = `none`): her işçi kendi kopyasını ilkler ->
+# `$main` `nox_pool_main_spawn_workers(rt, $main_pool_ginit, $main_pool_gdeinit)` ve iki sarmalayıcı işlev.
+zz_factor: int = 7
+zz_tag: str = "v"
+
+async def mul(n: int) -> int:
+    return n * zz_factor
+
+async def tagged(n: int) -> str:
+    return zz_tag + str(n)
+
+print(await spawn mul(6))
+print(await spawn tagged(zz_factor))

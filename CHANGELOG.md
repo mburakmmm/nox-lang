@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.161] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.7b — eşzamansız modülde globaller (Nox kod üreteci, `noxc-nightly`):** `registration.sharedGlobalsKind` alt kümesi (`assignsName` + `funcBindsName`/`stmtsBindName` birebir): yeniden atanan skaler global → paylaşılan tek blok (`nox_pool_main_init(3)`, işçi ginit/gdeinit yok); yeniden atanmayan skaler/`str`/görev/kanal/`ptr[T]` globali → `none` (havuzda `$main_pool_ginit`/`$main_pool_gdeinit` sarmalayıcıları üretilir ve `nox_pool_main_spawn_workers`e geçer). Globals dilimi `$main_body`de kaynak sırasında (`genMainStmts`), `$main` blok ayırma (`$nox_globals_alloc`) ve zamanlayıcı canlıyken bırakma (`$nox_deinit_globals`).
+- `spawn` sayacı: `$nox_init_globals` dilim deyimlerindeki `spawn`ler (`$main`den önce üretilir) sayacı ilerletir; Nox aynı başlangıçtan sayar.
+- Fikstürler: `m_async_globals`, `m_async_ginit`, `m_async_scalar`; `u_async_globals` artık yönlendirilmiş `str` globalini (kapsam dışı) korur. Korpusta eşleşen işlev 77553 → 77840. Mutasyon: 12 yeni (`ag-*`), 5 çapa onarıldı — toplam 556.
+
+### Kapsam dışı (bilinçli)
+- Yeniden atanan `str` (`routed_strs`), liste/sözlük/sınıf/kapanış globalleri ve yeniden atanan görev/kanal globali (yuva bariyeri) eşzamansız modülde (`async:global-*`).
+
 ## [2.2.160] - 2026-12-02
 
 ### Eklenenler

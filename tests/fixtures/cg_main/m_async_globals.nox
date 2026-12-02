@@ -1,0 +1,30 @@
+# Selfhost 4.7b: eşzamansız modülde globaller (`sharedGlobalsKind` alt kümesi): yeniden atanan skaler global -> paylaşılan tek blok (`nox_pool_main_init(3)`,
+# işçi ginit/gdeinit yok), yeniden atanmayan `str`, kanal ve görev globali (`spawn` ilk değeri `$nox_init_globals`te sayacı ilerletir), globals dilimi `$main_body` içinde kaynak sırasında, `$main` blok ayırma/bırakma.
+zz_base: int = 2
+zz_label: str = "res"
+zz_hits: int = 0
+zz_ch: Channel[int] = Channel[int](4)
+
+async def seed() -> int:
+    return 100
+
+zz_pre: Task[int] = spawn seed()
+
+async def take_pre() -> int:
+    return await zz_pre
+
+async def scaled(n: int) -> int:
+    zz_hits = zz_hits + 1
+    return n * zz_base
+
+async def feed(k: int) -> None:
+    await zz_ch.send(k * zz_base)
+
+print("start")
+print(await spawn scaled(4))
+spawn feed(5)
+print(await zz_ch.recv())
+zz_base = 3
+print(await spawn scaled(4))
+print(await spawn take_pre())
+print(zz_label + ":" + str(zz_hits))

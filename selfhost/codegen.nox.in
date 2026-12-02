@@ -370,6 +370,10 @@ class Cg:
     spawn_n: int
     spawn_ok: bool
     mg_done: bool
+    # 4.7b: eşzamansız globals paylaşım biçimi (0 = `none`, 1 = `shared_block`).
+    agk: int
+    # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
+    spawn_seen: int
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -512,6 +516,8 @@ class Cg:
         self.spawn_n = 0
         self.spawn_ok = False
         self.mg_done = False
+        self.agk = 0
+        self.spawn_seen = 0
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -10315,9 +10321,10 @@ def gen_classes(cg: Cg, body: int) -> None:
         try:
             collect_module_globals(cg, body)
             cg.mg_done = True
-            if len(cg.mg_name) == 0:
-                check_async_crossing(cg, body)
-                cg.eq_dyn_risk = False
+            if len(cg.mg_name) > 0:
+                cg.agk = async_globals_kind(cg, body)
+            check_async_crossing(cg, body)
+            cg.eq_dyn_risk = False
         except CgUnsupported:
             reset_module_globals(cg)
     for k in range(len(order)):
@@ -10414,22 +10421,7 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     register_local_stack_slots(cg, loose)
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
-    if len(cg.mg_name) == 0 or len(cg.mp_kind) == 0:
-        for i in range(len(loose)):
-            cg.sib = loose
-            cg.sib_i = i
-            gen_stmt(cg, loose[i])
-    else:
-        # `genMainStmts`: dilim deyimleri yerinde, gevşek koşular ayrı `genStmts` (kardeş listesi koşunun kendisi).
-        for p in range(len(cg.mp_kind)):
-            if cg.mp_kind[p] == 0:
-                gen_global_init_stmt(cg, cg.mp_a[p])
-            else:
-                run: list[int] = loose[cg.mp_a[p]:cg.mp_b[p]]
-                for i in range(len(run)):
-                    cg.sib = run
-                    cg.sib_i = i
-                    gen_stmt(cg, run[i])
+    gen_main_stmts(cg, loose)
     drain_function_arena(cg)
     release_all_locals(cg)
     if len(cg.mg_name) > 0:
@@ -10657,6 +10649,159 @@ def check_async_crossing(cg: Cg, body: int) -> None:
             if (ft.heap == HK_CHANNEL or ft.heap == HK_TASK) and cross_dyn(cg, ft, 0):
                 raise unsup(cg, "async:dyn-crossing")
 
+# ---- 4.7b: eşzamansız modülde globaller (`registration.sharedGlobalsKind` alt kümesi). Desteklenen: skaler (yeniden atanırsa paylaşılan tek blok),
+# yeniden atanmayan `str`, yeniden atanmayan görev/kanal tutamacı, `ptr[T]`. Yönlendirilmiş liste/str/sözlük, sınıf örneği, kapanış ve yuva bariyerli
+# tutamaç (yan etkili sınıflama: `routed_*`, `shared_*`, `dyn_*`) kapsam dışı. Sonuç: 0 = `none`, 1 = `shared_block` (`pinned` bu alt kümede doğmaz). ----
+# `shared_globals.stmtsBindName`
+def stmts_bind_name(cg: Cg, s: int, sym: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            if nsym(cg, pay, {{O:VarDecl.name}}) == sym:
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if nsym(cg, pay, {{O:ForStmt.var_name}}) == sym or stmts_bind_name(cg, sl_at(a, pay, {{O:ForStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if stmts_bind_name(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), sym):
+                return True
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if stmts_bind_name(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), sym):
+                    return True
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and stmts_bind_name(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if stmts_bind_name(cg, sl_at(a, pay, {{O:WhileStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.func_def}}:
+            if func_binds_name(cg, pay, sym):
+                return True
+        elif tag == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for m in range(pky(ms)):
+                if func_binds_name(cg, stmt_at(a, ms, m), sym):
+                    return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if stmts_bind_name(cg, sl_at(a, pay, {{O:TryStmt.try_body}}), sym):
+                return True
+            xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + {{O:ExceptClause.bind_name}}] != {{NONE}} and nsym(cg, xc, {{O:ExceptClause.bind_name}}) == sym:
+                    return True
+                if stmts_bind_name(cg, sl_at(a, xc, {{O:ExceptClause.body}}), sym):
+                    return True
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}} and stmts_bind_name(cg, sl_at(a, pay, {{O:TryStmt.finally_body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            if stmts_bind_name(cg, sl_at(a, pay, {{O:LowLevelStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}} and nsym(cg, pay, {{O:WithStmt.binding}}) == sym:
+                return True
+            if stmts_bind_name(cg, sl_at(a, pay, {{O:WithStmt.body}}), sym):
+                return True
+    return False
+
+# `shared_globals.funcBindsName` (işlevin kendi adı bağlama sayılmaz).
+def func_binds_name(cg: Cg, fd: int, sym: int) -> bool:
+    a: Ast = cg.a
+    if nsym(cg, fd, {{O:FuncDef.name}}) == sym:
+        return False
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    for k in range(pky(ps)):
+        if nsym(cg, stmt_at(a, ps, k), {{O:Param.name}}) == sym:
+            return True
+    return stmts_bind_name(cg, sl_at(a, fd, {{O:FuncDef.body}}), sym)
+
+# `registration.assignsName`: modülde herhangi bir yerde (yereli bağlamayan işlev/metod gövdeleri dahil) `name = ...` ya da bağlama var mı.
+def assigns_name(cg: Cg, s: int, sym: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[pay + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}} and nsym(cg, tg, 1) == sym:
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if assigns_name(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), sym):
+                return True
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if assigns_name(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), sym):
+                    return True
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and assigns_name(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if assigns_name(cg, sl_at(a, pay, {{O:WhileStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if nsym(cg, pay, {{O:ForStmt.var_name}}) == sym or assigns_name(cg, sl_at(a, pay, {{O:ForStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if assigns_name(cg, sl_at(a, pay, {{O:TryStmt.try_body}}), sym):
+                return True
+            xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + {{O:ExceptClause.bind_name}}] != {{NONE}} and nsym(cg, xc, {{O:ExceptClause.bind_name}}) == sym:
+                    return True
+                if assigns_name(cg, sl_at(a, xc, {{O:ExceptClause.body}}), sym):
+                    return True
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}} and assigns_name(cg, sl_at(a, pay, {{O:TryStmt.finally_body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}} and nsym(cg, pay, {{O:WithStmt.binding}}) == sym:
+                return True
+            if assigns_name(cg, sl_at(a, pay, {{O:WithStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            if assigns_name(cg, sl_at(a, pay, {{O:LowLevelStmt.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.func_def}}:
+            if not func_binds_name(cg, pay, sym) and assigns_name(cg, sl_at(a, pay, {{O:FuncDef.body}}), sym):
+                return True
+        elif tag == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for m in range(pky(ms)):
+                md: int = stmt_at(a, ms, m)
+                if not func_binds_name(cg, md, sym) and assigns_name(cg, sl_at(a, md, {{O:FuncDef.body}}), sym):
+                    return True
+    return False
+
+def async_globals_kind(cg: Cg, body: int) -> int:
+    kind: int = 0
+    for gi in range(len(cg.mg_name)):
+        t: TI = cg.mg_ti[gi]
+        sym: int = str_sym(cg, cg.mg_name[gi])
+        if t.heap == HK_NONE:
+            if assigns_name(cg, body, sym):
+                kind = 1
+        elif t.heap == HK_STR:
+            if assigns_name(cg, body, sym):
+                raise unsup(cg, "async:global-str-routed")
+        elif t.heap == HK_CHANNEL or t.heap == HK_TASK or t.heap == HK_TASK_LOCAL or t.heap == HK_THREAD_CHANNEL or t.heap == HK_THREAD_HANDLE:
+            if assigns_name(cg, body, sym):
+                raise unsup(cg, "async:global-slot")
+            if cross_dyn(cg, t, 0):
+                raise unsup(cg, "async:dyn-crossing")
+            kind = 1
+        elif t.heap == HK_TYPED_PTR:
+            kind = 1
+        else:
+            raise unsup(cg, "async:global-heap")
+    return kind
+
 # `$main`den önce üretilen gövdelerde (`spawn_wrapper_counter`) `spawn` var mı: işlevler, metodlar, örneklemeler.
 def spawn_before_main(cg: Cg, body: int) -> bool:
     a: Ast = cg.a
@@ -10714,10 +10859,7 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     register_local_stack_slots(cg, loose)
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
-    for i in range(len(loose)):
-        cg.sib = loose
-        cg.sib_i = i
-        gen_stmt(cg, loose[i])
+    gen_main_stmts(cg, loose)
     drain_function_arena(cg)
     release_all_locals(cg)
     call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", "%argp", "8"])
@@ -10742,12 +10884,16 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
         wt: str = "0"
         if wmp:
             wt = "1"
+        elif cg.agk == 1:
+            wt = "3"
         call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
     else:
         call(cg, "%rt", QT_L, "$nox_runtime_init", [], [])
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
     call(cg, "", QT_NONE, "$nox_async_init", [QT_L], ["%rt"])
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_globals_alloc", [QT_L], ["%rt"])
     clo: str = new_temp(cg)
     call(cg, clo, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", "8"])
     store_l(cg, "%rt", clo)
@@ -10756,8 +10902,17 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     if pool:
         sp = "$nox_async_spawn_pinned"
     call(cg, tk, QT_L, sp, [QT_L, QT_L, QT_L], ["%rt", "$main_body", clo])
+    # Paylaşılan tek blok kipinde kardeş işçiler kendi globals kopyasını ilklemez/atmaz.
+    gw: bool = pool and len(cg.mg_name) > 0 and cg.agk != 1
     if pool:
-        call(cg, "", QT_NONE, "$nox_pool_main_spawn_workers", [QT_L, QT_L, QT_L], ["%rt", "0", "0"])
+        gis: str = "0"
+        gds: str = "0"
+        if gw:
+            gis = "$main_pool_ginit"
+            gds = "$main_pool_gdeinit"
+            cg.defined.append("main_pool_ginit")
+            cg.defined.append("main_pool_gdeinit")
+        call(cg, "", QT_NONE, "$nox_pool_main_spawn_workers", [QT_L, QT_L, QT_L], ["%rt", gis, gds])
     rr: str = new_temp(cg)
     call(cg, rr, QT_W, "$nox_async_run_to_completion", [QT_L], ["%rt"])
     dl: str = new_label(cg, "deadlock")
@@ -10768,11 +10923,47 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     ret(cg, True, "0")
     label(cg, ol)
     call(cg, "", QT_NONE, "$nox_async_destroy_task", [QT_L, QT_L], ["%rt", tk])
+    # Globaller zamanlayıcı canlıyken bırakılır.
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
     call(cg, "", QT_NONE, "$nox_async_deinit", [QT_L], ["%rt"])
     if pool:
         call(cg, "", QT_NONE, "$nox_pool_main_join_and_destroy", [QT_L], ["%rt"])
     else:
         call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
+    ret(cg, True, "0")
+    func_end(cg)
+    if gw:
+        gen_pool_globals_wrapper(cg, "main_pool_ginit", "$nox_init_globals")
+        gen_pool_globals_wrapper(cg, "main_pool_gdeinit", "$nox_deinit_globals")
+
+# `globals.genMainStmts`: dilim deyimleri yerinde, gevşek koşular ayrı `genStmts` (kardeş listesi koşunun kendisi).
+def gen_main_stmts(cg: Cg, loose: list[int]) -> None:
+    if len(cg.mg_name) == 0 or len(cg.mp_kind) == 0:
+        for i in range(len(loose)):
+            cg.sib = loose
+            cg.sib_i = i
+            gen_stmt(cg, loose[i])
+        return
+    for p in range(len(cg.mp_kind)):
+        if cg.mp_kind[p] == 0:
+            gen_global_init_stmt(cg, cg.mp_a[p])
+        else:
+            run: list[int] = loose[cg.mp_a[p]:cg.mp_b[p]]
+            for i in range(len(run)):
+                cg.sib = run
+                cg.sib_i = i
+                gen_stmt(cg, run[i])
+
+# `async_thread.genPoolRunGlobalsInitWrapper`/`DeinitWrapper`: işçi slotu için `$nox_init_globals`/`$nox_deinit_globals` sarmalayıcısı.
+def gen_pool_globals_wrapper(cg: Cg, name: str, target: str) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    func_header_start(cg, QT_L, "$" + name)
+    func_param(cg, QT_L, "%argp", True)
+    func_header_end(cg)
+    op1(cg, "%rt", QT_L, "copy", "%argp")
+    call(cg, "", QT_NONE, target, [QT_L], ["%rt"])
     ret(cg, True, "0")
     func_end(cg)
 
@@ -10785,14 +10976,23 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
         collect_module_globals(cg, body)
     # 4.7a: eşzamanlılık kullanan modül. Çoklu-işçi havuzunda (`wants_multicore_pool`) ve globalsiz eşzamansız modülde sınır geçişi dinamik değilse
     # Zig paylaşım bariyerlerini (`dyn_classes`/`list_locks`/`owned_dict_reads`/`dyn_crossing`) temizler: `$main` yolları eşzamanlı olmayanla aynıdır.
-    if module_uses(cg, body, 0) and len(cg.mg_name) > 0:
-        # Eşzamansız modülde globaller: paylaşım biçimi (`sharedGlobalsKind`), `$main_body` dilimi ve havuz ginit/gdeinit sarmalayıcıları sonraki dilimde.
-        raise unsup(cg, "async:globals")
+    cg.agk = 0
+    if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and len(cg.mg_name) > 0:
+        # 4.7b: `sharedGlobalsKind` (havuzlu modülde Zig hep `none`).
+        cg.agk = async_globals_kind(cg, body)
     if cg.conc:
         if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
             check_async_crossing(cg, body)
         cg.conc = False
     cg.spawn_ok = not spawn_before_main(cg, body)
+    if cg.spawn_ok and len(cg.mg_name) > 0:
+        # `$nox_init_globals` (`$main`den önce) dilim deyimlerini bir kez üretir: içlerindeki her `spawn` sayacı ilerletir.
+        cg.spawn_seen = 0
+        for i in range(pky(body)):
+            st: int = stmt_at(cg.a, body, i)
+            if stmt_runs_in_global_init(cg, st, i):
+                idn_stmt(cg, st, Map2())
+        cg.spawn_n = cg.spawn_seen
     if len(cg.mg_name) > 0:
         # Zig `generateModule` globals varken `$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals` tanımlar (LLVM `declare` yok).
         cg.defined.append("nox_init_globals")
@@ -10933,6 +11133,8 @@ def idn_expr(cg: Cg, e: int, out: Map2) -> None:
         return
     p: int = a.n[e + 1]
     if tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
+        if tag == {{T:Expr.spawn_expr}}:
+            cg.spawn_seen = cg.spawn_seen + 1
         idn_expr(cg, p, out)
     elif tag == {{T:Expr.generic_construct}}:
         idn_exprs(cg, sl_at(a, p, {{O:GenericConstruct.args}}), out)
