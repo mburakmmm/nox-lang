@@ -109,6 +109,9 @@ pub const WorkerPool = struct {
     pool_slot_stats: []slot_stat.SlotStat,
     /// `threads[0..n_spawned]` geçerlidir (slot `i + 1`). `n_spawned` yalnız `pool_stw_lock` altında artar.
     n_spawned: usize = 0,
+    /// Perf P0.4: işçiler arası standart fiber yığını aktarım havuzu (bkz. `scheduler.SharedStackPool`); `attachToPool`a `PoolLink.shared_stacks`
+    /// olarak geçirilir, `destroy` (tüm işçiler join edildikten sonra) serbest bırakır.
+    shared_stacks: scheduler_mod.SharedStackPool,
 
     /// TEK paylaşılan `RuntimeState`yi kurar, `arc_owner_pool` kapasitesini
     /// `n_workers`e YÜKSELTİR (Debug-only etki — bkz. `asap.
@@ -189,6 +192,7 @@ pub const WorkerPool = struct {
             .pool_started_workers = &pool_ext.pool_started_workers,
             .pool_slot_stats = pool_ext.pool_slot_stats[0..],
             .wake_fds = pool_ext.pool_wake_fds[0..],
+            .shared_stacks = scheduler_mod.SharedStackPool.init(allocator),
         };
         // `bridge.zig`nin `nox_async_init`i BUNU görüp `Scheduler.
         // attachToPool`ı OTOMATİK çağırır (bkz. onun belge notu).
@@ -296,6 +300,7 @@ pub const WorkerPool = struct {
         // kullanım-sonrası-serbest-bırakma YAZIMI olurdu.
         const state: *asap.RuntimeState = @ptrCast(@alignCast(self.rt));
         state.worker_pool = null;
+        self.shared_stacks.deinit();
         self.allocator.free(self.deque_list);
         self.allocator.free(self.workers);
         self.allocator.free(self.threads);
@@ -671,6 +676,8 @@ fn stealTestWorkerEntry(rt: *anyopaque, slot: usize, ctx: *StealTestCtx) void {
         .wake_fds = ctx.pool.wake_fds,
         .collect_fn = &cycle_detector.nox_cycle_collect,
         .rt = rt,
+        // Perf P0.4: görevler slot 0'da edinilip başka işçilerde geri verilir — paylaşılan yığın aktarım yolunu da egzersiz eder.
+        .shared_stacks = &ctx.pool.shared_stacks,
     }) catch {};
 
     if (slot == 0) {

@@ -25,7 +25,12 @@ fn entry(arg: *anyopaque) void {
 
 pub fn main() !void {
     const allocator = std.heap.page_allocator;
-    const f = try fiber.Fiber.create(allocator, entry, undefined);
+    // Perf P0.4: yığınlar artık POSIX'te tek `mmap` bölgesinden TOPLU tahsis edilir (`allocGuardedStackBatch`). En zor durum ORTADAKİ yığındır:
+    // hemen altında (koruma sayfasının ötesinde) KOMŞU yığın bitişiktir — koruma sayfası olmasa taşma onu SESSİZCE bozardı. Bu yüzden taşma
+    // ORTA yığında tetiklenir; tekli yolda (Windows vb.) `allocGuardedStackBatch` tek yığın döner ve davranış eskisiyle aynıdır.
+    var stacks: [3][]align(fiber.STACK_ALIGN) u8 = undefined;
+    const n = try fiber.allocGuardedStackBatch(&stacks);
+    const f = try fiber.Fiber.createWithStack(allocator, entry, undefined, stacks[if (n >= 2) 1 else 0]);
     var root_ctx: fiber.Context = .{};
     f.resume_(&root_ctx);
     // BURAYA ulaşılması BEKLENMEZ — guard page taşmayı BELİRLİ bir

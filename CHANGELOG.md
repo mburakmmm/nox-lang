@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.157] - 2026-12-02
+
+### Performans
+- **M:N fiber spawn/join (perf raporu P0.4, yalnız runtime):** ölçüm, raporun "her fiber için mmap+mprotect" kök neden tahminini kısmen çürüttü; asıl iki darboğaz giderildi. (1) `Channel` tampon/bekleyen kuyrukları `ArrayList.orderedRemove(0)` yerine `std.Deque` halka tamponu — çok sayıda bloke göndericide her `recv` kuyruğun tamamını kaydırıyordu (O(n²) memmove; profilin ~%86'sı). (2) İşçiler arası yığın aktarım havuzu (`SharedStackPool`, `WorkerPool`un alanı): M:N'de yığını edinen ve geri veren işçi farklı olduğundan yerel havuzlar hiç yeniden kullanılmıyor, her dalga taze `mmap` + sayfa hatası ödüyor ve RSS büyüyordu; ayrıca taze yığınlar POSIX'te uyarlamalı toplu (tek `mmap`, yığın başına bir koruma `mprotect`) ayrılır. Koruma sayfası her yığının hemen altında kalır (repro artık toplu bölgenin ortadaki yığınını taşırır). `fiber_spawn_join_50k` (3 dalga, 20 işçi, yük altında): toplam CPU ~4,5–5,1 s → ~0,55 s, ilk dalga ~1,8–2,1 s → ~0,35 s, sonraki dalgalar ~0,13–0,2 s, tepe RSS ~1,4–1,9 GB → ~0,85 GB. Dil semantiği ve yığın boyutu değişmez.
+
 ## [2.2.156] - 2026-12-02
 
 ### Değiştirilenler

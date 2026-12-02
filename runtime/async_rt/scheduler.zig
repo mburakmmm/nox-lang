@@ -59,6 +59,71 @@ const SpinLock = @import("spinlock.zig").SpinLock;
 
 /// Bekletilen büyük (standart dışı boyutlu) yığın sayısı üst sınırı (zamanlayıcı başına).
 const MAX_POOLED_BIG_STACKS: usize = 4;
+
+/// Perf P0.4 (v2.2.152) — standart yığın havuzu politikası (M:N):
+/// - **İşçi-yerel havuz** (`Scheduler.stack_pool`): kilitsiz; `releaseStack` önce buraya koyar, `acquireStack` önce buradan alır.
+/// - **Aktarım** (yalnız havuzlu modda, `shared_stacks != null`): yerel havuz `LOCAL_STACK_POOL_HIGH`a ulaşınca en üstteki `STACK_TRANSFER_BATCH`
+///   yığın TEK kilitle `SharedStackPool`a taşınır; yerel havuz boşken önce paylaşılan havuzdan `STACK_TRANSFER_BATCH`e kadar yığın geri alınır.
+///   Gerekçe: M:N'de görevi spawn eden işçi (yığını edinen) ile bitiren işçi (yığını geri veren) çoğu zaman FARKLIdır; aktarım olmadan
+///   spawn eden işçinin havuzu hiç dolmaz, her dalga taze `mmap` + ilk-dokunuş sayfa hatası öder ve diğer işçilerin havuzları şişer (ölçüm: 20 işçide
+///   aynı 50k dalgası tekrarlandıkça RSS ~0,6 → ~2,2 GB, tek işçide ise havuz yeniden kullanımıyla dalga ~5× hızlı).
+/// - **Taze tahsis**: iki havuz da boşsa POSIX'te `fiber_mod.allocGuardedStackBatch` ile toplu (tek `mmap`, yığın başına bir koruma `mprotect`);
+///   toplu boyut zamanlayıcı başına 1'den başlayıp her boş-havuz isabetinde ikiye katlanır (`MAX_FRESH_STACK_BATCH`e kadar) — az fiber açan
+///   programlar gereksiz adres alanı ayırmaz. Fazlalar (hiç dokunulmamış, RSS'siz) yerel havuza girer.
+/// - **Sınır / boşaltma**: havuzlar (önceki tek-işçi davranışıyla aynı) eşzamanlı canlı fiber TEPE sayısıyla sınırlıdır ve program/havuz ömrü
+///   boyunca küçültülmez; yığınlar `Scheduler.deinit` (yerel) ve `WorkerPool.destroy` (paylaşılan → `SharedStackPool.deinit`) ile işletim
+///   sistemine geri verilir. Koruma sayfası her yığının HEMEN ALTINDA kalır; havuzdan yeniden kullanım korumaya dokunmaz.
+const LOCAL_STACK_POOL_HIGH: usize = 64;
+const STACK_TRANSFER_BATCH: usize = 32;
+const MAX_FRESH_STACK_BATCH: usize = 32;
+
+const StackSlice = []align(fiber_mod.STACK_ALIGN) u8;
+
+/// Perf P0.4: havuzdaki TÜM işçilerin paylaştığı standart-boyut yığın aktarım havuzu (bkz. yukarıdaki politika notu). Global DEĞİLDİR
+/// (İlke #6): `WorkerPool`un bir alanıdır, `PoolLink.shared_stacks` ile açıkça geçirilir ve `WorkerPool.destroy` (tüm işçiler `join`
+/// edildikten SONRA) `deinit` eder. Yalnızca standart `STACK_SIZE` yığınlar girer.
+pub const SharedStackPool = struct {
+    lock: SpinLock = .{},
+    stacks: std.ArrayListUnmanaged(StackSlice) = .empty,
+    allocator: std.mem.Allocator,
+
+    pub fn init(allocator: std.mem.Allocator) SharedStackPool {
+        return .{ .allocator = allocator };
+    }
+
+    /// Tüm yığınları işletim sistemine geri verir. Yalnızca hiçbir işçi artık havuza erişmezken (join sonrası) çağrılır.
+    pub fn deinit(self: *SharedStackPool) void {
+        for (self.stacks.items) |s| fiber_mod.freeGuardedStack(s);
+        self.stacks.deinit(self.allocator);
+    }
+
+    /// `items`i havuza ekler. OOM'da `false` döner (çağıran yığınları kendisi serbest bırakmalıdır).
+    fn pushMany(self: *SharedStackPool, items: []const StackSlice) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.stacks.appendSlice(self.allocator, items) catch return false;
+        return true;
+    }
+
+    /// En çok `dst`nin boş kapasitesi kadar yığını `dst`e taşır; taşınan sayıyı döner.
+    fn popInto(self: *SharedStackPool, dst: *std.ArrayListUnmanaged(StackSlice)) usize {
+        const room = dst.capacity - dst.items.len;
+        if (room == 0) return 0;
+        self.lock.lock();
+        defer self.lock.unlock();
+        const n = @min(room, self.stacks.items.len);
+        const start = self.stacks.items.len - n;
+        dst.appendSliceAssumeCapacity(self.stacks.items[start..]);
+        self.stacks.shrinkRetainingCapacity(start);
+        return n;
+    }
+
+    pub fn count(self: *SharedStackPool) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.stacks.items.len;
+    }
+};
 /// Faz MN.4/5.8: `chase_lev_deque.zig` (MN.3a) TAMAMEN bağımsız (SADECE
 /// std/builtin) — `runtime/async_rt/`nin AYNI "runtime/alloc/den bağımsız"
 /// sınırı İçİNDE GÜVENLE İTHAL EDİLEBİLİR. **`worker_pool.zig` İSE ASLA
@@ -111,6 +176,8 @@ pub const PoolLink = struct {
     /// v2.1.142: başlatılmış işçi sayısına (büyüyebilen havuz) ve bu işçinin ilerleme damgasına işaretçiler; `null` = sabit havuz (eski davranış).
     started_workers: ?*std.atomic.Value(usize) = null,
     my_stat: ?*slot_stat.SlotStat = null,
+    /// Perf P0.4: havuz-çapında yığın aktarım havuzu (bkz. `SharedStackPool`); `null` = yalnız işçi-yerel havuz (eski davranış).
+    shared_stacks: ?*SharedStackPool = null,
     /// Faz MN.6: HER worker'ın wake-fd YAZMA ucuna işaretçilerin dizisi
     /// (`RuntimeState.pool_wake_fds`e karşılık gelir, AYNI `own_slot`
     /// İNDEKSİYLE) — `attachToPool`, KENDİ `wake_write_fd`sini `wake_fds
@@ -188,6 +255,10 @@ pub const Scheduler = struct {
     stack_pool: std.ArrayListUnmanaged([]align(fiber_mod.STACK_ALIGN) u8) = .empty,
     /// Standart dışı boyutlu (büyük) yığınlar için ayrı havuz (en çok `MAX_POOLED_BIG_STACKS` tutulur); bkz. `acquireStackSized`.
     big_stack_pool: std.ArrayListUnmanaged([]align(fiber_mod.STACK_ALIGN) u8) = .empty,
+    /// Perf P0.4: bir sonraki taze toplu yığın tahsisinin boyutu (1 → `MAX_FRESH_STACK_BATCH`, bkz. `LOCAL_STACK_POOL_HIGH` üstündeki politika notu).
+    fresh_stack_batch: usize = 1,
+    /// Perf P0.4: havuzlu modda paylaşılan yığın aktarım havuzu (`attachToPool` kurar); `null` = yalnız yerel havuz.
+    shared_stacks: ?*SharedStackPool = null,
     /// D.0 (bkz. nox-teknik-spesifikasyon.md §3.29): gerçek G/Ç hazır-olma
     /// bildirimi için kqueue reaktörü.
     reactor: IoReactor,
@@ -300,6 +371,7 @@ pub const Scheduler = struct {
         self.sibling_deques = link.sibling_deques;
         self.started_workers = link.started_workers;
         self.my_stat = link.my_stat;
+        self.shared_stacks = link.shared_stacks;
         self.pool_live_count = link.live_count;
         self.pool_waiting_on_io = link.waiting_on_io;
         self.pool_idle_workers = link.idle_workers;
@@ -384,12 +456,27 @@ pub const Scheduler = struct {
             fiber_mod.paintStackForResearch(stack);
             return stack;
         }
-        // Faz MN.8, Bulgu C: TAZE yığınlar ARTIK `self.allocator.alignedAlloc`
-        // YERİNE koruma-sayfalı `fiber_mod.allocGuardedStack()` İLE tahsis
-        // edilir (bkz. onun belge notu) — havuzdan GERİ KAZANILAN yığınlar
-        // (yukarıdaki `pop()` dalı) zaten koruma-sayfalı OLARAK kuruldu,
-        // BURADA tekrar dokunulmaz.
-        const stack = try fiber_mod.allocGuardedStack();
+        // Perf P0.4: yerel havuz boş — havuzlu modda önce paylaşılan aktarım havuzundan toplu geri al (bkz. politika notu).
+        if (self.shared_stacks) |sh| {
+            if (self.stack_pool.ensureUnusedCapacity(self.allocator, STACK_TRANSFER_BATCH)) |_| {
+                if (sh.popInto(&self.stack_pool) > 0) {
+                    const stack = self.stack_pool.pop().?;
+                    fiber_mod.paintStackForResearch(stack);
+                    return stack;
+                }
+            } else |_| {}
+        }
+        // Faz MN.8, Bulgu C: TAZE yığınlar koruma-sayfalı tahsis edilir (bkz. `fiber_mod.allocGuardedStack`). Perf P0.4: POSIX'te uyarlamalı
+        // boyutta TOPLU (`allocGuardedStackBatch`); fazlalar yerel havuza girer. Havuz listesi büyütülemezse tekli tahsise düşülür.
+        var want = self.fresh_stack_batch;
+        if (want > 1) self.stack_pool.ensureUnusedCapacity(self.allocator, want - 1) catch {
+            want = 1;
+        };
+        var buf: [MAX_FRESH_STACK_BATCH]StackSlice = undefined;
+        const n = try fiber_mod.allocGuardedStackBatch(buf[0..want]);
+        if (self.fresh_stack_batch < MAX_FRESH_STACK_BATCH) self.fresh_stack_batch *= 2;
+        for (buf[1..n]) |extra| self.stack_pool.appendAssumeCapacity(extra);
+        const stack = buf[0];
         fiber_mod.paintStackForResearch(stack);
         return stack;
     }
@@ -433,7 +520,20 @@ pub const Scheduler = struct {
         }
         self.stack_pool.append(self.allocator, stack) catch {
             fiber_mod.freeGuardedStack(stack);
+            return;
         };
+        // Perf P0.4: havuzlu modda yerel havuz eşiği aştıysa en üstteki bir grubu paylaşılan havuza aktar (bkz. politika notu).
+        if (self.shared_stacks) |sh| {
+            const len = self.stack_pool.items.len;
+            if (len >= LOCAL_STACK_POOL_HIGH) {
+                const keep = len - STACK_TRANSFER_BATCH;
+                const moved = self.stack_pool.items[keep..];
+                if (!sh.pushMany(moved)) {
+                    for (moved) |s| fiber_mod.freeGuardedStack(s);
+                }
+                self.stack_pool.shrinkRetainingCapacity(keep);
+            }
+        }
     }
 
     /// Bir fiber'ı hazır kuyruğuna ekler — HEM ilk `spawn`da HEM bir görev
@@ -1425,6 +1525,53 @@ test "tek görev, await olmadan sonucu doğru hesaplar" {
 
     try std.testing.expect(task.state.load(.acquire) == Task(i64).COMPLETED);
     try std.testing.expectEqual(@as(i64, 42), task.result);
+}
+
+test "perf P0.4: yığın toplu tahsis + işçiler arası aktarım havuzu yeniden kullanır, sızdırmaz" {
+    const testing = std.testing;
+    var shared = SharedStackPool.init(testing.allocator);
+    defer shared.deinit();
+    // İki "işçi": A edinir (spawn eden), B geri verir (görevi bitiren) — M:N'deki tipik göç.
+    var a = try Scheduler.init(testing.allocator);
+    defer a.deinit();
+    var b = try Scheduler.init(testing.allocator);
+    defer b.deinit();
+    a.shared_stacks = &shared;
+    b.shared_stacks = &shared;
+
+    const N = 150;
+    var held: [N]StackSlice = undefined;
+    for (&held) |*s| {
+        s.* = try a.acquireStack();
+        try testing.expectEqual(fiber_mod.STACK_SIZE, s.len);
+        // Yığının tepesine ve tabanına yazılabilir (koruma sayfası yalnız ALTTA).
+        s.*[s.len - 1] = 0xAB;
+        s.*[0] = 0xCD;
+    }
+    // Uyarlamalı toplu tahsis: 150 yığın 1+2+4+...+32+32+... ile karşılanır, batch tavana ulaşmış olmalı.
+    try testing.expectEqual(MAX_FRESH_STACK_BATCH, a.fresh_stack_batch);
+    // Tüm yığınlar farklı olmalı.
+    for (held, 0..) |s, i| for (held[i + 1 ..]) |t| try testing.expect(s.ptr != t.ptr);
+
+    for (held) |s| b.releaseStack(s);
+    // B'nin yerel havuzu eşiğin altında kalır; fazlası paylaşılan havuza aktarıldı.
+    try testing.expect(b.stack_pool.items.len < LOCAL_STACK_POOL_HIGH);
+    const in_shared = shared.count();
+    try testing.expect(in_shared > 0);
+    try testing.expectEqual(@as(usize, N), b.stack_pool.items.len + in_shared);
+
+    // A'nın yerel havuzu (toplu tahsis fazlaları) tükendikten sonra A taze mmap yerine paylaşılan havuzdan almalı.
+    const a_local = a.stack_pool.items.len;
+    var reused: usize = 0;
+    var again: [N]StackSlice = undefined;
+    var k: usize = 0;
+    while (k < a_local + 1) : (k += 1) again[k] = try a.acquireStack();
+    for (held) |s| {
+        if (s.ptr == again[a_local].ptr) reused += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), reused);
+    try testing.expectEqual(in_shared - 1, shared.count() + a.stack_pool.items.len);
+    for (again[0 .. a_local + 1]) |s| a.releaseStack(s);
 }
 
 test "büyük yığınlı fiber: standart yığına sığmayan derinlik çalışır; yığın büyük havuzdan yeniden kullanılır" {

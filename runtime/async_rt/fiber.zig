@@ -329,6 +329,46 @@ pub fn allocGuardedStack() ![]align(STACK_ALIGN) u8 {
     }
 }
 
+/// Perf P0.4 (v2.2.152): `out.len` adet standart (`STACK_SIZE`) koruma-sayfalı yığını TOPLU tahsis eder, doldurulan sayıyı (≥ 1) döner.
+/// POSIX'te TEK `mmap` bölgesi `[koruma|yığın][koruma|yığın]...` düzeninde bölünür ve yalnız her koruma sayfası `mprotect` edilir — yığın başına
+/// `mmap`+`mprotect` (2 sistem çağrısı) yerine ~1. Düzen `allocGuardedStackPosix`in tekli düzeniyle AYNIdır (koruma sayfası her yığının HEMEN
+/// ALTINDA), bu yüzden `freeGuardedStack`ın tekli `munmap`ı (POSIX bir eşlemenin alt aralığını kaldırmaya izin verir) ve taşma koruması
+/// (`guard_overflow_repro.zig`) değişmez. Enjekte sağlayıcı, wasm, freestanding, Windows (`VirtualFree(MEM_RELEASE)` yalnız tahsis tabanını
+/// serbest bırakabilir) ya da sayfa-katı olmayan `STACK_SIZE`ta tekli `allocGuardedStack`e düşülür. Ortada `mprotect` başarısız olursa
+/// kalan bölge geri verilir ve o ana kadar kurulanlar döner.
+pub fn allocGuardedStackBatch(out: [][]align(STACK_ALIGN) u8) !usize {
+    std.debug.assert(out.len >= 1);
+    if (comptime (is_wasm or is_freestanding or builtin.os.tag == .windows)) {
+        out[0] = try allocGuardedStack();
+        return 1;
+    }
+    const page = guardPageSize();
+    if (out.len == 1 or g_stack_provider.load(.monotonic) != null or STACK_SIZE % page != 0) {
+        out[0] = try allocGuardedStack();
+        return 1;
+    }
+    const stride = page + STACK_SIZE;
+    const region = try std.posix.mmap(
+        null,
+        stride * out.len,
+        .{ .READ = true, .WRITE = true },
+        .{ .TYPE = .PRIVATE, .ANONYMOUS = true },
+        -1,
+        0,
+    );
+    for (out, 0..) |*slot, i| {
+        const base: [*]align(std.heap.page_size_min) u8 = @alignCast(region.ptr + i * stride);
+        if (std.c.mprotect(@ptrCast(base), page, .{}) != 0) {
+            std.posix.munmap(@alignCast(region[i * stride ..]));
+            if (i == 0) return error.MprotectFailed;
+            return i;
+        }
+        const usable: [*]align(STACK_ALIGN) u8 = @alignCast(base + page);
+        slot.* = usable[0..STACK_SIZE];
+    }
+    return out.len;
+}
+
 pub fn freeGuardedStack(stack: []align(STACK_ALIGN) u8) void {
     if (g_stack_provider.load(.monotonic)) |p| {
         p.vtable.free(p.ctx, stack);

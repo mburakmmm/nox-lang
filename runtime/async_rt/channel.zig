@@ -85,9 +85,12 @@ pub fn Channel(comptime T: type) type {
         allocator: std.mem.Allocator,
         capacity: usize,
         mutex: SpinLock = .{},
-        buffer: std.ArrayListUnmanaged(T) = .empty,
-        send_waiters: std.ArrayListUnmanaged(*SendSlot) = .empty,
-        recv_waiters: std.ArrayListUnmanaged(*RecvSlot) = .empty,
+        /// Perf P0.4 (v2.2.152): üç kuyruk da FIFO halka tamponu (`std.Deque`) — ESKİDEN `ArrayListUnmanaged` + `orderedRemove(0)`ydı: her `recv`/`send` kuyruğun TAMAMINI
+        /// kaydırıyordu (O(n)). Çok sayıda bloke gönderici/alıcıda (ör. 50k `spawn` edilip dolu kanala `send` eden görev) bu O(n²) memmove demekti ve spawn/join
+        /// ölçümünün baskın maliyetiydi. Baştan çıkarma/sona ekleme artık O(1); FIFO sırası (adalet) aynen korunur.
+        buffer: std.Deque(T) = .empty,
+        send_waiters: std.Deque(*SendSlot) = .empty,
+        recv_waiters: std.Deque(*RecvSlot) = .empty,
         /// **v1.29.12 — GERÇEK, DIŞARIDAN bulunup DOĞRULANMIŞ bir hata İçİn
         /// eklendi (canlı bir SIGSEGV reprodüksiyonuyla): bir `Channel[T]`
         /// bir sahipten `spawn` İLE BAŞKA bir fiber'a GEÇİLİP sahip HENÜZ
@@ -127,10 +130,22 @@ pub fn Channel(comptime T: type) type {
         /// SERBEST BIRAKTIKTAN SONRA `slot.scheduler.markReady(slot.fiber)`
         /// çağırmalıdır (KENDİ scheduler'IYLA DEĞİL).
         fn wakeOneSenderLocked(self: *Self) ?*SendSlot {
-            if (self.send_waiters.items.len == 0) return null;
-            const slot = self.send_waiters.orderedRemove(0);
-            self.buffer.append(self.allocator, slot.value) catch @panic("OOM: could not grow the channel buffer");
+            const slot = self.send_waiters.popFront() orelse return null;
+            self.buffer.pushBack(self.allocator, slot.value) catch @panic("OOM: could not grow the channel buffer");
             return slot;
+        }
+
+        /// Bekleyen alıcı kuyruğunun ORTASINDAN bir yuvayı sırayı bozmadan çıkarır (yalnızca iptal yolu, bkz. `RecvUnpark`; nadir, O(n) kabul edilir).
+        /// Yuva kuyrukta değilse (bir gönderici zaten aldıysa) `false`. Çağıran `self.mutex`i TUTMALIDIR.
+        fn removeRecvWaiterLocked(self: *Self, target: *RecvSlot) bool {
+            const q = &self.recv_waiters;
+            var i: usize = 0;
+            while (i < q.len) : (i += 1) {
+                if (q.at(i) == target) break;
+            } else return false;
+            while (i + 1 < q.len) : (i += 1) q.atPtr(i).* = q.at(i + 1);
+            _ = q.popBack();
+            return true;
         }
 
         pub fn recv(self: *Self) T {
@@ -142,8 +157,7 @@ pub fn Channel(comptime T: type) type {
             // kullanılmalıdır (bkz. `wakeOneSenderLocked`nin notu).
             const sched = scheduler_mod.currentScheduler().?;
             self.mutex.lock();
-            if (self.buffer.items.len > 0) {
-                const value = self.buffer.orderedRemove(0);
+            if (self.buffer.popFront()) |value| {
                 const woken = self.wakeOneSenderLocked();
                 self.mutex.unlock();
                 if (woken) |s| s.scheduler.markReady(s.fiber);
@@ -151,8 +165,7 @@ pub fn Channel(comptime T: type) type {
             }
             // Tamponsuz (rendezvous) kanalda tampon her zaman boştur —
             // doğrudan bekleyen bir göndericiden AL (el ele teslim).
-            if (self.send_waiters.items.len > 0) {
-                const slot = self.send_waiters.orderedRemove(0);
+            if (self.send_waiters.popFront()) |slot| {
                 // Değer, göndericiyi uyandırmadan ÖNCE okunur: `slot` göndericinin yığınındadır; `markReady`den sonra gönderici hemen (başka bir işçide) çalışıp
                 // `send`den dönebilir ve yuva yeniden kullanılır. Sonradan okumak başka bir mesajın değerini ya da çöpü verirdi (gerçek bir veri yarışı).
                 const value = slot.value;
@@ -161,7 +174,7 @@ pub fn Channel(comptime T: type) type {
                 return value;
             }
             var slot = RecvSlot{ .fiber = sched.current.?, .scheduler = sched };
-            self.recv_waiters.append(self.allocator, &slot) catch @panic("OOM: could not grow the channel receiver queue");
+            self.recv_waiters.pushBack(self.allocator, &slot) catch @panic("OOM: could not grow the channel receiver queue");
             self.mutex.unlock();
             sched.suspendCurrent();
             return slot.result;
@@ -176,18 +189,10 @@ pub fn Channel(comptime T: type) type {
                 const u: *RecvUnpark = @ptrCast(@alignCast(ctx));
                 const self = u.chan;
                 self.mutex.lock();
-                var found: ?usize = null;
-                for (self.recv_waiters.items, 0..) |s, i| {
-                    if (s == u.slot) {
-                        found = i;
-                        break;
-                    }
-                }
-                const idx = found orelse {
+                if (!self.removeRecvWaiterLocked(u.slot)) {
                     self.mutex.unlock(); // bir gönderici slotu zaten aldı: değer teslim edildi, uyandırma onun işi
                     return false;
-                };
-                _ = self.recv_waiters.orderedRemove(idx);
+                }
                 const fiber = u.slot.fiber;
                 const sched = u.slot.scheduler;
                 u.slot.result = std.mem.zeroes(T);
@@ -203,15 +208,13 @@ pub fn Channel(comptime T: type) type {
         pub fn recvCancellable(self: *Self) T {
             const sched = scheduler_mod.currentScheduler().?;
             self.mutex.lock();
-            if (self.buffer.items.len > 0) {
-                const value = self.buffer.orderedRemove(0);
+            if (self.buffer.popFront()) |value| {
                 const woken = self.wakeOneSenderLocked();
                 self.mutex.unlock();
                 if (woken) |s| s.scheduler.markReady(s.fiber);
                 return value;
             }
-            if (self.send_waiters.items.len > 0) {
-                const slot = self.send_waiters.orderedRemove(0);
+            if (self.send_waiters.popFront()) |slot| {
                 const value = slot.value;
                 self.mutex.unlock();
                 slot.scheduler.markReady(slot.fiber);
@@ -219,7 +222,7 @@ pub fn Channel(comptime T: type) type {
             }
             const me = sched.current.?;
             var slot = RecvSlot{ .fiber = me, .scheduler = sched };
-            self.recv_waiters.append(self.allocator, &slot) catch @panic("OOM: could not grow the channel receiver queue");
+            self.recv_waiters.pushBack(self.allocator, &slot) catch @panic("OOM: could not grow the channel receiver queue");
             var unpark = RecvUnpark{ .chan = self, .slot = &slot };
             var cw = fiber_mod.CancelWait{ .ctx = &unpark, .unpark = RecvUnpark.run };
             me.cancelWaitBegin(&cw); // kuyruk kilidi altında: iptal eden `unpark` kilidi bekler
@@ -236,22 +239,21 @@ pub fn Channel(comptime T: type) type {
             // Bekleyen bir alıcı varsa DOĞRUDAN teslim et (tampon hiç
             // kullanılmaz — hem rendezvous hem tamponlu kanalda geçerli
             // hızlı yol).
-            if (self.recv_waiters.items.len > 0) {
-                const slot = self.recv_waiters.orderedRemove(0);
+            if (self.recv_waiters.popFront()) |slot| {
                 slot.result = value;
                 self.mutex.unlock();
                 slot.scheduler.markReady(slot.fiber);
                 return;
             }
-            if (self.buffer.items.len < self.capacity) {
-                self.buffer.append(self.allocator, value) catch @panic("OOM: could not grow the channel buffer");
+            if (self.buffer.len < self.capacity) {
+                self.buffer.pushBack(self.allocator, value) catch @panic("OOM: could not grow the channel buffer");
                 self.mutex.unlock();
                 return;
             }
             // Tampon dolu (ya da kapasite 0 ve bekleyen alıcı yok) —
             // gönderici olarak bloklanır.
             var slot = SendSlot{ .fiber = sched.current.?, .scheduler = sched, .value = value };
-            self.send_waiters.append(self.allocator, &slot) catch @panic("OOM: could not grow the channel sender queue");
+            self.send_waiters.pushBack(self.allocator, &slot) catch @panic("OOM: could not grow the channel sender queue");
             self.mutex.unlock();
             sched.suspendCurrent();
         }
@@ -334,6 +336,66 @@ test "tamponlu kanal: kapasiteye kadar bloklamaz, dolunca gönderen bekler" {
     try scheduler.run();
 
     try std.testing.expectEqualSlices(i64, &.{ 1, 2, 3 }, Fn.log.items);
+}
+
+test "perf P0.4: çok sayıda bloke gönderici FIFO sırasıyla teslim edilir (halka tamponu sarması dahil)" {
+    const ChanI64 = Channel(i64);
+    var scheduler = try Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    scheduler_mod.setCurrentScheduler(&scheduler);
+    defer scheduler_mod.setCurrentScheduler(null);
+    var chan = ChanI64.init(&scheduler, 3);
+    defer chan.deinit();
+
+    const N = 200;
+    const Fn = struct {
+        var vals: [N]i64 = undefined;
+        var got: [N]i64 = undefined;
+        // Göndericilerin `send`e GİRİŞ sırası (tek iş parçacığı: gerçek sıra) — FIFO, alınan sıranın bununla AYNI olmasını gerektirir.
+        var sent: [N]i64 = undefined;
+        var n_sent: usize = 0;
+        var ch: *ChanI64 = undefined;
+        fn sender(arg: *anyopaque) callconv(.c) void {
+            const v: *i64 = @ptrCast(@alignCast(arg));
+            sent[n_sent] = v.*;
+            n_sent += 1;
+            ch.send(v.*);
+        }
+        fn receiver(_: *anyopaque) callconv(.c) void {
+            for (&got) |*g| g.* = ch.recvCancellable();
+        }
+    };
+    Fn.ch = &chan;
+    var tasks: [N + 1]*scheduler_mod.Task(void) = undefined;
+    for (0..N) |i| {
+        Fn.vals[i] = @intCast(i);
+        tasks[i] = try spawn(&scheduler, void, Fn.sender, &Fn.vals[i]);
+    }
+    tasks[N] = try spawn(&scheduler, void, Fn.receiver, &chan);
+    defer for (tasks) |t| scheduler.allocator.destroy(t);
+
+    try scheduler.run();
+    try std.testing.expectEqual(@as(usize, N), Fn.n_sent);
+    // Kapasite (3) dolduktan sonra 197 gönderici bloke olur: kuyruk sarmalı büyür/sarar; sıra korunmalı.
+    try std.testing.expectEqualSlices(i64, &Fn.sent, &Fn.got);
+}
+
+test "perf P0.4: iptal yolu bekleyen alıcıyı kuyruğun ortasından sırayı bozmadan çıkarır" {
+    const ChanI64 = Channel(i64);
+    var scheduler = try Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    var chan = ChanI64.init(&scheduler, 0);
+    defer chan.deinit();
+    var slots: [5]ChanI64.RecvSlot = undefined;
+    // Halka tamponunu sardırmak için önce birkaç öğe ekleyip baştan çıkar.
+    for (0..3) |i| try chan.recv_waiters.pushBack(chan.allocator, &slots[i]);
+    for (0..3) |_| _ = chan.recv_waiters.popFront();
+    for (&slots) |*s| try chan.recv_waiters.pushBack(chan.allocator, s);
+    try std.testing.expect(chan.removeRecvWaiterLocked(&slots[2]));
+    try std.testing.expect(!chan.removeRecvWaiterLocked(&slots[2]));
+    const want = [_]*ChanI64.RecvSlot{ &slots[0], &slots[1], &slots[3], &slots[4] };
+    try std.testing.expectEqual(want.len, chan.recv_waiters.len);
+    for (want, 0..) |w, i| try std.testing.expectEqual(w, chan.recv_waiters.at(i));
 }
 
 test "kanaldan asla gelmeyecek bir recv -> Deadlock hatası (asılı KALMAZ)" {

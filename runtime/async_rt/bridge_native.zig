@@ -199,6 +199,7 @@ pub export fn nox_async_init(rt: ?*anyopaque) void {
                 .stw_round_n = pool.pool_stw_round_n,
                 .started_workers = pool.pool_started_workers,
                 .my_stat = &pool.pool_slot_stats[slot],
+                .shared_stacks = &pool.shared_stacks,
                 .wake_fds = pool.wake_fds,
                 .collect_fn = &cycle_detector.nox_cycle_collect,
                 .rt = rt,
@@ -505,7 +506,7 @@ pub export fn nox_channel_ready(ch: ?*anyopaque) i32 {
     const c: *ChannelI64 = @ptrCast(@alignCast(ch orelse return 0));
     c.mutex.lock();
     defer c.mutex.unlock();
-    return if (c.buffer.items.len > 0 or c.send_waiters.items.len > 0) 1 else 0;
+    return if (c.buffer.len > 0 or c.send_waiters.len > 0) 1 else 0;
 }
 
 export fn nox_channel_recv(rt: ?*anyopaque, ch: ?*anyopaque) i64 {
