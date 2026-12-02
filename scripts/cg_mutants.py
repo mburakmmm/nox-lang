@@ -253,7 +253,7 @@ MUTANTS = [
     ("inl-arg-convert", CG, "        v: Val = convert(cg, v0, s.p_qt[i])\n        store(", "        v: Val = v0\n        store("),
     ("inl-done-jmp", CG, "    jmp(cg, done)\n    label(cg, done)", "    label(cg, done)"),
     ("inl-exc-zero", CG, "                store_imm_l(cg, 0, cg.lv_slot[li])\n            continue", "                pass\n            continue"),
-    ("inl-param-release", CG, "        if cg.lv_param[li] or cg.lv_ga[li] != \"\" or cg.lv_stk[li]:\n            continue", "        if cg.lv_ga[li] != \"\" or cg.lv_stk[li]:\n            continue"),
+    ("inl-param-release", CG, "        if cg.lv_param[li] or cg.lv_ga[li] != \"\" or cg.lv_stk[li] or cg.lv_bf[li]:\n            continue", "        if cg.lv_ga[li] != \"\" or cg.lv_stk[li] or cg.lv_bf[li]:\n            continue"),
     ("inl-alias-pin", CG, "        if li >= 0 and cg.lv_pin[li]:\n            return v", "        if False:\n            return v"),
     # 4.4b-2a (v2.2.132): kurucu (`genConstruct`/`genConstructFromValues`/`emitClassAlloc`), sınıf yerelleri, alan okuma, yığın terfisi koruması.
     ("ctor-burn-temp", CG, "        new_temp(cg)\n        t = emit_class_alloc(cg, info.total_size)", "        t = emit_class_alloc(cg, info.total_size)"),
@@ -343,8 +343,8 @@ MUTANTS = [
     ("reg-arena-create", CG, '                call(cg, ah, QT_L, "$nox_arena_create", [QT_L], ["%rt"])\n                cg.fn_arena = ah\n            empty_list', '                call(cg, ah, QT_L, "$nox_arena_new", [QT_L], ["%rt"])\n                cg.fn_arena = ah\n            empty_list'),
     ("slot-flag", CG, "        cg.lv_stk[i] = str_in(cg.st_names, cg.lv_name[i])", "        cg.lv_stk[i] = False"),
     ("ga-flag", CG, "                cg.lv_ga[i] = cg.ga_h[g]", "                pass"),
-    ("decl-skip-stack", CG, "        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)", "        if is_heap_managed(cg.lv_heap[li]) and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)"),
-    ("relall-skip-stack", CG, "and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)\n        elif", "and not cg.lv_param[li] and cg.lv_ga[li] == \"\":\n            release_local_slot(cg, li)\n        elif"),
+    ("decl-skip-stack", CG, "        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == \"\" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)", "        if is_heap_managed(cg.lv_heap[li]) and cg.lv_ga[li] == \"\" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)"),
+    ("relall-skip-stack", CG, "and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == \"\" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)\n        elif", "and not cg.lv_param[li] and cg.lv_ga[li] == \"\" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)\n        elif"),
     ("list-stack-site", CG, "        t = cg.st_slot[si]\n", "        t = new_temp(cg)\n"),
     ("list-arena-site", CG, "call(cg, t, QT_L, \"$nox_arena_alloc\", [QT_L, QT_L], [cg.ar_h[ai], str(payload)])", "call(cg, t, QT_L, \"$nox_rc_alloc\", [QT_L, QT_L], [\"%rt\", str(payload)])"),
     ("empty-arena", CG, "    if ga != \"\":\n        call(cg, r, QT_L, \"$nox_arena_alloc\"", "    if False:\n        call(cg, r, QT_L, \"$nox_arena_alloc\""),
@@ -388,7 +388,6 @@ MUTANTS = [
     ("app-field", CG, "                        recv = new_temp(cg)", "                        recv = \"\"\n                        new_temp(cg)"),
     ("app-field-load", CG, "    if recv != \"\":\n        lst = new_temp(cg)", "    if False:\n        lst = new_temp(cg)"),
     ("conv-elem", CG, "    target: int = elem_value_qt(target0)", "    target: int = target0"),
-    ("field-list", CG, "and ft.heap != HK_CLASS and ft.heap != HK_LIST:", "and ft.heap != HK_CLASS:"),
     # 4.4b-2d-3a (v2.2.140): sözlük değişmez/yerelleri, hedef tipli `{}`, `d[k]` (satır içi yoklama + `KeyError`), `len(d)`.
     ("dict-shared-off", CG, "DICT_SHARED_OFF: int = 106", "DICT_SHARED_OFF: int = 105"),
     ("dict-probe-cmp", CG, '    op2(cg, inr, QT_W, "cultl", li, ln)', '    op2(cg, inr, QT_W, "csltl", li, ln)'),
@@ -563,7 +562,7 @@ MUTANTS = [
     ('ih-apm', CG, '                    cg.apm.append(mk)\n                    mvd = True', '                    mvd = True'),
     ('ih-moved-release', CG, '        release_value_if_set(cg, cur, s.p_ti[i])\n', '        pass\n'),
     ('ih-mark', CG, '    apm_n: int = len(cg.apm)\n    mark_move_sites(cg, body)\n', '    apm_n: int = len(cg.apm)\n'),
-    ('ih-rel-stk', CG, '        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li]:', '        if cg.lv_param[li]:'),
+    ('ih-rel-stk', CG, '        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li] or cg.lv_bf[li]:', '        if cg.lv_param[li]:'),
     ('ih-ret-retain', CG, '        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False\n        v: Val = convert(cg, v0, cg.inl_rqt)', '        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False\n        v: Val = convert(cg, v0, cg.inl_rqt)'),
     ('ih-loc-ti', CG, '        cg.lv_ti[k] = s.l_ti[i]\n', '        pass\n'),
     ('ih-move-store', CG, '                store_imm_l(cg, 0, cg.lv_slot[li])\n                mc_invalidate_slot(cg, cg.lv_slot[li])\n                return v', '                return v'),
@@ -612,8 +611,8 @@ MUTANTS = [
     # `Channel[T](n)`, `Task`/`Channel` yerellerinin yaşamı, eşzamansız modülde eşitlik işlevleri. Eklenmedi: `check_async_crossing`/`spawn_ok`
     # (yalnız `u_*` kapısında görünür), `ThreadChannel`/`join` (kapsam dışı), kurucu değerinin `elem_is_str`i (değer hep tipli yerele bağlanır; eşdeğer).
     ('as-zero-slot', CG, '        if (is_heap_managed(cg.lv_heap[i]) or is_non_arc_handle(cg.lv_heap[i])) and not cg.lv_param[i]:', '        if is_heap_managed(cg.lv_heap[i]) and not cg.lv_param[i]:'),
-    ('as-assign-destroy', CG, '        elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "":\n            destroy_non_arc_slot(cg, ti)', '        elif False:\n            destroy_non_arc_slot(cg, ti)'),
-    ('as-release-all', CG, '        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":\n            destroy_non_arc_slot(cg, li)\n\n', '\n'),
+    ('as-assign-destroy', CG, '        elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:\n            destroy_non_arc_slot(cg, ti)', '        elif False:\n            destroy_non_arc_slot(cg, ti)'),
+    ('as-release-all', CG, '        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:\n            destroy_non_arc_slot(cg, li)\n\n', '\n'),
     ('as-alias-retain', CG, '    elif not v.fresh and is_aliasing_expr(cg, e) and is_spawn_rc(cg, v.heap):\n        retain_non_arc(cg, v.text, v.heap)', '    elif False:\n        retain_non_arc(cg, v.text, v.heap)'),
     ('as-slot-zero', CG, '    destroy_non_arc(cg, p, cg.lv_heap[li])\n    store_imm_l(cg, 0, cg.lv_slot[li])', '    destroy_non_arc(cg, p, cg.lv_heap[li])'),
     ('sp-str-retain', CG, '        if av.heap == HK_STR:\n            emit_inline_retain(cg, av.text, HK_STR)', '        if False:\n            emit_inline_retain(cg, av.text, HK_STR)'),
@@ -691,4 +690,15 @@ MUTANTS = [
     ('cl-init-guard', CG, '        if args >= 0 and not cg.in_clone:', '        if args >= 0:'),
     ('cl-needed', CG, '                if str_in(cg.defined, fs) and not str_in(done, fs):', '                if not str_in(done, fs):'),
     ('cl-init-loop', CG, '            if str_in(cg.defined, cs) and not str_in(done, cs):', '            if False:'),
+    # Tur A: sözlük alanı okuma, `int()`/`float()`, GG.12 ve takma ad ödünç yerelleri (işaretleme + bildirim/bırakma etkileri).
+    # Eklenmedi: `extern` yığın argümanı/dönüşü ve dekoratör kısıtının kalkması (fikstürde `extern` yok; korpus kapısı 1550+ siteyle kapsar).
+    ('ra-field-dict', CG, '    if ft.heap == HK_CLOSURE or ft.heap == HK_BOXED', '    if ft.heap == HK_DICT or ft.heap == HK_CLOSURE or ft.heap == HK_BOXED'),
+    ('ra-int-extuw', CG, '                op1(cg, t, QT_L, "extuw", v.text)', '                op1(cg, t, QT_L, "extsw", v.text)'),
+    ('ra-int-trunc', CG, '            r: Val = convert(cg, v, QT_L)\n', '            r: Val = v\n'),
+    ('ra-float-int', CG, '        return convert(cg, v, QT_D)\n    r3: Val', '        return v\n    r3: Val'),
+    ('ra-parse-jnz', CG, '    jnz(cg, vt, ol, el)\n', '    jnz(cg, vt, el, ol)\n'),
+    ('ra-bf-field', CG, '    if cls != "":\n        mark_borrowed_field(cg, body, body)\n', ''),
+    ('ra-bf-alias', CG, '        mark_borrowed_alias(cg, body, body, rsa)\n', '        pass\n'),
+    ('ra-bf-retain', CG, '        if not cg.lv_bf[li]:\n            v00 = retain_if_aliasing(cg, ve, v00)', '        if True:\n            v00 = retain_if_aliasing(cg, ve, v00)'),
+    ('ra-bf-release', CG, 'and cg.lv_ga[li] == "" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)\n        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li]', 'and cg.lv_ga[li] == "":\n            release_local_slot(cg, li)\n        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li]'),
 ]

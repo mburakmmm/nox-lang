@@ -286,6 +286,8 @@ class Cg:
     lv_ga: list[str]
     # `LocalDecl.loop_var` (`for x in xs` döngü değişkeni; `unifyLoopVarLocals`).
     lv_loop: list[bool]
+    # Tur A: `VarInfo.borrowed_field` (GG.12 `self.alan` anlık kopyası / salt-okur işlevde parametre alanı takma adı): retain/release yok.
+    lv_bf: list[bool]
     # 4.4c-3 `registerLocalStackSlots`: yığın inşa siteleri (`stack_construct_sites`: liste değişmezi/kurucu çağrısı düğümü -> yuva), arena siteleri
     # (`arena_local_construct_sites`), `stack_local_names`, `growable_arena_names`, işlev arenası (`function_arena`, "" = yok), parametre kaçış analizi.
     st_key: list[int]
@@ -462,6 +464,7 @@ class Cg:
         self.lv_stk = []
         self.lv_ga = []
         self.lv_loop = []
+        self.lv_bf = []
         self.st_key = []
         self.st_slot = []
         self.ar_key = []
@@ -1931,6 +1934,62 @@ def user_fn_name(cg: Cg, name: str) -> str:
         return "nox_user_" + name
     return name
 
+# `int(x)`/`float(x)` (`calls.genCall` yerleşik dalı): sayısal kaynak dönüştürülür (`int(float)` sıfıra doğru, `int(bool)` `extuw`); `str` kaynak
+# `genParseOrRaise` ile ayrıştırılır (geçersizse `ValueError`). Sabit genişlikli kaynak (`genNarrowingCast`) kapsam dışı.
+def gen_int_float(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 1:
+        raise unsup(cg, "call:builtin-arity")
+    ae: int = stmt_at(a, args, 0)
+    v: Val = gen_expr(cg, ae)
+    if v.fixed >= 0:
+        raise unsup(cg, "call:builtin-fixed")
+    if name == "int":
+        if v.qt == QT_D:
+            r: Val = convert(cg, v, QT_L)
+            release_if_temporary(cg, ae, v)
+            return r
+        if v.heap == HK_NONE:
+            if v.qt == QT_W:
+                t: str = new_temp(cg)
+                op1(cg, t, QT_L, "extuw", v.text)
+                return val_s(t, QT_L)
+            return v
+        r2: Val = gen_parse_or_raise(cg, ae, v, "nox_str_is_valid_int", "nox_str_to_int", QT_L, "int(): invalid number format")
+        release_if_temporary(cg, ae, v)
+        return r2
+    if v.heap == HK_NONE:
+        if v.qt == QT_D:
+            return v
+        return convert(cg, v, QT_D)
+    r3: Val = gen_parse_or_raise(cg, ae, v, "nox_str_is_valid_float", "nox_str_to_float", QT_D, "float(): invalid number format")
+    release_if_temporary(cg, ae, v)
+    return r3
+
+# `genParseOrRaise`
+def gen_parse_or_raise(cg: Cg, ae: int, v: Val, valid_fn: str, conv_fn: str, rq: int, msg: str) -> Val:
+    vt: str = new_temp(cg)
+    call(cg, vt, QT_W, "$" + valid_fn, [QT_L], [v.text])
+    el: str = new_label(cg, "parse_err")
+    ol: str = new_label(cg, "parse_ok")
+    jnz(cg, vt, ol, el)
+    label(cg, el)
+    release_if_temporary(cg, ae, v)
+    mv: Val = Val(emit_string_literal_text(cg, msg), QT_L, HK_STR)
+    mv.pinned = True
+    ci: int = rc_cls(cg, "ValueError")
+    if ci < 0:
+        raise unsup(cg, "call:no-valueerror")
+    eo: Val = construct_from_values(cg, "ValueError", cg.cis[ci], -1, [mv], "", "")
+    exc_line_store(cg, eo.text, "ValueError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", eo.text, str(cg.raise_line)])
+    emit_propagate_body(cg)
+    label(cg, ol)
+    rt_: str = new_temp(cg)
+    call(cg, rt_, rq, "$" + conv_fn, [QT_L], [v.text])
+    return val_s(rt_, rq)
+
 def gen_call(cg: Cg, c: int) -> Val:
     a: Ast = cg.a
     callee: int = a.n[c + 0]
@@ -1943,8 +2002,10 @@ def gen_call(cg: Cg, c: int) -> Val:
     name: str = ast_name(cg, callee, 1)
     if name == "len":
         return gen_len(cg, c)
+    if name == "int" or name == "float":
+        return gen_int_float(cg, c, name)
     if is_call_builtin(name):
-        raise unsup(cg, "call:builtin")
+        raise unsup(cg, "call:builtin:" + name)
     if ci_find(cg, name) >= 0:
         return gen_construct(cg, c, name)
     ed: int = rc_get(cg.ext_ed, str_sym(cg, name))
@@ -3896,8 +3957,9 @@ def gen_field_read(cg: Cg, att: int) -> Val:
     if fi < 0:
         raise unsup(cg, "field:unknown")
     ft: TI = info.f_ti[fi]
-    if ft.heap != HK_NONE and ft.heap != HK_STR and ft.heap != HK_CLASS and ft.heap != HK_LIST:
-        raise unsup(cg, "field:heap-kind")
+    # Tur A: sözlük ve görev/kanal alanları da düz yükleme (`genFieldRead` türden bağımsız); kapanış/kutulu alanlar kapsam dışı.
+    if ft.heap == HK_CLOSURE or ft.heap == HK_BOXED or ft.heap == HK_TASK_LOCAL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TYPED_PTR:
+        raise unsup(cg, "field:heap-kind:" + str(ft.heap))
     addr: str = new_temp(cg)
     op2imm(cg, addr, QT_L, "add", obj.text, info.f_off[fi])
     res: str = new_temp(cg)
@@ -4880,12 +4942,13 @@ def call_val_heap(cg: Cg, t: TI) -> int:
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
 # Extern çağrısı argüman/dönüş tipi: skaler ve `str` (yığın değerli extern argümanı FFI kaçış/retain kuralları ister).
 def extern_ty(cg: Cg, heap: int) -> None:
-    if heap != HK_NONE and heap != HK_STR:
-        raise unsup(cg, "inline:heap-kind")
+    # Tur A: `genExternCallEmit` türden bağımsızdır (değer olduğu gibi geçer, geçici argüman çağrı sonrası bırakılır); kapanış/kutulu/tutamaç kapsam dışı.
+    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_DICT and heap != HK_CLASS:
+        raise unsup(cg, "extern:heap-kind:" + str(heap))
 
 def inline_ty(cg: Cg, heap: int) -> None:
     if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT:
-        raise unsup(cg, "inline:heap-kind")
+        raise unsup(cg, "inline:heap-kind:" + str(heap))
 
 # `genExprForTarget` (4.4a-2 alt kümesi): yığın hedefe çıplak `None` -> `"0"`; aksi halde `genExpr`.
 def gen_arg_for_target(cg: Cg, e: int, t: TI) -> Val:
@@ -4993,7 +5056,8 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     release_temporary_args(cg, args, vals)
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
-    return Val(res, rt.qt, rh)
+    # Dönen liste/sınıf/sözlük değerinin eleman/sınıf/sözlük betimleyicisi (ARC izlemesi) korunur.
+    return val_of_ti(res, rt)
 
 # `exceptions.emitPendingQuery` (64-bit hosted yerel hedef: çalışma zamanı sıcak bloğu satır içi okunur; fiber etkinse `nox_exception_pending`).
 RT_HOT_PENDING_BACK: int = 64
@@ -5349,6 +5413,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     sk: list[bool] = cg.lv_stk
     sg: list[str] = cg.lv_ga
     sl: list[bool] = cg.lv_loop
+    sbf: list[bool] = cg.lv_bf
     n1: list[str] = []
     n2: list[str] = []
     n3: list[int] = []
@@ -5369,6 +5434,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_ga = n9
     n10: list[bool] = []
     cg.lv_loop = n10
+    n11: list[bool] = []
+    cg.lv_bf = n11
     collect_locals(cg, sl_at(a, fd, 8))
     cn: list[str] = cg.lv_name
     cq: list[int] = cg.lv_qt
@@ -5385,6 +5452,7 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_stk = sk
     cg.lv_ga = sg
     cg.lv_loop = sl
+    cg.lv_bf = sbf
     for i in range(len(cn)):
         inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
@@ -5446,6 +5514,7 @@ def lv_push(cg: Cg, name: str, slot: str, qt: int, heap: int, is_param: bool, pi
     cg.lv_stk.append(False)
     cg.lv_ga.append("")
     cg.lv_loop.append(False)
+    cg.lv_bf.append(False)
 
 def lv_truncate(cg: Cg, n: int) -> None:
     while len(cg.lv_name) > n:
@@ -5459,6 +5528,7 @@ def lv_truncate(cg: Cg, n: int) -> None:
         cg.lv_stk.pop()
         cg.lv_ga.pop()
         cg.lv_loop.pop()
+        cg.lv_bf.pop()
 
 # GG.14 `exprAlwaysProducesPinnedString`: dize değişmezi ya da (derinlik <= 2) tüm `return`leri öyle olan bir işlev çağrısı.
 def always_pinned_str(cg: Cg, e: int, depth: int) -> bool:
@@ -5525,7 +5595,7 @@ def release_named_locals_except(cg: Cg, names: list[str], exc: str) -> None:
                 store_imm_l(cg, 0, cg.lv_slot[li])
             continue
         # `releaseOneLocalIfManaged`: parametre, arena ve yığın yerelleri bireysel bırakılmaz.
-        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li]:
+        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li] or cg.lv_bf[li]:
             continue
         if is_heap_managed(cg.lv_heap[li]):
             release_local_slot(cg, li)
@@ -6376,10 +6446,13 @@ def gen_stmt(cg: Cg, st: int) -> None:
     if tag == 1:
         li: int = lv_find(cg, ast_name(cg, pay, 0))
         ve: int = a.n[pay + 3]
-        v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_local(cg, ve, li)), cg.lv_qt[li])
-        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+        v00: Val = gen_expr_for_local(cg, ve, li)
+        if not cg.lv_bf[li]:
+            v00 = retain_if_aliasing(cg, ve, v00)
+        v: Val = convert(cg, v00, cg.lv_qt[li])
+        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:
             release_local_slot(cg, li)
-        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:
             destroy_non_arc_slot(cg, li)
         store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
         mc_invalidate_slot(cg, cg.lv_slot[li])
@@ -6406,9 +6479,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
             return
         ae: int = a.n[pay + 1]
         av: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_local(cg, ae, ti)), cg.lv_qt[ti])
-        if is_heap_managed(cg.lv_heap[ti]):
+        if is_heap_managed(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
             release_local_slot(cg, ti)
-        elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "":
+        elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
             destroy_non_arc_slot(cg, ti)
         store(cg, cg.lv_qt[ti], av.text, cg.lv_slot[ti])
         mc_invalidate_slot(cg, cg.lv_slot[ti])
@@ -6491,6 +6564,7 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_stk.append(False)
     cg.lv_ga.append("")
     cg.lv_loop.append(False)
+    cg.lv_bf.append(False)
 
 # `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
 # (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
@@ -6509,9 +6583,9 @@ def release_all_locals_except(cg: Cg, exc: str) -> None:
         if exc != "" and cg.lv_name[i] == exc:
             continue
         li: int = lv_find(cg, cg.lv_name[i])
-        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+        if is_heap_managed(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:
             release_local_slot(cg, li)
-        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:
             destroy_non_arc_slot(cg, li)
 
 # `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
@@ -6580,7 +6654,7 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
         if li >= 0:
             ls: bool = int_in(cg.mv_sites, e)
             ps_: bool = int_in(cg.apm, e)
-            if (ls or ps_) and not v.fresh and is_heap_managed(v.heap) and v.heap != HK_BOXED and cg.lv_ga[li] == "" and not cg.lv_stk[li] and (ps_ or not cg.lv_param[li]):
+            if (ls or ps_) and not v.fresh and is_heap_managed(v.heap) and v.heap != HK_BOXED and cg.lv_ga[li] == "" and not cg.lv_stk[li] and not cg.lv_bf[li] and (ps_ or not cg.lv_param[li]):
                 store_imm_l(cg, 0, cg.lv_slot[li])
                 mc_invalidate_slot(cg, cg.lv_slot[li])
                 return v
@@ -6593,7 +6667,7 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
 # `tryGenStrAppendAssign`: `s = s + a + b ...` (sağ parçalar `s`yi anmıyorsa) -> `nox_str_append` zinciri yuvada.
 def try_str_append(cg: Cg, li: int, pay: int) -> bool:
     a: Ast = cg.a
-    if cg.lv_heap[li] != HK_STR:
+    if cg.lv_heap[li] != HK_STR or cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li] or cg.lv_bf[li]:
         return False
     val: int = a.n[pay + 1]
     rights: list[int] = []
@@ -10450,6 +10524,8 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     cg.lv_ga = lga
     llp: list[bool] = []
     cg.lv_loop = llp
+    lbf_: list[bool] = []
+    cg.lv_bf = lbf_
     cg.promo = [0]
     cg.mv_sites = []
     cg.apm = []
@@ -10898,6 +10974,8 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     cg.lv_ga = lga
     llp: list[bool] = []
     cg.lv_loop = llp
+    lbf_: list[bool] = []
+    cg.lv_bf = lbf_
     cg.promo = [0]
     cg.mv_sites = []
     cg.apm = []
@@ -11021,6 +11099,8 @@ def reset_fn_state(cg: Cg) -> None:
     cg.lv_ga = lga
     llp: list[bool] = []
     cg.lv_loop = llp
+    lbf_: list[bool] = []
+    cg.lv_bf = lbf_
     cg.mv_sites = []
     cg.apm = []
     sts: list[IS] = []
@@ -11202,38 +11282,6 @@ def gen_fn_return(cg: Cg, e: int) -> None:
         ret(cg, False, "")
     label(cg, new_label(cg, "after_return"))
 
-# `markBorrowedAliasLocals` adayı var mı: salt-okur işlevde sınıf parametresinin alanından bildirilen yerel (`x: T = p.alan`). Nox'ta henüz yok.
-def has_param_attr_decl(cg: Cg, s: int, ps: int) -> bool:
-    a: Ast = cg.a
-    for i in range(pky(s)):
-        kn: int = a.n[stmt_at(a, s, i) + 0]
-        tag: int = a.n[kn]
-        if tag == 17 or tag == 18 or tag == 19:
-            continue
-        pay: int = a.n[kn + 1]
-        if tag == 1:
-            ve: int = a.n[pay + 3]
-            if a.n[ve] == 9:
-                return True
-        elif tag == 4:
-            if has_param_attr_decl(cg, sl_at(a, pay, 1), ps):
-                return True
-            ecs: int = sl_at(a, pay, 3)
-            for j in range(pky(ecs)):
-                if has_param_attr_decl(cg, sl_at(a, stmt_at(a, ecs, j), 1), ps):
-                    return True
-            if a.n[pay + 5] != -4611686018427387904 and has_param_attr_decl(cg, sl_at(a, pay, 5), ps):
-                return True
-        elif tag == 5:
-            if has_param_attr_decl(cg, sl_at(a, pay, 1), ps):
-                return True
-        elif tag == 6:
-            if has_param_attr_decl(cg, sl_at(a, pay, 3), ps):
-                return True
-        elif tag == 13:
-            return True
-    return False
-
 def body_has_kind(cg: Cg, s: int, kind: int) -> bool:
     a: Ast = cg.a
     for i in range(pky(s)):
@@ -11275,48 +11323,13 @@ def body_has_kind(cg: Cg, s: int, kind: int) -> bool:
 def gen_function(cg: Cg, fd: int) -> None:
     gen_fn_body(cg, fd, "", False)
 
-# GG.12 `markBorrowedFieldLocals` adayı: `x: <yığın tipi> = self.alan` (iç içe bloklar dahil; `with`/`lowlevel` muhafazakâr). Nox'ta henüz yok.
-def has_self_field_decl(cg: Cg, s: int) -> bool:
-    a: Ast = cg.a
-    for i in range(pky(s)):
-        kn: int = a.n[stmt_at(a, s, i) + 0]
-        tag: int = a.n[kn]
-        if tag == 17 or tag == 18 or tag == 19:
-            continue
-        pay: int = a.n[kn + 1]
-        if tag == 1:
-            ve: int = a.n[pay + 3]
-            if a.n[ve] == 9:
-                ob: int = a.n[a.n[ve + 1] + 0]
-                if a.n[ob] == 5 and ast_name(cg, ob, 1) == "self":
-                    if is_heap_managed(resolve_type(cg, a.n[pay + 2]).heap):
-                        return True
-        elif tag == 4:
-            if has_self_field_decl(cg, sl_at(a, pay, 1)):
-                return True
-            ecs: int = sl_at(a, pay, 3)
-            for j in range(pky(ecs)):
-                if has_self_field_decl(cg, sl_at(a, stmt_at(a, ecs, j), 1)):
-                    return True
-            if a.n[pay + 5] != -4611686018427387904 and has_self_field_decl(cg, sl_at(a, pay, 5)):
-                return True
-        elif tag == 5:
-            if has_self_field_decl(cg, sl_at(a, pay, 1)):
-                return True
-        elif tag == 6:
-            if has_self_field_decl(cg, sl_at(a, pay, 3)):
-                return True
-        elif tag == 13 or tag == 21 or tag == 14:
-            return True
-    return False
-
 # `genFunction` (`cls` = "") ve `genMethod` (`cls` = sınıf: ilk parametre `self` sınıf tipli, sembol `<Sınıf>_<metod>`).
 def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     a: Ast = cg.a
     if a.n[fd + 10] != 0:
         raise unsup(cg, "fn:async")
-    if pky(sl_at(a, fd, 11)) > 0:
-        raise unsup(cg, "fn:decorated")
+    # Tur A: dekoratörler (`@capability.requires`, `@export`, kullanıcı dekoratörleri) gövde kod üretimini değiştirmez (Zig `genFunction` onlara bakmaz;
+    # sembol adı `link_name` ile gelir); yansıma tabloları ayrı öğelerdir.
     if not cg.ca_ok:
         raise unsup(cg, "fn:analysis")
     body: int = sl_at(a, fd, 8)
@@ -11331,13 +11344,9 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     if cls != "":
         sym = cls + "_" + name
         p0 = 1
-        if has_self_field_decl(cg, body):
-            raise unsup(cg, "method:borrowed-field")
     j: int = ca_find(cg, cg.ca, name)
     if cls != "":
         j = ca_find(cg, cg.ca, sym)
-    if j >= 0 and cg.ca.ro[j] and has_param_attr_decl(cg, body, ps):
-        raise unsup(cg, "fn:borrowed-alias")
     # B1/I6 tüketen klon (`genFunctionConsuming`/`genMethodConsuming`/`genConsumingInitClone`): sembol `_c`; tüketilen parametrelerin taşıma
     # siteleri etkin (`active_param_moves`); `__init__` dışında tüketilen parametreler sahipli yerel olur.
     cflags: str = ""
@@ -11386,6 +11395,12 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         stmts.append(stmt_at(a, body, i))
     for i in range(len(stmts)):
         collect_local_stmt(cg, stmts[i])
+    if cls != "":
+        mark_borrowed_field(cg, body, body)
+    if j >= 0 and cg.ca.ro[j] and not has_nested_fd(cg, body):
+        rsa: list[str] = []
+        collect_reassigned(cg, body, rsa)
+        mark_borrowed_alias(cg, body, body, rsa)
     mark_move_sites(cg, body)
     func_header_start(cg, rt.qt, "$" + sym)
     func_param(cg, QT_L, "%rt", True)
@@ -11440,6 +11455,309 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     func_end(cg)
     cg.in_fn = False
     cg.in_clone = False
+
+# ---- Tur A: GG.12 (`optimizations.markBorrowedFieldLocals`/`selfFieldSnapshotEligible`) ve v1.142.15 (`markBorrowedAliasLocals`/
+# `aliasBorrowEligible`) ödünç alan yerelleri — birebir. ----
+# `exprMentionsName`
+def mentions_name(cg: Cg, e: int, name: str) -> bool:
+    cg.scan_b = utf8_bytes(name)
+    return expr_uses(cg, e, 2)
+
+# `nameUsedUnsafely`: `for x in <ad>:` doğrudan iterable dışında herhangi bir kullanım; iç içe `def` hep güvensiz.
+def name_unsafe(cg: Cg, s: int, name: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 1:
+            if mentions_name(cg, a.n[p + 3], name):
+                return True
+        elif tag == 3:
+            if mentions_name(cg, a.n[p + 0], name) or mentions_name(cg, a.n[p + 1], name):
+                return True
+        elif tag == 0 or tag == 12 or tag == 20:
+            if mentions_name(cg, p, name):
+                return True
+        elif tag == 11:
+            if p >= 0 and mentions_name(cg, p, name):
+                return True
+        elif tag == 4:
+            if mentions_name(cg, a.n[p + 0], name) or name_unsafe(cg, sl_at(a, p, 1), name):
+                return True
+            ecs: int = sl_at(a, p, 3)
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                if mentions_name(cg, a.n[ec + 0], name) or name_unsafe(cg, sl_at(a, ec, 1), name):
+                    return True
+            if a.n[p + 5] != -4611686018427387904 and name_unsafe(cg, sl_at(a, p, 5), name):
+                return True
+        elif tag == 5:
+            if mentions_name(cg, a.n[p + 0], name) or name_unsafe(cg, sl_at(a, p, 1), name):
+                return True
+        elif tag == 6:
+            it: int = a.n[p + 2]
+            direct: bool = a.n[it] == 5 and ast_name(cg, it, 1) == name
+            if not direct and mentions_name(cg, it, name):
+                return True
+            if name_unsafe(cg, sl_at(a, p, 3), name):
+                return True
+        elif tag == 13:
+            if name_unsafe(cg, sl_at(a, p, 0), name):
+                return True
+            xcs: int = sl_at(a, p, 2)
+            for x in range(pky(xcs)):
+                if name_unsafe(cg, sl_at(a, stmt_at(a, xcs, x), 4), name):
+                    return True
+            if a.n[p + 4] != -4611686018427387904 and name_unsafe(cg, sl_at(a, p, 4), name):
+                return True
+        elif tag == 14:
+            if name_unsafe(cg, sl_at(a, p, 0), name):
+                return True
+        elif tag == 21:
+            if mentions_name(cg, a.n[p + 0], name) or name_unsafe(cg, sl_at(a, p, 3), name):
+                return True
+        elif tag == 7:
+            return True
+        elif tag == 22:
+            if call_mentions(cg, a.n[p + 0], name):
+                return True
+    return False
+
+def call_mentions(cg: Cg, c: int, name: str) -> bool:
+    cg.scan_b = utf8_bytes(name)
+    if expr_uses(cg, cg.a.n[c + 0], 2):
+        return True
+    args: int = sl_at(cg.a, c, 1)
+    for i in range(pky(args)):
+        if expr_uses(cg, stmt_at(cg.a, args, i), 2):
+            return True
+    return False
+
+# `fieldReassignedInBody` (iç içe `def` hep "atanmış").
+def field_reassigned(cg: Cg, s: int, field: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 3:
+            tg: int = a.n[p + 0]
+            if a.n[tg] == 9:
+                at: int = a.n[tg + 1]
+                ob: int = a.n[at + 0]
+                if a.n[ob] == 5 and ast_name(cg, ob, 1) == "self" and ast_name(cg, at, 1) == field:
+                    return True
+        elif tag == 7:
+            return True
+        else:
+            for sub in sub_bodies(cg, kn):
+                if field_reassigned(cg, sub, field):
+                    return True
+    return False
+
+# Bir deyimin alt gövdeleri (if/elif/else, while, for, try/except/finally, lowlevel, with).
+def sub_bodies(cg: Cg, kn: int) -> list[int]:
+    a: Ast = cg.a
+    tag: int = a.n[kn]
+    p: int = a.n[kn + 1]
+    out: list[int] = []
+    if tag == 4:
+        out.append(sl_at(a, p, 1))
+        ecs: int = sl_at(a, p, 3)
+        for j in range(pky(ecs)):
+            out.append(sl_at(a, stmt_at(a, ecs, j), 1))
+        if a.n[p + 5] != -4611686018427387904:
+            out.append(sl_at(a, p, 5))
+    elif tag == 5:
+        out.append(sl_at(a, p, 1))
+    elif tag == 6:
+        out.append(sl_at(a, p, 3))
+    elif tag == 13:
+        out.append(sl_at(a, p, 0))
+        xcs: int = sl_at(a, p, 2)
+        for x in range(pky(xcs)):
+            out.append(sl_at(a, stmt_at(a, xcs, x), 4))
+        if a.n[p + 4] != -4611686018427387904:
+            out.append(sl_at(a, p, 4))
+    elif tag == 14:
+        out.append(sl_at(a, p, 0))
+    elif tag == 21:
+        out.append(sl_at(a, p, 3))
+    return out
+
+# `nameReassignedAfterDecl`
+def name_reassigned_after(cg: Cg, s: int, name: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 3:
+            tg: int = a.n[p + 0]
+            if a.n[tg] == 5 and ast_name(cg, tg, 1) == name:
+                return True
+        elif tag == 6:
+            if ast_name(cg, p, 0) == name or name_reassigned_after(cg, sl_at(a, p, 3), name):
+                return True
+        elif tag == 13:
+            if name_reassigned_after(cg, sl_at(a, p, 0), name):
+                return True
+            xcs: int = sl_at(a, p, 2)
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + 2] != -4611686018427387904 and ast_name(cg, xc, 2) == name:
+                    return True
+                if name_reassigned_after(cg, sl_at(a, xc, 4), name):
+                    return True
+            if a.n[p + 4] != -4611686018427387904 and name_reassigned_after(cg, sl_at(a, p, 4), name):
+                return True
+        elif tag == 21:
+            if a.n[p + 1] != -4611686018427387904 and ast_name(cg, p, 1) == name:
+                return True
+            if name_reassigned_after(cg, sl_at(a, p, 3), name):
+                return True
+        elif tag == 7:
+            return True
+        else:
+            for sub in sub_bodies(cg, kn):
+                if name_reassigned_after(cg, sub, name):
+                    return True
+    return False
+
+# `varDeclCountForName`
+def vd_count(cg: Cg, s: int, name: str) -> int:
+    a: Ast = cg.a
+    n: int = 0
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        if tag == 1:
+            if ast_name(cg, a.n[kn + 1], 0) == name:
+                n = n + 1
+        else:
+            for sub in sub_bodies(cg, kn):
+                n = n + vd_count(cg, sub, name)
+    return n
+
+# `nameReturnedBare`
+def name_returned_bare(cg: Cg, s: int, name: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == 11:
+            if p >= 0 and a.n[p] == 5 and ast_name(cg, p, 1) == name:
+                return True
+        else:
+            for sub in sub_bodies(cg, kn):
+                if name_returned_bare(cg, sub, name):
+                    return True
+    return False
+
+def lv_first(cg: Cg, name: str) -> int:
+    for i in range(len(cg.lv_name)):
+        if cg.lv_name[i] == name:
+            return i
+    return -1
+
+# `markBorrowedFieldLocals` (metodlarda): uygun `x = self.alan` bildiriminin İLK eşleşen yereli ödünç.
+def mark_borrowed_field(cg: Cg, s: int, full: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        if tag == 1:
+            vd: int = a.n[kn + 1]
+            if self_field_eligible(cg, vd, full):
+                k: int = lv_first(cg, ast_name(cg, vd, 0))
+                if k >= 0:
+                    cg.lv_bf[k] = True
+        else:
+            for sub in sub_bodies(cg, kn):
+                mark_borrowed_field(cg, sub, full)
+
+# `selfFieldSnapshotEligible`
+def self_field_eligible(cg: Cg, vd: int, full: int) -> bool:
+    a: Ast = cg.a
+    ve: int = a.n[vd + 3]
+    if a.n[ve] != 9:
+        return False
+    at: int = a.n[ve + 1]
+    ob: int = a.n[at + 0]
+    if a.n[ob] != 5 or ast_name(cg, ob, 1) != "self":
+        return False
+    si: int = lv_find(cg, "self")
+    if si < 0 or cg.lv_heap[si] != HK_CLASS or not cg.lv_param[si]:
+        return False
+    name: str = ast_name(cg, vd, 0)
+    if vd_count(cg, full, name) != 1:
+        return False
+    if field_reassigned(cg, full, ast_name(cg, at, 1)):
+        return False
+    if name_reassigned_after(cg, full, name):
+        return False
+    return not name_unsafe(cg, full, name)
+
+# `markBorrowedAliasLocals`/`markAliasStmts` (salt-okur işlev/metod; `with`/`lowlevel` gövdelerine girilmez).
+def mark_borrowed_alias(cg: Cg, s: int, full: int, rs: list[str]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        if tag == 1:
+            vd: int = a.n[kn + 1]
+            if alias_eligible(cg, vd, full, rs):
+                k: int = lv_find(cg, ast_name(cg, vd, 0))
+                if k >= 0:
+                    cg.lv_bf[k] = True
+        elif tag == 21 or tag == 14:
+            continue
+        else:
+            for sub in sub_bodies(cg, kn):
+                mark_borrowed_alias(cg, sub, full, rs)
+
+# `aliasBorrowEligible`: `x = p.a.b` (kök yeniden atanmayan sınıf parametresi), `x` tek bildirimli yığın yereli, yeniden atanmaz, çıplak döndürülmez.
+def alias_eligible(cg: Cg, vd: int, full: int, rs: list[str]) -> bool:
+    a: Ast = cg.a
+    ve: int = a.n[vd + 3]
+    if a.n[ve] != 9:
+        return False
+    r: int = ve
+    while a.n[r] == 9:
+        r = a.n[a.n[r + 1] + 0]
+    if a.n[r] != 5:
+        return False
+    rn: str = ast_name(cg, r, 1)
+    if str_in(rs, rn):
+        return False
+    ri: int = lv_find(cg, rn)
+    if ri < 0 or not cg.lv_param[ri] or cg.lv_heap[ri] != HK_CLASS:
+        return False
+    name: str = ast_name(cg, vd, 0)
+    di: int = lv_find(cg, name)
+    if di < 0 or cg.lv_param[di] or not is_heap_managed(cg.lv_heap[di]):
+        return False
+    if vd_count(cg, full, name) != 1:
+        return False
+    if name_reassigned_after(cg, full, name):
+        return False
+    return not name_returned_bare(cg, full, name)
 
 # Modül işlevleri (`genFunction`): generic şablonlar hariç üst düzey `def`ler + denetleyici örneklemeleri; her biri kendi anlık görüntüsüyle.
 def gen_functions(cg: Cg, body: int) -> None:

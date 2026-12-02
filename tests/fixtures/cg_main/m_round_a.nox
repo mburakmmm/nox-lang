@@ -1,0 +1,72 @@
+# Selfhost tur A: sözlük alanı okuma (`genFieldRead` türden bağımsız), `int()`/`float()` (sayısal dönüşüm, `int(bool)` `extuw`, `str` ayrıştırma +
+# `ValueError`), dekoratörlü işlev (kod üretimini değiştirmez), GG.12 `x = self.alan` ödünç yereli (yalnız `for` ile gezilir) ve salt-okur işlevde
+# parametre alanı takma adı (`markBorrowedAliasLocals`).
+class ZaReg:
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {"a": 1, "b": 2}
+        self.items: list[int] = [1, 2, 3]
+
+    def get(self, k: str) -> int:
+        return self.counts[k]
+
+    def has(self, k: str) -> bool:
+        return k in self.counts
+
+    def total(self) -> int:
+        self.counts["t"] = 1
+        xs: list[int] = self.items
+        t: int = 0
+        for x in xs:
+            t = t + x
+        return t
+
+class ZaBox:
+    def __init__(self, reg: ZaReg) -> None:
+        self.reg = reg
+
+def za_sum_items(b: ZaBox) -> int:
+    xs: list[int] = b.reg.items
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+def za_parse(s: str) -> int:
+    return int(s)
+
+def za_trunc(f: float) -> int:
+    return int(f)
+
+def za_flag(b: bool) -> int:
+    return int(b)
+
+def za_pf(s: str) -> float:
+    return float(s)
+
+def za_fi(n: int) -> float:
+    return float(n)
+
+def za_show(f: float, n: int) -> None:
+    print(int(f))
+    print(float(n))
+
+@tagged("x", 1)
+def za_decorated(n: int) -> int:
+    return n + 1
+
+zz_r: ZaReg = ZaReg()
+print(zz_r.get("b"))
+print(zz_r.has("a"))
+print(zz_r.total())
+print(za_sum_items(ZaBox(zz_r)))
+print(za_parse("42"))
+print(za_trunc(3.9))
+print(za_flag(True))
+print(za_pf("2.5"))
+print(za_fi(3))
+print(za_decorated(4))
+za_show(7.8, 5)
+try:
+    print(za_parse("x1"))
+except ValueError as zz_e:
+    print(zz_e.message)

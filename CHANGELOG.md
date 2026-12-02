@@ -11,6 +11,17 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.166] - 2026-12-02
+
+### Eklenenler
+- **Selfhost tur A (Nox kod üreteci, `noxc-nightly`) — korpusta en çok gövde düşüren beş neden kapatıldı:**
+  - **Alan okuma:** `dict` ve görev/kanal tipli alanlar (`genFieldRead` türden bağımsızdır); kapanış/kutulu alanlar hâlâ kapsam dışı.
+  - **`int()`/`float()`:** sayısal dönüşüm (`int(float)` sıfıra doğru, `int(bool)` `extuw`, `float(int)`), `str` kaynak `genParseOrRaise` ile (`nox_str_is_valid_*` + `ValueError`). Sabit genişlikli kaynak kapsam dışı.
+  - **`extern` çağrıları:** `list`/`dict`/sınıf argümanı ve dönüşü (`genExternCallEmit` türden bağımsız; dönen değer eleman/sınıf/sözlük betimleyicisini taşır).
+  - **Dekoratörlü işlevler** (`@capability.requires`, `@export`, kullanıcı dekoratörleri): gövde kod üretimi değişmez.
+  - **Ödünç alan yereller:** GG.12 `x = self.alan` (`markBorrowedFieldLocals`/`selfFieldSnapshotEligible`) ve salt-okur işlevde parametre alanı takma adı (`markBorrowedAliasLocals`/`aliasBorrowEligible`) birebir; ödünç yerel retain/release almaz, str yerinde-ekleme ve taşıma sitelerinden dışlanır. Yerel atama ve str yerinde-ekleme koşulları Zig ile tam hizalandı (parametre/arena/yığın yereli dışlanır).
+- Korpusta eşleşen işlev 119285 → 124998, fark 0 (iki backend). Fikstür `m_round_a` (`za_*`/`Za*` kapıda zorunlu). Mutasyon: 9 yeni (`ra-*`), 6 çapa onarıldı, eskimiş `field-list` kaldırıldı — toplam 593. Kapsam dışı nedenler artık ayrıntılı (`call:builtin:<ad>`, `inline:heap-kind:<tür>`, `extern:heap-kind:<tür>`, `field:heap-kind:<tür>`).
+
 ## [2.2.165] - 2026-12-02
 
 ### Eklenenler
