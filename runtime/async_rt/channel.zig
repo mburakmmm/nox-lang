@@ -340,7 +340,9 @@ test "tamponlu kanal: kapasiteye kadar bloklamaz, dolunca gönderen bekler" {
 
 test "perf P0.4: çok sayıda bloke gönderici FIFO sırasıyla teslim edilir (halka tamponu sarması dahil)" {
     const ChanI64 = Channel(i64);
-    var scheduler = try Scheduler.init(std.testing.allocator);
+    // `page_allocator` (diğer fiber testleri gibi): kanal kuyrukları FIBER yığınında büyür; `std.testing.allocator` her tahsiste yığın izi
+    // alır ve ReleaseFast'te DWARF çözücüsü fiber yığınında SEGV verir (CI v2.2.157–161 kırmızısı; Debug çerçeve işaretçisiyle geçer).
+    var scheduler = try Scheduler.init(std.heap.page_allocator);
     defer scheduler.deinit();
     scheduler_mod.setCurrentScheduler(&scheduler);
     defer scheduler_mod.setCurrentScheduler(null);

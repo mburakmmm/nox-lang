@@ -1259,8 +1259,7 @@ pub fn crossingSafe(self: *Codegen, module: ast.Module, extra_functions: []const
         if (!fd.is_async) continue;
         if (!try crossFunc(self, fd, module, &set, &any)) return false;
     }
-    var git = self.module_globals.valueIterator();
-    while (git.next()) |g| {
+    for (self.module_globals.values()) |*g| {
         // Global sınıf/liste/sözlük değerleri `sharedGlobalsKind`da sınıflanır; burada yalnız kanal/görev tutamaçlarının öğe tipleri sınırı geçer.
         if (g.info.heap != .channel and g.info.heap != .task and g.info.heap != .thread_channel) continue;
         if (!try crossRoot(self, g.info, module, &set, &any, 0)) return false;
@@ -1328,8 +1327,7 @@ fn dynSlotGlobal(self: *Codegen, g: *const types.GlobalVar, module: ast.Module) 
 /// Kanal/görev globalleri (zaten iş parçacığı güvenli tutamaçlar; hiç yeniden atanmamışsa) ve skaler/`str`-alanlı sınıf örnekleri de paylaşılan tek blokta yaşar.
 pub fn sharedGlobalsKind(self: *Codegen, module: ast.Module, extra_functions: []const ast.FuncDef) CodegenError!SharedGlobalsKind {
     var kind: SharedGlobalsKind = .none;
-    var it = self.module_globals.valueIterator();
-    while (it.next()) |g| {
+    for (self.module_globals.values()) |*g| {
         switch (g.info.heap) {
             .none => {
                 if (assignsName(module.body, g.name)) kind = .shared_block;
@@ -1409,8 +1407,7 @@ pub fn sharedGlobalsKind(self: *Codegen, module: ast.Module, extra_functions: []
         self.module_globals_size += 16;
     }
     if (kind == .shared_block) {
-        var it2 = self.module_globals.valueIterator();
-        while (it2.next()) |g| {
+        for (self.module_globals.values()) |*g| {
             if (g.info.heap == .dict) try self.shared_dict_globals.put(self.allocator, g.name, {});
         }
     }

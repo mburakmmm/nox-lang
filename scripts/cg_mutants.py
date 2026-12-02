@@ -648,4 +648,17 @@ MUTANTS = [
     ('ag-body-plan', CG, '    prepare_inline_sites(cg, loose)\n    gen_main_stmts(cg, loose)\n    drain_function_arena(cg)\n    release_all_locals(cg)\n    call(cg, "", QT_NONE, "$nox_free"', '    prepare_inline_sites(cg, loose)\n    for i in range(len(loose)):\n        gen_stmt(cg, loose[i])\n    drain_function_arena(cg)\n    release_all_locals(cg)\n    call(cg, "", QT_NONE, "$nox_free"'),
     ('ag-spawn-seed', CG, '        cg.spawn_n = cg.spawn_seen\n', ''),
     ('ag-spawn-seen', CG, '            cg.spawn_seen = cg.spawn_seen + 1\n', '            pass\n'),
+    # 4.6b (`$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals`): blok temp'inin dilim boyunca tekrar kullanımı, `void` dönüş ve istisna yayılımı,
+    # `spawn` sayacının 0'dan başlaması, tutamaç globallerinin null-güvenli yıkımı, yığın globallerin bırakılması, blok boyu, `emitDefaultReturn`.
+    # Eklenmedi: havuzsuz async sınıflama kapısı (`agk_ok`; yalnız `u_*`/korpus kapısında görünür), dilimde ateşle-ve-unut `spawn` deyimi.
+    ('gi-init-ret', CG, '    ret(cg, False, "")\n    func_end(cg)\n    cg.in_gi = False', '    ret(cg, True, "0")\n    func_end(cg)\n    cg.in_gi = False'),
+    ('gi-blk-reuse', CG, '            gen_gis(cg, st, blk)', '            gen_gis(cg, st, globals_block(cg))'),
+    ('gi-spawn-zero', CG, '    main_n: int = cg.spawn_n\n    cg.spawn_n = 0\n', '    main_n: int = cg.spawn_n\n'),
+    ('gi-prop', CG, '        call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])\n        ret(cg, False, "")\n        return', '        call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])\n        ret(cg, True, "0")\n        return'),
+    ('gi-deinit-null', CG, '            jnz(cg, nz, sk, dl)', '            jnz(cg, nz, dl, sk)'),
+    ('gi-deinit-release', CG, '        release_value_if_set(cg, p, t)\n    call(cg, "", QT_NONE, "$nox_free"', '    call(cg, "", QT_NONE, "$nox_free"'),
+    ('gi-free-size', CG, '["%rt", blk, str(cg.mg_size)]', '["%rt", blk, "0"]'),
+    ('gi-alloc-set', CG, '    call(cg, "", QT_NONE, "$nox_globals_set", [QT_L, QT_L], ["%rt", blk])\n', ''),
+    ('gi-default-ret', CG, '    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)\n    default_ret(cg)', '    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)\n    ret(cg, True, "0")'),
+    ('gi-deinit-order', CG, '    gi: int = len(cg.mg_name)\n    while gi > 0:\n        gi = gi - 1\n', '    gi: int = -1\n    while gi + 1 < len(cg.mg_name):\n        gi = gi + 1\n'),
 ]

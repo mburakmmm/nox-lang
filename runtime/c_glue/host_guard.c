@@ -19,6 +19,14 @@
 typedef void *nox_jb[5];
 #define NOX_SETJMP(b) __builtin_setjmp(b)
 #define NOX_LONGJMP(b) __builtin_longjmp((b), 1)
+#elif defined(__ANDROID__) && defined(__aarch64__)
+/* Android çalışma zamanı nesnesi libc başlıkları olmadan (`zig build-obj`, NDK yalnız son bağlamada) derlenir: `<setjmp.h>` yok. Bionic
+ * arm64 `jmp_buf` = `long[_JBLEN]`, `_JBLEN` 32; `_setjmp`/`_longjmp` bionic'te tanımlıdır (clang `_setjmp`i returns_twice tanır). */
+typedef long nox_jb[32];
+extern int _setjmp(long *env);
+extern void _longjmp(long *env, int val) __attribute__((noreturn));
+#define NOX_SETJMP(b) _setjmp(b)
+#define NOX_LONGJMP(b) _longjmp((b), 1)
 #else
 #include <setjmp.h>
 typedef jmp_buf nox_jb;

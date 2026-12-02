@@ -1,12 +1,17 @@
 # Selfhost 4.6a: modül globalleri `$main`de — terfi (işlev/metod serbest adı + geçişli ilk değer/atama/metod çağrısı), `main_plan` serpiştirmesi
 # (dilim deyimi yerinde, aradaki `print` gevşek koşu), global okuma/yazma (skaler + yığın: eski değeri bırak), son terfi bildiriminden sonraki
-# atama `$main`de, geçişli terfi zinciri, parametre gölgesi (bağlı ad global sayılmaz), `return _g` satır içi açmada retain, global liste/sözlük/sınıf okuma ve metod çağrıları.
+# atama `$main`de, ilk değerde hata atabilen çağrı (`$nox_init_globals` istisna yayılımı `void`), geçişli terfi zinciri, parametre gölgesi (bağlı ad global sayılmaz), `return _g` satır içi açmada retain, global liste/sözlük/sınıf okuma ve metod çağrıları.
 class Cfg:
     def __init__(self, name: str, level: int) -> None:
         self.name = name
         self.level = level
 
-zz_base: int = 40
+def must_pos(n: int) -> int:
+    if n < 0:
+        raise ValueError("negative")
+    return n
+
+zz_base: int = must_pos(40)
 print("start")
 zz_limit: int = zz_base + 2
 zz_names: list[str] = ["a"]

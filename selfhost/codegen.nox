@@ -374,6 +374,10 @@ class Cg:
     mg_done: bool
     # 4.7b: eşzamansız globals paylaşım biçimi (0 = `none`, 1 = `shared_block`).
     agk: int
+    # 4.6b: `in_global_init` (`$nox_init_globals` üretiliyor: istisna yayılımı `void` dönüş).
+    in_gi: bool
+    # 4.7b: eşzamansız globals sınıflaması başarılı (plan_main `async_globals_kind` sonrası).
+    agk_ok: bool
     # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
     spawn_seen: int
 
@@ -519,6 +523,8 @@ class Cg:
         self.spawn_ok = False
         self.mg_done = False
         self.agk = 0
+        self.in_gi = False
+        self.agk_ok = False
         self.spawn_seen = 0
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
@@ -654,6 +660,7 @@ def ll_operand(cg: Cg, t: str) -> str:
 
 # ---- dikiş: işlev başlıkları / gövde / sonlandırıcılar (`qbe_emit.zig` + `llvm_emit.zig`) ----
 def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
+    cg.ret_qt = ret_qt
     if cg.backend == BK_QBE:
         w(cg, "export function ")
         if ret_qt != QT_NONE:
@@ -4736,7 +4743,7 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     nq: list[int] = []
     nt: list[str] = []
     call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)
-    ret(cg, True, "0")
+    default_ret(cg)
     stash_cold(cg, cs)
     label(cg, wl)
     bo: str = new_temp(cg)
@@ -5012,10 +5019,24 @@ def emit_propagate_body(cg: Cg) -> None:
         # Bu `try`nin kendi dispatch'ine (korumalı bölgeden çıkılmıyor; `finally` dispatch yollarında çalışır).
         jmp(cg, cg.catch_l)
         return
+    if cg.in_gi:
+        # `$nox_init_globals` (`void`): yakalanmayan istisna programı sonlandırır.
+        call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
+        ret(cg, False, "")
+        return
     drain_finally(cg)
     drain_function_arena(cg)
     call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
     ret(cg, True, "0")
+
+# `ownership.emitDefaultReturn` (geçerli işlevin dönüş tipine göre).
+def default_ret(cg: Cg) -> None:
+    if cg.ret_qt == QT_NONE:
+        ret(cg, False, "")
+    elif cg.ret_qt == QT_D:
+        ret(cg, True, "d_0")
+    else:
+        ret(cg, True, "0")
 
 # `drainFunctionArena`.
 def drain_function_arena(cg: Cg) -> None:
@@ -10939,6 +10960,140 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
         gen_pool_globals_wrapper(cg, "main_pool_ginit", "$nox_init_globals")
         gen_pool_globals_wrapper(cg, "main_pool_gdeinit", "$nox_deinit_globals")
 
+# ---- 4.6b: `globals.genNoxInitGlobals`/`genNoxGlobalsAlloc`/`genNoxDeinitGlobals` (yalnız paylaşımsız globals: yönlendirilmiş/yuva bariyerli yok). ----
+# İşlev girişi sıfırlaması (`vars` boş: dilimdeki adlar yalnız globallere çözülür; satır içi site yok).
+def reset_fn_state(cg: Cg) -> None:
+    ln: list[str] = []
+    ls: list[str] = []
+    lq: list[int] = []
+    lh: list[int] = []
+    cg.lv_name = ln
+    cg.lv_slot = ls
+    cg.lv_qt = lq
+    cg.lv_heap = lh
+    lcl: list[TI] = []
+    cg.lv_ti = lcl
+    lpa: list[bool] = []
+    lpi: list[bool] = []
+    cg.lv_param = lpa
+    cg.lv_pin = lpi
+    lsk: list[bool] = []
+    lga: list[str] = []
+    cg.lv_stk = lsk
+    cg.lv_ga = lga
+    llp: list[bool] = []
+    cg.lv_loop = llp
+    cg.mv_sites = []
+    cg.apm = []
+    sts: list[IS] = []
+    cg.sites = sts
+    mk: list[str] = []
+    mt: list[str] = []
+    mq: list[int] = []
+    cg.mc_key = mk
+    cg.mc_text = mt
+    cg.mc_qt = mq
+    cg.fn_arena = ""
+    cg.catch_l = ""
+    cg.fin = []
+    cg.loop_fin = []
+    cg.tc = 0
+    cg.lc = 0
+
+def emit_globals_alloc(cg: Cg) -> str:
+    blk: str = new_temp(cg)
+    call(cg, blk, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", str(cg.mg_size)])
+    call(cg, "", QT_NONE, "$nox_globals_set", [QT_L, QT_L], ["%rt", blk])
+    return blk
+
+def gen_nox_init_globals(cg: Cg, body: int) -> None:
+    reset_fn_state(cg)
+    cg.in_gi = True
+    # Zig bu işlevi `$main`den ÖNCE üretir: `spawn_wrap_<n>` sayacı burada 0'dan başlar.
+    main_n: int = cg.spawn_n
+    cg.spawn_n = 0
+    func_header_start(cg, QT_NONE, "$nox_init_globals")
+    func_param(cg, QT_L, "%rt", True)
+    func_header_end(cg)
+    blk: str = emit_globals_alloc(cg)
+    for i in range(pky(body)):
+        st: int = stmt_at(cg.a, body, i)
+        if stmt_runs_in_global_init(cg, st, i):
+            gen_gis(cg, st, blk)
+    ret(cg, False, "")
+    func_end(cg)
+    cg.in_gi = False
+    cg.spawn_n = main_n
+
+def gen_nox_globals_alloc(cg: Cg) -> None:
+    reset_fn_state(cg)
+    func_header_start(cg, QT_NONE, "$nox_globals_alloc")
+    func_param(cg, QT_L, "%rt", True)
+    func_header_end(cg)
+    emit_globals_alloc(cg)
+    ret(cg, False, "")
+    func_end(cg)
+
+def gen_nox_deinit_globals(cg: Cg) -> None:
+    reset_fn_state(cg)
+    func_header_start(cg, QT_NONE, "$nox_deinit_globals")
+    func_param(cg, QT_L, "%rt", True)
+    func_header_end(cg)
+    blk: str = globals_block(cg)
+    # Ters bildirim sırası (sonraki global öncekilere bağlı olabilir: `__del__`).
+    gi: int = len(cg.mg_name)
+    while gi > 0:
+        gi = gi - 1
+        t: TI = cg.mg_ti[gi]
+        if not is_heap_managed(t.heap):
+            if not is_spawn_rc(cg, t.heap):
+                continue
+            sl: str = new_temp(cg)
+            op2imm(cg, sl, QT_L, "add", blk, cg.mg_off[gi])
+            h: str = new_temp(cg)
+            load_l(cg, h, sl)
+            nz: str = new_temp(cg)
+            op2imm(cg, nz, QT_W, "ceql", h, 0)
+            dl: str = new_label(cg, "global_destroy")
+            sk: str = new_label(cg, "global_destroy_skip")
+            jnz(cg, nz, sk, dl)
+            label(cg, dl)
+            destroy_non_arc(cg, h, t.heap)
+            label(cg, sk)
+            continue
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
+        p: str = new_temp(cg)
+        load_l(cg, p, ad)
+        release_value_if_set(cg, p, t)
+    call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", blk, str(cg.mg_size)])
+    ret(cg, False, "")
+    func_end(cg)
+
+# Globals sentetikleri işlev düzeyinde: her biri kendi anlık görüntüsüyle (kapsam dışı olan geri alınır, `why`a yazılır).
+def gen_globals_items(cg: Cg, body: int) -> None:
+    # Havuzsuz eşzamansız modülde paylaşım biçimi Nox'ta sınıflanamadıysa (yönlendirilmiş/yuva bariyerli globaller) init/alloc/deinit farklıdır.
+    if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and not cg.agk_ok:
+        cg.why.append("globals:async-share")
+        if cg.mode == 0:
+            raise unsup(cg, "globals:async-share")
+        return
+    for k in range(3):
+        s: Snap = snap(cg)
+        try:
+            if k == 0:
+                gen_nox_init_globals(cg, body)
+            elif k == 1:
+                gen_nox_globals_alloc(cg)
+            else:
+                gen_nox_deinit_globals(cg)
+        except CgUnsupported:
+            cg.in_gi = False
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
 # `globals.genMainStmts`: dilim deyimleri yerinde, gevşek koşular ayrı `genStmts` (kardeş listesi koşunun kendisi).
 def gen_main_stmts(cg: Cg, loose: list[int]) -> None:
     if len(cg.mg_name) == 0 or len(cg.mp_kind) == 0:
@@ -10982,6 +11137,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and len(cg.mg_name) > 0:
         # 4.7b: `sharedGlobalsKind` (havuzlu modülde Zig hep `none`).
         cg.agk = async_globals_kind(cg, body)
+    cg.agk_ok = True
     if cg.conc:
         if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
             check_async_crossing(cg, body)
@@ -11534,6 +11690,7 @@ def collect_module_globals(cg: Cg, body: int) -> None:
             cg.mg_off.append(idx * FIELD_SLOT_SIZE)
         idx = idx + 1
     cg.mg_size = idx * FIELD_SLOT_SIZE
+    cg.mg_done = True
 
 def reset_module_globals(cg: Cg) -> None:
     nm: list[str] = []
@@ -11656,8 +11813,11 @@ def gen_global_assign(cg: Cg, gi: int, ae: int) -> None:
 
 # `genGlobalInitStmtInMain`: blok adresi her deyimde `$nox_globals_get` ile alınır; deyim `genGlobalInitStmt`.
 def gen_global_init_stmt(cg: Cg, st: int) -> None:
+    gen_gis(cg, st, globals_block(cg))
+
+# `globals.genGlobalInitStmt` (`blk`: modül-global bloğunun adresi).
+def gen_gis(cg: Cg, st: int, blk: str) -> None:
     a: Ast = cg.a
-    blk: str = globals_block(cg)
     cg.raise_line = a.n[st + 1]
     if stmt_rewritten(cg.ck, st):
         raise unsup(cg, "rw:stmt")
@@ -11679,6 +11839,8 @@ def gen_global_init_stmt(cg: Cg, st: int) -> None:
             raise unsup(cg, "rw:expr")
         ev: Val = gen_expr(cg, pay)
         release_if_temporary(cg, pay, ev)
+        if a.n[pay] == 14 and ev.heap == HK_TASK:
+            destroy_non_arc(cg, ev.text, HK_TASK)
 
 # Modül düzeyinde Zig codegen'in ürettiği işlev öğeleri (sınıf yardımcıları, işlevler, kuyruk sentetikleri): 4.0'da hiçbiri üretilmez.
 def note_items(cg: Cg, body: int) -> None:
@@ -11731,6 +11893,9 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
         # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
         restore(cg, s)
         cg.why.append(cg.cur_why)
+    # 4.6b: globals sentetikleri `$main`den bağımsız (Zig onları işlevlerden önce üretir; karşılaştırma işlev adıyla).
+    if cg.mg_done and len(cg.mg_name) > 0:
+        gen_globals_items(cg, body)
     drain_list_releases(cg)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:

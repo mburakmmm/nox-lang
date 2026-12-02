@@ -3154,32 +3154,32 @@ export function $nox_globals_alloc(l %rt) {
 export function $nox_deinit_globals(l %rt) {
 @start
     %t0 =l call $nox_globals_get(l %rt)
-    %t1 =l add %t0, 0
+    %t1 =l add %t0, 16
     %t2 =l loadl %t1
     %t3 =w ceql %t2, 0
     jnz %t3, @release_skip1, @release0
 @release0
-    call $List_List_priml_release(l %rt, l %t2)
+    call $Cfg_release(l %rt, l %t2)
     jmp @release_done2
 @release_skip1
     jmp @release_done2
 @release_done2
-    %t4 =l add %t0, 16
+    %t4 =l add %t0, 8
     %t5 =l loadl %t4
     %t6 =w ceql %t5, 0
     jnz %t6, @release_skip4, @release3
 @release3
-    call $Cfg_release(l %rt, l %t5)
+    call $nox_dict_release(l %rt, l %t5, w 1, w 0, w 0)
     jmp @release_done5
 @release_skip4
     jmp @release_done5
 @release_done5
-    %t7 =l add %t0, 8
+    %t7 =l add %t0, 0
     %t8 =l loadl %t7
     %t9 =w ceql %t8, 0
     jnz %t9, @release_skip7, @release6
 @release6
-    call $nox_dict_release(l %rt, l %t8, w 1, w 0, w 0)
+    call $List_List_priml_release(l %rt, l %t8)
     jmp @release_done8
 @release_skip7
     jmp @release_done8

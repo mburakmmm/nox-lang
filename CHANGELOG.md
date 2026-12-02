@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.162] - 2026-12-02
+
+### Değiştirilenler
+- **Zig kod üreteci (kullanıcı kararı 2026-12-02):** `Codegen.module_globals` `StringHashMap` yerine `StringArrayHashMap` — globaller bildirim (ilk `var_decl`) sırasıyla gezilir (`sharedGlobalsKind`), `$nox_deinit_globals` onları TERS bildirim sırasıyla bırakır: sonra bildirilen global öncekilere bağlı olabilir (`mn_dyn_handle_fields`: `__del__`i önceki bir global listeye yazan sınıf örneği; bildirim sırasında çöküyordu, eski hash sırası rastlantıyla doğruydu). 19 IR anlık görüntüsü yeniden üretildi (normalleştirilmiş satır kümesi aynı: yalnız sıra).
+
+### Düzeltilenler
+- **CI (v2.2.155'ten beri kırmızı):** `async_rt/channel.zig` "çok sayıda bloke gönderici" testi `std.testing.allocator` kullanıyordu; kanal kuyrukları fiber yığınında büyürken tahsis başına yığın izi alınır ve ReleaseFast'te DWARF çözücüsü fiber yığınında SEGV verir (Debug çerçeve işaretçisiyle geçer). Diğer fiber testleri gibi `page_allocator`; kanal mantığı değişmedi. `zig build async-rt-test -Doptimize=ReleaseFast` 103/103.
+- **mobile CI (v2.2.117'den beri kırmızı):** `runtime/c_glue/host_guard.c` Android arm64 çalışma zamanı nesnesinde `<setjmp.h>` bulamıyordu (nesne libc başlıksız derlenir, NDK yalnız son bağlamada). Android aarch64'te bionic `jmp_buf` (`long[32]`) ve `_setjmp`/`_longjmp` bildirimleri doğrudan; `zig build mobile-rt-android` yerelde yeşil (emülatör dumanı CI'da).
+
+### Eklenenler
+- **Selfhost 4.6b — globals sentetikleri (Nox kod üreteci, `noxc-nightly`):** `$nox_init_globals` (blok ayır + `nox_globals_set`, dilim deyimleri aynı blok temp'iyle, `void` dönüş, yakalanmayan istisnada `nox_unhandled_exception` + `ret`, `spawn_wrap` sayacı 0'dan), `$nox_globals_alloc`, `$nox_deinit_globals` (bildirim sırasıyla yığın globallerin bırakılması, görev/kanal tutamaçlarının null-güvenli yıkımı, blok `nox_free`). `emitDefaultReturn` (liste büyütme OOM dalı) artık işlevin dönüş tipine göre.
+- Havuzsuz eşzamansız modülde paylaşım biçimi Nox'ta sınıflanamıyorsa (yönlendirilmiş/yuva bariyerli globaller) sentetikler kapsam dışı (`globals:async-share`). `cg_regress` `main m` kapısı artık `$main_body` ve globals sentetiklerini de zorunlu tutar. Korpusta eşleşen işlev 77840 → 78359. Mutasyon: 10 yeni (`gi-*`, ters bırakma sırası dahil) — toplam 566.
+
 ## [2.2.161] - 2026-12-02
 
 ### Eklenenler

@@ -1316,7 +1316,9 @@ pub const Codegen = struct {
     /// TARAFINDAN doldurulur, `expr.zig`/`stmt.zig`nin `.identifier`
     /// okuma/yazma dallarının `self.vars` ISKALADIĞINDA düştüğü YEDEK
     /// tablo.
-    module_globals: std.StringHashMapUnmanaged(GlobalVar) = .empty,
+    /// v2.2.162 (kullanıcı kararı 2026-12-02): bildirim (ilk `var_decl`) sırasıyla — `$nox_deinit_globals` ve `sharedGlobalsKind` gezinmesi
+    /// belirlenimci; selfhost Nox kod üreteci aynı sırayı üretir. Önceden `StringHashMap` gezinme sırasıydı (anlam aynı, bırakma sırası değişti).
+    module_globals: std.StringArrayHashMapUnmanaged(GlobalVar) = .empty,
     /// `nox_alloc(rt, module_globals_size)` İLE ayrılacak opak bloğun
     /// TOPLAM baytı — `module_globals`teki HER girdi `idx *
     /// FIELD_SLOT_SIZE` ofsetinde (`TAG_SIZE` YOK, bkz. `GlobalVar`nin

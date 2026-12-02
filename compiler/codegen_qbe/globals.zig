@@ -176,8 +176,12 @@ pub fn genNoxDeinitGlobals(self: *Codegen) CodegenError!void {
     const block = try self.newTemp();
     try self.qbeCall(.{ .name = block, .ty = .l }, "$nox_globals_get", &.{.{ .ty = .l, .text = RT_PARAM }});
 
-    var it = self.module_globals.valueIterator();
-    while (it.next()) |g| {
+    // v2.2.162: TERS bildirim sırası — sonra bildirilen global öncekilere bağlı olabilir (ör. `__del__`i önceki bir global listeye yazan sınıf
+    // örneği); önce o bırakılır. Önceden `StringHashMap` gezinme sırasıydı (rastlantısal; `mn_dyn_handle_fields` bildirim sırasında çöker).
+    var gi = self.module_globals.count();
+    while (gi > 0) {
+        gi -= 1;
+        const g = &self.module_globals.values()[gi];
         if (!isHeapManaged(g.info.heap)) {
             if (!self.isSpawnRefcountedType(g.info.heap)) continue;
             const slot = try self.newTemp();
