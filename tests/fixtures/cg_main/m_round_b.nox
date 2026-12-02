@@ -1,0 +1,45 @@
+# Selfhost tur B: `async def` gövdeleri (sıradan `genFunction`), iç içe `def` kapanışları (yakalama bloğu: fn/release işaretçisi + retain edilen
+# yakalamalar; ayrı `closure_*` gövdesi `%env`den yükler; `closure_*_release`), yerel kapanış değeri üzerinden dolaylı çağrı, lambda (yükseltilmiş
+# kapanış), `defer` (işlev başı yığın, sentetik `__defer$N` kapanışı, çıkışlarda `nox_defer_stack_run_all`).
+async def zb_double(n: int) -> int:
+    return n * 2
+
+def zb_note(s: str) -> None:
+    print("note " + s)
+
+def zb_adder(base: int, tag: str) -> int:
+    items: list[int] = [base, base + 1]
+
+    def add(k: int) -> int:
+        return len(tag) + k + base + len(items)
+
+    return add(10) + add(20)
+
+def zb_apply(xs: list[int], k: int) -> int:
+    f: (int) -> int = lambda x: x * k
+    t: int = 0
+    for x in xs:
+        t = t + f(x)
+    return t
+
+def zb_guarded(n: int) -> int:
+    defer zb_note("a" + str(n))
+    defer zb_note("b")
+    if n > 3:
+        defer zb_note("big")
+        return n * 10
+    return n
+
+def zb_maker(prefix: str) -> (str) -> str:
+    def make(s: str) -> str:
+        return prefix + s
+
+    return make
+
+print(await spawn zb_double(21))
+print(zb_adder(1, "xy"))
+print(zb_apply([1, 2, 3], 2))
+print(zb_guarded(2))
+print(zb_guarded(5))
+zz_m: (str) -> str = zb_maker("pre-")
+print(zz_m("fix"))

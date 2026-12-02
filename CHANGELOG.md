@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.167] - 2026-12-02
+
+### Değiştirilenler
+- **Zig denetleyicisi:** iç içe `def`/lambda yakalama listesi (`closure_infos`) artık ada göre sıralı (önceden `captures` HashMap gezinme sırasıydı — iki yakalamalı lambdada bile belirsiz). Kapanış bloğundaki yakalama düzeni ve yükseltilen async iç içe `def`in yakalama parametreleri belirlenimci; anlam değişmedi. 26 IR anlık görüntüsü yeniden üretildi (normalleştirilmiş satır kümesi aynı: yalnız yakalama ofsetleri/sırası).
+
+### Eklenenler
+- **Selfhost tur B (Nox kod üreteci, `noxc-nightly`):**
+  - **`async def` gövdeleri** (Zig'de sıradan `genFunction`; görev sarmalayıcıları ayrı).
+  - **Kapanışlar** (`closures.zig` birebir): iç içe `def` yereli (`HK_CLOSURE`, çağrı imzası), `buildClosureValue` (fn/release işaretçisi + retain edilen yakalamalar), `genNestedFuncDef`, kapanış gövdesi (`%env`den yakalama yükleme; modül sonunda, gövdeler yeni kapanış ekleyebilir) ve `closure_*_release`, yerel kapanış değeri üzerinden dolaylı çağrı (`genIndirectCallThroughClosurePtr`), kapanış tipli yereller ve dönüşler (lambdalar dahil).
+  - **`defer`**: işlev başı yığın (`nox_defer_stack_new`), sentetik `__defer$N` kapanışı (gövdesi satır içi taranır), tüm çıkışlarda (`return`, istisna yayılımı, düşme) `nox_defer_stack_run_all`.
+  - Lambda gövdesi denetleyicide yeniden yazılan biçimdeyse (`xs.extend(ys)`) kapsam dışı: Nox denetleyicisi lambda yolunda `rw_stmt` kaydetmiyor (korpusta 1 işlev).
+- Korpusta eşleşen işlev 124998 → 125919, fark 0 (iki backend). Fikstür `m_round_b` (`zb_*`/`closure_zb_*` kapıda zorunlu). Mutasyon: 11 yeni (`rb-*`), 2 çapa onarıldı — toplam 604. `with` (korpusta 23 site) sonraki tura bırakıldı.
+
 ## [2.2.166] - 2026-12-02
 
 ### Eklenenler

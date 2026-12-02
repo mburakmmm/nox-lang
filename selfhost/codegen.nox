@@ -194,6 +194,25 @@ class CI:
         self.si_param = []
         self.si_lit = []
 
+# `ClosureFuncSpec`: kapanış gövdesi (`fd` iç içe `def`; `defer` için `fd` = -1 ve `dc` = çağrı yükü), yakalananlar (ad + tip).
+class CS:
+    mangled: str
+    path: str
+    fd: int
+    dc: int
+    line: int
+    names: list[str]
+    tis: list[TI]
+
+    def __init__(self, mangled: str, path: str, fd: int, dc: int, line: int) -> None:
+        self.mangled = mangled
+        self.path = path
+        self.fd = fd
+        self.dc = dc
+        self.line = line
+        self.names = []
+        self.tis = []
+
 class Cg:
     a: Ast
     ck: Ck
@@ -288,6 +307,11 @@ class Cg:
     lv_loop: list[bool]
     # Tur A: `VarInfo.borrowed_field` (GG.12 `self.alan` anlık kopyası / salt-okur işlevde parametre alanı takma adı): retain/release yok.
     lv_bf: list[bool]
+    # Tur B: `current_path` (kapanış yolu), bekleyen kapanış gövdeleri (`closure_funcs`), üretilenler, işlevin `defer` yığını (`current_defer_list`, "" = yok).
+    cur_path: str
+    clo_q: list[CS]
+    clo_done: list[str]
+    defer_dl: str
     # 4.4c-3 `registerLocalStackSlots`: yığın inşa siteleri (`stack_construct_sites`: liste değişmezi/kurucu çağrısı düğümü -> yuva), arena siteleri
     # (`arena_local_construct_sites`), `stack_local_names`, `growable_arena_names`, işlev arenası (`function_arena`, "" = yok), parametre kaçış analizi.
     st_key: list[int]
@@ -465,6 +489,10 @@ class Cg:
         self.lv_ga = []
         self.lv_loop = []
         self.lv_bf = []
+        self.cur_path = ""
+        self.clo_q = []
+        self.clo_done = []
+        self.defer_dl = ""
         self.st_key = []
         self.st_slot = []
         self.ar_key = []
@@ -2011,9 +2039,14 @@ def gen_call(cg: Cg, c: int) -> Val:
     ed: int = rc_get(cg.ext_ed, str_sym(cg, name))
     if ed >= 0:
         return gen_extern_call(cg, c, ed)
-    if lv_find(cg, name) >= 0:
-        # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
-        raise unsup(cg, "call:local")
+    cli: int = lv_find(cg, name)
+    if cli >= 0:
+        # Tur B: yerel kapanış değeri üzerinden dolaylı çağrı (`genIndirectCallThroughClosurePtr`).
+        if cg.lv_heap[cli] != HK_CLOSURE or cg.lv_ti[cli].fs < 0:
+            raise unsup(cg, "call:local")
+        cp: str = new_temp(cg)
+        load_l(cg, cp, cg.lv_slot[cli])
+        return gen_closure_call(cg, cp, cg.lv_ti[cli].fs, call_args_plain(cg, c))
     if mg_find(cg, str_sym(cg, name)) >= 0:
         # Modül globali kapanış değeri üzerinden dolaylı çağrı (4.7 kapanış dilimi).
         raise unsup(cg, "call:global")
@@ -4937,7 +4970,9 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HK_LIST
     if t.heap == HK_DICT:
         return HK_DICT
-    raise unsup(cg, "call:heap-kind")
+    if t.heap == HK_CLOSURE:
+        return HK_CLOSURE
+    raise unsup(cg, "call:heap-kind:" + str(t.heap))
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
 # Extern çağrısı argüman/dönüş tipi: skaler ve `str` (yığın değerli extern argümanı FFI kaçış/retain kuralları ister).
@@ -5114,6 +5149,7 @@ def emit_propagate_body(cg: Cg) -> None:
         # İşlev: boşaltmalar, yereller bırakılır, varsayılan dönüş (istisna çağırana yayılır).
         drain_finally(cg)
         drain_function_arena(cg)
+        drain_defer(cg)
         release_all_locals_except(cg, cg.prop_exc)
         default_ret(cg)
         return
@@ -5205,6 +5241,26 @@ def hk_val(heap: int) -> int:
     return HEAP_NONE
 
 # `prepareInlineSites`: site tablosu her gövde için sıfırlanır (iç içe açma yok: callee gövdesindeki çağrılar site değildir).
+# `collectInlineSitesExpr` çağrı dalı (çağrı yükü).
+def inl_call(cg: Cg, p: int) -> None:
+    a: Ast = cg.a
+    args: int = sl_at(a, p, 1)
+    inl_exprs(cg, args)
+    ce: int = a.n[p + 0]
+    if a.n[ce] == 5:
+        name: str = ast_name(cg, ce, 1)
+        if lv_find(cg, name) < 0:
+            fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+            if fd >= 0 and not cg.ca_ok:
+                raise unsup(cg, "call:analysis")
+            j: int = ca_find(cg, cg.ca, name)
+            if fd >= 0 and j >= 0 and cg.ca.inl[j]:
+                register_inline_site(cg, ce, fd)
+            if fd >= 0:
+                cross_call_stack_guard(cg, args)
+    elif a.n[ce] == 9:
+        inl_expr(cg, a.n[a.n[ce + 1] + 0])
+
 def prepare_inline_sites(cg: Cg, stmts: list[int]) -> None:
     ns: list[IS] = []
     cg.sites = ns
@@ -5297,22 +5353,7 @@ def inl_expr(cg: Cg, e: int) -> None:
         inl_expr(cg, a.n[p + 1])
         inl_expr(cg, a.n[p + 2])
     elif tag == 8:
-        args: int = sl_at(a, p, 1)
-        inl_exprs(cg, args)
-        ce: int = a.n[p + 0]
-        if a.n[ce] == 5:
-            name: str = ast_name(cg, ce, 1)
-            if lv_find(cg, name) < 0:
-                fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
-                if fd >= 0 and not cg.ca_ok:
-                    raise unsup(cg, "call:analysis")
-                j: int = ca_find(cg, cg.ca, name)
-                if fd >= 0 and j >= 0 and cg.ca.inl[j]:
-                    register_inline_site(cg, ce, fd)
-                if fd >= 0:
-                    cross_call_stack_guard(cg, args)
-        elif a.n[ce] == 9:
-            inl_expr(cg, a.n[a.n[ce + 1] + 0])
+        inl_call(cg, p)
     elif tag == 9:
         inl_expr(cg, a.n[p + 0])
     elif tag == 21:
@@ -6522,6 +6563,12 @@ def gen_stmt(cg: Cg, st: int) -> None:
     if tag == 18 or tag == 19:
         gen_loop_jump(cg, tag == 18)
         return
+    if tag == 7 and cg.in_fn:
+        gen_nested_def(cg, pay)
+        return
+    if tag == 22 and cg.in_fn:
+        gen_defer(cg, a.n[pay + 0], a.n[st + 1])
+        return
     raise unsup(cg, "stmt:" + str(tag))
 
 # `genExprForTarget` (yerel hedef): yığın hedefe `None` değişmezi null (0) değerdir; diğerleri `genExpr`.
@@ -6719,8 +6766,8 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + 2])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL:
-                raise unsup(cg, "local:heap")
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL and t.heap != HK_CLOSURE:
+                raise unsup(cg, "local:heap:" + str(t.heap))
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
             if t.qt == QT_NONE:
@@ -6744,6 +6791,21 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             collect_locals(cg, sl_at(a, pay, 1))
         elif tag == 13:
             collect_try_locals(cg, pay)
+        elif tag == 7:
+            # Tur B: iç içe `def` = kapanış yereli (`HK_CLOSURE`, sınıf adı yerine karıştırılmış sembol, çağrı imzası `fs`).
+            fs: FS = FS()
+            fps: int = sl_at(a, pay, 4)
+            for k in range(pky(fps)):
+                fs.params.append(resolve_type(cg, a.n[stmt_at(a, fps, k) + 6]))
+            fs.ret = resolve_type(cg, a.n[pay + 6])
+            cg.fss.append(fs)
+            ct: TI = TI(QT_L, HK_CLOSURE)
+            ct.cls = sanitize_path(cg.cur_path + "." + fd_name(cg, pay))
+            ct.fs = len(cg.fss) - 1
+            lv_add(cg, fd_name(cg, pay), QT_L, HK_CLOSURE)
+            cg.lv_ti[len(cg.lv_ti) - 1] = ct
+        elif tag == 22:
+            pass
         elif tag != 0 and tag != 3 and tag != 11 and tag != 20 and tag != 12:
             raise unsup(cg, "local:stmt-" + str(tag))
 
@@ -11133,6 +11195,7 @@ def reset_fn_state(cg: Cg) -> None:
     cg.ga_h = gh
     cg.inl_on = False
     cg.blk_ret = False
+    cg.defer_dl = ""
     # Kapsam dışına düşen (yarıda kalan) bir önceki işlevin yığınları geri yüklenmez: döngü/sınır/önbellek durumu her girişte boşaltılır.
     nn: list[str] = []
     cg.nonneg = nn
@@ -11270,6 +11333,7 @@ def gen_fn_return(cg: Cg, e: int) -> None:
         v: Val = convert(cg, v0, cg.fn_rti.qt)
         drain_finally(cg)
         drain_function_arena(cg)
+        drain_defer(cg)
         exc: str = ""
         if cg.a.n[e] == 5:
             exc = ast_name(cg, e, 1)
@@ -11278,6 +11342,7 @@ def gen_fn_return(cg: Cg, e: int) -> None:
     else:
         drain_finally(cg)
         drain_function_arena(cg)
+        drain_defer(cg)
         release_all_locals_except(cg, "")
         ret(cg, False, "")
     label(cg, new_label(cg, "after_return"))
@@ -11326,18 +11391,13 @@ def gen_function(cg: Cg, fd: int) -> None:
 # `genFunction` (`cls` = "") ve `genMethod` (`cls` = sınıf: ilk parametre `self` sınıf tipli, sembol `<Sınıf>_<metod>`).
 def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     a: Ast = cg.a
-    if a.n[fd + 10] != 0:
-        raise unsup(cg, "fn:async")
+    # Tur B: `async def` gövdesi Zig'de sıradan `genFunction`dır (görev sarmalayıcısı ayrı öğe); gövdedeki `await`/kanal işlemleri aynı yoldan.
     # Tur A: dekoratörler (`@capability.requires`, `@export`, kullanıcı dekoratörleri) gövde kod üretimini değiştirmez (Zig `genFunction` onlara bakmaz;
     # sembol adı `link_name` ile gelir); yansıma tabloları ayrı öğelerdir.
     if not cg.ca_ok:
         raise unsup(cg, "fn:analysis")
     body: int = sl_at(a, fd, 8)
     ps: int = sl_at(a, fd, 4)
-    if has_nested_fd(cg, body):
-        raise unsup(cg, "fn:nested-def")
-    if body_has_kind(cg, body, 22):
-        raise unsup(cg, "fn:defer")
     name: str = fd_name(cg, fd)
     sym: str = user_fn_name(cg, name)
     p0: int = 0
@@ -11375,6 +11435,10 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
                     cg.apm.append(mk_)
     cg.promo = [0]
     cg.in_fn = True
+    # `current_path`: işlev adı ya da `<Sınıf>.<metod>` (iç içe `def`/`defer` kapanış yolu).
+    cg.cur_path = name
+    if cls != "":
+        cg.cur_path = cls + "." + name
     rt: TI = resolve_type(cg, a.n[fd + 6])
     cg.fn_rti = rt
     if cls != "":
@@ -11441,6 +11505,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         load(cg, t, cg.lv_qt[q], cg.lv_qt[q], cg.lv_slot[q])
         emit_inline_retain(cg, t, cg.lv_heap[q])
         cg.lv_param[q] = False
+    setup_defer(cg, body)
     for i in range(len(stmts)):
         cg.sib = stmts
         cg.sib_i = i
@@ -11448,6 +11513,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         if cg.blk_ret:
             cg.blk_ret = False
             break
+    drain_defer(cg)
     drain_function_arena(cg)
     release_all_locals(cg)
     label(cg, new_label(cg, "fn_end"))
@@ -11759,6 +11825,338 @@ def alias_eligible(cg: Cg, vd: int, full: int, rs: list[str]) -> bool:
         return False
     return not name_returned_bare(cg, full, name)
 
+# ---- Tur B: kapanışlar ve `defer` (`closures.zig`): `buildClosureValue`, `genNestedFuncDef`, `genDeferStmt`, `setupDeferListIfNeeded`,
+# `drainDeferIfSet`, `genClosureFunc`, `genClosureRelease`, `genIndirectCallThroughClosurePtr`. ----
+CLOSURE_HEADER_SIZE: int = 16
+
+# `abi.sanitizePathToSymbol`: "closure_" + yol (`.` -> `_`).
+def sanitize_path(path: str) -> str:
+    out: str = "closure_"
+    for i in range(len(path)):
+        if path[i] == ".":
+            out = out + "_"
+        else:
+            out = out + path[i]
+    return out
+
+# `buildClosureValue`: `{fn_ptr, release_fn_ptr, yakalananlar...}` bloğu; yakalanan yığın değeri retain, görev/kanal `*_retain`; gövde kuyruğa.
+def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
+    mangled: str = sanitize_path(path)
+    sp: CS = CS(mangled, path, fd, dc, line)
+    k: int = -1
+    for i in range(len(cg.ck.clos_key)):
+        if cg.ck.clos_key[i] == path:
+            k = i
+    cnames: list[str] = []
+    if k >= 0:
+        for j in range(cg.ck.clos_cn[k]):
+            cnames.append(cg.ck.clos_names[cg.ck.clos_cs[k] + j])
+    # Zig denetleyicisi (v2.2.167) yakalamaları ada göre sıralar (UTF-8 bayt sırası = kod noktası sırası).
+    for x in range(1, len(cnames)):
+        y: int = x
+        while y > 0 and cnames[y - 1] > cnames[y]:
+            tmp: str = cnames[y - 1]
+            cnames[y - 1] = cnames[y]
+            cnames[y] = tmp
+            y = y - 1
+    if k >= 0:
+        for j in range(len(cnames)):
+            nm: str = cnames[j]
+            li: int = lv_find(cg, nm)
+            if li < 0:
+                raise unsup(cg, "closure:capture")
+            sp.names.append(nm)
+            sp.tis.append(cg.lv_ti[li])
+    blk: str = new_temp(cg)
+    call(cg, blk, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(CLOSURE_HEADER_SIZE + 8 * len(sp.names))])
+    store_l(cg, "$" + mangled, blk)
+    ra: str = new_temp(cg)
+    op2imm(cg, ra, QT_L, "add", blk, CLOSURE_RELEASE_FN_PTR_OFFSET)
+    store_l(cg, "$" + mangled + "_release", ra)
+    for i in range(len(sp.names)):
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", blk, CLOSURE_HEADER_SIZE + 8 * i)
+        li2: int = lv_find(cg, sp.names[i])
+        v: str = new_temp(cg)
+        load(cg, v, cg.lv_qt[li2], cg.lv_qt[li2], cg.lv_slot[li2])
+        if is_heap_managed(sp.tis[i].heap):
+            emit_inline_retain(cg, v, sp.tis[i].heap)
+        elif is_spawn_rc(cg, sp.tis[i].heap):
+            retain_non_arc(cg, v, sp.tis[i].heap)
+        store(cg, cg.lv_qt[li2], v, ad)
+    cg.clo_q.append(sp)
+    cg.defined.append(mangled)
+    cg.defined.append(mangled + "_release")
+    return blk
+
+# `genNestedFuncDef`: kapanışı kur, yuvadaki eskiyi bırak, yaz.
+def gen_nested_def(cg: Cg, fd: int) -> None:
+    blk: str = build_closure_value(cg, cg.cur_path + "." + fd_name(cg, fd), fd, -1, 0)
+    li: int = lv_find(cg, fd_name(cg, fd))
+    release_local_slot(cg, li)
+    store_l(cg, blk, cg.lv_slot[li])
+
+# `genDeferStmt`: denetleyicinin sentetik adıyla (`__defer$N`) tek deyimli kapanış; `nox_defer_stack_push`.
+def gen_defer(cg: Cg, c: int, line: int) -> None:
+    callee: int = cg.a.n[c + 0]
+    dn: str = ""
+    for i in range(len(cg.ck.defer_synth_id)):
+        if cg.ck.defer_synth_id[i] == callee:
+            dn = cg.ck.defer_synth_nm[i]
+    if dn == "":
+        raise unsup(cg, "defer:name")
+    blk: str = build_closure_value(cg, cg.cur_path + "." + dn, -1, c, line)
+    if cg.defer_dl == "":
+        raise unsup(cg, "defer:list")
+    call(cg, "", QT_NONE, "$nox_defer_stack_push", [QT_L, QT_L, QT_L], ["%rt", cg.defer_dl, blk])
+
+# `fnBodyHasDefer` (iç içe `def`e inmez).
+def fn_body_has_defer(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 22:
+            return True
+        if tag == 17 or tag == 18 or tag == 19 or tag == 7:
+            continue
+        for sub in sub_bodies(cg, kn):
+            if fn_body_has_defer(cg, sub):
+                return True
+    return False
+
+# `setupDeferListIfNeeded`
+def setup_defer(cg: Cg, body: int) -> None:
+    cg.defer_dl = ""
+    if fn_body_has_defer(cg, body):
+        dl: str = new_temp(cg)
+        call(cg, dl, QT_L, "$nox_defer_stack_new", [QT_L], ["%rt"])
+        cg.defer_dl = dl
+
+# `drainDeferIfSet`
+def drain_defer(cg: Cg) -> None:
+    if cg.defer_dl != "":
+        call(cg, "", QT_NONE, "$nox_defer_stack_run_all", [QT_L, QT_L], ["%rt", cg.defer_dl])
+
+# `genIndirectCallThroughClosurePtr`: `fn_ptr(rt, kapanış, argümanlar...)`, geçici argümanlar bırakılır, istisna denetimi.
+def gen_closure_call(cg: Cg, cp: str, fsi: int, args: int) -> Val:
+    a: Ast = cg.a
+    fs: FS = cg.fss[fsi]
+    if len(fs.params) != pky(args):
+        raise unsup(cg, "call:closure-arity")
+    fp: str = new_temp(cg)
+    load_l(cg, fp, cp)
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        v0: Val = gen_expr_for_ti(cg, stmt_at(a, args, i), fs.params[i])
+        vals.append(convert(cg, v0, fs.params[i].qt))
+    res: str = ""
+    if fs.ret.qt != QT_NONE:
+        res = new_temp(cg)
+    qs: list[int] = [QT_L, QT_L]
+    ts: list[str] = ["%rt", cp]
+    for i in range(len(vals)):
+        qs.append(vals[i].qt)
+        ts.append(vals[i].text)
+    call(cg, res, fs.ret.qt, fp, qs, ts)
+    release_temporary_args(cg, args, vals)
+    emit_exception_check(cg)
+    if fs.ret.qt == QT_NONE:
+        return val_s("0", QT_W)
+    return val_of_ti(res, fs.ret)
+
+# `defer` gövdesi (`expr_stmt(call)`): `print` özel yolu ya da çağrı + geçici sonucun bırakılması.
+def gen_call_stmt(cg: Cg, c: int) -> None:
+    a: Ast = cg.a
+    callee: int = a.n[c + 0]
+    if a.n[callee] == 5 and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "print"):
+        gen_print_call(cg, c)
+        return
+    v: Val = gen_call(cg, c)
+    if is_heap_managed(v.heap) and not v.pinned:
+        release_value_if_set(cg, v.text, val_ti(v))
+
+# `genClosureFunc`: `fn(rt, env, params...)`; yakalananlar ödünç parametre gibi `env`den yuvalara; gövde `genFunction` iskeletiyle.
+def gen_closure_func(cg: Cg, sp: CS) -> None:
+    a: Ast = cg.a
+    reset_fn_state(cg)
+    cg.promo = [0]
+    cg.in_fn = True
+    cg.cur_path = sp.path
+    rt: TI = TI(QT_NONE, HK_NONE)
+    ps: int = -1
+    body: int = -1
+    if sp.fd >= 0:
+        rt = resolve_type(cg, a.n[sp.fd + 6])
+        ps = sl_at(a, sp.fd, 4)
+        body = sl_at(a, sp.fd, 8)
+        if has_nested_fd(cg, body):
+            raise unsup(cg, "closure:nested")
+        if str_contains(sp.path, "__nox_lambda") and lambda_body_rewritten(cg, body):
+            raise unsup(cg, "closure:lambda-rewrite")
+    cg.fn_rti = rt
+    for i in range(len(sp.names)):
+        lv_add(cg, sp.names[i], sp.tis[i].qt, sp.tis[i].heap)
+        cg.lv_ti[len(cg.lv_ti) - 1] = sp.tis[i]
+        cg.lv_param[len(cg.lv_param) - 1] = True
+    np: int = 0
+    stmts: list[int] = []
+    if sp.fd >= 0:
+        np = pky(ps)
+        for k in range(np):
+            p: int = stmt_at(a, ps, k)
+            pt: TI = resolve_type(cg, a.n[p + 6])
+            if pt.fixed >= 0:
+                raise unsup(cg, "fn:fixed-param")
+            lv_add(cg, ast_name(cg, p, 0), pt.qt, pt.heap)
+            cg.lv_ti[len(cg.lv_ti) - 1] = pt
+            cg.lv_param[len(cg.lv_param) - 1] = True
+        for i in range(pky(body)):
+            stmts.append(stmt_at(a, body, i))
+        for i in range(len(stmts)):
+            collect_local_stmt(cg, stmts[i])
+    func_header_start(cg, rt.qt, "$" + sp.mangled)
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%env", False)
+    nc: int = len(sp.names)
+    for k in range(np):
+        func_param(cg, cg.lv_qt[nc + k], "%p_" + cg.lv_name[nc + k], False)
+    func_header_end(cg)
+    sv_ps: int = cg.pe.cur_ps
+    register_local_stack_slots_ps(cg, stmts, ps)
+    cg.pe.cur_ps = sv_ps
+    alloc_local_slots(cg)
+    prepare_inline_sites(cg, stmts)
+    if sp.fd < 0:
+        # `defer` gövdesi tek `expr_stmt(call)`: Zig `prepareInlineSites` onu da tarar.
+        inl_call(cg, sp.dc)
+    for i in range(nc):
+        li: int = lv_find(cg, sp.names[i])
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", "%env", CLOSURE_HEADER_SIZE + 8 * i)
+        v: str = new_temp(cg)
+        load(cg, v, cg.lv_qt[li], cg.lv_qt[li], ad)
+        store(cg, cg.lv_qt[li], v, cg.lv_slot[li])
+    for k in range(np):
+        pk_: int = lv_find(cg, cg.lv_name[nc + k])
+        store(cg, cg.lv_qt[pk_], "%p_" + cg.lv_name[nc + k], cg.lv_slot[pk_])
+    if sp.fd >= 0:
+        rs: list[str] = []
+        collect_reassigned(cg, body, rs)
+        for k in range(np):
+            if not str_in(rs, cg.lv_name[nc + k]):
+                continue
+            q: int = lv_find(cg, cg.lv_name[nc + k])
+            if not cg.lv_param[q] or not is_heap_managed(cg.lv_heap[q]) or cg.lv_ga[q] != "" or cg.lv_stk[q]:
+                continue
+            t: str = new_temp(cg)
+            load(cg, t, cg.lv_qt[q], cg.lv_qt[q], cg.lv_slot[q])
+            emit_inline_retain(cg, t, cg.lv_heap[q])
+            cg.lv_param[q] = False
+        setup_defer(cg, body)
+        for i in range(len(stmts)):
+            cg.sib = stmts
+            cg.sib_i = i
+            gen_stmt(cg, stmts[i])
+            if cg.blk_ret:
+                cg.blk_ret = False
+                break
+    else:
+        cg.defer_dl = ""
+        cg.raise_line = sp.line
+        gen_call_stmt(cg, sp.dc)
+    drain_defer(cg)
+    drain_function_arena(cg)
+    release_all_locals(cg)
+    label(cg, new_label(cg, "fn_end"))
+    default_ret(cg)
+    func_end(cg)
+    cg.in_fn = False
+    gen_closure_release(cg, sp.mangled, sp.tis)
+
+def str_contains(s: str, sub: str) -> bool:
+    n: int = len(sub)
+    i: int = 0
+    while i + n <= len(s):
+        if s[i:i + n] == sub:
+            return True
+        i = i + 1
+    return False
+
+# Lambda gövdesi denetleyicide yeniden yazılan biçimdeyse (`xs.extend(ys)` -> `for`+`append`, eleman büyütme `a[i].append(v)`): Nox denetleyicisi
+# lambda yolunda `rw_stmt` kaydetmez — kapsam dışı (deyim yolunda `rw:stmt` ile aynı sonuç).
+def lambda_body_rewritten(cg: Cg, body: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        tag: int = a.n[kn]
+        if tag != 0 and tag != 11:
+            continue
+        e: int = a.n[kn + 1]
+        if e < 0 or a.n[e] != 8:
+            continue
+        ce: int = a.n[a.n[e + 1] + 0]
+        if a.n[ce] != 9:
+            continue
+        at: int = a.n[ce + 1]
+        an: str = ast_name(cg, at, 1)
+        ob: int = a.n[at + 0]
+        if an == "extend":
+            return True
+        if (an == "append" or an == "insert") and a.n[ob] != 5:
+            return True
+    return False
+
+# `genClosureRelease`
+def gen_closure_release(cg: Cg, mangled: str, tis: list[TI]) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    func_header_start(cg, QT_NONE, "$" + mangled + "_release")
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%p", False)
+    func_header_end(cg)
+    sf: str = inline_predecrement(cg, "%p", HK_CLOSURE)
+    fl: str = new_label(cg, "release_free")
+    dl: str = new_label(cg, "release_done")
+    jnz(cg, sf, fl, dl)
+    label(cg, fl)
+    for i in range(len(tis)):
+        if is_heap_managed(tis[i].heap) or is_non_arc_handle(tis[i].heap):
+            ad: str = new_temp(cg)
+            op2imm(cg, ad, QT_L, "add", "%p", CLOSURE_HEADER_SIZE + 8 * i)
+            fv: str = new_temp(cg)
+            load_l(cg, fv, ad)
+            if is_heap_managed(tis[i].heap):
+                release_value_if_set(cg, fv, tis[i])
+            else:
+                destroy_non_arc(cg, fv, tis[i].heap)
+    call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", "%p", str(CLOSURE_HEADER_SIZE + 8 * len(tis))])
+    jmp(cg, dl)
+    label(cg, dl)
+    ret(cg, False, "")
+    func_end(cg)
+
+# `closure_funcs` tüketimi (modül sonunda; gövdeler yeni kapanış ekleyebilir). Aynı sembol bir kez üretilir.
+def gen_closures(cg: Cg) -> None:
+    i: int = 0
+    while i < len(cg.clo_q):
+        sp: CS = cg.clo_q[i]
+        i = i + 1
+        if str_in(cg.clo_done, sp.mangled):
+            continue
+        cg.clo_done.append(sp.mangled)
+        s: Snap = snap(cg)
+        try:
+            gen_closure_func(cg, sp)
+        except CgUnsupported:
+            cg.in_fn = False
+            cg.inl_on = False
+            cg.blk_ret = False
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
 # Modül işlevleri (`genFunction`): generic şablonlar hariç üst düzey `def`ler + denetleyici örneklemeleri; her biri kendi anlık görüntüsüyle.
 def gen_functions(cg: Cg, body: int) -> None:
     a: Ast = cg.a
@@ -11803,6 +12201,7 @@ def gen_functions(cg: Cg, body: int) -> None:
             restore(cg, s)
             cg.why.append(cg.cur_why)
     gen_clones(cg, body)
+    gen_closures(cg)
 
 # Bir klon üretimi (kendi anlık görüntüsüyle; kapsam dışıysa geri alınır).
 def try_clone(cg: Cg, fd: int, cls: str) -> None:

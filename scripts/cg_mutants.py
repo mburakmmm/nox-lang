@@ -236,7 +236,7 @@ MUTANTS = [
     ("stmt-call-release", CG, "    v: Val = gen_expr(cg, e)\n    release_if_temporary(cg, e, v)", "    v: Val = gen_expr(cg, e)"),
     ("printf-variadic", CG, 'variadic: bool = variadic_site or name == "printf"', "variadic: bool = variadic_site"),
     # 4.4a-3 (v2.2.131): GG.2 satır içi açma (`prepareInlineSites`/`registerInlineSite`/`genInlinedCall`, satır içi `return`).
-    ("inl-site-skip", CG, "                    register_inline_site(cg, ce, fd)", "                    pass"),
+    ("inl-site-skip", CG, "                register_inline_site(cg, ce, fd)", "                pass"),
     ("inl-slot-w", CG, "        alloc(cg, slot, 4, 4)\n    else:\n        alloc(cg, slot, 8, 8)\n    if is_heap_managed(heap) and not is_param:", "        alloc(cg, slot, 8, 8)\n    else:\n        alloc(cg, slot, 8, 8)\n    if is_heap_managed(heap) and not is_param:"),
     ("inl-slot-zero", CG, "    if is_heap_managed(heap) and not is_param:\n        store_l(cg, \"0\", slot)", "    if False:\n        store_l(cg, \"0\", slot)"),
     ("inl-param-zero", CG, "    if is_heap_managed(heap) and not is_param:\n", "    if is_heap_managed(heap):\n"),
@@ -674,7 +674,7 @@ MUTANTS = [
     ('fn-prop-exc', CG, '        release_all_locals_except(cg, cg.prop_exc)\n', '        release_all_locals_except(cg, "")\n'),
     ('fn-prop-release', CG, '        release_all_locals_except(cg, cg.prop_exc)\n', ''),
     ('fn-raise-exc', CG, '        cg.prop_exc = ast_name(cg, e, 1)\n', '        pass\n'),
-    ('fn-default-ret', CG, '    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False', '    label(cg, new_label(cg, "fn_end"))\n    ret(cg, False, "")\n    func_end(cg)\n    cg.in_fn = False'),
+    ('fn-default-ret', CG, '    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False\n    cg.in_clone = False', '    label(cg, new_label(cg, "fn_end"))\n    ret(cg, False, "")\n    func_end(cg)\n    cg.in_fn = False\n    cg.in_clone = False'),
     ('fn-param-qt', CG, '        func_param(cg, cg.lv_qt[k], "%p_" + ast_name(cg, p2, 0), False)', '        func_param(cg, QT_L, "%p_" + ast_name(cg, p2, 0), False)'),
     # 4.6d (metod gövdeleri): `self` parametre başlığı ve yuvası, `<Sınıf>_<metod>` sembolü, ilk parametrenin atlanması, ödünç alan alan yereli kapısı (GG.12).
     # Eklenmedi: `ownReassignedParams`te `self`in atlanması (`self` hiç yeniden atanmaz; eşdeğer); GG.12 kapısı (yalnız kapsam dışı bırakır;
@@ -701,4 +701,18 @@ MUTANTS = [
     ('ra-bf-alias', CG, '        mark_borrowed_alias(cg, body, body, rsa)\n', '        pass\n'),
     ('ra-bf-retain', CG, '        if not cg.lv_bf[li]:\n            v00 = retain_if_aliasing(cg, ve, v00)', '        if True:\n            v00 = retain_if_aliasing(cg, ve, v00)'),
     ('ra-bf-release', CG, 'and cg.lv_ga[li] == "" and not cg.lv_bf[li]:\n            release_local_slot(cg, li)\n        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li]', 'and cg.lv_ga[li] == "":\n            release_local_slot(cg, li)\n        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li]'),
+    # Tur B: kapanış bloğu (fn/release işaretçileri, yakalama retain'i, ada göre sıralama), kapanış gövdesi (`%env` yüklemeleri, `_release`),
+    # dolaylı kapanış çağrısı, `defer` (yığın itme, gövde satır içi tarama, çıkışlarda boşaltma). Eklenmedi: metod içi iç içe `def` yolu
+    # (`<Sınıf>.<metod>`; fikstürde yok, korpus kapısı kapsar), `async def` kısıtının kalkması.
+    ('rb-fn-ptr', CG, '    store_l(cg, "$" + mangled, blk)\n', ''),
+    ('rb-rel-ptr', CG, '    store_l(cg, "$" + mangled + "_release", ra)\n', ''),
+    ('rb-cap-retain', CG, '        if is_heap_managed(sp.tis[i].heap):\n            emit_inline_retain(cg, v, sp.tis[i].heap)', '        if False:\n            emit_inline_retain(cg, v, sp.tis[i].heap)'),
+    ('rb-cap-sort', CG, '        while y > 0 and cnames[y - 1] > cnames[y]:', '        while False:'),
+    ('rb-env-off', CG, '        op2imm(cg, ad, QT_L, "add", "%env", CLOSURE_HEADER_SIZE + 8 * i)', '        op2imm(cg, ad, QT_L, "add", "%env", 8 + 8 * i)'),
+    ('rb-defer-push', CG, '    call(cg, "", QT_NONE, "$nox_defer_stack_push", [QT_L, QT_L, QT_L], ["%rt", cg.defer_dl, blk])\n', ''),
+    ('rb-defer-end', CG, '    setup_defer(cg, body)\n    for i in range(len(stmts)):\n        cg.sib = stmts\n        cg.sib_i = i\n        gen_stmt(cg, stmts[i])\n        if cg.blk_ret:\n            cg.blk_ret = False\n            break\n    drain_defer(cg)\n    drain_function_arena(cg)\n    release_all_locals(cg)\n    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False\n    cg.in_clone = False', '    setup_defer(cg, body)\n    for i in range(len(stmts)):\n        cg.sib = stmts\n        cg.sib_i = i\n        gen_stmt(cg, stmts[i])\n        if cg.blk_ret:\n            cg.blk_ret = False\n            break\n    drain_function_arena(cg)\n    release_all_locals(cg)\n    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False\n    cg.in_clone = False'),
+    ('rb-defer-ret', CG, '        drain_function_arena(cg)\n        drain_defer(cg)\n        exc: str = ""', '        drain_function_arena(cg)\n        exc: str = ""'),
+    ('rb-defer-inline', CG, '        inl_call(cg, sp.dc)\n', '        pass\n'),
+    ('rb-call-exc', CG, '    release_temporary_args(cg, args, vals)\n    emit_exception_check(cg)\n    if fs.ret.qt == QT_NONE:', '    release_temporary_args(cg, args, vals)\n    if fs.ret.qt == QT_NONE:'),
+    ('rb-rel-cap', CG, '            if is_heap_managed(tis[i].heap):\n                release_value_if_set(cg, fv, tis[i])', '            if is_heap_managed(tis[i].heap):\n                pass'),
 ]

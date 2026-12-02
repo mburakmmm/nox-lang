@@ -6766,6 +6766,13 @@ pub const Checker = struct {
         while (it.next()) |entry| {
             try capture_list.append(self.allocator, .{ .name = entry.key_ptr.*, .ty = entry.value_ptr.* });
         }
+        // v2.2.167: yakalamalar ada göre sıralı (önceden `captures` HashMap'inin gezinme sırasıydı) — kapanış bloğundaki yakalama düzeni ve
+        // yükseltilen async iç içe `def`in yakalama parametreleri belirlenimci; selfhost Nox kod üreteci aynı sırayı kullanır.
+        std.mem.sort(CaptureVar, capture_list.items, {}, struct {
+            fn lt(_: void, x: CaptureVar, y: CaptureVar) bool {
+                return std.mem.lessThan(u8, x.name, y.name);
+            }
+        }.lt);
         try self.closure_infos.put(self.allocator, inner_ctx.path, .{ .captures = try capture_list.toOwnedSlice(self.allocator) });
 
         const params = try self.allocator.alloc(Type, fd.params.len);
