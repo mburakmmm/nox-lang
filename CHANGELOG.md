@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.159] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.6a — modül globalleri `$main`de (Nox kod üreteci, `noxc-nightly`):** `registration.collectModuleGlobals` birebir port (kesin serbest ad kümesi: işlev/metod/örnekleme gövdelerinde kullanılan eksi bağlanan adlar; geçişli terfi — terfi etmiş globalin ilk değeri, ona yapılan atama ve alıcısı global olan metod çağrısı okuduğu değişkenleri de terfi ettirir; `Router` kayıt uzatması; `var_decl` sırasıyla 8 baytlık ofsetler), `stmtRunsInGlobalInit` + `main_plan` (dilim deyimleri `main`de kaynak sırasında yerinde, gevşek deyimler ayrı koşular), `$nox_globals_alloc`/`$nox_deinit_globals` çağrıları, global okuma (`nox_globals_get` + ofset + yükleme) ve yazma (eski değeri yükle → yeniyi yaz → eskiyi bırak), satır içi açmada `return _g` retain (A13). Eski muhafazakâr ad taraması (`name_in_functions`, `main:module-global`) kalktı.
+- **Selfhost: `obj.alan = değer`** (`genAssign` `.attribute`): skaler alan `narrowStore` (paketli/C düzeni dar genişlikler), yığın alanı eski değeri bırakır, takma ad değerine retain, geçici alıcı bırakılır. Eşzamanlı modülde paylaşım bariyeri ve görev/kanal tipli alan kapsam dışı.
+- Fikstürler: `m_globals`, `m_attr_assign`; `u_module_global` → `m_module_global`, `u_var` → `m_var` (ikisi de artık birebir). Mutasyon: 16 yeni mutant (`g-*`, `a-*`), eskimiş `module-global-scan` kaldırıldı — toplam 520.
+
+### Kapsam dışı (bilinçli)
+- Kutulu (Optional skaler) global (`global:boxed`: üst düzey daraltma Nox'ta yok), global kapanış çağrısı (`call:global`), eşzamansız modüllerin paylaşılan global biçimleri (`shared_globals`/`dyn_share`; 4.7 ile).
+
 ## [2.2.158] - 2026-12-02
 
 ### Değiştirilenler

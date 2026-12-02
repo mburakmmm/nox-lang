@@ -357,6 +357,17 @@ class Cg:
     ca_ok: bool
     fn_fd: Map2
     ext_ed: Map2
+    # 4.6a: modül globalleri (`module_globals`: ad, tip, blok ofseti; `mg_set` (0, sembol) -> indeks), `module_globals_size`, `module_global_init_last`;
+    # `main_plan` (tür 0 = dilim deyimi `mp_a`; tür 1 = gevşek koşu `loose[mp_a:mp_b]`).
+    mg_name: list[str]
+    mg_ti: list[TI]
+    mg_off: list[int]
+    mg_set: Map2
+    mg_size: int
+    mg_last: int
+    mp_kind: list[int]
+    mp_a: list[int]
+    mp_b: list[int]
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -487,6 +498,15 @@ class Cg:
         self.ca_ok = False
         self.fn_fd = Map2()
         self.ext_ed = Map2()
+        self.mg_name = []
+        self.mg_ti = []
+        self.mg_off = []
+        self.mg_set = Map2()
+        self.mg_size = 0
+        self.mg_last = 0
+        self.mp_kind = []
+        self.mp_a = []
+        self.mp_b = []
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -1790,6 +1810,9 @@ def gen_expr(cg: Cg, e: int) -> Val:
         # Yerel: yuvadan yükleme (modül globali 4.6, işlev değeri 4.4, kutulu daraltma 4.3c).
         li: int = lv_find(cg, ast_name(cg, e, 1))
         if li < 0:
+            gi: int = mg_find(cg, nsym(cg, e, 1))
+            if gi >= 0:
+                return gen_global_read(cg, gi)
             raise unsup(cg, "expr:ident-nonlocal")
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
@@ -1893,6 +1916,9 @@ def gen_call(cg: Cg, c: int) -> Val:
     if lv_find(cg, name) >= 0:
         # Yerel kapanış değeri üzerinden dolaylı çağrı (`vars.get(name).heap == .closure`) 4.4'ün kapanış dilimine dek kapsam dışı.
         raise unsup(cg, "call:local")
+    if mg_find(cg, str_sym(cg, name)) >= 0:
+        # Modül globali kapanış değeri üzerinden dolaylı çağrı (4.7 kapanış dilimi).
+        raise unsup(cg, "call:global")
     return gen_user_call(cg, c, name)
 
 # ---- 4.5 istisnalar (`exceptions.genRaise`/`genTry`/`drainFinally*`/`runDetachedFinally`, `registration.collectLocals` `try` dalı) ----
@@ -5444,7 +5470,8 @@ def return_needs_retain(cg: Cg, e: int) -> bool:
     if tag == 5:
         li: int = lv_find(cg, ast_name(cg, e, 1))
         if li < 0:
-            return False
+            # A13: modül globalini olduğu gibi döndürmek ödünç referanstır (retain).
+            return mg_find(cg, nsym(cg, e, 1)) >= 0
         if cg.lv_pin[li]:
             return False
         return cg.lv_param[li]
@@ -6281,10 +6308,17 @@ def gen_stmt(cg: Cg, st: int) -> None:
         if a.n[tg] == 10:
             gen_index_assign(cg, a.n[tg + 1], a.n[pay + 1])
             return
+        if a.n[tg] == 9:
+            gen_attr_assign(cg, a.n[tg + 1], a.n[pay + 1])
+            return
         if a.n[tg] != 5:
             raise unsup(cg, "assign:target")
         ti: int = lv_find(cg, ast_name(cg, tg, 1))
         if ti < 0:
+            tgi: int = mg_find(cg, nsym(cg, tg, 1))
+            if tgi >= 0:
+                gen_global_assign(cg, tgi, a.n[pay + 1])
+                return
             raise unsup(cg, "assign:nonlocal")
         if try_str_append(cg, ti, pay):
             mc_invalidate_slot(cg, cg.lv_slot[ti])
@@ -10308,15 +10342,31 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     call(cg, "%rt", QT_L, init_sym, none_q, none_t)
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_globals_alloc", [QT_L], ["%rt"])
     register_local_stack_slots(cg, loose)
     alloc_local_slots(cg)
     prepare_inline_sites(cg, loose)
-    for i in range(len(loose)):
-        cg.sib = loose
-        cg.sib_i = i
-        gen_stmt(cg, loose[i])
+    if len(cg.mg_name) == 0 or len(cg.mp_kind) == 0:
+        for i in range(len(loose)):
+            cg.sib = loose
+            cg.sib_i = i
+            gen_stmt(cg, loose[i])
+    else:
+        # `genMainStmts`: dilim deyimleri yerinde, gevşek koşular ayrı `genStmts` (kardeş listesi koşunun kendisi).
+        for p in range(len(cg.mp_kind)):
+            if cg.mp_kind[p] == 0:
+                gen_global_init_stmt(cg, cg.mp_a[p])
+            else:
+                run: list[int] = loose[cg.mp_a[p]:cg.mp_b[p]]
+                for i in range(len(run)):
+                    cg.sib = run
+                    cg.sib_i = i
+                    gen_stmt(cg, run[i])
     drain_function_arena(cg)
     release_all_locals(cg)
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
     call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
     end_label: str = new_label(cg, "fn_end")
     label(cg, end_label)
@@ -10331,6 +10381,12 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     if module_uses(cg, body, 0):
         raise unsup(cg, "main:async")
     cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and module_uses(cg, body, 1)
+    collect_module_globals(cg, body)
+    if len(cg.mg_name) > 0:
+        # Zig `generateModule` globals varken `$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals` tanımlar (LLVM `declare` yok).
+        cg.defined.append("nox_init_globals")
+        cg.defined.append("nox_globals_alloc")
+        cg.defined.append("nox_deinit_globals")
     loose: list[int] = []
     for i in range(pky(body)):
         st: int = stmt_at(a, body, i)
@@ -10338,30 +10394,664 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
         tag: int = a.n[kn]
         if tag == 7 or tag == 8 or tag == 9 or tag == 10 or tag == 15 or tag == 16 or tag == 2:
             pass
-        elif tag == 1:
-            # Bir işlev/metod gövdesi bu adı anıyorsa Zig onu modül globaline terfi ettirebilir (`collectModuleGlobals`, 4.6): `$main` kapsam dışı.
-            if name_in_functions(cg, body, ast_name(cg, a.n[kn + 1], 0)):
-                raise unsup(cg, "main:module-global")
-            loose.append(st)
-        elif tag == 0 or tag == 17 or tag == 3 or tag == 4 or tag == 5 or tag == 6 or tag == 20 or tag == 13 or tag == 12:
-            loose.append(st)
+        elif tag == 1 or tag == 0 or tag == 17 or tag == 3 or tag == 4 or tag == 5 or tag == 6 or tag == 20 or tag == 13 or tag == 12:
+            # 4.6a `main_plan`: `$nox_init_globals` dilim deyimi `main`de KAYNAK SIRASINDA yerinde; gevşek deyimler `loose`un ardışık koşularıdır.
+            if stmt_runs_in_global_init(cg, st, i):
+                cg.mp_kind.append(0)
+                cg.mp_a.append(st)
+                cg.mp_b.append(0)
+            else:
+                loose.append(st)
+                at: int = len(loose) - 1
+                n: int = len(cg.mp_kind)
+                if n > 0 and cg.mp_kind[n - 1] == 1 and cg.mp_b[n - 1] == at:
+                    cg.mp_b[n - 1] = at + 1
+                else:
+                    cg.mp_kind.append(1)
+                    cg.mp_a.append(at)
+                    cg.mp_b.append(at + 1)
         else:
             raise unsup(cg, "main:stmt-" + str(tag))
     return loose
 
-# Modül işlevleri/metodları (+ denetleyici örneklemeleri) `name`i bir tanımlayıcı olarak anıyor mu (`expr_uses` k = 2).
-def name_in_functions(cg: Cg, body: int, name: str) -> bool:
+# ---- 4.6a: modül globalleri (`registration.collectModuleGlobals`/`stmtRunsInGlobalInit`, `globals.genGlobalInitStmtInMain`/`genMainStmts`;
+# `expr.genExpr`/`stmt.genAssign` global dalları). Eşzamansız olmayan modül: paylaşım biçimi `none` (yönlendirilmiş/dinamik yuva yok). ----
+ROUTER_CLASS: str = "nox_router_Router"
+
+def nsym(cg: Cg, node: int, off: int) -> int:
+    return sym_of(cg.ck, cg.a, pk(cg.a.n[node + off], cg.a.n[node + off + 1]))
+
+def mset_add(m: Map2, s: int) -> bool:
+    if m2_get(m, 0, s) >= 0:
+        return False
+    m2_put(m, 0, s, 1)
+    return True
+
+def mset_has(m: Map2, s: int) -> bool:
+    return m2_get(m, 0, s) >= 0
+
+# `collectIdentifierNamesStmts`/`Expr`: karşılaşılan her çıplak tanımlayıcı (okuma ve atama hedefi), iç içe `def`/sınıf gövdeleri dahil.
+def idn_stmts(cg: Cg, s: int, out: Map2) -> None:
+    for i in range(pky(s)):
+        idn_stmt(cg, stmt_at(cg.a, s, i), out)
+
+def idn_opt_stmts(cg: Cg, node: int, off: int, out: Map2) -> None:
+    if cg.a.n[node + off] != -4611686018427387904:
+        idn_stmts(cg, sl_at(cg.a, node, off), out)
+
+def idn_stmt(cg: Cg, st: int, out: Map2) -> None:
     a: Ast = cg.a
-    cg.scan_b = utf8_bytes(name)
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag == 17 or tag == 18 or tag == 19:
+        return
+    pay: int = a.n[kn + 1]
+    if tag == 0 or tag == 12 or tag == 20:
+        idn_expr(cg, pay, out)
+    elif tag == 1:
+        idn_expr(cg, a.n[pay + 3], out)
+    elif tag == 3:
+        idn_expr(cg, a.n[pay + 0], out)
+        idn_expr(cg, a.n[pay + 1], out)
+    elif tag == 4:
+        idn_expr(cg, a.n[pay + 0], out)
+        idn_stmts(cg, sl_at(a, pay, 1), out)
+        ecs: int = sl_at(a, pay, 3)
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            idn_expr(cg, a.n[ec + 0], out)
+            idn_stmts(cg, sl_at(a, ec, 1), out)
+        idn_opt_stmts(cg, pay, 5, out)
+    elif tag == 5:
+        idn_expr(cg, a.n[pay + 0], out)
+        idn_stmts(cg, sl_at(a, pay, 1), out)
+    elif tag == 6:
+        idn_expr(cg, a.n[pay + 2], out)
+        idn_stmts(cg, sl_at(a, pay, 3), out)
+    elif tag == 7:
+        idn_stmts(cg, sl_at(a, pay, 8), out)
+    elif tag == 8:
+        ms: int = sl_at(a, pay, 16)
+        for m in range(pky(ms)):
+            idn_stmts(cg, sl_at(a, stmt_at(a, ms, m), 8), out)
+    elif tag == 11:
+        if pay >= 0:
+            idn_expr(cg, pay, out)
+    elif tag == 13:
+        idn_stmts(cg, sl_at(a, pay, 0), out)
+        xcs: int = sl_at(a, pay, 2)
+        for x in range(pky(xcs)):
+            idn_stmts(cg, sl_at(a, stmt_at(a, xcs, x), 4), out)
+        idn_opt_stmts(cg, pay, 4, out)
+    elif tag == 14:
+        idn_stmts(cg, sl_at(a, pay, 0), out)
+    elif tag == 21:
+        idn_expr(cg, a.n[pay + 0], out)
+        idn_stmts(cg, sl_at(a, pay, 3), out)
+    elif tag == 22:
+        idn_call(cg, a.n[pay + 0], out)
+
+def idn_call(cg: Cg, c: int, out: Map2) -> None:
+    idn_expr(cg, cg.a.n[c + 0], out)
+    args: int = sl_at(cg.a, c, 1)
+    for i in range(pky(args)):
+        idn_expr(cg, stmt_at(cg.a, args, i), out)
+
+def idn_exprs(cg: Cg, s: int, out: Map2) -> None:
+    for i in range(pky(s)):
+        idn_expr(cg, stmt_at(cg.a, s, i), out)
+
+def idn_clauses(cg: Cg, cls: int, out: Map2) -> None:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == 0:
+            idn_expr(cg, a.n[a.n[cl + 1] + 2], out)
+        else:
+            idn_expr(cg, a.n[cl + 1], out)
+
+def idn_expr(cg: Cg, e: int, out: Map2) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 4:
+        return
+    if tag == 5:
+        mset_add(out, nsym(cg, e, 1))
+        return
+    if tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23:
+        return
+    p: int = a.n[e + 1]
+    if tag == 13 or tag == 14:
+        idn_expr(cg, p, out)
+    elif tag == 15:
+        idn_exprs(cg, sl_at(a, p, 4), out)
+    elif tag == 6:
+        idn_expr(cg, a.n[p + 1], out)
+    elif tag == 17:
+        idn_expr(cg, a.n[p + 2], out)
+    elif tag == 16:
+        idn_expr(cg, a.n[p + 0], out)
+        idn_expr(cg, a.n[p + 1], out)
+        idn_expr(cg, a.n[p + 2], out)
+    elif tag == 7:
+        idn_expr(cg, a.n[p + 1], out)
+        idn_expr(cg, a.n[p + 2], out)
+    elif tag == 8:
+        idn_call(cg, p, out)
+    elif tag == 9:
+        idn_expr(cg, a.n[p + 0], out)
+    elif tag == 21:
+        idn_expr(cg, a.n[p + 0], out)
+        idn_clauses(cg, sl_at(a, p, 1), out)
+    elif tag == 22:
+        idn_expr(cg, a.n[p + 0], out)
+        idn_expr(cg, a.n[p + 1], out)
+        idn_clauses(cg, sl_at(a, p, 2), out)
+    elif tag == 19:
+        idn_expr(cg, a.n[p + 2], out)
+    elif tag == 18:
+        idn_expr(cg, a.n[p + 0], out)
+        for off in [1, 2, 3]:
+            x: int = a.n[p + off]
+            if x >= 0:
+                idn_expr(cg, x, out)
+    elif tag == 10:
+        idn_expr(cg, a.n[p + 0], out)
+        idn_expr(cg, a.n[p + 1], out)
+    elif tag == 11 or tag == 20:
+        idn_exprs(cg, pk(a.n[e + 1], a.n[e + 2]), out)
+    elif tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            idn_expr(cg, a.n[dp + 0], out)
+            idn_expr(cg, a.n[dp + 1], out)
+
+# `collectBoundNamesStmts`: parametre / `var_decl` / döngü değişkeni / except-as / with-as / iç içe `def` adı ve parametreleri (tek düz küme).
+def bnd_stmts(cg: Cg, s: int, out: Map2) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            mset_add(out, nsym(cg, pay, 0))
+        elif tag == 6:
+            mset_add(out, nsym(cg, pay, 0))
+            bnd_stmts(cg, sl_at(a, pay, 3), out)
+        elif tag == 4:
+            bnd_stmts(cg, sl_at(a, pay, 1), out)
+            ecs: int = sl_at(a, pay, 3)
+            for j in range(pky(ecs)):
+                bnd_stmts(cg, sl_at(a, stmt_at(a, ecs, j), 1), out)
+            if a.n[pay + 5] != -4611686018427387904:
+                bnd_stmts(cg, sl_at(a, pay, 5), out)
+        elif tag == 5:
+            bnd_stmts(cg, sl_at(a, pay, 1), out)
+        elif tag == 7:
+            mset_add(out, nsym(cg, pay, 0))
+            bnd_params(cg, sl_at(a, pay, 4), out)
+            bnd_stmts(cg, sl_at(a, pay, 8), out)
+        elif tag == 8:
+            ms: int = sl_at(a, pay, 16)
+            for m in range(pky(ms)):
+                md: int = stmt_at(a, ms, m)
+                bnd_params(cg, sl_at(a, md, 4), out)
+                bnd_stmts(cg, sl_at(a, md, 8), out)
+        elif tag == 13:
+            bnd_stmts(cg, sl_at(a, pay, 0), out)
+            xcs: int = sl_at(a, pay, 2)
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + 2] != -4611686018427387904:
+                    mset_add(out, nsym(cg, xc, 2))
+                bnd_stmts(cg, sl_at(a, xc, 4), out)
+            if a.n[pay + 4] != -4611686018427387904:
+                bnd_stmts(cg, sl_at(a, pay, 4), out)
+        elif tag == 14:
+            bnd_stmts(cg, sl_at(a, pay, 0), out)
+        elif tag == 21:
+            if a.n[pay + 1] != -4611686018427387904:
+                mset_add(out, nsym(cg, pay, 1))
+            bnd_stmts(cg, sl_at(a, pay, 3), out)
+
+def bnd_params(cg: Cg, ps: int, out: Map2) -> None:
+    for k in range(pky(ps)):
+        mset_add(out, nsym(cg, stmt_at(cg.a, ps, k), 0))
+
+# `collectFreeNamesForTopLevelFunc`: kullanılan adlar eksi bağlanan adlar (iç içe `def`ler tek düz ağaç).
+def free_top(cg: Cg, fd: int, out: Map2) -> None:
+    bound: Map2 = Map2()
+    bnd_params(cg, sl_at(cg.a, fd, 4), bound)
+    body: int = sl_at(cg.a, fd, 8)
+    bnd_stmts(cg, body, bound)
+    used: Map2 = Map2()
+    idn_stmts(cg, body, used)
+    for e in range(len(used.k2)):
+        if used.dead[e] == 0 and not mset_has(bound, used.k2[e]):
+            mset_add(out, used.k2[e])
+
+# `collectFreeNamesExpr`: `bound` (lambda parametresi / comprehension değişkeni; yığın olarak) dışındaki çıplak adlar.
+def fre_expr(cg: Cg, e: int, bound: list[int], out: Map2) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 4:
+        return
+    if tag == 5:
+        s: int = nsym(cg, e, 1)
+        if not int_in(bound, s):
+            mset_add(out, s)
+        return
+    if tag == 0 or tag == 1 or tag == 2 or tag == 3 or tag == 23:
+        return
+    p: int = a.n[e + 1]
+    if tag == 13 or tag == 14:
+        fre_expr(cg, p, bound, out)
+    elif tag == 15:
+        fre_exprs(cg, sl_at(a, p, 4), bound, out)
+    elif tag == 6:
+        fre_expr(cg, a.n[p + 1], bound, out)
+    elif tag == 17:
+        fre_expr(cg, a.n[p + 2], bound, out)
+    elif tag == 16:
+        fre_expr(cg, a.n[p + 0], bound, out)
+        fre_expr(cg, a.n[p + 1], bound, out)
+        fre_expr(cg, a.n[p + 2], bound, out)
+    elif tag == 7:
+        fre_expr(cg, a.n[p + 1], bound, out)
+        fre_expr(cg, a.n[p + 2], bound, out)
+    elif tag == 8:
+        fre_expr(cg, a.n[p + 0], bound, out)
+        fre_exprs(cg, sl_at(a, p, 1), bound, out)
+    elif tag == 9:
+        fre_expr(cg, a.n[p + 0], bound, out)
+    elif tag == 18:
+        fre_expr(cg, a.n[p + 0], bound, out)
+        for off in [1, 2, 3]:
+            x: int = a.n[p + off]
+            if x >= 0:
+                fre_expr(cg, x, bound, out)
+    elif tag == 10:
+        fre_expr(cg, a.n[p + 0], bound, out)
+        fre_expr(cg, a.n[p + 1], bound, out)
+    elif tag == 11 or tag == 20:
+        fre_exprs(cg, pk(a.n[e + 1], a.n[e + 2]), bound, out)
+    elif tag == 12:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            fre_expr(cg, a.n[dp + 0], bound, out)
+            fre_expr(cg, a.n[dp + 1], bound, out)
+    elif tag == 19:
+        n0: int = len(bound)
+        lps: int = sl_at(a, p, 0)
+        for i in range(pky(lps)):
+            bound.append(sym_of(cg.ck, a, pk(a.l[pkx(lps) + i * 2], a.l[pkx(lps) + i * 2 + 1])))
+        fre_expr(cg, a.n[p + 2], bound, out)
+        while len(bound) > n0:
+            bound.pop()
+    elif tag == 21:
+        fre_comp(cg, a.n[p + 0], -1, sl_at(a, p, 1), bound, out)
+    elif tag == 22:
+        fre_comp(cg, a.n[p + 0], a.n[p + 1], sl_at(a, p, 2), bound, out)
+
+def fre_exprs(cg: Cg, s: int, bound: list[int], out: Map2) -> None:
+    for i in range(pky(s)):
+        fre_expr(cg, stmt_at(cg.a, s, i), bound, out)
+
+def fre_comp(cg: Cg, elem: int, value: int, cls: int, bound: list[int], out: Map2) -> None:
+    a: Ast = cg.a
+    n0: int = len(bound)
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == 0:
+            fc: int = a.n[cl + 1]
+            fre_expr(cg, a.n[fc + 2], bound, out)
+            bound.append(nsym(cg, fc, 0))
+        else:
+            fre_expr(cg, a.n[cl + 1], bound, out)
+    fre_expr(cg, elem, bound, out)
+    if value >= 0:
+        fre_expr(cg, value, bound, out)
+    while len(bound) > n0:
+        bound.pop()
+
+# `exprRootIdent` (tanımlayıcı sembolü, -1 = yok).
+def root_ident(cg: Cg, e: int) -> int:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == 5:
+        return nsym(cg, e, 1)
+    if tag == 9:
+        return root_ident(cg, a.n[a.n[e + 1] + 0])
+    if tag == 10:
+        return root_ident(cg, a.n[a.n[e + 1] + 0])
+    if tag == 18:
+        return root_ident(cg, a.n[a.n[e + 1] + 0])
+    return -1
+
+# Alıcının kökü (`exprIsPromotedMethodCall`): çağrı ve callee `attribute` ise alıcının kök tanımlayıcısı, değilse -1.
+def method_call_root(cg: Cg, e: int) -> int:
+    a: Ast = cg.a
+    if a.n[e] != 8:
+        return -1
+    callee: int = a.n[a.n[e + 1] + 0]
+    if a.n[callee] != 9:
+        return -1
+    return root_ident(cg, a.n[a.n[callee + 1] + 0])
+
+# `exprIsRouterRegistration`: alıcı DOĞRUDAN bir `Router` modül değişkeni tanımlayıcısı.
+def router_reg_root(cg: Cg, e: int, routers: Map2) -> int:
+    a: Ast = cg.a
+    if a.n[e] != 8:
+        return -1
+    callee: int = a.n[a.n[e + 1] + 0]
+    if a.n[callee] != 9:
+        return -1
+    ob: int = a.n[a.n[callee + 1] + 0]
+    if a.n[ob] != 5:
+        return -1
+    s: int = nsym(cg, ob, 1)
+    if mset_has(routers, s):
+        return s
+    return -1
+
+def extend_over_routers(cg: Cg, body: int, last: int, routers: Map2, promoted: Map2) -> int:
+    a: Ast = cg.a
+    end: int = last
+    i: int = last + 1
+    while i < pky(body):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 7 or tag == 8 or tag == 15 or tag == 16 or tag == 2 or tag == 17:
+            i = i + 1
+            continue
+        if tag != 0:
+            break
+        r: int = router_reg_root(cg, a.n[kn + 1], routers)
+        if r < 0 or not mset_has(promoted, r):
+            break
+        end = i
+        i = i + 1
+    return end
+
+def promote_refs(refs: Map2, var_index: Map2, promoted: Map2) -> bool:
+    changed: bool = False
+    for e in range(len(refs.k2)):
+        if refs.dead[e] != 0:
+            continue
+        k: int = refs.k2[e]
+        if mset_has(var_index, k) and mset_add(promoted, k):
+            changed = True
+    return changed
+
+def last_promoted_decl(cg: Cg, body: int, promoted: Map2) -> int:
+    a: Ast = cg.a
+    last: int = -1
     for i in range(pky(body)):
-        st: int = stmt_at(a, body, i)
-        tag: int = a.n[a.n[st + 0]]
-        if (tag == 7 or tag == 8) and stmt_uses(cg, st, 2):
-            return True
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        if a.n[kn] == 1 and mset_has(promoted, nsym(cg, a.n[kn + 1], 0)):
+            last = i
+    return last
+
+# `ensureGlobalsReady`: henüz bildirilmemiş terfi globali okunuyorsa Zig derlemeyi `GlobalInitOrder` ile durdurur (Nox: kapsam dışı).
+def ensure_ready(cg: Cg, e: int, ready: Map2, var_index: Map2, promoted: Map2) -> None:
+    refs: Map2 = Map2()
+    fre_expr(cg, e, [], refs)
+    for i in range(len(refs.k2)):
+        k: int = refs.k2[i]
+        if refs.dead[i] == 0 and mset_has(var_index, k) and mset_has(promoted, k) and not mset_has(ready, k):
+            raise unsup(cg, "global:init-order")
+
+def collect_module_globals(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    used: Map2 = Map2()
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 7:
+            free_top(cg, a.n[kn + 1], used)
+        elif tag == 8:
+            ms: int = sl_at(a, a.n[kn + 1], 16)
+            for m in range(pky(ms)):
+                free_top(cg, stmt_at(a, ms, m), used)
     for j in range(len(cg.ck.inst_fds)):
-        if func_uses(cg, cg.ck.inst_fds[j], 2):
-            return True
+        free_top(cg, cg.ck.inst_fds[j], used)
+    var_index: Map2 = Map2()
+    routers: Map2 = Map2()
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        if a.n[kn] != 1:
+            continue
+        mset_add(var_index, nsym(cg, a.n[kn + 1], 0))
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        if a.n[kn] != 1:
+            continue
+        vd: int = a.n[kn + 1]
+        if resolve_type(cg, a.n[vd + 2]).cls == ROUTER_CLASS:
+            mset_add(routers, nsym(cg, vd, 0))
+    changed: bool = True
+    while changed:
+        changed = False
+        ln: int = last_promoted_decl(cg, body, used)
+        if ln < 0:
+            break
+        last: int = extend_over_routers(cg, body, ln, routers, used)
+        for i in range(last + 1):
+            kn: int = a.n[stmt_at(a, body, i) + 0]
+            tag: int = a.n[kn]
+            pay: int = a.n[kn + 1]
+            refs: Map2 = Map2()
+            if tag == 1:
+                if not mset_has(used, nsym(cg, pay, 0)):
+                    continue
+                fre_expr(cg, a.n[pay + 3], [], refs)
+            elif tag == 3:
+                r: int = root_ident(cg, a.n[pay + 0])
+                if r < 0 or not mset_has(var_index, r) or not mset_has(used, r):
+                    continue
+                fre_expr(cg, a.n[pay + 0], [], refs)
+                fre_expr(cg, a.n[pay + 1], [], refs)
+            elif tag == 0:
+                mr: int = method_call_root(cg, pay)
+                if mr < 0 or not mset_has(used, mr):
+                    continue
+                fre_expr(cg, pay, [], refs)
+            else:
+                continue
+            if promote_refs(refs, var_index, used):
+                changed = True
+    lp: int = last_promoted_decl(cg, body, used)
+    if lp >= 0:
+        lp = extend_over_routers(cg, body, lp, routers, used)
+        cg.mg_last = lp
+    else:
+        cg.mg_last = 0
+    if lp >= 0:
+        ready: Map2 = Map2()
+        for i in range(lp + 1):
+            kn: int = a.n[stmt_at(a, body, i) + 0]
+            tag: int = a.n[kn]
+            pay: int = a.n[kn + 1]
+            if tag == 1:
+                vs: int = nsym(cg, pay, 0)
+                if not mset_has(used, vs):
+                    continue
+                ensure_ready(cg, a.n[pay + 3], ready, var_index, used)
+                mset_add(ready, vs)
+            elif tag == 3:
+                r: int = root_ident(cg, a.n[pay + 0])
+                if r < 0 or not mset_has(used, r):
+                    continue
+                ensure_ready(cg, a.n[pay + 0], ready, var_index, used)
+                ensure_ready(cg, a.n[pay + 1], ready, var_index, used)
+            elif tag == 0:
+                mr: int = method_call_root(cg, pay)
+                if mr < 0 or not mset_has(used, mr):
+                    continue
+                ensure_ready(cg, pay, ready, var_index, used)
+    idx: int = 0
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        if a.n[kn] != 1:
+            continue
+        vd: int = a.n[kn + 1]
+        vs: int = nsym(cg, vd, 0)
+        if not mset_has(used, vs):
+            continue
+        t: TI = resolve_type(cg, a.n[vd + 2])
+        # Kutulu (Optional skaler) global: üst düzey daraltma (`top_guards`/`narrowed_unbox`) Nox'ta yok.
+        if t.heap == HK_BOXED:
+            raise unsup(cg, "global:boxed")
+        e: int = m2_get(cg.mg_set, 0, vs)
+        if e >= 0:
+            gi: int = cg.mg_set.vv[e]
+            cg.mg_ti[gi] = t
+            cg.mg_off[gi] = idx * FIELD_SLOT_SIZE
+        else:
+            m2_put(cg.mg_set, 0, vs, len(cg.mg_name))
+            cg.mg_name.append(sym_str(cg, vs))
+            cg.mg_ti.append(t)
+            cg.mg_off.append(idx * FIELD_SLOT_SIZE)
+        idx = idx + 1
+    cg.mg_size = idx * FIELD_SLOT_SIZE
+
+# Modül globalinin indeksi (-1 = yok).
+def mg_find(cg: Cg, sym: int) -> int:
+    e: int = m2_get(cg.mg_set, 0, sym)
+    if e < 0:
+        return -1
+    return cg.mg_set.vv[e]
+
+def stmt_runs_in_global_init(cg: Cg, st: int, i: int) -> bool:
+    a: Ast = cg.a
+    if len(cg.mg_name) == 0 or i > cg.mg_last:
+        return False
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    if tag == 1:
+        return mg_find(cg, nsym(cg, a.n[kn + 1], 0)) >= 0
+    if tag == 3:
+        r: int = root_ident(cg, a.n[a.n[kn + 1] + 0])
+        return r >= 0 and mg_find(cg, r) >= 0
+    if tag == 0:
+        mr: int = method_call_root(cg, a.n[kn + 1])
+        return mr >= 0 and mg_find(cg, mr) >= 0
     return False
+
+def globals_block(cg: Cg) -> str:
+    blk: str = new_temp(cg)
+    call(cg, blk, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+    return blk
+
+def global_addr(cg: Cg, gi: int) -> str:
+    blk: str = globals_block(cg)
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
+    return ad
+
+# `genExpr` `.identifier` global dalı: `nox_globals_get(rt)` + ofset + `load<qtype>`.
+def gen_global_read(cg: Cg, gi: int) -> Val:
+    ad: str = global_addr(cg, gi)
+    t: str = new_temp(cg)
+    load(cg, t, cg.mg_ti[gi].qt, cg.mg_ti[gi].qt, ad)
+    return val_of_ti(t, cg.mg_ti[gi])
+
+# `genAssign` `.attribute` dalı: alıcı bir kez değerlendirilir; yığın alanında eski değeri yükle -> yeniyi yaz -> eskiyi bırak; skaler alan `narrowStore`.
+# Paylaşım-yetenekli sınıf bariyeri (`dyn_share`) eşzamanlı modüllerde: kapsam dışı. Görev/kanal tipli alan (`destroyNonArcValue`): kapsam dışı.
+def gen_attr_assign(cg: Cg, att: int, ve: int) -> None:
+    a: Ast = cg.a
+    if cg.conc:
+        raise unsup(cg, "assign:attr-dyn-share")
+    oe: int = a.n[att + 0]
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap != HK_CLASS:
+        raise unsup(cg, "assign:attr-non-class")
+    info: CI = cg.cis[ci_find(cg, obj.cls)]
+    fi: int = ci_field(info, ast_name(cg, att, 1))
+    if fi < 0:
+        raise unsup(cg, "assign:attr-unknown")
+    ft: TI = info.f_ti[fi]
+    if ft.heap == HK_TASK or ft.heap == HK_CHANNEL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TASK_LOCAL:
+        raise unsup(cg, "assign:attr-task")
+    v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", obj.text, info.f_off[fi])
+    if is_heap_managed(ft.heap):
+        old: str = new_temp(cg)
+        load_l(cg, old, ad)
+        store(cg, ft.qt, v.text, ad)
+        release_value_if_set(cg, old, ft)
+    else:
+        narrow_store(cg, v.text, ft, info.layout, ad)
+    release_if_temporary(cg, oe, obj)
+
+# `expr.narrowStore` (`narrow_load`un ikizi).
+def narrow_store(cg: Cg, value: str, t: TI, layout: int, addr: str) -> None:
+    if layout == LM_DEFAULT:
+        store(cg, t.qt, value, addr)
+        return
+    if t.fixed >= 0:
+        nm: str = FIK_NAMES[t.fixed]
+        if nm == "u8" or nm == "i8":
+            store_narrow(cg, value, addr, False, False)
+            return
+        if nm == "u16" or nm == "i16":
+            store_narrow(cg, value, addr, True, False)
+            return
+    if layout == LM_PACKED:
+        store_special(cg, t.qt, value, addr, 1)
+    else:
+        store(cg, t.qt, value, addr)
+
+# `genExprForTarget` (global hedef; yığın hedefe `None` = 0).
+def gen_expr_for_ti(cg: Cg, e: int, t: TI) -> Val:
+    if cg.a.n[e] == 4 and t.heap != HK_NONE:
+        return val_of_ti("0", t)
+    return gen_expr_target_list(cg, e, t, "")
+
+# `genAssign` `.identifier` global dalı: eski değeri yükle -> yeniyi yaz -> eskiyi bırak.
+def gen_global_assign(cg: Cg, gi: int, ae: int) -> None:
+    t: TI = cg.mg_ti[gi]
+    v: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_ti(cg, ae, t)), t.qt)
+    ad: str = global_addr(cg, gi)
+    if is_heap_managed(t.heap):
+        old: str = new_temp(cg)
+        load_l(cg, old, ad)
+        store(cg, t.qt, v.text, ad)
+        release_value_if_set(cg, old, t)
+    else:
+        store(cg, t.qt, v.text, ad)
+
+# `genGlobalInitStmtInMain`: blok adresi her deyimde `$nox_globals_get` ile alınır; deyim `genGlobalInitStmt`.
+def gen_global_init_stmt(cg: Cg, st: int) -> None:
+    a: Ast = cg.a
+    blk: str = globals_block(cg)
+    cg.raise_line = a.n[st + 1]
+    if stmt_rewritten(cg.ck, st):
+        raise unsup(cg, "rw:stmt")
+    kn: int = a.n[st + 0]
+    tag: int = a.n[kn]
+    pay: int = a.n[kn + 1]
+    if tag == 1:
+        gi: int = mg_find(cg, nsym(cg, pay, 0))
+        t: TI = cg.mg_ti[gi]
+        ve: int = a.n[pay + 3]
+        v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, t)), t.qt)
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
+        store(cg, t.qt, v.text, ad)
+    elif tag == 3:
+        gen_stmt(cg, st)
+    else:
+        if expr_rewritten(cg.ck, pay):
+            raise unsup(cg, "rw:expr")
+        ev: Val = gen_expr(cg, pay)
+        release_if_temporary(cg, pay, ev)
 
 # Modül düzeyinde Zig codegen'in ürettiği işlev öğeleri (sınıf yardımcıları, işlevler, kuyruk sentetikleri): 4.0'da hiçbiri üretilmez.
 def note_items(cg: Cg, body: int) -> None:

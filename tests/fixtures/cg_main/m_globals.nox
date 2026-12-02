@@ -1,0 +1,76 @@
+# Selfhost 4.6a: modül globalleri `$main`de — terfi (işlev/metod serbest adı + geçişli ilk değer/atama/metod çağrısı), `main_plan` serpiştirmesi
+# (dilim deyimi yerinde, aradaki `print` gevşek koşu), global okuma/yazma (skaler + yığın: eski değeri bırak), son terfi bildiriminden sonraki
+# atama `$main`de, geçişli terfi zinciri, parametre gölgesi (bağlı ad global sayılmaz), `return _g` satır içi açmada retain, global liste/sözlük/sınıf okuma ve metod çağrıları.
+class Cfg:
+    def __init__(self, name: str, level: int) -> None:
+        self.name = name
+        self.level = level
+
+zz_base: int = 40
+print("start")
+zz_limit: int = zz_base + 2
+zz_names: list[str] = ["a"]
+zz_names.append("b")
+zz_cfg: Cfg = Cfg("prod", 3)
+zz_cfg.level = zz_cfg.level + 1
+zz_scores: dict[str, int] = {"x": 1}
+zz_title: str = "t" + str(zz_limit)
+print("mid")
+zz_count: int = 0
+zz_ratio: float = 1.5
+zz_on: bool = True
+zz_alias: list[str] = zz_names
+zz_c1: int = 1
+zz_c2: int = zz_c1 + 1
+zz_c3: int = zz_c2 + 1
+zz_tmp: int = 9
+
+def bump(n: int) -> int:
+    zz_count = zz_count + n
+    return zz_count
+
+def limit() -> int:
+    return zz_limit
+
+def title() -> str:
+    return zz_title
+
+def names() -> list[str]:
+    return zz_names
+
+def scaled(n: int) -> float:
+    if zz_on:
+        return zz_ratio * float(n) + float(len(zz_alias))
+    return 0.0
+
+def chain() -> int:
+    return zz_c3
+
+def shadow(zz_tmp: int) -> int:
+    return zz_tmp * 2
+
+def describe() -> str:
+    return zz_cfg.name + ":" + str(zz_cfg.level) + ":" + str(zz_scores["x"])
+
+zz_count = 5
+print(bump(2))
+print(limit())
+print(title())
+print(len(names()))
+print(describe())
+zz_title = "new" + str(zz_count)
+print(zz_title)
+print(zz_names[1])
+zz_names.append("c")
+print(len(zz_names))
+print(zz_scores["x"] + zz_base)
+print(scaled(2))
+print(chain() + shadow(zz_tmp))
+print(zz_ratio)
+if zz_on:
+    print("on")
+zz_ratio = 2.5
+zz_on = False
+print(scaled(2))
+zz_limit = zz_limit * 2
+print(limit())

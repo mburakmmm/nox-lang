@@ -148,7 +148,6 @@ MUTANTS = [
     ("break-target", CG, "jmp(cg, cg.loop_brk[len(cg.loop_brk) - 1])", "jmp(cg, cg.loop_cont[len(cg.loop_cont) - 1])"),
     ("continue-step", CG, "cg.loop_cont.append(step_l)", "cg.loop_cont.append(cond_l)"),
     ("if-else-label", CG, '            following = new_label(cg, "if_else")', '            following = new_label(cg, "if_els")'),
-    ("module-global-scan", CG, "stmt_uses(cg, st, 2):\n            return True", "False:\n            return True"),
     # 4.3b (v2.2.127): str ifadeleri — birleştirme/f-string, `str(x)`, eşitlik (değişmez hızlı yolu), sıralama, tekrar, geçici bırakma.
     ("str-pinned", CG, "if is_heap_managed(v.heap) and not v.pinned and (v.fresh or is_temporary_expr(cg, e)):", "if is_heap_managed(v.heap) and (v.fresh or is_temporary_expr(cg, e)):"),
     ("streq-len-mask", CG, 'op2imm(cg, blen, QT_L, "and", hdr, STR_LENGTH_MASK)', 'op2imm(cg, blen, QT_L, "and", hdr, 4095)'),
@@ -359,7 +358,7 @@ MUTANTS = [
     ("idx-msg", CG, '"list index out of range"), QT_L, HK_STR)\n    msg.pinned = True\n    ici: int = rc_cls(cg, "IndexError")\n    if ici < 0:\n        raise unsup(cg, "index:no-indexerror")\n    ie_obj', '"index out of range"), QT_L, HK_STR)\n    msg.pinned = True\n    ici: int = rc_cls(cg, "IndexError")\n    if ici < 0:\n        raise unsup(cg, "index:no-indexerror")\n    ie_obj'),
     ("idx-line-store", CG, '    exc_line_store(cg, ie_obj.text, "IndexError", cg.raise_line)\n', ''),
     ("idx-raise-line", CG, '["%rt", ie_obj.text, str(cg.raise_line)]', '["%rt", ie_obj.text, "0"]'),
-    ("raise-line-set", CG, "    cg.raise_line = a.n[st + 1]\n", ""),
+    ("raise-line-set", CG, "def gen_stmt(cg: Cg, st: int) -> None:\n    a: Ast = cg.a\n    cg.raise_line = a.n[st + 1]\n", "def gen_stmt(cg: Cg, st: int) -> None:\n    a: Ast = cg.a\n"),
     ("idx-scale", CG, "        if sh == 0:\n            op2imm(cg, dst, QT_L, \"add\", idx, 0)", "        if sh == 0:\n            op2imm(cg, dst, QT_L, \"shl\", idx, 0)"),
     ("idx-tmp-retain", CG, "    if is_temporary_expr(cg, oe) and obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):", "    if False:"),
     # idx-elem-str eşdeğer: `list[str]` tanımlayıcısı her zaman `eh` (heap=str) taşır; `elem_is_str` dalı Zig paritesi için tutulur.
@@ -591,4 +590,22 @@ MUTANTS = [
     ('eh-self-first', CG, '            ids: list[int] = [cg.cis[ci].class_id]', '            ids: list[int] = []'),
     ('eh-label', CG, 'new_label(cg, "except_hier_check")', 'new_label(cg, "except_h")'),
     ('eh-chain-fol', CG, '                nxl: str = fol', '                nxl: str = hl'),
+    # 4.6a (modül globalleri + `obj.alan = v`): `collectModuleGlobals` (kesin serbest ad, geçişli terfi, ofset), `main_plan`, global okuma/yazma, `$nox_globals_alloc`/
+    # `$nox_deinit_globals`, satır içi `return _g` retain, öznitelik ataması. Eklenmedi: `Router` kaydı uzatması ve `ensureGlobalsReady` (Zig derleme hatası).
+    ('g-free-bound', CG, '        if used.dead[e] == 0 and not mset_has(bound, used.k2[e]):', '        if used.dead[e] == 0:'),
+    ('g-transitive', CG, '            if promote_refs(refs, var_index, used):\n                changed = True', '            if promote_refs(refs, var_index, used):\n                pass'),
+    ('g-offset', CG, '            cg.mg_off.append(idx * FIELD_SLOT_SIZE)', '            cg.mg_off.append(idx * 16)'),
+    ('g-plan-inline', CG, '            if stmt_runs_in_global_init(cg, st, i):', '            if False:'),
+    ('g-last', CG, '    if len(cg.mg_name) == 0 or i > cg.mg_last:', '    if len(cg.mg_name) == 0:'),
+    ('g-alloc', CG, '        call(cg, "", QT_NONE, "$nox_globals_alloc", [QT_L], ["%rt"])\n', '        pass\n'),
+    ('g-deinit', CG, '        call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])\n', '        pass\n'),
+    ('g-read-qt', CG, '    load(cg, t, cg.mg_ti[gi].qt, cg.mg_ti[gi].qt, ad)', '    load(cg, t, QT_L, QT_L, ad)'),
+    ('g-assign-release', CG, '        release_value_if_set(cg, old, t)\n    else:\n        store(cg, t.qt, v.text, ad)', '        pass\n    else:\n        store(cg, t.qt, v.text, ad)'),
+    ('g-init-retain', CG, '        v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, t)), t.qt)\n        ad: str = new_temp(cg)', '        v: Val = convert(cg, gen_expr_for_ti(cg, ve, t), t.qt)\n        ad: str = new_temp(cg)'),
+    ('g-ret-retain', CG, '            return mg_find(cg, nsym(cg, e, 1)) >= 0', '            return False'),
+    ('g-defined', CG, '        cg.defined.append("nox_globals_alloc")\n', ''),
+    ('a-old-release', CG, '        release_value_if_set(cg, old, ft)\n', '        pass\n'),
+    ('a-retain', CG, '    v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)', '    v: Val = convert(cg, gen_expr_for_ti(cg, ve, ft), ft.qt)'),
+    ('a-field-off', CG, '    op2imm(cg, ad, QT_L, "add", obj.text, info.f_off[fi])\n    if is_heap_managed(ft.heap):', '    op2imm(cg, ad, QT_L, "add", obj.text, info.f_off[fi] + 8)\n    if is_heap_managed(ft.heap):'),
+
 ]

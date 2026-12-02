@@ -1,0 +1,31 @@
+# Selfhost 4.6a: `obj.alan = değer` (`genAssign` `.attribute`): skaler alan (`narrowStore`), yığın alanı (eski değeri yükle -> yeniyi yaz -> eskiyi
+# bırak: str/liste/sınıf), takma ad değeri (retain), `None` ile sınıf alanı, döngüde alan güncelleme.
+class Node:
+    def __init__(self, tag: str, n: int) -> None:
+        self.tag = tag
+        self.n = n
+        self.items: list[int] = []
+        self.next: Node | None = None
+
+zz_a: Node = Node("a", 1)
+zz_b: Node = Node("b", 2)
+zz_a.n = 10
+zz_a.tag = "aa" + str(zz_a.n)
+zz_a.items = [1, 2, 3]
+zz_a.next = zz_b
+zz_s: str = "shared" + str(zz_b.n)
+zz_b.tag = zz_s
+zz_xs: list[int] = [7, 8]
+zz_b.items = zz_xs
+zz_i: int = 0
+while zz_i < 3:
+    zz_b.n = zz_b.n + zz_i
+    zz_i = zz_i + 1
+zz_a.next = None
+print(zz_a.n)
+print(zz_a.tag)
+print(len(zz_a.items))
+print(zz_b.tag)
+print(zz_s)
+print(zz_b.n)
+print(len(zz_xs))
