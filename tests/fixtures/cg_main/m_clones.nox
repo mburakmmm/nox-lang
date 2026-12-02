@@ -1,0 +1,51 @@
+# Selfhost 4.6e: B1/I6 tüketen klonlar — taze yığın argümanı tüketilen konumdaysa çağrı `<sembol>_c` klonunu seçer: işlev klonu (`zc_*_c`), metod
+# klonu (`ZcBag_add_c`), `__init__` klonu (`ZcItem___init___c`); klon gövdesinde tüketilen parametre sahipli yereldir, taşıma siteleri etkindir,
+# `__init__` klonu klon içinden seçilmez.
+class ZcItem:
+    def __init__(self, label: str, tags: list[str]) -> None:
+        self.label = label
+        self.tags = tags
+
+class ZcBag:
+    def __init__(self) -> None:
+        self.items: list[ZcItem] = []
+        self.names: list[str] = []
+
+    def add(self, it: ZcItem) -> None:
+        self.items.append(it)
+
+    def add_name(self, s: str) -> None:
+        self.names.append(s)
+
+    def add_both(self, s: str) -> None:
+        self.items.append(ZcItem("b", ["q" + "r"]))
+        self.names.append(s)
+
+def zc_keep(xs: list[str], s: str) -> int:
+    xs.append(s)
+    return len(xs)
+
+def zc_store(xs: list[ZcItem], s: str) -> None:
+    xs.append(ZcItem(s, ["t"]))
+
+def zc_wrap(s: str) -> ZcItem:
+    it: ZcItem = ZcItem(s, ["w"])
+    return it
+
+zz_bag: ZcBag = ZcBag()
+zz_names: list[str] = []
+zz_i: int = 0
+while zz_i < 3:
+    zz_bag.add(ZcItem("item" + str(zz_i), ["t" + str(zz_i)]))
+    zz_bag.add_name("n" + str(zz_i))
+    print(zc_keep(zz_names, "k" + str(zz_i)))
+    zz_i = zz_i + 1
+zc_store(zz_bag.items, "s" + "1")
+zz_bag.add_both("a" + "b")
+zz_w: ZcItem = zc_wrap("x" + "y")
+zz_bag.add(zz_w)
+print(len(zz_bag.items))
+print(zz_bag.items[0].label)
+print(zz_bag.names[2])
+print(zz_names[1])
+print(zz_w.label)

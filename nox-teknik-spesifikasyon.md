@@ -30796,3 +30796,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.596 v2.2.164 — selfhost 4.6d: metod gövdeleri (2026-12-02)
 - **Davranış değişmedi** (Zig `genMethod`): metod `<Sınıf>_<metod>(rt, self, ...)` işlevidir; `self` sınıf tipli, ödünç parametredir; gövde `genFunction` ile aynı kurallarla (parametre yuvaları, `ownReassignedParams` — `self` hariç, `return`, istisna yayılımı) üretilir. GG.12 (`markBorrowedFieldLocals`): `x: T = self.alan` yereli, alan ve yerel yeniden atanmıyor ve yerel yalnız `for` ile geziliyorsa ödünç sayılır (retain/release yok).
 - **Selfhost:** `gen_fn_body(fd, cls)` işlev ve metodu birlikte üretir; GG.12 adayı olan metod kapsam dışıdır (`method:borrowed-field`). Korpusta 117994 işlev iki backend'de birebir.
+
+### 3.597 v2.2.165 — selfhost 4.6e: tüketen klonlar (2026-12-02)
+- **Davranış değişmedi** (Zig B1/I6): taze bir yığın argümanı, gövdede son kullanımda kurucuya/depoya taşınan parametre konumundaysa çağrı `<sembol>_c` klonunu seçer; klon yalnız seçildiyse ve sabit noktaya kadar üretilir — önce `__init__` klonları, sonra işlev/metod klonları (ikinci döngü yeni `__init__` klonu açmaz; klon gövdesindeki kurucu çağrıları `__init__` klonunu seçmez).
+- **Selfhost:** `gen_fn_body(fd, cls, clone)`; gereken klonlar `cg.defined`ten okunur (`gen_clones`, `gen_method_clones`, `try_clone`), `cg.in_clone` kurucu klon seçimini kapatır. Korpusta 119285 işlev birebir.

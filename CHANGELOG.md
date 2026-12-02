@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.165] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.6e — B1/I6 tüketen klonlar (Nox kod üreteci, `noxc-nightly`):** `genFunctionConsuming`/`genMethodConsuming`/`genConsumingInitClone` birebir port: yalnız bir çağrı sitesinin seçtiği klonlar (`cg.defined`teki `_c` sembolleri; anlık görüntü geri alımıyla tutarlı) sabit noktaya kadar, Zig sırasıyla (önce `__init__` klonları, sonra işlev/metod klonları) üretilir. Klon gövdesinde tüketilen parametrelerin taşıma siteleri etkindir (`active_param_moves`), `__init__` dışında tüketilen parametreler sahipli yereldir ve kurucu çağrıları `__init__` klonunu seçmez (Zig `!consuming_clone`).
+- Korpusta eşleşen işlev 117994 → 119285, fark 0, fazlalık 0 (iki backend). Fikstür `m_clones` (`zc_*`/`Zc*` kapıda zorunlu). Mutasyon: 6 yeni (`cl-*`) — toplam 585.
+
 ## [2.2.164] - 2026-12-02
 
 ### Eklenenler

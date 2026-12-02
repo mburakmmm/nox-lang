@@ -383,6 +383,8 @@ class Cg:
     fn_rti: TI
     # `emitExceptionCheckExcept`in `except_name`i ("" = yok).
     prop_exc: str
+    # 4.6e: tüketen klon gövdesi üretiliyor (`consuming_clone`).
+    in_clone: bool
     # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
     spawn_seen: int
 
@@ -533,6 +535,7 @@ class Cg:
         self.in_fn = False
         self.fn_rti = TI(0, 0)
         self.prop_exc = ""
+        self.in_clone = False
         self.spawn_seen = 0
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
@@ -3790,7 +3793,8 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
     elif info.has_init:
         # B1/I6 tüketen `__init___c` klonu (`init_consumed`): taze argüman tüketilen konumdaysa seçilir; takma ad argümanlar retain edilir.
         cf: str = ""
-        if args >= 0:
+        # Zig: tüketen klon gövdesinde (`consuming_clone`) `__init__` klonu seçilmez (o döngü işlev klonlarından önce biter).
+        if args >= 0 and not cg.in_clone:
             cf = consume_args(cg, cg.ic_key, cg.ic_flags, cg.ic_unk, info.init_owner, args, vals, "ctor:consume")
         if cf != "":
             cg.defined.append(info.init_owner + "___init___c")
@@ -11269,7 +11273,7 @@ def body_has_kind(cg: Cg, s: int, kind: int) -> bool:
     return False
 
 def gen_function(cg: Cg, fd: int) -> None:
-    gen_fn_body(cg, fd, "")
+    gen_fn_body(cg, fd, "", False)
 
 # GG.12 `markBorrowedFieldLocals` adayı: `x: <yığın tipi> = self.alan` (iç içe bloklar dahil; `with`/`lowlevel` muhafazakâr). Nox'ta henüz yok.
 def has_self_field_decl(cg: Cg, s: int) -> bool:
@@ -11307,7 +11311,7 @@ def has_self_field_decl(cg: Cg, s: int) -> bool:
     return False
 
 # `genFunction` (`cls` = "") ve `genMethod` (`cls` = sınıf: ilk parametre `self` sınıf tipli, sembol `<Sınıf>_<metod>`).
-def gen_fn_body(cg: Cg, fd: int, cls: str) -> None:
+def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     a: Ast = cg.a
     if a.n[fd + 10] != 0:
         raise unsup(cg, "fn:async")
@@ -11334,7 +11338,32 @@ def gen_fn_body(cg: Cg, fd: int, cls: str) -> None:
         j = ca_find(cg, cg.ca, sym)
     if j >= 0 and cg.ca.ro[j] and has_param_attr_decl(cg, body, ps):
         raise unsup(cg, "fn:borrowed-alias")
+    # B1/I6 tüketen klon (`genFunctionConsuming`/`genMethodConsuming`/`genConsumingInitClone`): sembol `_c`; tüketilen parametrelerin taşıma
+    # siteleri etkin (`active_param_moves`); `__init__` dışında tüketilen parametreler sahipli yerel olur.
+    cflags: str = ""
+    if clone:
+        sym = sym + "_c"
+        if name == "__init__":
+            ii: int = cs_find(cg.ic_key, cls)
+            if ii < 0 or cg.ic_unk[ii]:
+                raise unsup(cg, "clone:init-flags")
+            cflags = cg.ic_flags[ii]
+        else:
+            fkey: str = name
+            if cls != "":
+                fkey = sym[:len(sym) - 2]
+            fi: int = cs_find(cg.fc_key, fkey)
+            if fi < 0 or cg.fc_unk[fi]:
+                raise unsup(cg, "clone:flags")
+            cflags = cg.fc_flags[fi]
     reset_fn_state(cg)
+    cg.in_clone = clone
+    if clone:
+        for k in range(len(cflags)):
+            if cflags[k] == "1":
+                mk_: int = param_move_site(cg, body, ast_name(cg, stmt_at(a, ps, p0 + k), 0))
+                if mk_ >= 0:
+                    cg.apm.append(mk_)
     cg.promo = [0]
     cg.in_fn = True
     rt: TI = resolve_type(cg, a.n[fd + 6])
@@ -11378,6 +11407,12 @@ def gen_fn_body(cg: Cg, fd: int, cls: str) -> None:
             continue
         pk_: int = lv_find(cg, cg.lv_name[k])
         store(cg, cg.lv_qt[pk_], "%p_" + cg.lv_name[k], cg.lv_slot[pk_])
+    if clone and name != "__init__":
+        for k in range(len(cflags)):
+            if cflags[k] == "1":
+                cq: int = lv_find(cg, ast_name(cg, stmt_at(a, ps, p0 + k), 0))
+                if cq >= 0:
+                    cg.lv_param[cq] = False
     # `ownReassignedParams`: gövdede yeniden atanan yığın parametresi girişte retain edilip sahipli yerele çevrilir.
     rs: list[str] = []
     collect_reassigned(cg, body, rs)
@@ -11404,6 +11439,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str) -> None:
     default_ret(cg)
     func_end(cg)
     cg.in_fn = False
+    cg.in_clone = False
 
 # Modül işlevleri (`genFunction`): generic şablonlar hariç üst düzey `def`ler + denetleyici örneklemeleri; her biri kendi anlık görüntüsüyle.
 def gen_functions(cg: Cg, body: int) -> None:
@@ -11427,7 +11463,7 @@ def gen_functions(cg: Cg, body: int) -> None:
         for m in range(pky(ms)):
             sm: Snap = snap(cg)
             try:
-                gen_fn_body(cg, stmt_at(a, ms, m), info.name)
+                gen_fn_body(cg, stmt_at(a, ms, m), info.name, False)
             except CgUnsupported:
                 cg.in_fn = False
                 cg.inl_on = False
@@ -11448,6 +11484,95 @@ def gen_functions(cg: Cg, body: int) -> None:
                 raise unsup(cg, cg.cur_why)
             restore(cg, s)
             cg.why.append(cg.cur_why)
+    gen_clones(cg, body)
+
+# Bir klon üretimi (kendi anlık görüntüsüyle; kapsam dışıysa geri alınır).
+def try_clone(cg: Cg, fd: int, cls: str) -> None:
+    s: Snap = snap(cg)
+    try:
+        gen_fn_body(cg, fd, cls, True)
+    except CgUnsupported:
+        cg.in_fn = False
+        cg.in_clone = False
+        cg.inl_on = False
+        cg.blk_ret = False
+        if cg.mode == 0:
+            raise unsup(cg, cg.cur_why)
+        restore(cg, s)
+        cg.why.append(cg.cur_why)
+
+# B1/I6 tüketen klonlar (Zig `generateModule` sonu): yalnız bir çağrı sitesi seçtiyse (`cg.defined`teki `_c` sembolü — anlık görüntü geri
+# alımıyla tutarlı), sabit noktaya kadar. Önce `__init__` klonları (modül sınıfları, sonra örneklenen sınıflar), SONRA işlev/metod klonları;
+# ikinci döngü yeni `__init__` klonu üretmez (Zig ile aynı).
+def gen_clones(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    cds: list[int] = []
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + 0]
+        if a.n[kn] == 8 and pky(sl_at(a, a.n[kn + 1], 14)) == 0:
+            cds.append(a.n[kn + 1])
+    for j in range(len(cg.ck.inst_cds)):
+        cds.append(cg.ck.inst_cds[j])
+    done: list[str] = []
+    progressed: bool = True
+    while progressed:
+        progressed = False
+        for k in range(len(cds)):
+            cn: str = cd_name(cg, cds[k])
+            if set_has(cg, cg.flat, cn):
+                continue
+            cs: str = cn + "___init___c"
+            if str_in(cg.defined, cs) and not str_in(done, cs):
+                done.append(cs)
+                ms: int = sl_at(a, cds[k], 16)
+                for m in range(pky(ms)):
+                    if fd_name(cg, stmt_at(a, ms, m)) == "__init__":
+                        try_clone(cg, stmt_at(a, ms, m), cn)
+                progressed = True
+    progressed = True
+    while progressed:
+        progressed = False
+        for i in range(pky(body)):
+            kn2: int = a.n[stmt_at(a, body, i) + 0]
+            p: int = a.n[kn2 + 1]
+            if a.n[kn2] == 7:
+                fs: str = user_fn_name(cg, fd_name(cg, p)) + "_c"
+                if str_in(cg.defined, fs) and not str_in(done, fs):
+                    done.append(fs)
+                    try_clone(cg, p, "")
+                    progressed = True
+            elif a.n[kn2] == 8 and pky(sl_at(a, p, 14)) == 0:
+                if gen_method_clones(cg, p, done):
+                    progressed = True
+        for j in range(len(cg.ck.inst_fds)):
+            fd: int = cg.ck.inst_fds[j]
+            fs2: str = user_fn_name(cg, fd_name(cg, fd)) + "_c"
+            if str_in(cg.defined, fs2) and not str_in(done, fs2):
+                done.append(fs2)
+                try_clone(cg, fd, "")
+                progressed = True
+        for j in range(len(cg.ck.inst_cds)):
+            if gen_method_clones(cg, cg.ck.inst_cds[j], done):
+                progressed = True
+
+def gen_method_clones(cg: Cg, cd: int, done: list[str]) -> bool:
+    a: Ast = cg.a
+    cn: str = cd_name(cg, cd)
+    if set_has(cg, cg.flat, cn):
+        return False
+    any_: bool = False
+    ms: int = sl_at(a, cd, 16)
+    for m in range(pky(ms)):
+        md: int = stmt_at(a, ms, m)
+        mn: str = fd_name(cg, md)
+        if mn == "__init__":
+            continue
+        ms_: str = cn + "_" + mn + "_c"
+        if str_in(cg.defined, ms_) and not str_in(done, ms_):
+            done.append(ms_)
+            try_clone(cg, md, cn)
+            any_ = True
+    return any_
 
 # `globals.genMainStmts`: dilim deyimleri yerinde, gevşek koşular ayrı `genStmts` (kardeş listesi koşunun kendisi).
 def gen_main_stmts(cg: Cg, loose: list[int]) -> None:

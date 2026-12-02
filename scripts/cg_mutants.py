@@ -683,4 +683,12 @@ MUTANTS = [
     ('md-self-param', CG, '        func_param(cg, QT_L, "%p_self", False)\n', '        pass\n'),
     ('md-self-store', CG, '            store_l(cg, "%p_self", cg.lv_slot[lv_find(cg, "self")])\n', '            pass\n'),
     ('md-sym', CG, '        sym = cls + "_" + name\n', '        sym = name\n'),
+    # 4.6e (tüketen klonlar): `_c` sembolü, etkin parametre taşıma siteleri, tüketilen parametrenin sahipli yerele dönmesi, klon içinde `__init__`
+    # klonu seçilmemesi, yalnız seçilen klonların üretilmesi (`cg.defined`), `__init__` klonu döngüsü.
+    ('cl-suffix', CG, '        sym = sym + "_c"\n', ''),
+    ('cl-apm', CG, '                    cg.apm.append(mk_)\n', '                    pass\n'),
+    ('cl-own', CG, '                if cq >= 0:\n                    cg.lv_param[cq] = False', '                if cq >= 0:\n                    pass'),
+    ('cl-init-guard', CG, '        if args >= 0 and not cg.in_clone:', '        if args >= 0:'),
+    ('cl-needed', CG, '                if str_in(cg.defined, fs) and not str_in(done, fs):', '                if not str_in(done, fs):'),
+    ('cl-init-loop', CG, '            if str_in(cg.defined, cs) and not str_in(done, cs):', '            if False:'),
 ]
