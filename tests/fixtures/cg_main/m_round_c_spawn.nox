@@ -1,0 +1,36 @@
+# Tur C (v2.2.168): işlev/metod gövdelerinde `spawn` — `spawn_wrap_<n>` taban sayaçları Zig üretim sırasıyla (metodlar -> işlevler -> `$main`).
+
+async def zs_work(n: int) -> int:
+    return n * 2
+
+class ZsStarter:
+    def __init__(self, base: int) -> None:
+        self.base = base
+
+    def fire(self) -> None:
+        spawn zs_work(self.base)
+
+async def zs_pair(a: int, b: int) -> int:
+    t1: Task[int] = spawn zs_work(a)
+    t2: Task[int] = spawn zs_work(b)
+    x: int = await t1
+    y: int = await t2
+    return x + y
+
+async def zs_one(n: int) -> int:
+    t: Task[int] = spawn zs_work(n)
+    return await t
+
+# `$nox_init_globals` dilimindeki `spawn`: taban sayaç metodlardaki `spawn`lardan sonra başlar.
+zs_g: Task[int] = spawn zs_work(9)
+
+async def zs_use() -> int:
+    return await zs_g
+
+t0: Task[int] = spawn zs_pair(1, 2)
+print(await t0)
+t3: Task[int] = spawn zs_one(4)
+print(await t3)
+st: ZsStarter = ZsStarter(5)
+st.fire()
+print(await spawn zs_use())

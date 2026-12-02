@@ -11,6 +11,26 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.168] - 2026-12-02
+
+### Eklenenler
+- **Selfhost tur C (Nox kod üreteci, `noxc-nightly`):**
+  - **Dilimler** (`calls.genSlice`): `str` (`nox_str_slice_op`) ve `list[T]` (`nox_list_slice`, taze liste); sabit olmayan adım 0 ise soğuk `ValueError`.
+  - **`x == None` / `x != None`** (FF.6): diğer işlenen doğrudan 0 ile karşılaştırılır.
+  - **Kutulu Optional-ilkel yereller** (`int | None`, `float | None`, `bool | None`) ve **daraltma** (`narrowed_unbox`): `if`/`elif`/`else` (önceki koşulların yanlış tarafı dahil), `while`, `and`/`or` sağ işleneni, üçlü ifade dalları; yeniden atama daraltmayı düşürür; hedefe çıplak skaler yeni kutuya yazılır; daraltılmış kutulu yerel döndürülünce kutu yine bırakılır (`returnsUnboxedScalar`); kutulu argüman/dönüşlü çağrılar.
+  - **Sabit genişlikli tamsayılar** (`u8`…`isize`): parametre/yerel/döngü değişkeni, denetimli `+`/`-`/`*` (8/16, 32 ve 64 bit yolları, `nox_int_overflow_trap`), daraltma dönüşümleri `u8(x)`…, `int()`/`float()` (işaretsiz 64 bit `ultof`), işaretsiz karşılaştırma, `&`/`|`/`^` etiketi, `~` (dar işaretsiz yeniden genişletme), `print`/`str()` (`%llu`, `nox_uint_to_str`), `w -> d` işaretliliğe göre genişletme. Satır içi açma ve `extern` sınırında sabit genişlik kapsam dışı (muhafazakâr).
+  - **Çalışma zamanı denetimleri:** tamsayı `//`/`%` sıfır bölen (`ZeroDivisionError`), `int ** int` (`nox_int_pow`, 0'ın negatif üssü), `<<`/`>>` miktar denetimi (`ValueError`; işaretsiz `shr`, dar `<<` yeniden daraltma).
+  - **`spawn` işlev/metod gövdelerinde:** `spawn_wrap_<n>` taban sayaçları Zig üretim sırasıyla önceden hesaplanır (metodlar → init globals → işlevler → `$main`); bir gövde Zig'de birden çok kez üretilebiliyorsa (finally/defer/`with`/iç içe def/lambda/satır içi açılabilen işlev/çift üretilen `while` koşulu, M:N `nox.thread.start`) modülde `spawn` kapsam dışı kalır.
+  - **Üçlü ifade** (`genTernary`, liste/sözlük hedefli biçim dahil), **liste `+`/`*`** (`nox_list_concat`/`nox_list_repeat`, `xs + [..]` hedef tipli), **işlev değeri** (yakalamasız üst düzey işlev → `<ad>__fnval_static`, QBE/LLVM veri öğesi), **`super().__init__(...)` / `super().m(...)`**, `__nox_str_chars` (`for c in s`, `list(s)`), `__nox_flat`; `__nox_*` generic örneklemeleri (`__nox_str_rfind__str` vb.) artık kullanıcı işlevi olarak çağrılır.
+- Korpusta eşleşen işlev 125919 → 128154, fark 0 (iki backend). Fikstürler `m_round_c` (`zr_*`/`Zr*`) ve `m_round_c_spawn` (`zs_*`/`Zs*`) kapıda zorunlu. `u_checked_ops`/`u_spawn_counter` artık desteklendiği için `m_checked_ops`/`m_spawn_counter` oldu. Mutasyon: 29 yeni (`rc-*`), 2 çapa onarıldı (`dm-default-retain`, `gi-spawn-zero` yeni anlamıyla) — toplam 633.
+
+### Düzeltilenler
+- **Selfhost:** dize havuzu (`pool_str`) kod noktası yerine UTF-8 baytlarıyla yazılıyor (ASCII dışı sınıf adının `print(nesne)` biçim dizesi `u8` taşmasıyla derleyiciyi durduruyordu; uzunluklar bayt cinsinden).
+- **Selfhost (LLVM):** `$main`in `declare` satırları işlevlerden sonra birleştirilir — Zig işlevleri `$main`den önce ürettiğinden ilk çağrı sitesinin imzası (ör. `nox_task_check_cancelled` `i64`) onlardan gelir.
+
+### Değiştirilmedi
+- Paylaşılan durumlu eşzamansız modüller (`*:dyn-share`, `async:global-heap`, `async:dyn-crossing`: korpusta ~7.900 işlev) tur D'ye bırakıldı (Zig `sharedGlobalsKind`/`crossingSafe`/bariyer kod üretimi birlikte port edilecek).
+
 ## [2.2.167] - 2026-12-02
 
 ### Değiştirilenler

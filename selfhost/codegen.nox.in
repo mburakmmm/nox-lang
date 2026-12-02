@@ -248,8 +248,15 @@ class Cg:
     str_n: int
     fmt_n: int
     # LLVM `declare` biriktirmesi (`llvm_pending_declares` / `llvm_declared_externs`) ve bu modülün tanımladığı semboller (`llvm_defined_syms`).
+    # Tur C: `fnval_static` (yakalamasız üst düzey işlev değerleri; ilk kullanım sırası, tekrarsız).
+    fnv: list[str]
     decl_names: list[str]
     decl_lines: list[str]
+    # Tur C: `$main`in declare'leri `[mdl_lo, mdl_hi)` aralığında. Zig işlevleri `$main`den ÖNCE üretir (ilk çağrı sitesinin imzası kazanır):
+    # işlevler üretilirken (`mdl_skip`) bu aralık görünmez; yazımda işlevlerce yeniden bildirilen ad aralıktan düşer.
+    mdl_lo: int
+    mdl_hi: int
+    mdl_skip: bool
     defined: list[str]
     # 4.2 tip düzeni: tip havuzları (`ElemHeapInfo`/`DictInfo`/`FuncSigInfo`/paylaşılan `TypeInfo`), sınıf tablosu (`Codegen.classes`; ad -> `cis` indeksi
     # `ci_map`te, anahtar (0, SymbolId)), düz enum / kalıtım / döngüsel sınıf kümeleri, `list_release_queue` (+ görülenler) ve `in_class_release`.
@@ -310,6 +317,8 @@ class Cg:
     clo_q: list[CS]
     clo_done: list[str]
     defer_dl: str
+    # Tur C: `narrowed_unbox` — şu an daraltılmış kutulu Optional-ilkel adlar (okuma kutu yerine içindeki skaleri verir).
+    nu: list[str]
     # 4.4c-3 `registerLocalStackSlots`: yığın inşa siteleri (`stack_construct_sites`: liste değişmezi/kurucu çağrısı düğümü -> yuva), arena siteleri
     # (`arena_local_construct_sites`), `stack_local_names`, `growable_arena_names`, işlev arenası (`function_arena`, "" = yok), parametre kaçış analizi.
     st_key: list[int]
@@ -411,6 +420,14 @@ class Cg:
     in_clone: bool
     # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
     spawn_seen: int
+    # Tur C: `spawn_wrap_<n>` taban sayaçları Zig üretim sırasıyla (metodlar -> init globals -> işlevler -> `$main`); `sp_bad`: bir gövde
+    # Zig'de birden çok kez üretilebilir (finally/defer/iç içe def/lambda/satır içi açma/çift koşul) -> modülde `spawn` kapsam dışı.
+    sp_cnt: int
+    sp_bad: bool
+    spb_node: list[int]
+    spb_base: list[int]
+    spb_init: int
+    spb_main: int
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -442,8 +459,12 @@ class Cg:
         self.pool = []
         self.str_n = 0
         self.fmt_n = 0
+        self.fnv = []
         self.decl_names = []
         self.decl_lines = []
+        self.mdl_lo = 0
+        self.mdl_hi = 0
+        self.mdl_skip = False
         self.defined = []
         self.tis = []
         self.ehs = []
@@ -491,6 +512,7 @@ class Cg:
         self.clo_q = []
         self.clo_done = []
         self.defer_dl = ""
+        self.nu = []
         self.st_key = []
         self.st_slot = []
         self.ar_key = []
@@ -566,6 +588,12 @@ class Cg:
         self.prop_exc = ""
         self.in_clone = False
         self.spawn_seen = 0
+        self.sp_cnt = 0
+        self.sp_bad = False
+        self.spb_node = []
+        self.spb_base = []
+        self.spb_init = 0
+        self.spb_main = 0
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -614,11 +642,16 @@ def w_ll_escaped(cg: Cg, off: int, n: int) -> None:
             wb(cg, c)
 
 # Havuza bayt ekler; başlangıç ofsetini döner.
+# Dize UTF-8 baytlarıyla havuza yazılır (kod noktası DEĞİL: ASCII dışı sınıf/alan adları, değişmezler); bayt uzunluğu `pool_str_len`.
 def pool_str(cg: Cg, s: str) -> int:
     off: int = len(cg.pool)
-    for i in range(len(s)):
-        cg.pool.append(ord(s[i]))
+    bs: list[int] = utf8_bytes(s)
+    for i in range(len(bs)):
+        cg.pool.append(bs[i])
     return off
+
+def pool_str_len(cg: Cg, s: str) -> int:
+    return len(utf8_bytes(s))
 
 def pool_sref(cg: Cg, v: int) -> int:
     off: int = len(cg.pool)
@@ -1174,7 +1207,18 @@ def alloc(cg: Cg, dst: str, size: int, n: int) -> None:
 
 def ll_declared(cg: Cg, name: str) -> bool:
     for i in range(len(cg.decl_names)):
+        if cg.mdl_skip and i >= cg.mdl_lo and i < cg.mdl_hi:
+            continue
         if cg.decl_names[i] == name:
+            return True
+    return False
+
+# `$main` aralığındaki declare, aynı ad aralıktan sonra (işlevlerce) yeniden bildirildiyse yazılmaz.
+def decl_shadowed(cg: Cg, i: int) -> bool:
+    if i < cg.mdl_lo or i >= cg.mdl_hi:
+        return False
+    for j in range(cg.mdl_hi, len(cg.decl_names)):
+        if cg.decl_names[j] == cg.decl_names[i]:
             return True
     return False
 
@@ -1296,13 +1340,13 @@ def intern_fmt_string(cg: Cg, text: str) -> str:
     cg.fmt_n = cg.fmt_n + 1
     cg.fd_sym.append(sym)
     cg.fd_off.append(pool_str(cg, text))
-    cg.fd_len.append(len(text))
+    cg.fd_len.append(pool_str_len(cg, text))
     return sym
 
 # ---- modül başlığı / veri bölümü (`codegen.generateModuleWithMetaSinkSplit`) ----
 def fmt_line(cg: Cg, name: str, text: str) -> None:
     off: int = pool_str(cg, text)
-    n: int = len(text)
+    n: int = pool_str_len(cg, text)
     if cg.backend == BK_QBE:
         w(cg, "data $" + name + " = { b \"")
         w_qbe_escaped(cg, off, n)
@@ -1339,6 +1383,23 @@ def pool_is_ascii(cg: Cg, off: int, n: int) -> bool:
             return False
     return True
 
+FNVAL_STATIC_REFCOUNT: int = 1152921504606846976
+
+# `expr.buildFunctionValueForIdentifier`: yakalamasız üst düzey işlevin STATİK, sabitlenmiş kapanışı (`<ad>__fnval_static` + ARC başlığı).
+# Yalnız modülün kendi (karıştırılmamış adlı) işlevi; `from m import f` ile gelen ad kapsam dışı.
+def gen_fn_value(cg: Cg, name: str) -> Val:
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+    if fd < 0 or fd_name(cg, fd) != name:
+        raise unsup(cg, "expr:ident-nonlocal")
+    if not str_in(cg.fnv, name):
+        cg.fnv.append(name)
+    b: str = new_temp(cg)
+    op2imm(cg, b, QT_L, "add", "$" + name + "__fnval_static", ARC_HEADER_SIZE)
+    v: Val = Val(b, QT_L, HK_CLOSURE)
+    v.fresh = True
+    v.pinned = True
+    return v
+
 def emit_data_section(cg: Cg) -> None:
     for i in range(len(cg.sd_sym)):
         off: int = cg.sd_off[i]
@@ -1367,6 +1428,12 @@ def emit_data_section(cg: Cg) -> None:
             w(cg, "@" + ll_global(cg.fd_sym[j]) + " = private unnamed_addr global [" + str(n2 + 1) + " x i8] c\"")
             w_ll_escaped(cg, off2, n2)
             w(cg, "\\00\"\n")
+    for k in range(len(cg.fnv)):
+        fv: str = cg.fnv[k]
+        if cg.backend == BK_QBE:
+            w(cg, "data $" + fv + "__fnval_static = { l " + str(FNVAL_STATIC_REFCOUNT) + ", l $" + fv + "__fnval, l $" + fv + "__fnval_release }\n")
+        else:
+            w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
 
 def ll_is_defined(cg: Cg, name: str) -> bool:
     for i in range(len(cg.defined)):
@@ -1376,7 +1443,7 @@ def ll_is_defined(cg: Cg, name: str) -> bool:
 
 def emit_llvm_tail(cg: Cg) -> None:
     for i in range(len(cg.decl_names)):
-        if not ll_is_defined(cg, cg.decl_names[i]):
+        if not ll_is_defined(cg, cg.decl_names[i]) and not decl_shadowed(cg, i):
             w(cg, cg.decl_lines[i])
     w(cg, "!0 = !{!\"branch_weights\", i32 1, i32 4000}\n")
     w(cg, "!1 = !{!3, !3, i64 0}\n!2 = !{!4, !4, i64 0}\n!3 = !{!\"nox.list.len\", !5}\n!4 = !{!\"nox.list.elem\", !5}\n!5 = !{!\"nox.root\"}\n!6 = !{!7, !7, i64 0}\n!7 = !{!\"nox.list.data\", !5}\n")
@@ -1602,7 +1669,12 @@ def gen_print_frag_raw(cg: Cg, v: Val) -> None:
         gen_print_class(cg, v)
         return
     if v.fixed >= 0:
-        raise unsup(cg, "print:frag-kind")
+        fw: Val = widen_fixed(cg, v, v.fixed)
+        ff: str = "$fmt_uint_frag"
+        if fik_signed(v.fixed):
+            ff = "$fmt_int_frag"
+        call_variadic(cg, "", QT_NONE, "$printf", [QT_L], [ff], [QT_L], [fw.text])
+        return
     q: list[int] = [QT_L]
     if v.qt == QT_L and v.heap == HK_STR:
         qu: str = intern_fmt_string(cg, "'")
@@ -1815,7 +1887,14 @@ def gen_print(cg: Cg, v: Val) -> None:
     if print_may_be_null(v):
         gen_print_guarded(cg, v, False)
         return
-    if v.heap != HEAP_NONE or v.fixed >= 0:
+    if v.fixed >= 0 and v.heap == HEAP_NONE:
+        pw: Val = widen_fixed(cg, v, v.fixed)
+        pf: str = "$fmt_uint"
+        if fik_signed(v.fixed):
+            pf = "$fmt_int"
+        call_variadic(cg, "", QT_NONE, "$printf", [QT_L], [pf], [QT_L], [pw.text])
+        return
+    if v.heap != HEAP_NONE:
         raise unsup(cg, "print:value-kind")
     q: list[int] = [QT_L]
     if v.qt == QT_L:
@@ -1873,9 +1952,14 @@ def gen_expr(cg: Cg, e: int) -> Val:
             gi: int = mg_find(cg, nsym(cg, e, 1))
             if gi >= 0:
                 return gen_global_read(cg, gi)
-            raise unsup(cg, "expr:ident-nonlocal")
+            return gen_fn_value(cg, ast_name(cg, e, 1))
         t: str = new_temp(cg)
         load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
+        if cg.lv_heap[li] == HK_BOXED and str_in(cg.nu, cg.lv_name[li]):
+            pq: int = cg.lv_ti[li].elem_qt
+            pl: str = new_temp(cg)
+            load(cg, pl, pq, pq, t)
+            return val_s(pl, pq)
         lvv: Val = val_of_ti(t, cg.lv_ti[li])
         lvv.ga = cg.lv_ga[li]
         lvv.sa = cg.lv_ga[li] != "" or cg.lv_stk[li]
@@ -1894,6 +1978,10 @@ def gen_expr(cg: Cg, e: int) -> Val:
         return gen_dict_lit(cg, pk(a.n[e + 1], a.n[e + 2]), -1)
     if tag == {{T:Expr.index}}:
         return gen_index(cg, a.n[e + 1])
+    if tag == {{T:Expr.slice}}:
+        return gen_slice(cg, a.n[e + 1])
+    if tag == {{T:Expr.ternary}}:
+        return gen_ternary(cg, a.n[e + 1], TI(QT_L, HK_NONE), False)
     if tag == {{T:Expr.unary}}:
         return gen_unary(cg, a.n[e + 1])
     if tag == {{T:Expr.binary}}:
@@ -1915,8 +2003,11 @@ CALL_BUILTINS: list[str] = ["adopt", "alignof", "compiler_fence", "detach", "ffi
 # `reserved_symbols.names`: bu adı taşıyan kullanıcı işlevinin sembolü `nox_user_<ad>` olur.
 RESERVED_SYMBOLS: list[str] = {{RESERVED_SYMBOLS}}
 
+# Zig'in `genCall`inde yakalanan `__nox_` adları: diğer `__nox_*` adlar (ör. `__nox_str_rfind__str` generic örneklemesi) kullanıcı işlevidir.
+NOX_BUILTINS: list[str] = ["__nox_bind_method", "__nox_flat", "__nox_hash", "__nox_str_chars"]
+
 def is_call_builtin(name: str) -> bool:
-    return str_starts(name, "__nox_") or str_in(CALL_BUILTINS, name)
+    return str_starts(name, "__nox_reflect_") or str_in(NOX_BUILTINS, name) or str_in(CALL_BUILTINS, name)
 
 # `codegen.generateModule` kurulumu (`registerExternFunc`/`registerFunc` + `computeMustNotRaise`/`computeInlinableFunctions`): sınıflar kayıtlıyken. LLVM için
 # modülün tanımladığı kullanıcı işlevi sembolleri `defined`a girer (Zig onları üretir; `$main`deki çağrılar `declare` üretmez).
@@ -1969,14 +2060,16 @@ def gen_int_float(cg: Cg, c: int, name: str) -> Val:
         raise unsup(cg, "call:builtin-arity")
     ae: int = stmt_at(a, args, 0)
     v: Val = gen_expr(cg, ae)
-    if v.fixed >= 0:
-        raise unsup(cg, "call:builtin-fixed")
     if name == "int":
         if v.qt == QT_D:
             r: Val = convert(cg, v, QT_L)
             release_if_temporary(cg, ae, v)
             return r
         if v.heap == HK_NONE:
+            # `int(<sabit genişlik>)`: i64'e aralık denetimli genişletme, etiket atılır.
+            if v.fixed >= 0:
+                wv: Val = gen_narrowing_cast(cg, v, fik_index("i64"))
+                return val_s(wv.text, QT_L)
             if v.qt == QT_W:
                 t: str = new_temp(cg)
                 op1(cg, t, QT_L, "extuw", v.text)
@@ -1988,6 +2081,10 @@ def gen_int_float(cg: Cg, c: int, name: str) -> Val:
     if v.heap == HK_NONE:
         if v.qt == QT_D:
             return v
+        if v.fixed >= 0 and v.qt == QT_L and not fik_signed(v.fixed):
+            ut: str = new_temp(cg)
+            op1(cg, ut, QT_D, "ultof", v.text)
+            return val_s(ut, QT_D)
         return convert(cg, v, QT_D)
     r3: Val = gen_parse_or_raise(cg, ae, v, "nox_str_is_valid_float", "nox_str_to_float", QT_D, "float(): invalid number format")
     release_if_temporary(cg, ae, v)
@@ -2030,6 +2127,33 @@ def gen_call(cg: Cg, c: int) -> Val:
         return gen_len(cg, c)
     if name == "int" or name == "float":
         return gen_int_float(cg, c, name)
+    if name == "__nox_str_chars":
+        sca: int = call_args_plain(cg, c)
+        if pky(sca) != 1:
+            raise unsup(cg, "call:builtin-arity")
+        sae: int = stmt_at(a, sca, 0)
+        sv: Val = gen_expr(cg, sae)
+        sres: str = new_temp(cg)
+        call(cg, sres, QT_L, "$nox_str_chars", [QT_L, QT_L], ["%rt", sv.text])
+        release_if_temporary(cg, sae, sv)
+        sl: Val = Val(sres, QT_L, HK_LIST)
+        sl.elem_qt = QT_L
+        sl.eh = eh_of(cg, TI(QT_L, HK_STR))
+        sl.elem_is_str = True
+        return sl
+    if name == "__nox_flat":
+        fla: int = call_args_plain(cg, c)
+        if pky(fla) == 2:
+            return gen_expr(cg, stmt_at(a, fla, 1))
+    if fik_index(name) >= 0:
+        cargs: int = call_args_plain(cg, c)
+        if pky(cargs) != 1:
+            raise unsup(cg, "call:builtin-arity")
+        cae: int = stmt_at(a, cargs, 0)
+        cv: Val = gen_expr(cg, cae)
+        cr: Val = gen_narrowing_cast(cg, cv, fik_index(name))
+        release_if_temporary(cg, cae, cv)
+        return cr
     if is_call_builtin(name):
         raise unsup(cg, "call:builtin:" + name)
     if ci_find(cg, name) >= 0:
@@ -2262,8 +2386,6 @@ def collect_for_list_locals(cg: Cg, f: int) -> None:
         lt.fs = h.fs
     elif src.elem_is_str:
         lt.heap = HK_STR
-    if lt.fixed >= 0:
-        raise unsup(cg, "local:fixed-int")
     vn: str = ast_name(cg, f, {{O:ForStmt.var_name}})
     lv_add(cg, vn, lt.qt, lt.heap)
     k: int = len(cg.lv_ti) - 1
@@ -2394,6 +2516,53 @@ def box_scalar(cg: Cg, v: Val, q: int) -> Val:
     bv.elem_qt = q
     bv.fresh = True
     return bv
+
+# `expr.genTernaryImpl` + `ternaryBranchImpl`: her dal koşulun ilgili tarafının kutulu Optional daraltmasıyla, `mod_cache` anlık görüntüsüyle
+# üretilir; ödünç yığın sonucu retain edilir (sonuç hep sahipli); `phi` dal sonlarının GERÇEK etiketleriyle.
+def gen_ternary(cg: Cg, p: int, t: TI, use_t: bool) -> Val:
+    a: Ast = cg.a
+    ce: int = a.n[p + {{O:Ternary.cond}}]
+    cv: Val = gen_expr(cg, ce)
+    tl: str = new_label(cg, "tern_then")
+    el: str = new_label(cg, "tern_else")
+    dl: str = new_label(cg, "tern_end")
+    jnz(cg, cv.text, tl, el)
+    then_n: list[str] = []
+    else_n: list[str] = []
+    collect_nb(cg, ce, True, then_n)
+    collect_nb(cg, ce, False, else_n)
+    label(cg, tl)
+    vt: Val = tern_branch(cg, a.n[p + {{O:Ternary.then_expr}}], then_n, t, use_t)
+    tp: str = cg.cur_label
+    jmp(cg, dl)
+    label(cg, el)
+    ve: Val = tern_branch(cg, a.n[p + {{O:Ternary.else_expr}}], else_n, t, use_t)
+    ep: str = cg.cur_label
+    jmp(cg, dl)
+    label(cg, dl)
+    r: str = new_temp(cg)
+    phi(cg, r, vt.qt, tp, vt.text, ep, ve.text)
+    rv: Val = vt
+    rv.text = r
+    return rv
+
+def tern_branch(cg: Cg, e: int, names: list[str], t: TI, use_t: bool) -> Val:
+    snap: McSnap = mc_snapshot(cg)
+    added: list[str] = nu_push(cg, names)
+    v0: Val = val_s("0", QT_L)
+    if use_t:
+        if cg.a.n[e] == {{T:Expr.none_lit}} and t.heap != HK_NONE:
+            v0 = val_of_ti("0", t)
+        else:
+            v0 = gen_expr_target_list(cg, e, t, "")
+    else:
+        v0 = gen_expr(cg, e)
+    nu_pop(cg, added)
+    mc_restore(cg, snap)
+    v: Val = retain_if_aliasing(cg, e, v0)
+    v.fresh = False
+    v.pinned = False
+    return v
 
 # `genTernaryBranchForTarget` (daraltma yok): `mod_cache` anlık görüntüsü geri yüklenir; ödünç sonuç retain edilir; taze/sabit işaretleri silinir.
 def gen_branch_for_target(cg: Cg, e: int, t: TI) -> Val:
@@ -3122,7 +3291,49 @@ def emit_cold_error(cg: Cg, bad: str, cls: str, msg: str, rel_e: list[int], rel_
     stash_cold(cg, cs)
     label(cg, okl)
 
-STR_CASE_METHODS: list[str] = ["upper", "lower", "casefold", "strip", "lstrip", "rstrip"]
+# `calls.genSlice`: `obj[lo:hi:step]` — `str` (`nox_str_slice_op`) ya da `list[T]` (`nox_list_slice`, taze liste); sınırlar sırayla üretilir,
+# sabit olmayan adım 0 ise soğuk `ValueError`. (`checkNoLowlevelEscape`: arena değeri yalnız `lowlevel`de doğar — Nox'ta henüz yok.)
+def gen_slice(cg: Cg, p: int) -> Val:
+    a: Ast = cg.a
+    oe: int = a.n[p + {{O:Slice.obj}}]
+    obj: Val = gen_expr(cg, oe)
+    bx: list[int] = [a.n[p + {{O:Slice.lo}}], a.n[p + {{O:Slice.hi}}], a.n[p + {{O:Slice.step}}]]
+    bt: list[str] = []
+    bh: list[str] = []
+    for i in range(3):
+        if bx[i] >= 0:
+            bt.append(convert(cg, gen_expr(cg, bx[i]), QT_L).text)
+            bh.append("1")
+        else:
+            bt.append("0")
+            bh.append("0")
+    if bx[2] >= 0:
+        st: int = bx[2]
+        cnz: bool = a.n[st] == {{T:Expr.int_lit}} and a.n[st + 1] != 0
+        if a.n[st] == {{T:Expr.unary}}:
+            u: int = a.n[st + 1]
+            uo: int = a.n[u + {{O:Unary.operand}}]
+            cnz = a.n[u + {{O:Unary.op}}] == {{E:UnaryOp.neg}} and a.n[uo] == {{T:Expr.int_lit}} and a.n[uo + 1] != 0
+        if not cnz:
+            bad: str = new_temp(cg)
+            op2imm(cg, bad, QT_W, "ceql", bt[2], 0)
+            emit_cold_error(cg, bad, "ValueError", "slice step cannot be zero", [oe], [obj])
+    res: str = new_temp(cg)
+    if obj.heap == HK_STR:
+        call(cg, res, QT_L, "$nox_str_slice_op", [QT_L, QT_L, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W], ["%rt", obj.text, bt[0], bh[0], bt[1], bh[1], bt[2], bh[2]])
+        release_if_temporary(cg, oe, obj)
+        return Val(res, QT_L, HK_STR)
+    if obj.heap != HK_LIST:
+        raise unsup(cg, "slice:kind")
+    if cg.conc:
+        raise unsup(cg, "slice:dyn-share")
+    call(cg, res, QT_L, "$nox_list_slice", [QT_L, QT_L, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W], ["%rt", obj.text, bt[0], bh[0], bt[1], bh[1], bt[2], bh[2], str(qt_size(obj.elem_qt)), list_kind_lit(cg, obj)])
+    release_if_temporary(cg, oe, obj)
+    fv: Val = val_of_ti(res, val_ti(obj))
+    fv.qt = QT_L
+    return fv
+
+STR_CASE_METHODS: list[str] =["upper", "lower", "casefold", "strip", "lstrip", "rstrip"]
 STR_CASE_SYMS: list[str] = ["$nox_strings_upper_raw", "$nox_strings_lower_raw", "$nox_strings_casefold_raw", "$nox_strings_trim_raw", "$nox_strings_trim_start_raw", "$nox_strings_trim_end_raw"]
 STR_CLASS_METHODS: list[str] = ["isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isdecimal", "isnumeric"]
 STR_CLASS_KINDS: list[str] = ["0", "1", "2", "3", "4", "5", "6", "7"]
@@ -4017,6 +4228,65 @@ def method_fd(cg: Cg, owner: str, mname: str) -> int:
             r = stmt_at(a, ms, i)
     return r
 
+# `calls.genSuperMethodCall`: `super().__init__(...)` / `super().m(...)` — taban sınıfın sahibine DOĞRUDAN çağrı (vtable yok), her zaman istisna denetimi.
+def gen_super_call(cg: Cg, c: int, att: int) -> Val:
+    a: Ast = cg.a
+    si: int = lv_find(cg, "self")
+    if si < 0 or cg.lv_heap[si] != HK_CLASS:
+        raise unsup(cg, "super:self")
+    sci: int = ci_find(cg, cg.lv_ti[si].cls)
+    if sci < 0 or cg.cis[sci].base == "":
+        raise unsup(cg, "super:base")
+    bci: int = ci_find(cg, cg.cis[sci].base)
+    if bci < 0:
+        raise unsup(cg, "super:base")
+    binfo: CI = cg.cis[bci]
+    args: int = call_args_plain(cg, c)
+    sv: str = new_temp(cg)
+    load(cg, sv, QT_L, QT_L, cg.lv_slot[si])
+    attr: str = ast_name(cg, att, {{O:Attribute.attr}})
+    owner: str = ""
+    if attr == "__init__":
+        owner = binfo.init_owner
+        if owner == "":
+            raise unsup(cg, "super:init")
+    else:
+        mj: int = ci_method(binfo, attr)
+        if mj < 0:
+            raise unsup(cg, "super:method")
+        owner = binfo.m_owner[mj]
+    fd: int = method_fd(cg, owner, attr)
+    if fd < 0:
+        raise unsup(cg, "super:def")
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if pky(ps) - 1 != pky(args):
+        raise unsup(cg, "super:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i + 1) + {{O:Param.type_expr}}])
+        vals.append(convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt))
+    qs: list[int] = [QT_L, QT_L]
+    ts: list[str] = ["%rt", sv]
+    for i in range(len(vals)):
+        qs.append(vals[i].qt)
+        ts.append(vals[i].text)
+    if attr == "__init__":
+        call(cg, "", QT_NONE, "$" + owner + "___init__", qs, ts)
+        release_temporary_args(cg, args, vals)
+        emit_exception_check(cg)
+        return val_s("0", QT_W)
+    rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+    res: str = ""
+    if rt.qt != QT_NONE:
+        call_val_heap(cg, rt)
+        res = new_temp(cg)
+    call(cg, res, rt.qt, "$" + owner + "_" + attr, qs, ts)
+    release_temporary_args(cg, args, vals)
+    emit_exception_check(cg)
+    if rt.qt == QT_NONE:
+        return val_s("0", QT_W)
+    return val_of_ti(res, rt)
+
 def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     a: Ast = cg.a
     if cg.conc:
@@ -4028,7 +4298,9 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
         rce: int = a.n[a.n[oe + 1] + {{O:Call.callee}}]
         if a.n[rce] == {{T:Expr.identifier}}:
             rn: str = ast_name(cg, rce, 1)
-            if rn == "super" or rn == "__nox_flat":
+            if rn == "super":
+                return gen_super_call(cg, c, att)
+            if rn == "__nox_flat":
                 raise unsup(cg, "method:" + rn)
     args: int = call_args_plain(cg, c)
     obj: Val = gen_expr(cg, oe)
@@ -4136,7 +4408,7 @@ def emit_list_header_init(cg: Cg, lt: str, n: int, cap: int) -> None:
 def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
     a: Ast = cg.a
     if a.n[e] == {{T:Expr.ternary}} and (t.heap == HK_LIST or t.heap == HK_DICT):
-        raise unsup(cg, "list:ternary-target")
+        return gen_ternary(cg, a.n[e + 1], t, True)
     if a.n[e] == {{T:Expr.list_lit}} and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:
         return gen_empty_list_lit(cg, t, ga)
     if a.n[e] == {{T:Expr.dict_lit}} and t.heap == HK_DICT:
@@ -4146,7 +4418,11 @@ def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
         # İç içe boş değişmez (`{"a": []}`): sözlüğün değer tipi değer değişmezlerine hedef olur.
         if t.di >= 0 and cg.dis[t.di].val_ti >= 0:
             return gen_dict_lit(cg, ps, cg.dis[t.di].val_ti)
-    return gen_expr(cg, e)
+    v0: Val = gen_expr(cg, e)
+    # FF.6.4: kutulu Optional-ilkel hedefe çıplak skaler yeni kutuya yazılır (zaten kutuluysa olduğu gibi).
+    if t.heap == HK_BOXED and v0.heap != HK_BOXED:
+        return box_scalar(cg, v0, t.elem_qt)
+    return v0
 
 # `ga`: hedef yerelin büyüyebilen arenası (GG.18; "" = yok): `nox_arena_alloc`.
 def gen_empty_list_lit(cg: Cg, t: TI, ga: str) -> Val:
@@ -4956,8 +5232,6 @@ def register_local_stack_slots_ps(cg: Cg, stmts: list[int], ps: int) -> None:
 
 # Argüman/dönüş tipi: 4.4a-2'de skaler (sabit genişlik hariç) ve `str`. `Val.heap` karşılığı.
 def call_val_heap(cg: Cg, t: TI) -> int:
-    if t.fixed >= 0:
-        raise unsup(cg, "call:fixed")
     if t.heap == HK_NONE:
         return HEAP_NONE
     if t.heap == HK_STR:
@@ -4970,6 +5244,8 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HK_DICT
     if t.heap == HK_CLOSURE:
         return HK_CLOSURE
+    if t.heap == HK_BOXED:
+        return HK_BOXED
     raise unsup(cg, "call:heap-kind:" + str(t.heap))
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
@@ -5068,12 +5344,16 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     vals: list[Val] = []
     for i in range(pky(args)):
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
+        if pt.fixed >= 0:
+            raise unsup(cg, "extern:fixed")
         extern_ty(cg, call_val_heap(cg, pt))
         vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
     rt: TI = resolve_type(cg, a.n[ed + {{O:ExternDef.return_type}}])
     rh: int = HEAP_NONE
     res: str = ""
     if rt.qt != QT_NONE:
+        if rt.fixed >= 0:
+            raise unsup(cg, "extern:fixed")
         rh = call_val_heap(cg, rt)
         extern_ty(cg, rh)
         res = new_temp(cg)
@@ -5436,6 +5716,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     for i in range(pky(ps)):
         p: int = stmt_at(a, ps, i)
         t: TI = resolve_type(cg, a.n[p + {{O:Param.type_expr}}])
+        if t.fixed >= 0:
+            raise unsup(cg, "inline:fixed")
         inline_ty(cg, call_val_heap(cg, t))
         s.p_name.append(ast_name(cg, p, {{O:Param.name}}))
         s.p_slot.append(alloc_inline_slot(cg, t.qt, t.heap, True))
@@ -5493,6 +5775,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     cg.lv_loop = sl
     cg.lv_bf = sbf
     for i in range(len(cn)):
+        if ct[i].fixed >= 0:
+            raise unsup(cg, "inline:fixed")
         inline_ty(cg, ch[i])
         s.l_name.append(cn[i])
         s.l_slot.append(alloc_inline_slot(cg, cq[i], ch[i], cp[i]))
@@ -5503,6 +5787,8 @@ def register_inline_site(cg: Cg, key: int, fd: int) -> None:
     s.r_qt = rt.qt
     s.r_ti = rt
     if rt.qt != QT_NONE:
+        if rt.fixed >= 0:
+            raise unsup(cg, "inline:fixed")
         inline_ty(cg, call_val_heap(cg, rt))
         s.r_heap = rt.heap
         s.r_slot = alloc_inline_slot(cg, rt.qt, rt.heap, False)
@@ -5660,6 +5946,11 @@ def return_needs_retain(cg: Cg, e: int) -> bool:
     return False
 
 # `stmt.genStmts` `.return_stmt` + `inline_return_target`: sonuç yuvasına yaz, callee'nin kendi adlarını bırak, `inline_done`a atla.
+# `ownership.returnsUnboxedScalar`: daraltılmış kutulu yerel çıplak skaler olarak döndürülüyorsa kutu yine bırakılır.
+def returns_unboxed_scalar(cg: Cg, nm: str, v0: Val) -> bool:
+    li: int = lv_find(cg, nm)
+    return li >= 0 and cg.lv_heap[li] == HK_BOXED and v0.heap != HK_BOXED
+
 def gen_inline_return(cg: Cg, e: int) -> None:
     if not cg.inl_on:
         if cg.in_fn:
@@ -5674,7 +5965,7 @@ def gen_inline_return(cg: Cg, e: int) -> None:
         cg.rn_fresh = False
         v: Val = convert(cg, v0, cg.inl_rqt)
         exc: str = ""
-        if cg.a.n[e] == {{T:Expr.identifier}}:
+        if cg.a.n[e] == {{T:Expr.identifier}} and not returns_unboxed_scalar(cg, ast_name(cg, e, 1), v0):
             exc = ast_name(cg, e, 1)
         release_named_locals_except(cg, cg.inl_owned, exc)
         if cg.inl_rslot != "":
@@ -5851,9 +6142,13 @@ def gen_unary(cg: Cg, u: int) -> Val:
     if op == {{E:UnaryOp.not_}}:
         op2imm(cg, t, QT_W, "xor", v.text, 1)
         return val_s(t, QT_W)
-    # `invert` (sabit genişlik yok: dar işaretsiz yeniden daraltma gerekmez)
+    # `invert`: dar işaretsiz (`u8`/`u16`) sonuç yeniden sıfır-genişletilir.
     op2imm(cg, t, v.qt, "xor", v.text, -1)
-    return val_s(t, v.qt)
+    if v.fixed >= 0 and (FIK_NAMES[v.fixed] == "u8" or FIK_NAMES[v.fixed] == "u16"):
+        nr: str = new_temp(cg)
+        op1(cg, nr, QT_W, narrow_ext(v.fixed), t)
+        return fixed_val(nr, QT_W, v.fixed)
+    return fixed_val(t, v.qt, v.fixed)
 
 # `expr.convert` (sabit genişlik yok: `w -> d` işaretli genişletme).
 def convert(cg: Cg, v: Val, target0: int) -> Val:
@@ -5867,18 +6162,279 @@ def convert(cg: Cg, v: Val, target0: int) -> Val:
         return val_s(t, QT_D)
     if v.qt == QT_D and target == QT_L:
         op1(cg, t, QT_L, "dtosi", v.text)
-        return val_s(t, QT_L)
+        dv: Val = val_s(t, QT_L)
+        dv.fixed = v.fixed
+        return dv
     if v.qt == QT_L and target == QT_W:
         op1(cg, t, QT_W, "copy", v.text)
-        return val_s(t, QT_W)
+        wv: Val = val_s(t, QT_W)
+        wv.fixed = v.fixed
+        return wv
     if v.qt == QT_W and target == QT_D:
-        if v.fixed >= 0:
-            raise unsup(cg, "expr:convert-fixed")
-        op1(cg, t, QT_L, "extsw", v.text)
+        xm: str = "extsw"
+        if v.fixed >= 0 and not fik_signed(v.fixed):
+            xm = "extuw"
+        op1(cg, t, QT_L, xm, v.text)
         t2: str = new_temp(cg)
         op1(cg, t2, QT_D, "sltof", t)
         return val_s(t2, QT_D)
     raise unsup(cg, "expr:convert")
+
+# ---- Tur C: sabit genişlikli tamsayılar (`expr.emitCheckedFixedBin*`, `genNarrowingCast`, `widenFixedIntForPrint`, `genCheckedShift`) ----
+FIK_SIGNED: list[bool] = [False, True, False, True, False, True, False, True, False, True]
+
+def fik_signed(k: int) -> bool:
+    return FIK_SIGNED[k]
+
+def fik_bits(k: int) -> int:
+    return FIK_BYTES[k] * 8
+
+# `widenFixedIntForPrint`: `.w` değer işaretliliğe göre `.l`ye (zaten `.l` ise olduğu gibi).
+def widen_fixed(cg: Cg, v: Val, k: int) -> Val:
+    if v.qt == QT_L:
+        return v
+    t: str = new_temp(cg)
+    mn: str = "extuw"
+    if fik_signed(k):
+        mn = "extsw"
+    op1(cg, t, QT_L, mn, v.text)
+    return val_s(t, QT_L)
+
+def fixed_val(text: str, qt: int, k: int) -> Val:
+    v: Val = val_s(text, qt)
+    v.fixed = k
+    return v
+
+# `emitOverflowTrapIfNonzero` (`--host-abi` Nox'ta yok: tuzak sonrası varsayılan dönüş).
+def emit_overflow_trap(cg: Cg, cond: str, k: int) -> None:
+    tl: str = new_label(cg, "ovf_trap")
+    ol: str = new_label(cg, "ovf_ok")
+    jnz(cg, cond, tl, ol)
+    label(cg, tl)
+    emit_trap_call(cg, k)
+    label(cg, ol)
+
+def emit_trap_call(cg: Cg, k: int) -> None:
+    nm: str = intern_fmt_string(cg, FIK_NAMES[k])
+    call(cg, "", QT_NONE, "$nox_int_overflow_trap", [QT_L, QT_L], ["%rt", nm])
+    default_ret(cg)
+
+def narrow_ext(k: int) -> str:
+    nm: str = FIK_NAMES[k]
+    if nm == "u8":
+        return "extub"
+    if nm == "i8":
+        return "extsb"
+    if nm == "u16":
+        return "extuh"
+    return "extsh"
+
+def emit_checked_fixed_bin(cg: Cg, mn: str, l: Val, r: Val, k: int) -> Val:
+    w: int = fik_bits(k)
+    if w <= 16:
+        raw: Val = emit_bin(cg, mn, l, r, QT_W)
+        nr: str = new_temp(cg)
+        op1(cg, nr, QT_W, narrow_ext(k), raw.text)
+        mm: str = new_temp(cg)
+        op2(cg, mm, QT_W, "cnew", nr, raw.text)
+        emit_overflow_trap(cg, mm, k)
+        return fixed_val(nr, QT_W, k)
+    if w == 32:
+        lw: Val = widen_fixed(cg, l, k)
+        rw: Val = widen_fixed(cg, r, k)
+        wide: Val = emit_bin(cg, mn, lw, rw, QT_L)
+        tr: str = new_temp(cg)
+        op1(cg, tr, QT_W, "copy", wide.text)
+        rew: Val = widen_fixed(cg, val_s(tr, QT_W), k)
+        mm2: str = new_temp(cg)
+        op2(cg, mm2, QT_W, "cnel", rew.text, wide.text)
+        emit_overflow_trap(cg, mm2, k)
+        return fixed_val(tr, QT_W, k)
+    raw6: Val = emit_bin(cg, mn, l, r, QT_L)
+    sg: bool = fik_signed(k)
+    if mn == "mul":
+        emit_mul64_check(cg, l, r, raw6, k, sg)
+        return fixed_val(raw6.text, QT_L, k)
+    cond: str = new_temp(cg)
+    if mn == "add":
+        if sg:
+            ln: str = new_temp(cg)
+            op2imm(cg, ln, QT_W, "csltl", l.text, 0)
+            rn: str = new_temp(cg)
+            op2imm(cg, rn, QT_W, "csltl", r.text, 0)
+            ss: str = new_temp(cg)
+            op2(cg, ss, QT_W, "ceqw", ln, rn)
+            sn: str = new_temp(cg)
+            op2imm(cg, sn, QT_W, "csltl", raw6.text, 0)
+            dr: str = new_temp(cg)
+            op2(cg, dr, QT_W, "cnew", ln, sn)
+            op2(cg, cond, QT_W, "and", ss, dr)
+        else:
+            op2(cg, cond, QT_W, "cultl", raw6.text, l.text)
+    elif mn == "sub":
+        if sg:
+            ln2: str = new_temp(cg)
+            op2imm(cg, ln2, QT_W, "csltl", l.text, 0)
+            rn2: str = new_temp(cg)
+            op2imm(cg, rn2, QT_W, "csltl", r.text, 0)
+            ds: str = new_temp(cg)
+            op2(cg, ds, QT_W, "cnew", ln2, rn2)
+            sn2: str = new_temp(cg)
+            op2imm(cg, sn2, QT_W, "csltl", raw6.text, 0)
+            dr2: str = new_temp(cg)
+            op2(cg, dr2, QT_W, "cnew", ln2, sn2)
+            op2(cg, cond, QT_W, "and", ds, dr2)
+        else:
+            op2(cg, cond, QT_W, "cultl", l.text, r.text)
+    else:
+        raise unsup(cg, "fixed:bin-op")
+    emit_overflow_trap(cg, cond, k)
+    return fixed_val(raw6.text, QT_L, k)
+
+# `emitMul64OverflowCheck` (işaretli: `l == -1` iken bölme yerine `r == I64_MIN`).
+def emit_mul64_check(cg: Cg, l: Val, r: Val, raw: Val, k: int, sg: bool) -> None:
+    tl: str = new_label(cg, "ovf_trap")
+    ol: str = new_label(cg, "ovf_ok")
+    lz: str = new_temp(cg)
+    op2imm(cg, lz, QT_W, "ceql", l.text, 0)
+    azl: str = new_label(cg, "ovf_after_zero")
+    jnz(cg, lz, ol, azl)
+    label(cg, azl)
+    if sg:
+        l1: str = new_temp(cg)
+        op2imm(cg, l1, QT_W, "ceql", l.text, -1)
+        mml: str = new_label(cg, "ovf_minmin")
+        dcl: str = new_label(cg, "ovf_div_check")
+        jnz(cg, l1, mml, dcl)
+        label(cg, mml)
+        rm: str = new_temp(cg)
+        op2imm(cg, rm, QT_W, "ceql", r.text, -9223372036854775807 - 1)
+        jnz(cg, rm, tl, ol)
+        label(cg, dcl)
+        q: str = new_temp(cg)
+        op2(cg, q, QT_L, "div", raw.text, l.text)
+        mm: str = new_temp(cg)
+        op2(cg, mm, QT_W, "cnel", q, r.text)
+        jnz(cg, mm, tl, ol)
+    else:
+        q2: str = new_temp(cg)
+        op2(cg, q2, QT_L, "udiv", raw.text, l.text)
+        mm2: str = new_temp(cg)
+        op2(cg, mm2, QT_W, "cnel", q2, r.text)
+        jnz(cg, mm2, tl, ol)
+    label(cg, tl)
+    emit_trap_call(cg, k)
+    label(cg, ol)
+
+# `genNarrowingCast`: `u8(x)`/`i32(x)`/... ve `int(<sabit genişlik>)` (i64) — her zaman aralık denetimli.
+def gen_narrowing_cast(cg: Cg, v: Val, tk: int) -> Val:
+    wide: Val = v
+    src_u: bool = False
+    if v.qt == QT_D:
+        wide = convert(cg, v, QT_L)
+    elif v.fixed >= 0:
+        if fik_bits(v.fixed) == 64:
+            src_u = not fik_signed(v.fixed)
+        else:
+            wide = widen_fixed(cg, v, v.fixed)
+    tb: int = fik_bits(tk)
+    ts: bool = fik_signed(tk)
+    if tb == 64 and not ts:
+        if not src_u:
+            ng: str = new_temp(cg)
+            op2imm(cg, ng, QT_W, "csltl", wide.text, 0)
+            emit_overflow_trap(cg, ng, tk)
+    else:
+        tmin: int = 0
+        if ts and not (src_u and tb == 64):
+            if tb == 8:
+                tmin = -128
+            elif tb == 16:
+                tmin = -32768
+            elif tb == 32:
+                tmin = -2147483648
+            else:
+                tmin = -9223372036854775807 - 1
+        tmax: int = 9223372036854775807
+        if tb == 8:
+            tmax = 255
+            if ts:
+                tmax = 127
+        elif tb == 16:
+            tmax = 65535
+            if ts:
+                tmax = 32767
+        elif tb == 32:
+            tmax = 4294967295
+            if ts:
+                tmax = 2147483647
+        bl: str = new_temp(cg)
+        op2imm(cg, bl, QT_W, "csltl", wide.text, tmin)
+        ab: str = new_temp(cg)
+        op2imm(cg, ab, QT_W, "csgtl", wide.text, tmax)
+        oor: str = new_temp(cg)
+        op2(cg, oor, QT_W, "or", bl, ab)
+        emit_overflow_trap(cg, oor, tk)
+    if tb == 64:
+        return fixed_val(wide.text, QT_L, tk)
+    tr: str = new_temp(cg)
+    op1(cg, tr, QT_W, "copy", wide.text)
+    return fixed_val(tr, QT_W, tk)
+
+# `genCheckedShift`: miktar [0, genişlik) dışındaysa soğuk `ValueError`; `>>` işaretliliğe göre `sar`/`shr`; dar `<<` yeniden daraltılır.
+def gen_checked_shift(cg: Cg, op: int, l0: Val, r0: Val) -> Val:
+    fk: int = l0.fixed
+    width: int = 64
+    sg: bool = True
+    if fk >= 0:
+        width = fik_bits(fk)
+        sg = fik_signed(fk)
+    ng: str = new_temp(cg)
+    op2imm(cg, ng, QT_W, "csltl", r0.text, 0)
+    hi: str = new_temp(cg)
+    op2imm(cg, hi, QT_W, "csgel", r0.text, width)
+    bad: str = new_temp(cg)
+    op2(cg, bad, QT_W, "or", ng, hi)
+    el: str = new_label(cg, "shift_err")
+    okl: str = new_label(cg, "shift_ok")
+    jnz_cold(cg, bad, el, okl)
+    cs: int = begin_cold(cg)
+    label(cg, el)
+    mv: Val = Val(emit_string_literal_text(cg, "invalid shift amount (negative or exceeds the type's bit width)"), QT_L, HK_STR)
+    mv.pinned = True
+    ci: int = rc_cls(cg, "ValueError")
+    if ci < 0:
+        raise unsup(cg, "shift:no-valueerror")
+    eo: Val = construct_from_values(cg, "ValueError", cg.cis[ci], -1, [mv], "", "")
+    exc_line_store(cg, eo.text, "ValueError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", eo.text, str(cg.raise_line)])
+    emit_propagate_body(cg)
+    stash_cold(cg, cs)
+    label(cg, okl)
+    r: Val = convert(cg, r0, l0.qt)
+    mn: str = "shl"
+    if op != {{E:BinaryOp.shl}}:
+        mn = "shr"
+        if sg:
+            mn = "sar"
+    t: str = new_temp(cg)
+    op2(cg, t, l0.qt, mn, l0.text, r.text)
+    if op == {{E:BinaryOp.shl}} and fk >= 0 and fik_bits(fk) <= 16:
+        nr: str = new_temp(cg)
+        op1(cg, nr, QT_W, narrow_ext(fk), t)
+        return fixed_val(nr, QT_W, fk)
+    return fixed_val(t, l0.qt, fk)
+
+# `emitZeroDivisorCheck`: tamsayı `//`/`%` sıfır bölende `ZeroDivisionError` (sabit pozitif bölen denetimsiz).
+def emit_zero_divisor_check(cg: Cg, r: Val, common: int) -> None:
+    if common == QT_D or const_pos_divisor(r) >= 1:
+        return
+    bad: str = new_temp(cg)
+    mn: str = "ceqw"
+    if r.qt == QT_L:
+        mn = "ceql"
+    op2imm(cg, bad, QT_W, mn, r.text, 0)
+    emit_cold_error(cg, bad, "ZeroDivisionError", "sifira bolme", [], [])
 
 def emit_bin(cg: Cg, mnemonic: str, l: Val, r: Val, qt: int) -> Val:
     t: str = new_temp(cg)
@@ -5913,6 +6469,13 @@ def cmp_mnemonic(op: int, common: int) -> str:
     if op == {{E:BinaryOp.gt}}:
         return "csgt" + sfx
     return "csge" + sfx
+
+# `abi.cmpMnemonic` işaretsiz kipi (sabit genişlikli işaretsiz tür).
+def cmp_mnemonic_s(op: int, common: int, signed: bool) -> str:
+    m: str = cmp_mnemonic(op, common)
+    if signed or common == QT_D or op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
+        return m
+    return "cu" + m[2:]
 
 # `optimizations.constPositiveDivisor`: yalnız rakamlardan oluşan (<= 18) `l` metni ve değeri >= 1.
 def const_pos_divisor(r: Val) -> int:
@@ -6068,7 +6631,13 @@ def gen_binary(cg: Cg, b: int) -> Val:
         short_pred: str = cg.cur_label
         jmp(cg, done_l)
         label(cg, rhs_l)
+        rhs_n: list[str] = []
+        collect_nb(cg, le, op == {{E:BinaryOp.and_}}, rhs_n)
+        rsnap: McSnap = mc_snapshot(cg)
+        radd: list[str] = nu_push(cg, rhs_n)
         r: Val = gen_expr(cg, re)
+        nu_pop(cg, radd)
+        mc_restore(cg, rsnap)
         rhs_pred: str = cg.cur_label
         jmp(cg, done_l)
         label(cg, done_l)
@@ -6076,7 +6645,18 @@ def gen_binary(cg: Cg, b: int) -> Val:
         phi(cg, t, QT_W, short_pred, short_v, rhs_pred, r.text)
         return val_s(t, QT_W)
     if (op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}) and (a.n[le] == {{T:Expr.none_lit}} or a.n[re] == {{T:Expr.none_lit}}):
-        raise unsup(cg, "expr:none-cmp")
+        # FF.6: diğer taraf üretilip doğrudan 0 (null) ile karşılaştırılır.
+        oe: int = le
+        if a.n[le] == {{T:Expr.none_lit}}:
+            oe = re
+        ov: Val = gen_expr(cg, oe)
+        ct: str = new_temp(cg)
+        mn: str = "cnel"
+        if op == {{E:BinaryOp.eq}}:
+            mn = "ceql"
+        op2imm(cg, ct, QT_W, mn, ov.text, 0)
+        release_if_temporary(cg, oe, ov)
+        return val_s(ct, QT_W)
     if op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}:
         return gen_in(cg, op, le, re)
     if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
@@ -6084,11 +6664,49 @@ def gen_binary(cg: Cg, b: int) -> Val:
         if fz.text != "":
             return fz
     l0: Val = gen_expr(cg, le)
-    r0: Val = gen_expr(cg, re)
+    r0: Val = val_s("0", QT_L)
+    if op == {{E:BinaryOp.add}} and l0.heap == HK_LIST and a.n[re] == {{T:Expr.list_lit}}:
+        # v2.0.70: `xs + [[]]`: sağ liste değişmezi sol işlenenin tipini hedef alır (yalnız boş değişmez; iç içe boş/`[None]` kapsam dışı).
+        rl: int = pk(a.n[re + 1], a.n[re + 2])
+        if pky(rl) > 0 and literal_has_empty(cg, re):
+            raise unsup(cg, "list-concat:nested-empty")
+        if pky(rl) > 0 and a.n[stmt_at(a, rl, 0)] == {{T:Expr.none_lit}}:
+            raise unsup(cg, "list-concat:none-lit")
+        r0 = gen_expr_target_list(cg, re, val_ti(l0), "")
+    else:
+        r0 = gen_expr(cg, re)
     if a.n[b + {{O:Binary.opt_eq}}] != 0 and (op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}) and (l0.heap != HEAP_NONE or r0.heap != HEAP_NONE):
         raise unsup(cg, "expr:opt-eq")
     if l0.heap == HEAP_STR or r0.heap == HEAP_STR:
         return gen_str_binop(cg, op, le, re, l0, r0)
+    # v1.150.0: `list + list` / `list * n` / `n * list` — yeni taze liste (`nox_list_concat`/`nox_list_repeat`).
+    if l0.heap == HK_LIST and r0.heap == HK_LIST and op == {{E:BinaryOp.add}}:
+        if cg.conc:
+            raise unsup(cg, "list-concat:dyn-share")
+        cr: str = new_temp(cg)
+        call(cg, cr, QT_L, "$nox_list_concat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", l0.text, r0.text, str(qt_size(l0.elem_qt)), list_kind_lit(cg, l0)])
+        release_if_temporary(cg, le, l0)
+        release_if_temporary(cg, re, r0)
+        cfv: Val = val_of_ti(cr, val_ti(l0))
+        cfv.qt = QT_L
+        return cfv
+    if op == {{E:BinaryOp.mul}} and ((l0.heap == HK_LIST and r0.heap == HEAP_NONE) or (l0.heap == HEAP_NONE and r0.heap == HK_LIST)):
+        lst: Val = l0
+        n0: Val = r0
+        lse: int = le
+        if r0.heap == HK_LIST:
+            lst = r0
+            n0 = l0
+            lse = re
+        if cg.conc:
+            raise unsup(cg, "list-repeat:dyn-share")
+        nn: Val = convert(cg, n0, QT_L)
+        rr: str = new_temp(cg)
+        call(cg, rr, QT_L, "$nox_list_repeat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", lst.text, nn.text, str(qt_size(lst.elem_qt)), list_kind_lit(cg, lst)])
+        release_if_temporary(cg, lse, lst)
+        rfv: Val = val_of_ti(rr, val_ti(lst))
+        rfv.qt = QT_L
+        return rfv
     if l0.heap != HEAP_NONE or r0.heap != HEAP_NONE:
         raise unsup(cg, "expr:heap-binop")
     if op == {{E:BinaryOp.div}}:
@@ -6096,7 +6714,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
         rd: Val = convert(cg, r0, QT_D)
         return emit_bin(cg, "div", ld, rd, QT_D)
     if op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}}:
-        raise unsup(cg, "expr:shift-check")
+        return gen_checked_shift(cg, op, l0, r0)
     common: int = QT_L
     if l0.qt == QT_D or r0.qt == QT_D:
         common = QT_D
@@ -6104,15 +6722,22 @@ def gen_binary(cg: Cg, b: int) -> Val:
         common = QT_W
     lc: Val = convert(cg, l0, common)
     rc: Val = convert(cg, r0, common)
+    # Denetleyicinin "aynı tür" kuralı: yalnız sol işlenenin sabit genişliği belirleyicidir.
+    fk: int = l0.fixed
     if op == {{E:BinaryOp.add}}:
+        if fk >= 0:
+            return emit_checked_fixed_bin(cg, "add", lc, rc, fk)
         return emit_bin(cg, "add", lc, rc, common)
     if op == {{E:BinaryOp.sub}}:
+        if fk >= 0:
+            return emit_checked_fixed_bin(cg, "sub", lc, rc, fk)
         return emit_bin(cg, "sub", lc, rc, common)
     if op == {{E:BinaryOp.mul}}:
+        if fk >= 0:
+            return emit_checked_fixed_bin(cg, "mul", lc, rc, fk)
         return emit_bin(cg, "mul", lc, rc, common)
     if op == {{E:BinaryOp.floordiv}} or op == {{E:BinaryOp.mod}}:
-        if common != QT_D and const_pos_divisor(rc) < 1:
-            raise unsup(cg, "expr:zerodiv-check")
+        emit_zero_divisor_check(cg, rc, common)
         if op == {{E:BinaryOp.floordiv}}:
             return gen_floor_div(cg, lc, rc, common)
         mr: Val = gen_mod(cg, lc, rc, common)
@@ -6120,8 +6745,17 @@ def gen_binary(cg: Cg, b: int) -> Val:
             mc_put(cg, mck, mr.text, mr.qt)
         return mr
     if op == {{E:BinaryOp.pow}}:
-        if common == QT_L and lc.qt == QT_L and rc.qt == QT_L:
-            raise unsup(cg, "expr:int-pow-check")
+        if common == QT_L and lc.qt == QT_L and rc.qt == QT_L and lc.fixed < 0 and rc.fixed < 0:
+            bz: str = new_temp(cg)
+            op2imm(cg, bz, QT_W, "ceql", lc.text, 0)
+            en: str = new_temp(cg)
+            op2imm(cg, en, QT_W, "csltl", rc.text, 0)
+            pb: str = new_temp(cg)
+            op2(cg, pb, QT_W, "and", bz, en)
+            emit_cold_error(cg, pb, "ZeroDivisionError", "sifira bolme", [], [])
+            ip: str = new_temp(cg)
+            call(cg, ip, QT_L, "$nox_int_pow", [QT_L, QT_L], [lc.text, rc.text])
+            return val_s(ip, QT_L)
         lf: Val = convert(cg, lc, QT_D)
         rf: Val = convert(cg, rc, QT_D)
         pw: Val = call_libm(cg, "pow", [lf, rf])
@@ -6130,14 +6764,23 @@ def gen_binary(cg: Cg, b: int) -> Val:
         return pw
     if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}} or op == {{E:BinaryOp.lt}} or op == {{E:BinaryOp.le}} or op == {{E:BinaryOp.gt}} or op == {{E:BinaryOp.ge}}:
         t2: str = new_temp(cg)
-        op2(cg, t2, QT_W, cmp_mnemonic(op, common), lc.text, rc.text)
+        sgn: bool = True
+        if lc.fixed >= 0:
+            sgn = fik_signed(lc.fixed)
+        op2(cg, t2, QT_W, cmp_mnemonic_s(op, common, sgn), lc.text, rc.text)
         return val_s(t2, QT_W)
     if op == {{E:BinaryOp.bit_and}}:
-        return emit_bin(cg, "and", lc, rc, common)
+        ba: Val = emit_bin(cg, "and", lc, rc, common)
+        ba.fixed = fk
+        return ba
     if op == {{E:BinaryOp.bit_or}}:
-        return emit_bin(cg, "or", lc, rc, common)
+        bo: Val = emit_bin(cg, "or", lc, rc, common)
+        bo.fixed = fk
+        return bo
     if op == {{E:BinaryOp.bit_xor}}:
-        return emit_bin(cg, "xor", lc, rc, common)
+        bx: Val = emit_bin(cg, "xor", lc, rc, common)
+        bx.fixed = fk
+        return bx
     raise unsup(cg, "expr:binop-" + str(op))
 
 # ---- 4.3b: str ifadeleri (`expr.genBinary` str dalları, `genStrCompare`, `genStrEqLiteral`, `genFStringChain`; `calls.genStrFromValue`/`releaseIfTemporary`) ----
@@ -6165,7 +6808,7 @@ def emit_string_literal_text(cg: Cg, text: str) -> str:
     cg.str_n = cg.str_n + 1
     cg.sd_sym.append(sym)
     cg.sd_off.append(pool_str(cg, text))
-    cg.sd_len.append(len(text))
+    cg.sd_len.append(pool_str_len(cg, text))
     addr: str = new_temp(cg)
     op2imm(cg, addr, QT_L, "add", sym, STR_PAYLOAD_OFF)
     return addr
@@ -6174,7 +6817,15 @@ def emit_string_literal_text(cg: Cg, text: str) -> str:
 def gen_str_from_value(cg: Cg, arg: int, v: Val) -> Val:
     if v.heap == HEAP_STR:
         return retain_if_aliasing(cg, arg, v)
-    if v.heap != HEAP_NONE or v.fixed >= 0:
+    if v.fixed >= 0 and v.heap == HEAP_NONE:
+        sw: Val = widen_fixed(cg, v, v.fixed)
+        sr: str = new_temp(cg)
+        sfn: str = "$nox_uint_to_str"
+        if fik_signed(v.fixed):
+            sfn = "$nox_int_to_str"
+        call(cg, sr, QT_L, sfn, [QT_L, QT_L], ["%rt", sw.text])
+        return Val(sr, QT_L, HEAP_STR)
+    if v.heap != HEAP_NONE:
         raise unsup(cg, "str:value-kind")
     if v.qt == QT_W:
         tl: str = new_label(cg, "str_bool_true")
@@ -6517,7 +7168,10 @@ def gen_stmt(cg: Cg, st: int) -> None:
             mc_invalidate_slot(cg, cg.lv_slot[ti])
             return
         ae: int = a.n[pay + {{O:Assign.value}}]
-        av: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_local(cg, ae, ti)), cg.lv_qt[ti])
+        av0: Val = gen_expr_for_local(cg, ae, ti)
+        # v1.156.0: yeniden atama kutulu Optional'ın daraltmasını geçersiz kılar (RHS eski daraltmayla okunur).
+        nu_remove(cg, cg.lv_name[ti])
+        av: Val = convert(cg, retain_if_aliasing(cg, ae, av0), cg.lv_qt[ti])
         if is_heap_managed(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
             release_local_slot(cg, ti)
         elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
@@ -6764,10 +7418,11 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + {{O:VarDecl.type_expr}}])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL and t.heap != HK_CLOSURE:
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL and t.heap != HK_CLOSURE and t.heap != HK_BOXED:
                 raise unsup(cg, "local:heap:" + str(t.heap))
-            if t.fixed >= 0:
-                raise unsup(cg, "local:fixed-int")
+            # Tur C: kutulu Optional yerel `$main`de üst düzey koruma daraltması (`top_guards`) ister: Nox'ta yok.
+            if t.heap == HK_BOXED and not cg.in_fn:
+                raise unsup(cg, "main:boxed")
             if t.qt == QT_NONE:
                 raise unsup(cg, "local:none")
             lv_add(cg, ast_name(cg, pay, {{O:VarDecl.name}}), t.qt, t.heap)
@@ -6943,6 +7598,84 @@ def mc_loop_scope(cg: Cg, body: int) -> McSnap:
     return mc_snapshot(cg)
 
 # ---- kontrol akışı ----
+# `stmt.detectNarrowedBoxedName`: `<ad> != None` / `<ad> == None` (ve yansıması), `ad` kutulu Optional-ilkel yerelse ad; değilse "".
+# `pol[0]`: 1 = `then` tarafı daraltır (`!=`). (Kutulu modül globalleri Nox'ta yok: `global:boxed`.)
+def detect_nb(cg: Cg, e: int, pol: list[int]) -> str:
+    a: Ast = cg.a
+    if a.n[e] != {{T:Expr.binary}}:
+        return ""
+    b: int = a.n[e + 1]
+    op: int = a.n[b + {{O:Binary.op}}]
+    if op != {{E:BinaryOp.eq}} and op != {{E:BinaryOp.ne}}:
+        return ""
+    le: int = a.n[b + {{O:Binary.left}}]
+    re: int = a.n[b + {{O:Binary.right}}]
+    nm: str = ""
+    if a.n[le] == {{T:Expr.identifier}} and a.n[re] == {{T:Expr.none_lit}}:
+        nm = ast_name(cg, le, 1)
+    elif a.n[re] == {{T:Expr.identifier}} and a.n[le] == {{T:Expr.none_lit}}:
+        nm = ast_name(cg, re, 1)
+    else:
+        return ""
+    li: int = lv_find(cg, nm)
+    if li < 0 or cg.lv_heap[li] != HK_BOXED:
+        return ""
+    pol[0] = 0
+    if op == {{E:BinaryOp.ne}}:
+        pol[0] = 1
+    return nm
+
+# `collectNarrowedBoxed` (`NameList`: tekrarsız, en çok 8 ad).
+def collect_nb(cg: Cg, e: int, positive: bool, out: list[str]) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.binary}}:
+        b: int = a.n[e + 1]
+        op: int = a.n[b + {{O:Binary.op}}]
+        if op == {{E:BinaryOp.and_}}:
+            if positive:
+                collect_nb(cg, a.n[b + {{O:Binary.left}}], True, out)
+                collect_nb(cg, a.n[b + {{O:Binary.right}}], True, out)
+        elif op == {{E:BinaryOp.or_}}:
+            if not positive:
+                collect_nb(cg, a.n[b + {{O:Binary.left}}], False, out)
+                collect_nb(cg, a.n[b + {{O:Binary.right}}], False, out)
+        elif op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
+            pol: list[int] = [0]
+            nm: str = detect_nb(cg, e, pol)
+            if nm != "" and positive == (pol[0] == 1) and not str_in(out, nm) and len(out) < 8:
+                out.append(nm)
+    elif tag == {{T:Expr.unary}}:
+        u: int = a.n[e + 1]
+        if a.n[u + {{O:Unary.op}}] == {{E:UnaryOp.not_}}:
+            collect_nb(cg, a.n[u + {{O:Unary.operand}}], not positive, out)
+
+# Adları `nu`ya ekler; önceden var olmayanların listesi döner (`nu_pop` ile geri alınır).
+def nu_push(cg: Cg, names: list[str]) -> list[str]:
+    added: list[str] = []
+    for i in range(len(names)):
+        if not str_in(cg.nu, names[i]):
+            cg.nu.append(names[i])
+            added.append(names[i])
+    return added
+
+def nu_remove(cg: Cg, nm: str) -> None:
+    keep: list[str] = []
+    for i in range(len(cg.nu)):
+        if cg.nu[i] != nm:
+            keep.append(cg.nu[i])
+    cg.nu = keep
+
+def nu_pop(cg: Cg, added: list[str]) -> None:
+    for i in range(len(added)):
+        nu_remove(cg, added[i])
+
+# `genNarrowedStmts`
+def gen_narrowed_stmts(cg: Cg, names: list[str], body: int) -> None:
+    added: list[str] = nu_push(cg, names)
+    gen_stmts(cg, body)
+    nu_pop(cg, added)
+
 def gen_if(cg: Cg, f: int) -> None:
     a: Ast = cg.a
     end_l: str = new_label(cg, "if_end")
@@ -6965,12 +7698,18 @@ def gen_if(cg: Cg, f: int) -> None:
     jnz(cg, cond0.text, then_l, next_l)
     label(cg, then_l)
     s0: McSnap = mc_snapshot(cg)
-    gen_stmts(cg, sl_at(a, f, {{O:IfStmt.then_body}}))
+    then_n: list[str] = []
+    collect_nb(cg, a.n[f + {{O:IfStmt.cond}}], True, then_n)
+    gen_narrowed_stmts(cg, then_n, sl_at(a, f, {{O:IfStmt.then_body}}))
     mc_restore(cg, s0)
     jmp(cg, end_l)
+    # NOX-TYPE-004: `elif` koşulu/gövdesi önceki koşulların yanlış tarafıyla, `else` hepsinin yanlış tarafıyla daraltılır.
+    prior_n: list[str] = []
+    collect_nb(cg, a.n[f + {{O:IfStmt.cond}}], False, prior_n)
     for j in range(pky(ecs)):
         ec: int = stmt_at(a, ecs, j)
         label(cg, next_l)
+        padd: list[str] = nu_push(cg, prior_n)
         cond_i: Val = gen_expr(cg, a.n[ec + {{O:ElifClause.cond}}])
         body_l: str = new_label(cg, "if_elif_body")
         following: str = end_l
@@ -6981,14 +7720,18 @@ def gen_if(cg: Cg, f: int) -> None:
         jnz(cg, cond_i.text, body_l, following)
         label(cg, body_l)
         s1: McSnap = mc_snapshot(cg)
-        gen_stmts(cg, sl_at(a, ec, {{O:ElifClause.body}}))
+        ec_then: list[str] = []
+        collect_nb(cg, a.n[ec + {{O:ElifClause.cond}}], True, ec_then)
+        gen_narrowed_stmts(cg, ec_then, sl_at(a, ec, {{O:ElifClause.body}}))
         mc_restore(cg, s1)
         jmp(cg, end_l)
         next_l = following
+        nu_pop(cg, padd)
+        collect_nb(cg, a.n[ec + {{O:ElifClause.cond}}], False, prior_n)
     if has_else:
         label(cg, next_l)
         s2: McSnap = mc_snapshot(cg)
-        gen_stmts(cg, sl_at(a, f, {{O:IfStmt.else_body}}))
+        gen_narrowed_stmts(cg, prior_n, sl_at(a, f, {{O:IfStmt.else_body}}))
         mc_restore(cg, s2)
         jmp(cg, end_l)
     label(cg, end_l)
@@ -7705,7 +8448,9 @@ def gen_while(cg: Cg, w: int) -> None:
     cg.loop_brk.append(end_l)
     cg.loop_cont.append(back_l)
     cg.loop_fin.append(len(cg.fin))
-    gen_stmts(cg, body)
+    while_n: list[str] = []
+    collect_nb(cg, ce, True, while_n)
+    gen_narrowed_stmts(cg, while_n, body)
     cg.loop_brk.pop()
     cg.loop_cont.pop()
     cg.loop_fin.pop()
@@ -7931,6 +8676,9 @@ def call_uses(cg: Cg, c: int, k: int) -> bool:
     ik: int = nox_attr_intrinsic(cg, callee)
     if (k == 0 and ik >= 0) or (k == 1 and ik == 1):
         return True
+    # M:N altında `nox.thread.start` de `spawn_wrap_<n>` sayacını ilerletir (`genSpawnExpr`e devreder): sayım kipinde muhafazakâr.
+    if k == 5 and ik == 0:
+        cg.sp_bad = True
     if expr_uses(cg, callee, k):
         return True
     return exprs_use(cg, sl_at(a, c, {{O:Call.args}}), k)
@@ -7956,6 +8704,8 @@ def expr_uses(cg: Cg, e: int, k: int) -> bool:
     if tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
         if k == 0 or (k == 4 and tag == {{T:Expr.spawn_expr}}):
             return True
+        if k == 5 and tag == {{T:Expr.spawn_expr}}:
+            cg.sp_cnt = cg.sp_cnt + 1
         return expr_uses(cg, p, k)
     if tag == {{T:Expr.generic_construct}}:
         if k == 0 and sref_is(a, pk(a.n[p + {{O:GenericConstruct.name}}], a.n[p + {{O:GenericConstruct.name}} + 1]), "Channel"):
@@ -7978,6 +8728,10 @@ def expr_uses(cg: Cg, e: int, k: int) -> bool:
     if tag == {{T:Expr.dict_comp}}:
         return expr_uses(cg, a.n[p + {{O:DictComp.key}}], k) or expr_uses(cg, a.n[p + {{O:DictComp.value}}], k) or clauses_use(cg, sl_at(a, p, {{O:DictComp.clauses}}), k)
     if tag == {{T:Expr.lambda}}:
+        if k == 5:
+            if expr_uses(cg, a.n[p + {{O:Lambda.body}}], 4):
+                cg.sp_bad = True
+            return False
         return expr_uses(cg, a.n[p + {{O:Lambda.body}}], k)
     if tag == {{T:Expr.slice}}:
         if expr_uses(cg, a.n[p + {{O:Slice.obj}}], k):
@@ -8022,6 +8776,17 @@ def stmt_uses(cg: Cg, st: int, k: int) -> bool:
     if k == 3 and (tag == {{T:StmtKind.func_def}} or tag == {{T:StmtKind.class_def}}):
         return False
     pay: int = a.n[kn + 1]
+    if k == 5:
+        # Sayım kipi: Zig'de ayrı/yinelenen üretilen alt gövdeler (iç içe def/sınıf, `finally`, `defer`, `with`, iki kez üretilen `while`
+        # koşulu) `spawn` içeriyorsa sayaç tahmin edilemez.
+        if tag == {{T:StmtKind.func_def}} or tag == {{T:StmtKind.class_def}} or tag == {{T:StmtKind.defer_stmt}} or tag == {{T:StmtKind.with_stmt}}:
+            if stmt_uses(cg, st, 4):
+                cg.sp_bad = True
+            return False
+        if tag == {{T:StmtKind.while_stmt}} and expr_uses(cg, a.n[pay + {{O:WhileStmt.cond}}], 4):
+            cg.sp_bad = True
+        if tag == {{T:StmtKind.try_stmt}} and opt_stmts_use(cg, pay, {{O:TryStmt.finally_body}}, 4):
+            cg.sp_bad = True
     if tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.del_stmt}}:
         return expr_uses(cg, pay, k)
     if tag == {{T:StmtKind.var_decl}}:
@@ -10669,7 +11434,7 @@ def gen_spawn(cg: Cg, e: int) -> Val:
     if a.n[callee] != {{T:Expr.identifier}}:
         raise unsup(cg, "spawn:callee")
     # `spawn_wrap_<n>` numarası modül sırasıyla artar: `$main`den önce üretilen gövdelerde `spawn` varsa sayaç Nox'ta bilinmez.
-    if not cg.spawn_ok or cg.in_fn:
+    if not cg.spawn_ok or cg.in_clone:
         raise unsup(cg, "spawn:counter")
     name: str = ast_name(cg, callee, 1)
     fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
@@ -11000,6 +11765,62 @@ def async_globals_kind(cg: Cg, body: int) -> int:
     return kind
 
 # `$main`den önce üretilen gövdelerde (`spawn_wrapper_counter`) `spawn` var mı: işlevler, metodlar, örneklemeler.
+def sp_count_body(cg: Cg, fd: int) -> int:
+    cg.sp_cnt = 0
+    stmts_use(cg, sl_at(cg.a, fd, {{O:FuncDef.body}}), 5)
+    # Satır içi açılabilen işlev gövdesi her çağrı sitesinde yeniden üretilir.
+    if cg.sp_cnt > 0:
+        j: int = ca_find(cg, cg.ca, fd_name(cg, fd))
+        if j >= 0 and cg.ca.inl[j]:
+            cg.sp_bad = True
+    return cg.sp_cnt
+
+def sp_add_class(cg: Cg, cd: int, n: int) -> int:
+    a: Ast = cg.a
+    ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+    for m in range(pky(ms)):
+        md: int = stmt_at(a, ms, m)
+        cg.spb_node.append(md)
+        cg.spb_base.append(n)
+        n = n + sp_count_body(cg, md)
+    return n
+
+# Zig `generateModule` sırası: modül sınıflarının metodları (generic şablon hariç), örneklenen sınıflar, `$nox_init_globals` dilimleri,
+# modül işlevleri (generic şablon hariç), örneklenen işlevler, `$main`.
+def compute_spawn_bases(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    cg.sp_bad = False
+    spn: list[int] = []
+    spv: list[int] = []
+    cg.spb_node = spn
+    cg.spb_base = spv
+    n: int = 0
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.class_def}} and pky(sl_at(a, a.n[kn + 1], {{O:ClassDef.type_params}})) == 0:
+            n = sp_add_class(cg, a.n[kn + 1], n)
+    for j in range(len(cg.ck.inst_cds)):
+        n = sp_add_class(cg, cg.ck.inst_cds[j], n)
+    cg.spb_init = n
+    cg.sp_cnt = 0
+    if len(cg.mg_name) > 0:
+        for i in range(pky(body)):
+            st: int = stmt_at(a, body, i)
+            if stmt_runs_in_global_init(cg, st, i):
+                stmt_uses(cg, st, 5)
+    n = n + cg.sp_cnt
+    for i in range(pky(body)):
+        kn2: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn2] == {{T:StmtKind.func_def}} and not is_generic_fn(cg, a.n[kn2 + 1]):
+            cg.spb_node.append(a.n[kn2 + 1])
+            cg.spb_base.append(n)
+            n = n + sp_count_body(cg, a.n[kn2 + 1])
+    for j in range(len(cg.ck.inst_fds)):
+        cg.spb_node.append(cg.ck.inst_fds[j])
+        cg.spb_base.append(n)
+        n = n + sp_count_body(cg, cg.ck.inst_fds[j])
+    cg.spb_main = n
+
 def spawn_before_main(cg: Cg, body: int) -> bool:
     a: Ast = cg.a
     for i in range(pky(body)):
@@ -11139,6 +11960,8 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
 # ---- 4.6b: `globals.genNoxInitGlobals`/`genNoxGlobalsAlloc`/`genNoxDeinitGlobals` (yalnız paylaşımsız globals: yönlendirilmiş/yuva bariyerli yok). ----
 # İşlev girişi sıfırlaması (`vars` boş: dilimdeki adlar yalnız globallere çözülür; satır içi site yok).
 def reset_fn_state(cg: Cg) -> None:
+    nul: list[str] = []
+    cg.nu = nul
     ln: list[str] = []
     ls: list[str] = []
     lq: list[int] = []
@@ -11232,7 +12055,7 @@ def gen_nox_init_globals(cg: Cg, body: int) -> None:
     cg.in_gi = True
     # Zig bu işlevi `$main`den ÖNCE üretir: `spawn_wrap_<n>` sayacı burada 0'dan başlar.
     main_n: int = cg.spawn_n
-    cg.spawn_n = 0
+    cg.spawn_n = cg.spb_init
     func_header_start(cg, QT_NONE, "$nox_init_globals")
     func_param(cg, QT_L, "%rt", True)
     func_header_end(cg)
@@ -11333,7 +12156,7 @@ def gen_fn_return(cg: Cg, e: int) -> None:
         drain_function_arena(cg)
         drain_defer(cg)
         exc: str = ""
-        if cg.a.n[e] == {{T:Expr.identifier}}:
+        if cg.a.n[e] == {{T:Expr.identifier}} and not returns_unboxed_scalar(cg, ast_name(cg, e, 1), v0):
             exc = ast_name(cg, e, 1)
         release_all_locals_except(cg, exc)
         ret(cg, True, v.text)
@@ -11394,6 +12217,10 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     # sembol adı `link_name` ile gelir); yansıma tabloları ayrı öğelerdir.
     if not cg.ca_ok:
         raise unsup(cg, "fn:analysis")
+    if not clone:
+        for q in range(len(cg.spb_node)):
+            if cg.spb_node[q] == fd:
+                cg.spawn_n = cg.spb_base[q]
     body: int = sl_at(a, fd, {{O:FuncDef.body}})
     ps: int = sl_at(a, fd, {{O:FuncDef.params}})
     name: str = fd_name(cg, fd)
@@ -11447,8 +12274,6 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     for k in range(p0, pky(ps)):
         p: int = stmt_at(a, ps, k)
         pt: TI = resolve_type(cg, a.n[p + {{O:Param.type_expr}}])
-        if pt.fixed >= 0:
-            raise unsup(cg, "fn:fixed-param")
         lv_add(cg, ast_name(cg, p, {{O:Param.name}}), pt.qt, pt.heap)
         cg.lv_ti[len(cg.lv_ti) - 1] = pt
         cg.lv_param[len(cg.lv_param) - 1] = True
@@ -12004,8 +12829,6 @@ def gen_closure_func(cg: Cg, sp: CS) -> None:
         for k in range(np):
             p: int = stmt_at(a, ps, k)
             pt: TI = resolve_type(cg, a.n[p + {{O:Param.type_expr}}])
-            if pt.fixed >= 0:
-                raise unsup(cg, "fn:fixed-param")
             lv_add(cg, ast_name(cg, p, {{O:Param.name}}), pt.qt, pt.heap)
             cg.lv_ti[len(cg.lv_ti) - 1] = pt
             cg.lv_param[len(cg.lv_param) - 1] = True
@@ -12198,6 +13021,8 @@ def gen_functions(cg: Cg, body: int) -> None:
                 raise unsup(cg, cg.cur_why)
             restore(cg, s)
             cg.why.append(cg.cur_why)
+    # Zig'de `$main`den SONRA üretilen öğeler (klonlar, kapanışlar) `$main` declare'lerini görür.
+    cg.mdl_skip = False
     gen_clones(cg, body)
     gen_closures(cg)
 
@@ -12337,7 +13162,8 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
         if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
             check_async_crossing(cg, body)
         cg.conc = False
-    cg.spawn_ok = not spawn_before_main(cg, body)
+    compute_spawn_bases(cg, body)
+    cg.spawn_ok = not cg.sp_bad
     if cg.spawn_ok and len(cg.mg_name) > 0:
         # `$nox_init_globals` (`$main`den önce) dilim deyimlerini bir kez üretir: içlerindeki her `spawn` sayacı ilerletir.
         cg.spawn_seen = 0
@@ -12346,6 +13172,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
             if stmt_runs_in_global_init(cg, st, i):
                 idn_stmt(cg, st, Map2())
         cg.spawn_n = cg.spawn_seen
+    cg.spawn_n = cg.spb_main
     if len(cg.mg_name) > 0:
         # Zig `generateModule` globals varken `$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals` tanımlar (LLVM `declare` yok).
         cg.defined.append("nox_init_globals")
@@ -13075,6 +13902,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     gen_classes(cg, body)
     prepare_calls(cg, body)
     s: Snap = snap(cg)
+    cg.mdl_lo = len(cg.decl_names)
     try:
         loose: list[int] = plan_main(cg, body, flags)
         if module_uses(cg, body, 0):
@@ -13088,10 +13916,13 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
         # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
         restore(cg, s)
         cg.why.append(cg.cur_why)
+    cg.mdl_hi = len(cg.decl_names)
+    cg.mdl_skip = True
     # 4.6b: globals sentetikleri `$main`den bağımsız (Zig onları işlevlerden önce üretir; karşılaştırma işlev adıyla).
     if cg.mg_done and len(cg.mg_name) > 0:
         gen_globals_items(cg, body)
     gen_functions(cg, body)
+    cg.mdl_skip = False
     drain_list_releases(cg)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:
@@ -13353,7 +14184,8 @@ def nox_cg_seam(backend: int, seed: int, ops: int, mn_qbe: int) -> int:
             cg.mem_tag = 0
             func_end(cg)
         for j in range(len(cg.decl_lines)):
-            w(cg, cg.decl_lines[j])
+            if not decl_shadowed(cg, j):
+                w(cg, cg.decl_lines[j])
     except Exception:
         return -1
     return 0
