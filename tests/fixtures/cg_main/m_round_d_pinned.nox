@@ -1,0 +1,16 @@
+# Tur D (v2.2.169): bariyerli paylaşıma uygun olmayan global (`list[u8]`: eleman şekli yok) -> `pinned` (tek işçi, `nox_pool_main_init(2)`);
+# ondan ÖNCE sınıflanan yönlendirilmiş liste Zig'deki gibi hücrede kalır.
+
+zp_items: list[int] = [1, 2]
+# Taze olmayan başlatıcı (`initIsFresh` yanlış): yönlendirilmez, yuva bariyerine aday; `pinned` sıfırlaması onu temizler.
+zp_alias: list[int] = zp_items
+zp_map: dict[str, str] = {"k": "v"}
+zp_bytes: list[u8] = [u8(1), u8(2)]
+
+async def zp_push(n: int) -> int:
+    zp_items.append(n)
+    zp_bytes.append(u8(n))
+    v: str = zp_map["k"]
+    return len(zp_items) + len(zp_bytes) + len(zp_alias) + len(v)
+
+print(await spawn zp_push(3))

@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.169] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur D (Nox kod üreteci, `noxc-nightly`): paylaşılan durumlu eşzamansız modüller (bariyersiz kısım).**
+  - **Sınıflandırıcı** birebir port: `sharedGlobalsKind` (`none`/`shared_block`/`pinned`; erken `pinned` dönüşünde o ana dek kurulan yönlendirme kümeleri Zig'deki gibi kalır), `crossingSafe`, `dynSafeClass`/`dynSafeType`, `makeAllClassesDyn`, `isShareSafeClassDepth`, `isSharedSafeDict`, `isRoutedList`/`isRoutedStrDict` ve `shared_globals.usesAreRouted` kullanım çözümlemesi (salt-okunur parametre not defteri dahil); sonda Zig'in sıfırlama kuralı.
+  - **`pinned`** (tek işçi, `nox_pool_main_init(2)`) ve **`shared_block`** (`3`) modüllerin tüm işlevleri artık Nox'ta.
+  - **Yönlendirilmiş `list` global'i** (`runtime/collections/shared_list.zig` hücresi): çıplak okuma anlık kopya, `len`/`xs[i]`/`xs[i] = v`/`append`/`pop`/`sort`/`clear` hücre çağrıları, init'te sarma, deinit'te serbest bırakma. **Yeniden atanan `str` global'i** (tek elemanlı hücre). **`dict[K, str]` global'i** (`d[k]`/`get`/`pop` tek çağrıda sahipli).
+  - **Sahipli sözlük okumaları** (`owned_dict_reads`): `str`/sınıf değerli tüm okumalar sahipli, yığın değerli sözlüğe yazılan değer önce yayımlanır; sahipli sözlük yazdırma (`nox_dict_entry_owned`). Paylaşılan sözlük global'i ve sözlük alanlı paylaşılan sınıf örneği init'te `nox_dict_make_shared`.
+  - **Sınır geçişi yayımlama** (`dyn_crossing`): spawn argümanı ve kanal öğesi `emitPublishValue` ile (liste `nox_obj_publish_begin`, sözlük `nox_dict_make_shared`/`nox_dict_publish_begin` + değer döngüsü, dinamik sınıf `$nox_publish_<Sınıf>`). Dinamik sınıfın `$X_eq`i `nox_obj_lock_pair` altında.
+- Korpusta eşleşen işlev 128154 → 133699, fark 0 (iki backend). Fikstürler `m_round_d` (`zd_*`/`Zd*`), `m_round_d_cross` (`zx_*`), `m_round_d_pinned` (`zp_*`) kapıda zorunlu; `u_async_globals` artık desteklendiği için `m_async_routed_str`; yeni kapsam dışı fikstür `u_dyn_barrier`. Mutasyon: 22 yeni (`rd-*`), 6 çapa onarıldı — toplam 655.
+
+### Değiştirilmedi
+- Dinamik bariyer kod üretimi (paylaşım-yetenekli sınıf alan okuma/yazma bariyerleri ve `$nox_publish_*` gövdeleri, liste blok kilitleri, yuva bariyerli globaller, kapanış yakalaması yayımlama) sonraki tura; bu modüller (`async:dyn-barrier`, korpusta ~2.000 işlev) kapsam dışı kalır.
+
 ## [2.2.168] - 2026-12-02
 
 ### Eklenenler

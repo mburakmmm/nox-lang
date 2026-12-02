@@ -420,6 +420,28 @@ class Cg:
     in_clone: bool
     # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
     spawn_seen: int
+    # Tur D: paylaşılan globals sınıflaması (`classify_shared`): tür (0 none, 1 shared_block, 2 pinned), dinamik bariyer gereksinimi, kümeler.
+    sg_done: bool
+    sg_kind: int
+    sg_dyn: bool
+    sg_owned: bool
+    sg_locks: bool
+    sg_crossing: bool
+    sg_closures: bool
+    sg_any: bool
+    sg_gslot_off: int
+    sg_dslot: list[str]
+    sg_dpub: list[str]
+    sg_dyncls: list[str]
+    sg_scls: list[str]
+    sg_sdict: list[str]
+    sg_rlist: list[str]
+    sg_rstr: list[str]
+    sg_rdict: list[str]
+    rw_fsym: list[int]
+    rw_fnode: list[int]
+    rw_mkey: list[str]
+    rw_mval: list[bool]
     # Tur C: `spawn_wrap_<n>` taban sayaçları Zig üretim sırasıyla (metodlar -> init globals -> işlevler -> `$main`); `sp_bad`: bir gövde
     # Zig'de birden çok kez üretilebilir (finally/defer/iç içe def/lambda/satır içi açma/çift koşul) -> modülde `spawn` kapsam dışı.
     sp_cnt: int
@@ -588,6 +610,27 @@ class Cg:
         self.prop_exc = ""
         self.in_clone = False
         self.spawn_seen = 0
+        self.sg_done = False
+        self.sg_kind = 0
+        self.sg_dyn = False
+        self.sg_owned = False
+        self.sg_locks = False
+        self.sg_crossing = False
+        self.sg_closures = False
+        self.sg_any = False
+        self.sg_gslot_off = 0
+        self.sg_dslot = []
+        self.sg_dpub = []
+        self.sg_dyncls = []
+        self.sg_scls = []
+        self.sg_sdict = []
+        self.sg_rlist = []
+        self.sg_rstr = []
+        self.sg_rdict = []
+        self.rw_fsym = []
+        self.rw_fnode = []
+        self.rw_mkey = []
+        self.rw_mval = []
         self.sp_cnt = 0
         self.sp_bad = False
         self.spb_node = []
@@ -1755,6 +1798,8 @@ def gen_print_dict(cg: Cg, v: Val) -> None:
         raise unsup(cg, "print:dict-info")
     if cg.conc:
         raise unsup(cg, "print:dyn-share")
+    # Faz 9.0 F5: paylaşım kipinde (`owned_dict_reads`/`shared_block`/`dyn_crossing`) girdiler kilit altında retain edilerek okunur.
+    owned: bool = cg.sg_owned or cg.sg_kind == 1 or cg.sg_crossing
     dd: DI = cg.dis[v.di]
     q: list[int] = [QT_L]
     call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "{")])
@@ -1784,17 +1829,33 @@ def gen_print_dict(cg: Cg, v: Val) -> None:
     jmp(cg, scl)
     label(cg, scl)
     kr: str = new_temp(cg)
-    call(cg, kr, QT_L, "$nox_dict_entry_key", [QT_L, QT_L], [v.text, ic])
+    if owned:
+        call(cg, kr, QT_L, "$nox_dict_entry_owned", [QT_L, QT_L, QT_W, QT_W], [v.text, ic, "0", b01(dd.key_is_str)])
+    else:
+        call(cg, kr, QT_L, "$nox_dict_entry_key", [QT_L, QT_L], [v.text, ic])
     kc: Val = from_payload(cg, kr, dd.key_qt)
     kh: int = HK_NONE
     if dd.key_is_str:
         kh = HK_STR
     gen_print_fragment(cg, Val(kc.text, kc.qt, kh))
+    if owned and dd.key_is_str:
+        release_value_if_set(cg, kc.text, TI(QT_L, HK_STR))
     call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, ": ")])
     vr: str = new_temp(cg)
-    call(cg, vr, QT_L, "$nox_dict_entry_value", [QT_L, QT_L], [v.text, ic])
+    if owned:
+        vk: str = "0"
+        if dd.val_is_str:
+            vk = "1"
+        elif dict_val_is_arc(dd):
+            vk = "2"
+        call(cg, vr, QT_L, "$nox_dict_entry_owned", [QT_L, QT_L, QT_W, QT_W], [v.text, ic, "1", vk])
+    else:
+        call(cg, vr, QT_L, "$nox_dict_entry_value", [QT_L, QT_L], [v.text, ic])
     vc: Val = from_payload(cg, vr, dd.val_qt)
-    gen_print_fragment(cg, dict_value_value(cg, v.di, vc.text, vc.qt))
+    vvv: Val = dict_value_value(cg, v.di, vc.text, vc.qt)
+    gen_print_fragment(cg, vvv)
+    if owned and (dd.val_is_str or dict_val_is_arc(dd)):
+        release_value_if_set(cg, vvv.text, val_ti(vvv))
     inx: str = new_temp(cg)
     op2imm(cg, inx, QT_L, "add", ic, 1)
     store_l(cg, inx, isl)
@@ -2599,8 +2660,23 @@ def gen_dict_get_like(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         hk = HK_STR
     elif dd.val_is_class:
         hk = HK_CLASS
+    # Faz 9.0 dilim 3: paylaşılan `dict[K, str]` global'inde `contains` + `get/pop` tek çağrıdır (sahipli sonuç; arada başka işçi silebilir).
+    routed: bool = (is_get or is_pop) and (routed_dict_gi(cg, oe) >= 0 or (cg.sg_owned and (dd.val_is_str or dict_val_is_arc(dd))))
+    pre: str = ""
     ht: str = new_temp(cg)
-    dict_contains(cg, ht, obj.text, ks, kp.text)
+    if routed:
+        pp: str = new_temp(cg)
+        if is_pop:
+            call(cg, pp, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
+        else:
+            arc: str = "1"
+            if dict_val_is_arc(dd):
+                arc = "2"
+            call(cg, pp, QT_L, "$nox_dict_get_owned", [QT_L, QT_L, QT_W, QT_L, QT_W], ["%rt", obj.text, ks, kp.text, arc])
+        op2imm(cg, ht, QT_W, "cnel", pp, 0)
+        pre = pp
+    else:
+        dict_contains(cg, ht, obj.text, ks, kp.text)
     fl: str = new_label(cg, "dict_found")
     ml: str = new_label(cg, "dict_miss")
     el: str = new_label(cg, "dict_end")
@@ -2610,22 +2686,28 @@ def gen_dict_get_like(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         label(cg, erl)
         emit_key_error(cg, ke, kv0, oe, obj)
         label(cg, fl)
-        pt: str = new_temp(cg)
-        call(cg, pt, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
+        pt: str = pre
+        if pre == "":
+            pt = new_temp(cg)
+            call(cg, pt, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
         cv: Val = from_payload(cg, pt, dd.val_qt)
         release_if_temporary(cg, ke, kv0)
         release_if_temporary(cg, oe, obj)
         return dict_value_value(cg, obj.di, cv.text, cv.qt)
     jnz(cg, ht, fl, ml)
     label(cg, fl)
-    pt2: str = new_temp(cg)
-    if is_pop:
+    pt2: str = pre
+    if pre != "":
+        pass
+    elif is_pop:
+        pt2 = new_temp(cg)
         call(cg, pt2, QT_L, "$nox_dict_pop", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, ks, kp.text])
     else:
+        pt2 = new_temp(cg)
         dict_get_inline(cg, pt2, obj.text, ks, kp.text)
     cv2: Val = from_payload(cg, pt2, dd.val_qt)
     fv: Val = dict_value_value(cg, obj.di, cv2.text, cv2.qt)
-    if not is_pop and heap_value:
+    if not is_pop and heap_value and pre == "":
         emit_inline_retain(cg, fv.text, hk)
     ftext: str = fv.text
     fq: int = fv.qt
@@ -2653,6 +2735,8 @@ def gen_dict_get_like(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
             kp2: Val = to_payload(cg, kv)
             if heap_value:
                 emit_inline_retain(cg, dv.text, hk)
+            if cg.sg_owned:
+                emit_publish_dict_value(cg, obj.di, dv.text)
             vp: Val = to_payload(cg, val_s(dv.text, dv.qt))
             call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj.text, ks, b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp2.text, vp.text])
         else:
@@ -3110,6 +3194,10 @@ def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
     a: Ast = cg.a
     if cg.conc:
         raise unsup(cg, "assign:dyn-share")
+    rgi: int = routed_list_gi(cg, a.n[ix + {{O:Index.obj}}])
+    if rgi >= 0:
+        gen_slist_set(cg, rgi, a.n[ix + {{O:Index.index}}], ve)
+        return
     obj: Val = gen_expr(cg, a.n[ix + {{O:Index.obj}}])
     if obj.heap == HK_LIST:
         gen_list_assign(cg, obj, ix, ve)
@@ -3133,6 +3221,9 @@ def gen_dict_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     kv: Val = retain_if_aliasing(cg, ke, gen_expr(cg, ke))
     kp: Val = to_payload(cg, kv)
     vp: Val = to_payload(cg, vv)
+    # Faz 9.0 F5: paylaşım kipinde yığın değerli sözlüğe konan değer eklenmeden ÖNCE yayımlanır.
+    if cg.sg_owned:
+        emit_publish_dict_value(cg, obj.di, vv.text)
     if not dd.key_is_str and not dd.val_is_str and not dict_val_is_arc(dd) and dd.val_heap == HK_NONE:
         dict_set_scalar(cg, obj.text, kp.text, vp.text)
     else:
@@ -4302,6 +4393,9 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
                 return gen_super_call(cg, c, att)
             if rn == "__nox_flat":
                 raise unsup(cg, "method:" + rn)
+    rgi: int = routed_list_gi(cg, oe)
+    if rgi >= 0:
+        return gen_slist_method(cg, rgi, ast_name(cg, att, {{O:Attribute.attr}}), call_args_plain(cg, c))
     args: int = call_args_plain(cg, c)
     obj: Val = gen_expr(cg, oe)
     if obj.heap == HK_STR:
@@ -4553,6 +4647,9 @@ def gen_index(cg: Cg, ix: int) -> Val:
         raise unsup(cg, "index:dyn-share")
     oe: int = a.n[ix + {{O:Index.obj}}]
     ie: int = a.n[ix + {{O:Index.index}}]
+    rgi: int = routed_list_gi(cg, oe)
+    if rgi >= 0:
+        return gen_slist_get(cg, rgi, ie)
     hv: int = -1
     if a.n[oe] == {{T:Expr.index}}:
         ip: int = a.n[oe + 1]
@@ -4835,7 +4932,12 @@ def dict_get_inline(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
 def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     if obj.di < 0:
         raise unsup(cg, "dict:no-info")
+    if routed_dict_gi(cg, oe) >= 0:
+        return gen_dict_get_owned(cg, oe, obj, ke)
     dd: DI = cg.dis[obj.di]
+    # Paylaşılan (sözlük alanlı sınıf) kipinde TÜM `str`/sınıf değerli sözlük okumaları sahiplidir.
+    if cg.sg_owned and (dd.val_is_str or dict_val_is_arc(dd)):
+        return gen_dict_get_owned(cg, oe, obj, ke)
     kv0: Val = gen_expr(cg, ke)
     kp: Val = to_payload(cg, kv0)
     ks: str = b01(dd.key_is_str)
@@ -5156,6 +5258,9 @@ def gen_len(cg: Cg, c: int) -> Val:
     if pky(args) != 1:
         raise unsup(cg, "len:arity")
     e: int = stmt_at(a, args, 0)
+    rgi: int = routed_list_gi(cg, e)
+    if rgi >= 0:
+        return gen_slist_len(cg, rgi)
     v: Val = gen_expr(cg, e)
     if v.heap != HK_LIST and v.heap != HK_DICT and v.heap != HK_STR:
         raise unsup(cg, "len:kind")
@@ -10663,6 +10768,10 @@ def gen_class_eq(cg: Cg, ci: int) -> None:
         func_end(cg)
         return
     mismatch: str = new_label(cg, "classeq_mismatch")
+    # Faz 9.0 F2: paylaşım-yetenekli sınıfta alan alan karşılaştırma iki örneği (adres sırasıyla) kilitler.
+    dyn_eq: bool = str_in(cg.sg_dyncls, info.name)
+    if dyn_eq:
+        call(cg, "", QT_NONE, "$nox_obj_lock_pair", [QT_L, QT_L], ["%a", "%b"])
     for k in range(len(info.f_ti)):
         t: TI = info.f_ti[k]
         aa: str = new_temp(cg)
@@ -10674,8 +10783,12 @@ def gen_class_eq(cg: Cg, ci: int) -> None:
         vb: str = new_temp(cg)
         narrow_load(cg, vb, t, info.layout, ab)
         gen_eq_compare_or_jump(cg, va, vb, t.qt, t.heap, t.cls, t.elem_qt, t.eh, t.elem_is_str, t.di, mismatch, "")
+    if dyn_eq:
+        call(cg, "", QT_NONE, "$nox_obj_unlock_pair", [QT_L, QT_L], ["%a", "%b"])
     ret(cg, True, "1")
     label(cg, mismatch)
+    if dyn_eq:
+        call(cg, "", QT_NONE, "$nox_obj_unlock_pair", [QT_L, QT_L], ["%a", "%b"])
     ret(cg, True, "0")
     func_end(cg)
 
@@ -10686,7 +10799,7 @@ def gen_list_eq(cg: Cg, name: str, elem_qt: int, ehi: int, elem_is_str: bool) ->
     elem_is_heap: bool = elem_is_str
     if ehi >= 0 and is_heap_managed(cg.ehs[ehi].heap):
         elem_is_heap = True
-    if cg.eq_dyn_risk and elem_is_heap:
+    if (cg.eq_dyn_risk or cg.sg_locks) and elem_is_heap:
         raise unsup(cg, "eq:list-locks")
     func_header_start(cg, QT_W, "$" + name + "_eq")
     func_param(cg, QT_L, "%rt", True)
@@ -11278,13 +11391,13 @@ def gen_classes(cg: Cg, body: int) -> None:
         return
     if cg.eq_dyn_risk:
         # 4.7a: globalsiz ve sınır geçişi dinamik olmayan eşzamansız modülde Zig `dyn_classes`/`list_locks` boştur: eşitlik işlevleri olağandır.
+        # Tur D: Zig sınıflandırıcısı (`classify_shared`) — eşitlik öğeleri sınıf başına (`dyn_classes`) ve liste kilitleriyle (`list_locks`) belirlenir.
         try:
             collect_module_globals(cg, body)
             cg.mg_done = True
-            if len(cg.mg_name) > 0:
-                cg.agk = async_globals_kind(cg, body)
-            check_async_crossing(cg, body)
+            classify_shared(cg, body)
             cg.eq_dyn_risk = False
+            cg.conc = cg.sg_dyn
         except CgUnsupported:
             reset_module_globals(cg)
     for k in range(len(order)):
@@ -11459,6 +11572,7 @@ def gen_spawn(cg: Cg, e: int) -> Val:
             emit_inline_retain(cg, av.text, av.heap)
         elif is_spawn_rc(cg, av.heap):
             retain_non_arc(cg, av.text, av.heap)
+        emit_publish_crossing(cg, av)
         ad: str = new_temp(cg)
         op2imm(cg, ad, QT_L, "add", clo, 8 + 8 * i)
         store(cg, av.qt, av.text, ad)
@@ -11529,6 +11643,7 @@ def gen_channel_op(cg: Cg, an: str, args: int, ch: Val) -> Val:
             raise unsup(cg, "channel:arity")
         ae: int = stmt_at(a, args, 0)
         v: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr(cg, ae)), ch.elem_qt)
+        emit_publish_crossing(cg, v)
         pl: Val = to_payload(cg, v)
         call(cg, "", QT_NONE, "$nox_channel_send", [QT_L, QT_L, QT_L], ["%rt", ch.text, pl.text])
         return val_s("0", QT_NONE)
@@ -11741,6 +11856,808 @@ def assigns_name(cg: Cg, s: int, sym: int) -> bool:
                     return True
     return False
 
+# ---- Tur D: paylaşılan globals sınıflandırıcısı (`registration.sharedGlobalsKind`/`crossingSafe`/`dynSafeClass`/`dynSafeType`/`makeAllClassesDyn`,
+# `isShareSafeClassDepth`, `shared_globals.usesAreRouted`). Zig'deki bayrak/küme yan etkileri aynı sırayla kurulur; sonda Zig'in sıfırlama kuralı uygulanır. ----
+# `registration.assignsAttrOutsideInit`: `x.<ad> = ...` bir `__init__` gövdesi DIŞINDA var mı (alıcı tipine bakılmaz).
+def assigns_attr_oi(cg: Cg, s: int, nm: str, in_init: bool) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[pay + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.attribute}} and not in_init and ast_name(cg, a.n[tg + 1], {{O:Attribute.attr}}) == nm:
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), nm, in_init):
+                return True
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if assigns_attr_oi(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), nm, in_init):
+                    return True
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and assigns_attr_oi(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:WhileStmt.body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:ForStmt.body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:TryStmt.try_body}}), nm, in_init):
+                return True
+            xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                if assigns_attr_oi(cg, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}}), nm, in_init):
+                    return True
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}} and assigns_attr_oi(cg, sl_at(a, pay, {{O:TryStmt.finally_body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:WithStmt.body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:LowLevelStmt.body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.func_def}}:
+            if assigns_attr_oi(cg, sl_at(a, pay, {{O:FuncDef.body}}), nm, in_init):
+                return True
+        elif tag == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for m in range(pky(ms)):
+                md: int = stmt_at(a, ms, m)
+                if assigns_attr_oi(cg, sl_at(a, md, {{O:FuncDef.body}}), nm, fd_name(cg, md) == "__init__"):
+                    return True
+    return False
+
+# `isShareSafeClassDepth` (`allow`: global örnek; `dict`/sınıf alanları kabul). Yan etki: `str`/sınıf değerli sözlük alanı -> `sg_owned`.
+def share_safe_class(cg: Cg, cn: str, body: int, allow: bool, depth: int) -> bool:
+    if depth > 4:
+        return False
+    ci: int = ci_find(cg, cn)
+    if ci < 0:
+        return False
+    info: CI = cg.cis[ci]
+    if info.has_vtable or info.del_owner != "":
+        return False
+    for f in range(len(info.f_ti)):
+        ft: TI = info.f_ti[f]
+        if ft.heap == HK_NONE:
+            continue
+        if ft.heap == HK_STR:
+            if assigns_attr_oi(cg, body, info.f_name[f], False):
+                return False
+        elif ft.heap == HK_DICT:
+            if not allow:
+                return False
+            if assigns_attr_oi(cg, body, info.f_name[f], False):
+                return False
+            if ft.di < 0:
+                return False
+            dd: DI = cg.dis[ft.di]
+            if dd.val_heap != HK_NONE:
+                return False
+            if dd.val_is_class:
+                if dd.val_cls == "" or not share_safe_class(cg, dd.val_cls, body, False, depth + 1):
+                    return False
+            if dd.val_is_str or dd.val_is_class:
+                cg.sg_owned = True
+        elif ft.heap == HK_CLASS:
+            if not allow:
+                return False
+            if assigns_attr_oi(cg, body, info.f_name[f], False):
+                return False
+            if ft.cls == "" or not share_safe_class(cg, ft.cls, body, True, depth + 1):
+                return False
+        else:
+            return False
+    return True
+
+# `shared_globals.listElemShape`: -1 yok; aksi halde `esz * 4 + kind` (esz 1/8; kind 0 skaler, 1 `str`, 2 sınıf).
+def list_elem_shape(cg: Cg, t: TI) -> int:
+    if t.elem_fixed >= 0:
+        return -1
+    if t.eh >= 0:
+        h: EH = cg.ehs[t.eh]
+        if h.heap == HK_STR and h.nested < 0:
+            return 33
+        if h.heap == HK_CLASS and h.nested < 0 and h.cls != "":
+            return 34
+        return -1
+    if t.elem_is_str:
+        return 33
+    if t.elem_qt == QT_L or t.elem_qt == QT_D:
+        return 32
+    if t.elem_qt == QT_B:
+        return 4
+    return -1
+
+# `registration.initIsFresh`: üst düzey bildirimin başlatıcısı `list_lit`/`list_comp`/çağrı mı.
+def init_is_fresh(cg: Cg, body: int, sym: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] != {{T:StmtKind.var_decl}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if nsym(cg, pay, {{O:VarDecl.name}}) != sym:
+            continue
+        vt: int = a.n[a.n[pay + {{O:VarDecl.value}}]]
+        return vt == {{T:Expr.list_lit}} or vt == {{T:Expr.list_comp}} or vt == {{T:Expr.call}}
+    return False
+
+# `shared_globals.Walker` (kind 0 `list`, 1 `dict_str`, 2 `list_ro`): global yalnız izinli biçimlerde mi kullanılıyor.
+class RWk:
+    sym: int
+    kind: int
+    bad: bool
+
+    def __init__(self, sym: int, kind: int) -> None:
+        self.sym = sym
+        self.kind = kind
+        self.bad = False
+
+def rw_is_g(cg: Cg, w: RWk, e: int) -> bool:
+    return cg.a.n[e] == {{T:Expr.identifier}} and nsym(cg, e, 1) == w.sym
+
+def rw_allowed_method(w: RWk, m: str, n: int) -> bool:
+    if w.kind == 0:
+        if m == "append":
+            return n == 1
+        if m == "pop" or m == "clear" or m == "sort":
+            return n == 0
+        return False
+    if w.kind == 2:
+        return False
+    if m == "get":
+        return n == 1 or n == 2
+    if m == "pop":
+        return n == 1
+    if m == "keys" or m == "values":
+        return n == 0
+    return False
+
+def rw_func(cg: Cg, sym: int) -> int:
+    r: int = -1
+    for i in range(len(cg.rw_fsym)):
+        if cg.rw_fsym[i] == sym:
+            r = cg.rw_fnode[i]
+    return r
+
+# `Ctx.paramReadOnly` (özyineleme için iyimser not defteri).
+def rw_param_ro(cg: Cg, fd: int, idx: int) -> bool:
+    a: Ast = cg.a
+    if pky(sl_at(a, fd, {{O:FuncDef.type_params}})) > 0 or pky(sl_at(a, fd, {{O:FuncDef.decorators}})) > 0:
+        return False
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if idx >= pky(ps):
+        return False
+    p: int = stmt_at(a, ps, idx)
+    if a.n[p + {{O:Param.variadic}}] != 0 or a.n[p + {{O:Param.var_kw}}] != 0:
+        return False
+    key: str = str(fd) + "#" + str(idx)
+    for i in range(len(cg.rw_mkey)):
+        if cg.rw_mkey[i] == key:
+            return cg.rw_mval[i]
+    cg.rw_mkey.append(key)
+    cg.rw_mval.append(True)
+    mi: int = len(cg.rw_mkey) - 1
+    psym: int = nsym(cg, p, {{O:Param.name}})
+    w: RWk = RWk(psym, 2)
+    for j in range(pky(ps)):
+        if j != idx and nsym(cg, stmt_at(a, ps, j), {{O:Param.name}}) == psym:
+            w.bad = True
+    rw_stmts(cg, w, sl_at(a, fd, {{O:FuncDef.body}}), False)
+    cg.rw_mval[mi] = not w.bad
+    return not w.bad
+
+def rw_stmts(cg: Cg, w: RWk, s: int, top: bool) -> None:
+    for i in range(pky(s)):
+        rw_stmt(cg, w, stmt_at(cg.a, s, i), top)
+
+def rw_stmt(cg: Cg, w: RWk, st: int, top: bool) -> None:
+    if w.bad:
+        return
+    a: Ast = cg.a
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    tag: int = a.n[kn]
+    if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+        return
+    pay: int = a.n[kn + 1]
+    if tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.raise_stmt}}:
+        rw_expr(cg, w, pay)
+    elif tag == {{T:StmtKind.var_decl}}:
+        if nsym(cg, pay, {{O:VarDecl.name}}) == w.sym and not top:
+            w.bad = True
+        rw_expr(cg, w, a.n[pay + {{O:VarDecl.value}}])
+    elif tag == {{T:StmtKind.assign}}:
+        tg: int = a.n[pay + {{O:Assign.target}}]
+        if a.n[tg] == {{T:Expr.index}} and rw_is_g(cg, w, a.n[a.n[tg + 1] + {{O:Index.obj}}]):
+            if w.kind == 2:
+                w.bad = True
+            rw_expr(cg, w, a.n[a.n[tg + 1] + {{O:Index.index}}])
+            rw_expr(cg, w, a.n[pay + {{O:Assign.value}}])
+        else:
+            rw_expr(cg, w, tg)
+            rw_expr(cg, w, a.n[pay + {{O:Assign.value}}])
+    elif tag == {{T:StmtKind.if_stmt}}:
+        rw_expr(cg, w, a.n[pay + {{O:IfStmt.cond}}])
+        rw_stmts(cg, w, sl_at(a, pay, {{O:IfStmt.then_body}}), False)
+        ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            rw_expr(cg, w, a.n[ec + {{O:ElifClause.cond}}])
+            rw_stmts(cg, w, sl_at(a, ec, {{O:ElifClause.body}}), False)
+        if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+            rw_stmts(cg, w, sl_at(a, pay, {{O:IfStmt.else_body}}), False)
+    elif tag == {{T:StmtKind.while_stmt}}:
+        rw_expr(cg, w, a.n[pay + {{O:WhileStmt.cond}}])
+        rw_stmts(cg, w, sl_at(a, pay, {{O:WhileStmt.body}}), False)
+    elif tag == {{T:StmtKind.for_stmt}}:
+        if nsym(cg, pay, {{O:ForStmt.var_name}}) == w.sym:
+            w.bad = True
+        it: int = a.n[pay + {{O:ForStmt.iterable}}]
+        if not ((w.kind == 0 or w.kind == 2) and rw_is_g(cg, w, it)):
+            rw_expr(cg, w, it)
+        rw_stmts(cg, w, sl_at(a, pay, {{O:ForStmt.body}}), False)
+    elif tag == {{T:StmtKind.func_def}}:
+        if nsym(cg, pay, {{O:FuncDef.name}}) == w.sym:
+            w.bad = True
+        if not func_binds_name(cg, pay, w.sym):
+            rw_stmts(cg, w, sl_at(a, pay, {{O:FuncDef.body}}), False)
+    elif tag == {{T:StmtKind.class_def}}:
+        ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+        for m in range(pky(ms)):
+            md: int = stmt_at(a, ms, m)
+            if not func_binds_name(cg, md, w.sym):
+                rw_stmts(cg, w, sl_at(a, md, {{O:FuncDef.body}}), False)
+    elif tag == {{T:StmtKind.return_stmt}}:
+        if pay >= 0:
+            rw_expr(cg, w, pay)
+    elif tag == {{T:StmtKind.del_stmt}}:
+        if a.n[pay] == {{T:Expr.index}} and rw_is_g(cg, w, a.n[a.n[pay + 1] + {{O:Index.obj}}]):
+            w.bad = True
+        else:
+            rw_expr(cg, w, pay)
+    elif tag == {{T:StmtKind.try_stmt}}:
+        rw_stmts(cg, w, sl_at(a, pay, {{O:TryStmt.try_body}}), False)
+        xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+        for x in range(pky(xcs)):
+            xc: int = stmt_at(a, xcs, x)
+            if a.n[xc + {{O:ExceptClause.bind_name}}] != {{NONE}} and nsym(cg, xc, {{O:ExceptClause.bind_name}}) == w.sym:
+                w.bad = True
+            rw_stmts(cg, w, sl_at(a, xc, {{O:ExceptClause.body}}), False)
+        if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}}:
+            rw_stmts(cg, w, sl_at(a, pay, {{O:TryStmt.finally_body}}), False)
+    elif tag == {{T:StmtKind.lowlevel_stmt}}:
+        rw_stmts(cg, w, sl_at(a, pay, {{O:LowLevelStmt.body}}), False)
+    elif tag == {{T:StmtKind.with_stmt}}:
+        if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}} and nsym(cg, pay, {{O:WithStmt.binding}}) == w.sym:
+            w.bad = True
+        rw_expr(cg, w, a.n[pay + {{O:WithStmt.ctx_expr}}])
+        rw_stmts(cg, w, sl_at(a, pay, {{O:WithStmt.body}}), False)
+    elif tag == {{T:StmtKind.defer_stmt}}:
+        rw_call(cg, w, a.n[pay + {{O:DeferStmt.call}}])
+
+def rw_comp(cg: Cg, w: RWk, cls: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            fc: int = a.n[cl + 1]
+            if nsym(cg, fc, {{O:CompForClause.var_name}}) == w.sym:
+                w.bad = True
+            rw_expr(cg, w, a.n[fc + {{O:CompForClause.iterable}}])
+        else:
+            rw_expr(cg, w, a.n[cl + 1])
+
+def rw_exprs(cg: Cg, w: RWk, s: int) -> None:
+    for i in range(pky(s)):
+        rw_expr(cg, w, stmt_at(cg.a, s, i))
+
+def rw_call(cg: Cg, w: RWk, c: int) -> None:
+    a: Ast = cg.a
+    callee: int = a.n[c + {{O:Call.callee}}]
+    args: int = sl_at(a, c, {{O:Call.args}})
+    if a.n[callee] == {{T:Expr.attribute}}:
+        at: int = a.n[callee + 1]
+        if rw_is_g(cg, w, a.n[at + {{O:Attribute.obj}}]):
+            if not rw_allowed_method(w, ast_name(cg, at, {{O:Attribute.attr}}), pky(args)):
+                w.bad = True
+            rw_exprs(cg, w, args)
+            return
+    elif a.n[callee] == {{T:Expr.identifier}}:
+        fsym: int = nsym(cg, callee, 1)
+        fname: str = ast_name(cg, callee, 1)
+        fd: int = rw_func(cg, fsym)
+        if fd < 0 and (fname == "len" or (w.kind != 1 and fname == "print")):
+            for i in range(pky(args)):
+                ar: int = stmt_at(a, args, i)
+                if not rw_is_g(cg, w, ar):
+                    rw_expr(cg, w, ar)
+            return
+        if (w.kind == 0 or w.kind == 2) and fd >= 0:
+            for j in range(pky(args)):
+                ar2: int = stmt_at(a, args, j)
+                if rw_is_g(cg, w, ar2):
+                    if not rw_param_ro(cg, fd, j):
+                        w.bad = True
+                else:
+                    rw_expr(cg, w, ar2)
+            return
+    rw_expr(cg, w, callee)
+    rw_exprs(cg, w, args)
+
+def rw_expr(cg: Cg, w: RWk, e: int) -> None:
+    if w.bad:
+        return
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.none_lit}} or tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}} or tag == {{T:Expr.string_lit}} or tag == {{T:Expr.bytes_lit}}:
+        return
+    if tag == {{T:Expr.identifier}}:
+        if nsym(cg, e, 1) == w.sym:
+            w.bad = True
+        return
+    p: int = a.n[e + 1]
+    if tag == {{T:Expr.unary}}:
+        rw_expr(cg, w, a.n[p + {{O:Unary.operand}}])
+    elif tag == {{T:Expr.kwarg}}:
+        rw_expr(cg, w, a.n[p + {{O:Kwarg.value}}])
+    elif tag == {{T:Expr.ternary}}:
+        rw_expr(cg, w, a.n[p + {{O:Ternary.cond}}])
+        rw_expr(cg, w, a.n[p + {{O:Ternary.then_expr}}])
+        rw_expr(cg, w, a.n[p + {{O:Ternary.else_expr}}])
+    elif tag == {{T:Expr.binary}}:
+        op: int = a.n[p + {{O:Binary.op}}]
+        if (op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}) and rw_is_g(cg, w, a.n[p + {{O:Binary.right}}]):
+            rw_expr(cg, w, a.n[p + {{O:Binary.left}}])
+        else:
+            rw_expr(cg, w, a.n[p + {{O:Binary.left}}])
+            rw_expr(cg, w, a.n[p + {{O:Binary.right}}])
+    elif tag == {{T:Expr.call}}:
+        rw_call(cg, w, p)
+    elif tag == {{T:Expr.attribute}}:
+        rw_expr(cg, w, a.n[p + {{O:Attribute.obj}}])
+    elif tag == {{T:Expr.list_comp}}:
+        rw_expr(cg, w, a.n[p + {{O:ListComp.elem}}])
+        rw_comp(cg, w, sl_at(a, p, {{O:ListComp.clauses}}))
+    elif tag == {{T:Expr.dict_comp}}:
+        rw_expr(cg, w, a.n[p + {{O:DictComp.key}}])
+        rw_expr(cg, w, a.n[p + {{O:DictComp.value}}])
+        rw_comp(cg, w, sl_at(a, p, {{O:DictComp.clauses}}))
+    elif tag == {{T:Expr.lambda}}:
+        lps: int = sl_at(a, p, {{O:Lambda.params}})
+        binds: bool = False
+        for i in range(pky(lps)):
+            if sym_of(cg.ck, a, pk(a.l[pkx(lps) + i * 2], a.l[pkx(lps) + i * 2 + 1])) == w.sym:
+                binds = True
+        if not binds:
+            rw_expr(cg, w, a.n[p + {{O:Lambda.body}}])
+    elif tag == {{T:Expr.slice}}:
+        if rw_is_g(cg, w, a.n[p + {{O:Slice.obj}}]):
+            if w.kind != 0:
+                w.bad = True
+        else:
+            rw_expr(cg, w, a.n[p + {{O:Slice.obj}}])
+        lo: int = a.n[p + {{O:Slice.lo}}]
+        hi: int = a.n[p + {{O:Slice.hi}}]
+        step: int = a.n[p + {{O:Slice.step}}]
+        if lo >= 0:
+            rw_expr(cg, w, lo)
+        if hi >= 0:
+            rw_expr(cg, w, hi)
+        if step >= 0:
+            rw_expr(cg, w, step)
+    elif tag == {{T:Expr.index}}:
+        if not rw_is_g(cg, w, a.n[p + {{O:Index.obj}}]):
+            rw_expr(cg, w, a.n[p + {{O:Index.obj}}])
+        rw_expr(cg, w, a.n[p + {{O:Index.index}}])
+    elif tag == {{T:Expr.list_lit}} or tag == {{T:Expr.tuple_lit}}:
+        rw_exprs(cg, w, pk(a.n[e + 1], a.n[e + 2]))
+    elif tag == {{T:Expr.dict_lit}}:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        for i in range(pky(ps)):
+            dp: int = stmt_at(a, ps, i)
+            rw_expr(cg, w, a.n[dp + {{O:DictPair.key}}])
+            rw_expr(cg, w, a.n[dp + {{O:DictPair.value}}])
+    elif tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
+        rw_expr(cg, w, p)
+    elif tag == {{T:Expr.generic_construct}}:
+        rw_exprs(cg, w, sl_at(a, p, {{O:GenericConstruct.args}}))
+
+# `shared_globals.usesAreRouted` (`funcs`: modül gövdesindeki işlevler; ek: denetleyici örneklemeleri).
+def uses_are_routed(cg: Cg, body: int, sym: int, kind: int) -> bool:
+    a: Ast = cg.a
+    fs: list[int] = []
+    fn: list[int] = []
+    mk: list[str] = []
+    mv: list[bool] = []
+    cg.rw_fsym = fs
+    cg.rw_fnode = fn
+    cg.rw_mkey = mk
+    cg.rw_mval = mv
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}}:
+            cg.rw_fsym.append(nsym(cg, a.n[kn + 1], {{O:FuncDef.name}}))
+            cg.rw_fnode.append(a.n[kn + 1])
+    w: RWk = RWk(sym, kind)
+    rw_stmts(cg, w, body, True)
+    for j in range(len(cg.ck.inst_fds)):
+        fd: int = cg.ck.inst_fds[j]
+        if not func_binds_name(cg, fd, sym):
+            rw_stmts(cg, w, sl_at(a, fd, {{O:FuncDef.body}}), False)
+    return not w.bad
+
+def is_routed_list(cg: Cg, gi: int, body: int) -> bool:
+    t: TI = cg.mg_ti[gi]
+    if t.heap != HK_LIST:
+        return False
+    sh: int = list_elem_shape(cg, t)
+    if sh < 0:
+        return False
+    if sh % 4 == 2 and not share_safe_class(cg, cg.ehs[t.eh].cls, body, False, 0):
+        return False
+    sym: int = str_sym(cg, cg.mg_name[gi])
+    if assigns_name(cg, body, sym) or not init_is_fresh(cg, body, sym):
+        return False
+    return uses_are_routed(cg, body, sym, 0)
+
+def is_routed_str_dict(cg: Cg, gi: int, body: int) -> bool:
+    t: TI = cg.mg_ti[gi]
+    if t.heap != HK_DICT or t.di < 0:
+        return False
+    dd: DI = cg.dis[t.di]
+    if dd.val_heap != HK_NONE:
+        return False
+    if dd.val_is_str == dd.val_is_class:
+        return False
+    if dd.val_is_class and not (dd.val_cls != "" and share_safe_class(cg, dd.val_cls, body, False, 0)):
+        return False
+    sym: int = str_sym(cg, cg.mg_name[gi])
+    if assigns_name(cg, body, sym):
+        return False
+    return uses_are_routed(cg, body, sym, 1)
+
+def is_shared_safe_dict(cg: Cg, gi: int, body: int) -> bool:
+    t: TI = cg.mg_ti[gi]
+    if t.heap != HK_DICT or t.di < 0:
+        return False
+    dd: DI = cg.dis[t.di]
+    if dd.val_is_str or dd.val_is_class or dd.val_heap != HK_NONE:
+        return False
+    return not assigns_name(cg, body, str_sym(cg, cg.mg_name[gi]))
+
+# `dynSafeClass` (kalıtım/mixin bileşeni birlikte); uygunsa sınıflar `out`a.
+def dyn_safe_class(cg: Cg, cn: str, body: int, out: list[str], depth: int) -> bool:
+    if depth > 16:
+        return False
+    if str_in(out, cn):
+        return True
+    ci: int = ci_find(cg, cn)
+    if ci < 0:
+        return False
+    out.append(cn)
+    info: CI = cg.cis[ci]
+    for f in range(len(info.f_ti)):
+        if info.f_ti[f].heap == HK_TASK_LOCAL:
+            continue
+        if not dyn_safe_type(cg, info.f_ti[f], body, out, depth):
+            return False
+    if info.has_vtable or info.base != "" or len(info.mixins) > 0:
+        names: list[str] = [cn]
+        qi: int = 0
+        while qi < len(names):
+            cur: str = names[qi]
+            qi = qi + 1
+            cci: int = ci_find(cg, cur)
+            for k in range(len(cg.cis)):
+                if not cg.cis[k].registered:
+                    continue
+                other: str = cg.cis[k].name
+                rel: bool = False
+                if cci >= 0:
+                    if cg.cis[cci].base == other or str_in(cg.cis[cci].mixins, other):
+                        rel = True
+                if cg.cis[k].base == cur or str_in(cg.cis[k].mixins, cur):
+                    rel = True
+                if rel and not str_in(names, other):
+                    names.append(other)
+        for k2 in range(len(names)):
+            if not dyn_safe_class(cg, names[k2], body, out, depth):
+                return False
+    return True
+
+def dyn_safe_type(cg: Cg, t: TI, body: int, out: list[str], depth: int) -> bool:
+    h: int = t.heap
+    if h == HK_NONE or h == HK_STR or h == HK_BOXED or h == HK_TYPED_PTR or h == HK_THREAD_HANDLE or h == HK_THREAD_CHANNEL or h == HK_CHANNEL or h == HK_TASK or h == HK_TASK_LOCAL:
+        return True
+    if h == HK_CLOSURE:
+        cg.sg_closures = True
+        return True
+    if h == HK_DICT:
+        if t.di < 0:
+            return False
+        dd: DI = cg.dis[t.di]
+        if dd.val_is_str:
+            cg.sg_owned = True
+        if dd.val_is_class:
+            if dd.val_cls == "":
+                return False
+            cg.sg_owned = True
+            return dyn_safe_class(cg, dd.val_cls, body, out, depth + 1)
+        if dd.val_heap != HK_NONE:
+            if dd.val_ti < 0 or depth > 4:
+                return False
+            cg.sg_owned = True
+            vt: TI = cg.tis[dd.val_ti]
+            if vt.heap == HK_LIST or vt.heap == HK_DICT:
+                return dyn_safe_type(cg, vt, body, out, depth + 1)
+            return False
+        return True
+    if h == HK_CLASS:
+        if t.cls == "":
+            return False
+        return dyn_safe_class(cg, t.cls, body, out, depth + 1)
+    if h == HK_LIST:
+        sh: int = list_elem_shape(cg, t)
+        if sh < 0:
+            if t.eh < 0:
+                return False
+            eh: EH = cg.ehs[t.eh]
+            if eh.heap == HK_CLOSURE:
+                cg.sg_closures = True
+            elif eh.heap == HK_LIST:
+                inner: TI = TI(QT_L, HK_LIST)
+                inner.elem_qt = eh.elem_qt
+                inner.eh = eh.nested
+                inner.elem_is_str = eh.elem_is_str
+                if eh.elem_qt == QT_NONE:
+                    inner.elem_qt = QT_L
+                if depth > 4:
+                    return False
+                if not dyn_safe_type(cg, inner, body, out, depth + 1):
+                    return False
+            elif eh.heap == HK_DICT:
+                ind: TI = TI(QT_L, HK_DICT)
+                ind.di = eh.di
+                if depth > 4:
+                    return False
+                if not dyn_safe_type(cg, ind, body, out, depth + 1):
+                    return False
+            else:
+                return False
+            cg.sg_locks = True
+            return True
+        if sh % 4 == 1:
+            cg.sg_locks = True
+        elif sh % 4 == 2:
+            if not dyn_safe_class(cg, cg.ehs[t.eh].cls, body, out, depth + 1):
+                return False
+            cg.sg_locks = True
+        return True
+    return False
+
+def sg_add_all(cg: Cg, out: list[str]) -> None:
+    for i in range(len(out)):
+        if not str_in(cg.sg_dyncls, out[i]):
+            cg.sg_dyncls.append(out[i])
+
+# `crossRoot` (`sg_any`: sınırı geçen sınıf/liste/sözlük var).
+def cross_root(cg: Cg, t: TI, body: int, out: list[str], depth: int) -> bool:
+    if depth > 4:
+        return False
+    if t.heap == HK_TASK_LOCAL:
+        return True
+    if t.heap == HK_CHANNEL or t.heap == HK_TASK or t.heap == HK_THREAD_CHANNEL:
+        et: TI = elem_ti(cg, val_of_ti("0", t))
+        if et.heap == HK_NONE or et.heap == HK_STR:
+            return True
+        return cross_root(cg, et, body, out, depth + 1)
+    if t.heap == HK_CLASS or t.heap == HK_LIST or t.heap == HK_DICT:
+        cg.sg_any = True
+        return dyn_safe_type(cg, t, body, out, 0)
+    return True
+
+def try_resolve(cg: Cg, te: int, ok: list[int]) -> TI:
+    s: Snap = snap(cg)
+    ok[0] = 1
+    try:
+        return resolve_type(cg, te)
+    except CgUnsupported:
+        restore(cg, s)
+        ok[0] = 0
+    return TI(QT_NONE, HK_NONE)
+
+def cross_func(cg: Cg, fd: int, body: int, out: list[str]) -> bool:
+    a: Ast = cg.a
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    ok: list[int] = [0]
+    for k in range(pky(ps)):
+        pt: TI = try_resolve(cg, a.n[stmt_at(a, ps, k) + {{O:Param.type_expr}}], ok)
+        if ok[0] == 0:
+            continue
+        if not cross_root(cg, pt, body, out, 0):
+            return False
+    rt: TI = try_resolve(cg, a.n[fd + {{O:FuncDef.return_type}}], ok)
+    if ok[0] == 0:
+        return True
+    return cross_root(cg, rt, body, out, 0)
+
+def crossing_safe(cg: Cg, body: int) -> bool:
+    a: Ast = cg.a
+    out: list[str] = []
+    cg.sg_any = False
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}} and a.n[a.n[kn + 1] + {{O:FuncDef.is_async}}] != 0:
+            if not cross_func(cg, a.n[kn + 1], body, out):
+                return False
+    for j in range(len(cg.ck.inst_fds)):
+        fd: int = cg.ck.inst_fds[j]
+        if a.n[fd + {{O:FuncDef.is_async}}] != 0 and not cross_func(cg, fd, body, out):
+            return False
+    for gi in range(len(cg.mg_name)):
+        gt: TI = cg.mg_ti[gi]
+        if gt.heap != HK_CHANNEL and gt.heap != HK_TASK and gt.heap != HK_THREAD_CHANNEL:
+            continue
+        if not cross_root(cg, gt, body, out, 0):
+            return False
+    for k in range(len(cg.cis)):
+        if not cg.cis[k].registered:
+            continue
+        for f in range(len(cg.cis[k].f_ti)):
+            ft: TI = cg.cis[k].f_ti[f]
+            if ft.heap != HK_CHANNEL and ft.heap != HK_TASK:
+                continue
+            if not cross_root(cg, ft, body, out, 0):
+                return False
+    sg_add_all(cg, out)
+    cg.sg_crossing = cg.sg_crossing or cg.sg_any
+    return True
+
+# `dynSlotGlobal`: yuva bariyerli global (sahipli okuma + kilitli yazma).
+def dyn_slot_global(cg: Cg, gi: int, body: int) -> bool:
+    t: TI = cg.mg_ti[gi]
+    handle: bool = t.heap == HK_CHANNEL or t.heap == HK_TASK or t.heap == HK_THREAD_CHANNEL or t.heap == HK_THREAD_HANDLE or t.heap == HK_TASK_LOCAL
+    if t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_CLASS and t.heap != HK_CLOSURE and t.heap != HK_BOXED and not handle:
+        return False
+    out: list[str] = []
+    if handle:
+        cg.sg_any = False
+        if not cross_root(cg, t, body, out, 0):
+            return False
+        if cg.sg_any:
+            cg.sg_crossing = True
+    elif not dyn_safe_type(cg, t, body, out, 0):
+        return False
+    sg_add_all(cg, out)
+    cg.sg_dslot.append(cg.mg_name[gi])
+    cg.sg_dpub.append(cg.mg_name[gi])
+    return True
+
+# `sharedGlobalsKind`: 0 `none`, 1 `shared_block`, 2 `pinned` (erken dönüşte o ana dek kurulan yönlendirme kümeleri Zig'deki gibi kalır).
+def shared_globals_kind(cg: Cg, body: int) -> int:
+    kind: int = 0
+    for gi in range(len(cg.mg_name)):
+        t: TI = cg.mg_ti[gi]
+        nm: str = cg.mg_name[gi]
+        sym: int = str_sym(cg, nm)
+        h: int = t.heap
+        if h == HK_NONE:
+            if assigns_name(cg, body, sym):
+                kind = 1
+        elif h == HK_STR:
+            if assigns_name(cg, body, sym):
+                cg.sg_rstr.append(nm)
+                kind = 1
+        elif h == HK_DICT:
+            if is_shared_safe_dict(cg, gi, body):
+                kind = 1
+            elif is_routed_str_dict(cg, gi, body):
+                cg.sg_rdict.append(nm)
+                cg.sg_owned = True
+                kind = 1
+            elif dyn_slot_global(cg, gi, body):
+                kind = 1
+            else:
+                return 2
+        elif h == HK_LIST:
+            if not is_routed_list(cg, gi, body):
+                if not dyn_slot_global(cg, gi, body):
+                    return 2
+                kind = 1
+            else:
+                cg.sg_rlist.append(nm)
+                kind = 1
+        elif h == HK_CHANNEL or h == HK_TASK or h == HK_TASK_LOCAL or h == HK_THREAD_CHANNEL or h == HK_THREAD_HANDLE:
+            if assigns_name(cg, body, sym):
+                if not dyn_slot_global(cg, gi, body):
+                    return 2
+            kind = 1
+        elif h == HK_CLASS:
+            if not assigns_name(cg, body, sym) and t.cls != "" and share_safe_class(cg, t.cls, body, True, 0):
+                cg.sg_scls.append(nm)
+                kind = 1
+            elif t.cls != "" and not assigns_name(cg, body, sym):
+                out: list[str] = []
+                if not dyn_safe_class(cg, t.cls, body, out, 0):
+                    return 2
+                sg_add_all(cg, out)
+                cg.sg_dpub.append(nm)
+                kind = 1
+            elif t.cls != "" and dyn_slot_global(cg, gi, body):
+                kind = 1
+            else:
+                return 2
+        elif h == HK_CLOSURE:
+            cg.sg_closures = True
+            if assigns_name(cg, body, sym):
+                if not dyn_slot_global(cg, gi, body):
+                    return 2
+            kind = 1
+        elif h == HK_BOXED:
+            if assigns_name(cg, body, sym):
+                if not dyn_slot_global(cg, gi, body):
+                    return 2
+            kind = 1
+        elif h == HK_TYPED_PTR:
+            kind = 1
+    if len(cg.sg_dslot) > 0:
+        cg.sg_gslot_off = cg.mg_size
+        cg.mg_size = cg.mg_size + 16
+    if kind == 1:
+        for gj in range(len(cg.mg_name)):
+            if cg.mg_ti[gj].heap == HK_DICT:
+                cg.sg_sdict.append(cg.mg_name[gj])
+    return kind
+
+# `makeAllClassesDyn`
+def make_all_classes_dyn(cg: Cg, body: int) -> bool:
+    out: list[str] = []
+    for k in range(len(cg.cis)):
+        if not cg.cis[k].registered:
+            continue
+        if not dyn_safe_class(cg, cg.cis[k].name, body, out, 0):
+            return False
+    sg_add_all(cg, out)
+    cg.sg_locks = True
+    cg.sg_owned = True
+    return True
+
+# `generateModule` sınıflama bloğu (barındırılan, havuzsuz eşzamansız modül): tür + sıfırlama kuralı. `sg_dyn`: Zig dinamik bariyer üretecek mi.
+def classify_shared(cg: Cg, body: int) -> None:
+    if cg.sg_done:
+        return
+    cg.sg_done = True
+    k: int = shared_globals_kind(cg, body)
+    if k != 2:
+        if not crossing_safe(cg, body):
+            k = 2
+    if cg.sg_closures and k != 2:
+        if not make_all_classes_dyn(cg, body):
+            k = 2
+        else:
+            cg.sg_crossing = True
+    cg.sg_kind = k
+    if k == 2 or (k != 1 and not cg.sg_crossing):
+        cg.sg_owned = False
+        cg.sg_locks = False
+        cg.sg_crossing = False
+        cg.sg_closures = False
+        e1: list[str] = []
+        e2: list[str] = []
+        e3: list[str] = []
+        e4: list[str] = []
+        cg.sg_dslot = e1
+        cg.sg_scls = e2
+        cg.sg_dyncls = e3
+        cg.sg_dpub = e4
+    cg.sg_dyn = cg.sg_locks or cg.sg_closures or len(cg.sg_dslot) > 0 or len(cg.sg_dyncls) > 0 or len(cg.sg_dpub) > 0
+
 def async_globals_kind(cg: Cg, body: int) -> int:
     kind: int = 0
     for gi in range(len(cg.mg_name)):
@@ -11904,6 +12821,8 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
         wt: str = "0"
         if wmp:
             wt = "1"
+        elif cg.agk == 2:
+            wt = "2"
         elif cg.agk == 1:
             wt = "3"
         call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
@@ -12109,6 +13028,12 @@ def gen_nox_deinit_globals(cg: Cg) -> None:
         op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
         p: str = new_temp(cg)
         load_l(cg, p, ad)
+        if str_in(cg.sg_rlist, cg.mg_name[gi]):
+            call(cg, "", QT_NONE, "$nox_slist_free", [QT_L, QT_L, QT_W, QT_L], ["%rt", p, sl_kind(cg, gi), sl_esz(cg, gi)])
+            continue
+        if str_in(cg.sg_rstr, cg.mg_name[gi]):
+            call(cg, "", QT_NONE, "$nox_slist_free", [QT_L, QT_L, QT_W, QT_L], ["%rt", p, "1", "8"])
+            continue
         release_value_if_set(cg, p, t)
     call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", blk, str(cg.mg_size)])
     ret(cg, False, "")
@@ -13154,14 +14079,18 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     # 4.7a: eşzamanlılık kullanan modül. Çoklu-işçi havuzunda (`wants_multicore_pool`) ve globalsiz eşzamansız modülde sınır geçişi dinamik değilse
     # Zig paylaşım bariyerlerini (`dyn_classes`/`list_locks`/`owned_dict_reads`/`dyn_crossing`) temizler: `$main` yolları eşzamanlı olmayanla aynıdır.
     cg.agk = 0
-    if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and len(cg.mg_name) > 0:
-        # 4.7b: `sharedGlobalsKind` (havuzlu modülde Zig hep `none`).
-        cg.agk = async_globals_kind(cg, body)
+    if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
+        # Tur D: `sharedGlobalsKind` + `crossingSafe` + `makeAllClassesDyn` (havuzlu modülde Zig hep `none`). Dinamik bariyerler (yayımlama,
+        # sahipli okuma, liste kilidi, yuva bariyeri) henüz yok: gerekiyorsa kapsam dışı.
+        classify_shared(cg, body)
+        if cg.sg_dyn:
+            raise unsup(cg, "async:dyn-barrier")
+        if cg.sg_kind == 1:
+            cg.agk = 1
+        elif cg.sg_kind == 2:
+            cg.agk = 2
     cg.agk_ok = True
-    if cg.conc:
-        if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
-            check_async_crossing(cg, body)
-        cg.conc = False
+    cg.conc = False
     compute_spawn_bases(cg, body)
     cg.spawn_ok = not cg.sp_bad
     if cg.spawn_ok and len(cg.mg_name) > 0:
@@ -13761,7 +14690,359 @@ def global_addr(cg: Cg, gi: int) -> str:
     return ad
 
 # `genExpr` `.identifier` global dalı: `nox_globals_get(rt)` + ofset + `load<qtype>`.
+# ---- Tur D: paylaşılan `list`/`str` global'leri (`shared_globals.zig` codegen yönlendirmesi; hücre `runtime/collections/shared_list.zig`) ----
+# Yerel olarak bağlanmamış, yönlendirilmiş liste global'inin indeksi (`routed_lists.contains(ad) and !vars.contains(ad)`); değilse -1.
+def routed_list_gi(cg: Cg, e: int) -> int:
+    if cg.a.n[e] != {{T:Expr.identifier}}:
+        return -1
+    nm: str = ast_name(cg, e, 1)
+    if lv_find(cg, nm) >= 0:
+        return -1
+    gi: int = mg_find(cg, nsym(cg, e, 1))
+    if gi < 0 or not str_in(cg.sg_rlist, cg.mg_name[gi]):
+        return -1
+    return gi
+
+def sl_cell(cg: Cg, gi: int) -> str:
+    b: str = new_temp(cg)
+    call(cg, b, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", b, cg.mg_off[gi])
+    c: str = new_temp(cg)
+    load_l(cg, c, ad)
+    return c
+
+def sl_esz(cg: Cg, gi: int) -> str:
+    return str(list_elem_shape(cg, cg.mg_ti[gi]) // 4)
+
+def sl_kind(cg: Cg, gi: int) -> str:
+    return str(list_elem_shape(cg, cg.mg_ti[gi]) % 4)
+
+# `dyn_share.emitPublishValue`: sınıf (yalnız `dyn_classes`ta: `$nox_publish_<Sınıf>`), sözlük (sınıf/yığın değerliyse ilk yayımlamada değerler de), liste
+# (`SHARED` biti; sınıf/sözlük/liste elemanlıysa ilk yayımlamada elemanlar da).
+def emit_publish_value(cg: Cg, ptr: str, t: TI) -> None:
+    if t.heap == HK_CLASS:
+        if t.cls == "" or not str_in(cg.sg_dyncls, t.cls):
+            return
+        call(cg, "", QT_NONE, "$nox_publish_" + t.cls, [QT_L, QT_L], ["%rt", ptr])
+        return
+    if t.heap == HK_DICT:
+        if t.di < 0:
+            return
+        dd: DI = cg.dis[t.di]
+        vi: TI = TI(QT_NONE, HK_NONE)
+        has: bool = False
+        if dd.val_is_class:
+            vi = TI(QT_L, HK_CLASS)
+            vi.cls = dd.val_cls
+            has = True
+        elif dd.val_heap != HK_NONE and dd.val_ti >= 0:
+            vi = cg.tis[dd.val_ti]
+            has = True
+        if not has:
+            call(cg, "", QT_NONE, "$nox_dict_make_shared", [QT_L, QT_L], ["%rt", ptr])
+            return
+        first: str = new_temp(cg)
+        call(cg, first, QT_W, "$nox_dict_publish_begin", [QT_L, QT_L], ["%rt", ptr])
+        pre: str = new_label(cg, "pub_dict_pre")
+        cnd: str = new_label(cg, "pub_dict_cond")
+        bdy: str = new_label(cg, "pub_dict_body")
+        end: str = new_label(cg, "pub_dict_end")
+        jnz(cg, first, pre, end)
+        label(cg, pre)
+        sl: str = new_temp(cg)
+        alloc(cg, sl, 8, 8)
+        store_imm_l(cg, 0, sl)
+        ln: str = new_temp(cg)
+        call(cg, ln, QT_L, "$nox_dict_len", [QT_L], [ptr])
+        jmp(cg, cnd)
+        label(cg, cnd)
+        i: str = new_temp(cg)
+        load_l(cg, i, sl)
+        c: str = new_temp(cg)
+        op2(cg, c, QT_W, "csltl", i, ln)
+        jnz(cg, c, bdy, end)
+        label(cg, bdy)
+        e: str = new_temp(cg)
+        call(cg, e, QT_L, "$nox_dict_entry_value", [QT_L, QT_L], [ptr, i])
+        nz: str = new_temp(cg)
+        op2imm(cg, nz, QT_W, "cnel", e, 0)
+        hv: str = new_label(cg, "pub_dict_have")
+        sk: str = new_label(cg, "pub_dict_skip")
+        jnz(cg, nz, hv, sk)
+        label(cg, hv)
+        emit_publish_value(cg, e, vi)
+        jmp(cg, sk)
+        label(cg, sk)
+        nx: str = new_temp(cg)
+        op2imm(cg, nx, QT_L, "add", i, 1)
+        store_l(cg, nx, sl)
+        jmp(cg, cnd)
+        label(cg, end)
+        return
+    if t.heap == HK_LIST:
+        et: TI = elem_ti(cg, val_of_ti("0", t))
+        fl: str = new_temp(cg)
+        call(cg, fl, QT_W, "$nox_obj_publish_begin", [QT_L], [ptr])
+        needs: bool = (et.heap == HK_CLASS and str_in(cg.sg_dyncls, et.cls)) or et.heap == HK_DICT or et.heap == HK_LIST
+        if not needs:
+            return
+        lpre: str = new_label(cg, "pub_list_pre")
+        lcnd: str = new_label(cg, "pub_list_cond")
+        lbdy: str = new_label(cg, "pub_list_body")
+        lend: str = new_label(cg, "pub_list_end")
+        jnz(cg, fl, lpre, lend)
+        label(cg, lpre)
+        ls: str = new_temp(cg)
+        alloc(cg, ls, 8, 8)
+        store_imm_l(cg, 0, ls)
+        ll: str = new_temp(cg)
+        load_l(cg, ll, ptr)
+        jmp(cg, lcnd)
+        label(cg, lcnd)
+        li: str = new_temp(cg)
+        load_l(cg, li, ls)
+        lc: str = new_temp(cg)
+        op2(cg, lc, QT_W, "csltl", li, ll)
+        jnz(cg, lc, lbdy, lend)
+        label(cg, lbdy)
+        of: str = new_temp(cg)
+        op2imm(cg, of, QT_L, "mul", li, 8)
+        dt: str = emit_list_data(cg, ptr)
+        ad: str = new_temp(cg)
+        op2(cg, ad, QT_L, "add", dt, of)
+        le: str = new_temp(cg)
+        load_l(cg, le, ad)
+        lhv: str = new_label(cg, "pub_list_have")
+        lsk: str = new_label(cg, "pub_list_skip")
+        lnz: str = new_temp(cg)
+        op2imm(cg, lnz, QT_W, "cnel", le, 0)
+        jnz(cg, lnz, lhv, lsk)
+        label(cg, lhv)
+        emit_publish_value(cg, le, et)
+        jmp(cg, lsk)
+        label(cg, lsk)
+        lnx: str = new_temp(cg)
+        op2imm(cg, lnx, QT_L, "add", li, 1)
+        store_l(cg, lnx, ls)
+        jmp(cg, lcnd)
+        label(cg, lend)
+
+# `dictValueTypeInfo` + `emitPublishValue`: sınıf ya da yığın (liste/sözlük) değerli sözlüğe konan değer.
+def emit_publish_dict_value(cg: Cg, di: int, text: str) -> None:
+    dd: DI = cg.dis[di]
+    if dd.val_is_class:
+        vt: TI = TI(QT_L, HK_CLASS)
+        vt.cls = dd.val_cls
+        emit_publish_value(cg, text, vt)
+    elif dd.val_heap != HK_NONE and dd.val_ti >= 0:
+        emit_publish_value(cg, text, cg.tis[dd.val_ti])
+
+# `emitPublishCrossing`: sınırı geçen değer (spawn argümanı, kanal öğesi) `dyn_crossing` kipinde geçişli yayımlanır.
+def emit_publish_crossing(cg: Cg, v: Val) -> None:
+    if not cg.sg_crossing:
+        return
+    if v.heap != HK_CLASS and v.heap != HK_LIST and v.heap != HK_DICT:
+        return
+    emit_publish_value(cg, v.text, val_ti(v))
+
+# Yerel olarak bağlanmamış, yönlendirilmiş `dict[K, str]` global'i (`routed_dict_str`).
+def routed_dict_gi(cg: Cg, e: int) -> int:
+    if cg.a.n[e] != {{T:Expr.identifier}}:
+        return -1
+    if lv_find(cg, ast_name(cg, e, 1)) >= 0:
+        return -1
+    gi: int = mg_find(cg, nsym(cg, e, 1))
+    if gi < 0 or not str_in(cg.sg_rdict, cg.mg_name[gi]):
+        return -1
+    return gi
+
+# `shared_globals.genDictGetOwned`: `d[k]` tek çağrıda sahipli okuma (`nox_dict_get_owned`); yoksa `KeyError`.
+def gen_dict_get_owned(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
+    dd: DI = cg.dis[obj.di]
+    kv0: Val = gen_expr(cg, ke)
+    kp: Val = to_payload(cg, kv0)
+    pt: str = new_temp(cg)
+    arc: str = "1"
+    if dict_val_is_arc(dd):
+        arc = "2"
+    call(cg, pt, QT_L, "$nox_dict_get_owned", [QT_L, QT_L, QT_W, QT_L, QT_W], ["%rt", obj.text, b01(dd.key_is_str), kp.text, arc])
+    ms: str = new_temp(cg)
+    op2imm(cg, ms, QT_W, "ceql", pt, 0)
+    el: str = new_label(cg, "dict_get_err")
+    okl: str = new_label(cg, "dict_get_ok")
+    jnz(cg, ms, el, okl)
+    label(cg, el)
+    emit_key_error(cg, ke, kv0, oe, obj)
+    label(cg, okl)
+    release_if_temporary(cg, ke, kv0)
+    release_if_temporary(cg, oe, obj)
+    v: Val = dict_value_value(cg, obj.di, pt, QT_L)
+    v.fresh = True
+    return v
+
+def gen_slist_snapshot(cg: Cg, gi: int) -> Val:
+    c: str = sl_cell(cg, gi)
+    sn: str = new_temp(cg)
+    call(cg, sn, QT_L, "$nox_slist_snapshot", [QT_L, QT_L, QT_L, QT_W], ["%rt", c, sl_esz(cg, gi), sl_kind(cg, gi)])
+    v: Val = val_of_ti(sn, cg.mg_ti[gi])
+    v.fresh = True
+    return v
+
+def gen_slist_len(cg: Cg, gi: int) -> Val:
+    c: str = sl_cell(cg, gi)
+    r: str = new_temp(cg)
+    call(cg, r, QT_L, "$nox_slist_len", [QT_L], [c])
+    return val_s(r, QT_L)
+
+def sl_ok_slot(cg: Cg) -> str:
+    sl: str = new_temp(cg)
+    alloc(cg, sl, 8, 8)
+    return sl
+
+def sl_not_ok(cg: Cg, slot: str) -> str:
+    ok: str = new_temp(cg)
+    load_l(cg, ok, slot)
+    bad: str = new_temp(cg)
+    op2imm(cg, bad, QT_W, "ceql", ok, 0)
+    return bad
+
+def sl_elem_value(cg: Cg, gi: int, raw: str, owned: bool) -> Val:
+    t: TI = cg.mg_ti[gi]
+    txt: str = raw
+    if list_elem_shape(cg, t) // 4 == 1:
+        wv: str = new_temp(cg)
+        op2imm(cg, wv, QT_W, "and", raw, 1)
+        txt = wv
+    v: Val = val_of_ti(txt, elem_ti(cg, val_of_ti("0", t)))
+    if t.elem_qt == QT_D:
+        d: str = new_temp(cg)
+        op1(cg, d, QT_D, "cast", raw)
+        v.text = d
+    if owned and list_elem_shape(cg, t) % 4 != 0:
+        v.fresh = True
+    return v
+
+def sl_elem_payload(cg: Cg, gi: int, v: Val) -> str:
+    t: TI = cg.mg_ti[gi]
+    if t.elem_qt == QT_D:
+        c: str = new_temp(cg)
+        op1(cg, c, QT_L, "cast", v.text)
+        return c
+    if list_elem_shape(cg, t) // 4 == 1:
+        x: str = new_temp(cg)
+        op1(cg, x, QT_L, "extuw", v.text)
+        return x
+    return v.text
+
+def gen_slist_get(cg: Cg, gi: int, ie: int) -> Val:
+    il: Val = convert(cg, gen_expr(cg, ie), QT_L)
+    c: str = sl_cell(cg, gi)
+    slot: str = sl_ok_slot(cg)
+    raw: str = new_temp(cg)
+    call(cg, raw, QT_L, "$nox_slist_get", [QT_L, QT_L, QT_L, QT_W, QT_L], [c, il.text, sl_esz(cg, gi), sl_kind(cg, gi), slot])
+    emit_cold_error(cg, sl_not_ok(cg, slot), "IndexError", "list index out of range", [], [])
+    return sl_elem_value(cg, gi, raw, True)
+
+def gen_slist_set(cg: Cg, gi: int, ie: int, ve: int) -> None:
+    t: TI = cg.mg_ti[gi]
+    et: TI = elem_ti(cg, val_of_ti("0", t))
+    val: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, et)), t.elem_qt)
+    il: Val = convert(cg, gen_expr(cg, ie), QT_L)
+    pl: str = sl_elem_payload(cg, gi, val)
+    c: str = sl_cell(cg, gi)
+    ok: str = new_temp(cg)
+    call(cg, ok, QT_L, "$nox_slist_set", [QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", c, il.text, sl_esz(cg, gi), sl_kind(cg, gi), pl])
+    bad: str = new_temp(cg)
+    op2imm(cg, bad, QT_W, "ceql", ok, 0)
+    if list_elem_shape(cg, t) % 4 != 0:
+        rl: str = new_label(cg, "slist_set_rel")
+        cl: str = new_label(cg, "slist_set_cont")
+        jnz(cg, bad, rl, cl)
+        label(cg, rl)
+        release_value_if_set(cg, val.text, val_ti(val))
+        jmp(cg, cl)
+        label(cg, cl)
+    emit_cold_error(cg, bad, "IndexError", "list assignment index out of range", [], [])
+
+def gen_slist_method(cg: Cg, gi: int, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    t: TI = cg.mg_ti[gi]
+    if m == "append":
+        ae: int = stmt_at(a, args, 0)
+        et: TI = elem_ti(cg, val_of_ti("0", t))
+        val: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_ti(cg, ae, et)), t.elem_qt)
+        pl: str = sl_elem_payload(cg, gi, val)
+        c: str = sl_cell(cg, gi)
+        ok: str = new_temp(cg)
+        call(cg, ok, QT_L, "$nox_slist_append", [QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", c, sl_esz(cg, gi), sl_kind(cg, gi), pl])
+        return val_none()
+    if m == "pop":
+        c2: str = sl_cell(cg, gi)
+        slot: str = sl_ok_slot(cg)
+        raw: str = new_temp(cg)
+        call(cg, raw, QT_L, "$nox_slist_pop", [QT_L, QT_L, QT_L], [c2, sl_esz(cg, gi), slot])
+        emit_cold_error(cg, sl_not_ok(cg, slot), "IndexError", "cannot pop from an empty list", [], [])
+        return sl_elem_value(cg, gi, raw, False)
+    if m == "sort":
+        c3: str = sl_cell(cg, gi)
+        mode: str = "0"
+        if list_elem_shape(cg, t) // 4 == 1:
+            mode = "3"
+        elif t.elem_qt == QT_D:
+            mode = "1"
+        elif list_elem_shape(cg, t) % 4 == 1:
+            mode = "2"
+        call(cg, "", QT_NONE, "$nox_slist_sort", [QT_L, QT_W], [c3, mode])
+        return val_none()
+    if m == "clear":
+        c4: str = sl_cell(cg, gi)
+        call(cg, "", QT_NONE, "$nox_slist_clear", [QT_L, QT_L, QT_L, QT_W], ["%rt", c4, sl_esz(cg, gi), sl_kind(cg, gi)])
+        return val_none()
+    raise unsup(cg, "slist:method")
+
+# Yeniden atanan paylaşılan `str` global'i: tek elemanlı hücre (okuma kilit altında retain = sahipli).
+def gen_sstr_get(cg: Cg, gi: int) -> Val:
+    c: str = sl_cell(cg, gi)
+    slot: str = sl_ok_slot(cg)
+    raw: str = new_temp(cg)
+    call(cg, raw, QT_L, "$nox_slist_get", [QT_L, QT_L, QT_L, QT_W, QT_L], [c, "0", "8", "1", slot])
+    v: Val = Val(raw, QT_L, HK_STR)
+    v.fresh = True
+    return v
+
+def gen_sstr_set(cg: Cg, gi: int, ve: int) -> None:
+    t: TI = cg.mg_ti[gi]
+    val: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, t)), t.qt)
+    c: str = sl_cell(cg, gi)
+    ok: str = new_temp(cg)
+    call(cg, ok, QT_L, "$nox_slist_set", [QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", c, "0", "8", "1", val.text])
+
+# `genMarkSharedInstance`: paylaşılan global örneğin `dict` alanları (ve iç içe sınıf alanlarınınkiler) başlangıçta `Dict.shared`.
+def gen_mark_shared(cg: Cg, cn: str, ptr: str, depth: int) -> None:
+    if depth > 4:
+        return
+    ci: int = ci_find(cg, cn)
+    if ci < 0:
+        return
+    info: CI = cg.cis[ci]
+    for f in range(len(info.f_ti)):
+        ft: TI = info.f_ti[f]
+        if ft.heap == HK_DICT or ft.heap == HK_CLASS:
+            ad: str = new_temp(cg)
+            op2imm(cg, ad, QT_L, "add", ptr, info.f_off[f])
+            fp: str = new_temp(cg)
+            load_l(cg, fp, ad)
+            if ft.heap == HK_DICT:
+                call(cg, "", QT_NONE, "$nox_dict_make_shared", [QT_L, QT_L], ["%rt", fp])
+            elif ft.cls != "":
+                gen_mark_shared(cg, ft.cls, fp, depth + 1)
+
 def gen_global_read(cg: Cg, gi: int) -> Val:
+    if str_in(cg.sg_rlist, cg.mg_name[gi]):
+        return gen_slist_snapshot(cg, gi)
+    if str_in(cg.sg_rstr, cg.mg_name[gi]):
+        return gen_sstr_get(cg, gi)
     ad: str = global_addr(cg, gi)
     t: str = new_temp(cg)
     load(cg, t, cg.mg_ti[gi].qt, cg.mg_ti[gi].qt, ad)
@@ -13822,6 +15103,9 @@ def gen_expr_for_ti(cg: Cg, e: int, t: TI) -> Val:
 
 # `genAssign` `.identifier` global dalı: eski değeri yükle -> yeniyi yaz -> eskiyi bırak.
 def gen_global_assign(cg: Cg, gi: int, ae: int) -> None:
+    if str_in(cg.sg_rstr, cg.mg_name[gi]):
+        gen_sstr_set(cg, gi, ae)
+        return
     t: TI = cg.mg_ti[gi]
     v: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_ti(cg, ae, t)), t.qt)
     ad: str = global_addr(cg, gi)
@@ -13851,9 +15135,24 @@ def gen_gis(cg: Cg, st: int, blk: str) -> None:
         t: TI = cg.mg_ti[gi]
         ve: int = a.n[pay + {{O:VarDecl.value}}]
         v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, t)), t.qt)
+        gnm: str = cg.mg_name[gi]
+        # Faz 9.0 dilim 3: paylaşılan `list`/yeniden atanan `str` global'inin yuvasına değerin kendisi değil hücresi yazılır.
+        vtx: str = v.text
+        if str_in(cg.sg_rlist, gnm):
+            wc: str = new_temp(cg)
+            call(cg, wc, QT_L, "$nox_slist_new", [QT_L, QT_L], ["%rt", vtx])
+            vtx = wc
+        if str_in(cg.sg_rstr, gnm):
+            ws: str = new_temp(cg)
+            call(cg, ws, QT_L, "$nox_slist_new_one", [QT_L, QT_L], ["%rt", vtx])
+            vtx = ws
         ad: str = new_temp(cg)
         op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
-        store(cg, t.qt, v.text, ad)
+        store(cg, t.qt, vtx, ad)
+        if str_in(cg.sg_scls, gnm):
+            gen_mark_shared(cg, t.cls, vtx, 0)
+        if str_in(cg.sg_sdict, gnm):
+            call(cg, "", QT_NONE, "$nox_dict_make_shared", [QT_L, QT_L], ["%rt", vtx])
     elif tag == {{T:StmtKind.assign}}:
         gen_stmt(cg, st)
     else:

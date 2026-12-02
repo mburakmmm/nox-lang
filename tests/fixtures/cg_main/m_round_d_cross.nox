@@ -1,0 +1,29 @@
+# Tur D (v2.2.169): iş parçacığı sınırını geçen liste/sözlük (`crossingSafe` -> `dyn_crossing`, dinamik sınıf yok): spawn argümanı ve kanal
+# öğesi geçişli yayımlanır (`nox_obj_publish_begin`, `nox_dict_make_shared`), sözlük yazdırma sahipli (sahipli okuma kipi kapalıyken bile).
+
+async def zx_total(xs: list[int]) -> int:
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+async def zx_keys(d: dict[str, int]) -> int:
+    print(d)
+    return len(d)
+
+async def zx_send(ch: Channel[list[int]], n: int) -> None:
+    await ch.send([n, n + 1])
+
+async def zx_main(n: int) -> int:
+    xs: list[int] = [n, 2]
+    a: int = await spawn zx_total(xs)
+    b: int = await spawn zx_total([4, 5])
+    d: dict[str, int] = {"a": 1}
+    c: int = await spawn zx_keys(d)
+    ch: Channel[list[int]] = Channel[list[int]](1)
+    t: Task[None] = spawn zx_send(ch, n)
+    got: list[int] = await ch.recv()
+    await t
+    return a + b + c + len(got)
+
+print(await spawn zx_main(3))

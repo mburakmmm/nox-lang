@@ -1,0 +1,63 @@
+# Tur D (v2.2.169): eşzamansız modülde paylaşılan tek globals bloğu (`sharedGlobalsKind` = `shared_block`, dinamik bariyer yok):
+# yönlendirilmiş `list` (hücre: `nox_slist_*`), yeniden atanan `str` (tek elemanlı hücre), `dict[K, str]` (sahipli okuma), paylaşılan skaler
+# değerli sözlük (`nox_dict_make_shared`), sözlük alanlı paylaşılan sınıf örneği (`genMarkSharedInstance`), sahipli sözlük yazdırma.
+
+class ZdStore:
+    def __init__(self) -> None:
+        self.hits: dict[str, int] = {}
+        self.label: str = "store"
+
+zd_items: list[int] = [3, 1, 2]
+zd_tags: list[str] = ["b", "a"]
+zd_name: str = "a"
+zd_map: dict[str, str] = {"k": "v"}
+zd_counts: dict[str, int] = {"x": 1}
+zd_store: ZdStore = ZdStore()
+zd_total: int = 0
+
+def zd_sum(xs: list[int]) -> int:
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+async def zd_work(n: int) -> int:
+    zd_items.append(n)
+    zd_items[0] = n + 1
+    v: int = zd_items[1]
+    k: int = len(zd_items)
+    if n in zd_items:
+        print(zd_items)
+    zd_items.sort()
+    p: int = zd_items.pop()
+    s: int = zd_sum(zd_items)
+    return v + k + p + s
+
+async def zd_names(n: int) -> str:
+    zd_name = zd_name + str(n)
+    return zd_name
+
+async def zd_lookup(key: str) -> str:
+    a: str = zd_map[key]
+    b: str | None = zd_map.get(key)
+    c: str = zd_map.get("none", "d")
+    if b != None:
+        return a + b + c
+    return a + c
+
+async def zd_count(key: str) -> int:
+    zd_counts[key] = 2
+    zd_store.hits[key] = 1
+    zd_tags[0] = key
+    zd_tags.sort()
+    groups: dict[str, list[int]] = {}
+    groups[key] = [1, 2]
+    print(zd_counts)
+    zd_total = zd_total + 1
+    return zd_counts[key] + zd_total
+
+print(await spawn zd_work(5))
+print(await spawn zd_names(1))
+print(await spawn zd_lookup("k"))
+print(await spawn zd_count("y"))
+zd_items.clear()
