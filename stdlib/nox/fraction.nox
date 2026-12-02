@@ -12,19 +12,49 @@ class Fraction:
         self.num = num
         self.den = den
 
+    # Toplama/çıkarma/çarpma/bölme Python `fractions` ile aynı algoritmalar (Knuth TAOCP 4.5.1): gcd, büyük ara çarpımlar yerine
+    # paydalar arasında alınır; sonuç zaten indirgenmiş olduğundan ikinci bir tam gcd gerekmez.
     def __add__(self, o: Fraction) -> Fraction:
-        return make(self.num * o.den + o.num * self.den, self.den * o.den)
+        return _add(self.num, self.den, o.num, o.den)
 
     def __sub__(self, o: Fraction) -> Fraction:
-        return make(self.num * o.den - o.num * self.den, self.den * o.den)
+        return _add(self.num, self.den, -o.num, o.den)
 
     def __mul__(self, o: Fraction) -> Fraction:
-        return make(self.num * o.num, self.den * o.den)
+        na: BigInt = self.num
+        da: BigInt = self.den
+        nb: BigInt = o.num
+        db: BigInt = o.den
+        g1: BigInt = na.gcd(db)
+        if g1.cmp_int(1) > 0:
+            na = na // g1
+            db = db // g1
+        g2: BigInt = nb.gcd(da)
+        if g2.cmp_int(1) > 0:
+            nb = nb // g2
+            da = da // g2
+        return Fraction(na * nb, db * da)
 
     def __truediv__(self, o: Fraction) -> Fraction:
         if o.num.is_zero():
             raise ZeroDivisionError("Fraction division by zero")
-        return make(self.num * o.den, self.den * o.num)
+        na: BigInt = self.num
+        da: BigInt = self.den
+        nb: BigInt = o.num
+        db: BigInt = o.den
+        g1: BigInt = na.gcd(nb)
+        if g1.cmp_int(1) > 0:
+            na = na // g1
+            nb = nb // g1
+        g2: BigInt = db.gcd(da)
+        if g2.cmp_int(1) > 0:
+            da = da // g2
+            db = db // g2
+        n: BigInt = na * db
+        d: BigInt = nb * da
+        if d.sign() < 0:
+            return Fraction(-n, -d)
+        return Fraction(n, d)
 
     def __neg__(self) -> Fraction:
         return Fraction(-self.num, self.den)
@@ -55,7 +85,7 @@ class Fraction:
         return self.num * o.den >= o.num * self.den
 
     def __str__(self) -> str:
-        if self.den == big(1):
+        if self.den.cmp_int(1) == 0:
             return str(self.num)
         return str(self.num) + "/" + str(self.den)
 
@@ -75,7 +105,7 @@ class Fraction:
         return self.num.sign()
 
     def is_integer(self) -> bool:
-        return self.den == big(1)
+        return self.den.cmp_int(1) == 0
 
     # Taban (−∞'a yuvarlama) tamsayı kısmı: Python `math.floor`.
     def floor(self) -> BigInt:
@@ -129,10 +159,22 @@ def make(p: BigInt, q: BigInt) -> Fraction:
         n = -n
         d = -d
     g: BigInt = n.gcd(d)
-    if g > big(1):
+    if g.cmp_int(1) > 0:
         n = n // g
         d = d // g
     return Fraction(n, d)
+
+# İndirgenmiş a = na/da ile b = nb/db'nin toplamı (Python `Fraction._add`): sonuç doğrudan indirgenmiş çıkar.
+def _add(na: BigInt, da: BigInt, nb: BigInt, db: BigInt) -> Fraction:
+    g: BigInt = da.gcd(db)
+    if g.cmp_int(1) == 0:
+        return Fraction(na * db + da * nb, da * db)
+    s: BigInt = da // g
+    t: BigInt = na * (db // g) + nb * s
+    g2: BigInt = t.gcd(g)
+    if g2.cmp_int(1) == 0:
+        return Fraction(t, s * db)
+    return Fraction(t // g2, s * (db // g2))
 
 def from_ints(p: int, q: int = 1) -> Fraction:
     return make(from_int(p), from_int(q))

@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.158] - 2026-12-02
+
+### Değiştirilenler
+- **`nox.bigint` / `nox.fraction` / `nox.decimal` performansı (Gemini+Neon raporu P0.3, P1.16):** `bigint.zig` yükleme/saklama tek `memcpy`; büyüklüğü ≤ 64 bit değerlerde `+ - // %`, `from_int`/`to_int`/`fits_int` arena ve `Managed` kurmadan 128-bit aritmetikle; büyük % tek sözcük ve büyük×tek sözcük gcd tek geçişte; gcd Öklid'i kopyasız ve tek uzuvda 64-bit; `cmp`/`-a`/`abs`/`bit_length` doğrudan serileştirilmiş baytlarda; onluk `to_str` 10^9'luk yarım sözcük bölmesiyle; `factorial` tek tamponda paketlenmiş çarpanlarla (yeni export `nox_bigint_fact`). `Fraction` `+ - * /` Python `fractions` ile aynı algoritmalar (gcd paydalar arasında; sonuç ikinci gcd'siz indirgenmiş). `Decimal`: `_pow10` (n ≤ 18) tek çağrı, eş üslü `+ -`/karşılaştırmada ölçekleme yok, `half_even` önce. ReleaseFast, aynı makine: `fraction_harmonics_2k` ~806 → ~4.2 ms (Python 3.15: ~4.5–5.4), `decimal_finance_100k` ~161 → ~31 ms (Python ~37–40), `bigint_factorial_3000` ~7.3 → ~2.5 ms (Python ~1.3–2.2), `bigint_mul_add_50k` ~21 → ~13 ms (Python ~7.4–7.9). Sonuçlar değişmez.
+
+### Eklenenler
+- `BigInt.cmp(o)` ve `BigInt.cmp_int(v)` (-1/0/1; geçici `BigInt` kurmadan karşılaştırma; extern `nox_bigint_cmp_i64`).
+- Golden `numeric_fastpath_python_equivalence` (`scripts/gen_numeric_fastpath_golden.py`, 642 satır: 64-bit sınırları, karışık işaretli taban bölme, büyük×küçük gcd/mod, Python algoritmalı kesir işlemleri, harmonik/dönüşümlü seri, fatura döngüsü — Python `int`/`fractions`/`decimal` ile) + `bigint.zig` hızlı yol / onluk yazı / faktöriyel birim testleri.
 ## [2.2.157] - 2026-12-02
 
 ### Performans

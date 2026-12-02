@@ -34,22 +34,27 @@ const Arena = struct {
 
 const Err = error{ Invalid, OutOfMemory };
 
-/// Serileştirilmiş değerden `Managed` kurar.
+/// Küçük-endian hedeflerde (aarch64/x86_64/riscv64/wasm32) uzuv dizisinin bayt görünümü serileştirilmiş büyüklükle aynı sıradadır: yükleme/saklama tek `memcpy`dir.
+const native_le = @import("builtin").cpu.arch.endian() == .little;
+
+/// Serileştirilmiş değerden `Managed` kurar (uzuvlar doğrudan ayrılır; ara kopya yok).
 fn load(a: std.mem.Allocator, s: []const u8) Err!Managed {
     if (s.len == 0) return error.Invalid;
-    var m = try Managed.init(a);
-    errdefer m.deinit();
     const mag = s[1..];
-    const nlimbs = (mag.len + @sizeOf(Limb) - 1) / @sizeOf(Limb);
-    if (nlimbs == 0) return m;
-    const limbs = try a.alloc(Limb, nlimbs);
-    defer a.free(limbs);
+    const nlimbs = @max(1, (mag.len + @sizeOf(Limb) - 1) / @sizeOf(Limb));
+    // `Managed` işlemleri hedefi kendi büyütür; küçük değerlerde ilk büyütmeyi önlemek için varsayılan kapasite kadar ayır.
+    const limbs = try a.alloc(Limb, @max(nlimbs, Managed.default_capacity));
     @memset(limbs, 0);
-    for (mag, 0..) |b, i| limbs[i / @sizeOf(Limb)] |= @as(Limb, b) << @intCast((i % @sizeOf(Limb)) * 8);
+    if (native_le) {
+        @memcpy(std.mem.sliceAsBytes(limbs)[0..mag.len], mag);
+    } else {
+        for (mag, 0..) |b, i| limbs[i / @sizeOf(Limb)] |= @as(Limb, b) << @intCast((i % @sizeOf(Limb)) * 8);
+    }
     var len = nlimbs;
     while (len > 1 and limbs[len - 1] == 0) len -= 1;
     const is_zero = len == 1 and limbs[0] == 0;
-    try m.copy(.{ .limbs = limbs[0..len], .positive = s[0] == 0 or is_zero });
+    var m: Managed = .{ .allocator = a, .limbs = limbs, .metadata = 0 };
+    m.setMetadata(s[0] == 0 or is_zero, len);
     return m;
 }
 
@@ -64,6 +69,10 @@ fn store(rt: ?*anyopaque, m: Managed) ?[*:0]u8 {
     }
     const buf = str_mod.nox_str_alloc_buf(rt, total + 1) orelse return null;
     buf[0] = if (m.isPositive() or total == 0) 0 else 1;
+    if (native_le) {
+        @memcpy(buf[1 .. 1 + total], std.mem.sliceAsBytes(limbs)[0..total]);
+        return @ptrCast(buf);
+    }
     var n: usize = 0;
     outer: for (limbs) |l| {
         var k: usize = 0;
@@ -74,6 +83,105 @@ fn store(rt: ?*anyopaque, m: Managed) ?[*:0]u8 {
         }
     }
     return @ptrCast(buf);
+}
+
+// ---------------------------------------------------------------- küçük değer hızlı yolları
+// Büyüklüğü en çok 8 bayt (tek 64-bit sözcük) olan değerler `Managed`/arena kurulmadan doğrudan 128-bit aritmetikle işlenir.
+// Sonuçlar genel yolla birebir aynıdır (kanonik biçim; testte Python referans değerleriyle ve genel yolla karşılaştırılır).
+
+fn isNeg(s: []const u8) bool {
+    return s[0] != 0 and s.len > 1;
+}
+
+/// Büyüklük ≤ 8 bayt ise u64 olarak.
+fn smallMag(s: []const u8) ?u64 {
+    if (s.len == 0 or s.len > 9) return null;
+    var buf: [8]u8 = @splat(0);
+    @memcpy(buf[0 .. s.len - 1], s[1..]);
+    return std.mem.readInt(u64, &buf, .little);
+}
+
+/// Büyüklük ≤ 8 bayt ise işaretli i128 olarak (|v| < 2^64).
+fn smallI128(s: []const u8) ?i128 {
+    const m = smallMag(s) orelse return null;
+    return if (isNeg(s)) -@as(i128, m) else @as(i128, m);
+}
+
+/// İşaret + u128 büyüklükten kanonik serileştirme.
+fn storeMag128(rt: ?*anyopaque, negative: bool, mag: u128) ?[*:0]u8 {
+    var bytes: [16]u8 = undefined;
+    std.mem.writeInt(u128, &bytes, mag, .little);
+    const n: usize = 16 - @as(usize, @clz(mag)) / 8;
+    return storeBytes(rt, negative, bytes[0..n]);
+}
+
+fn storeI128(rt: ?*anyopaque, v: i128) ?[*:0]u8 {
+    return storeMag128(rt, v < 0, @abs(v));
+}
+
+/// İki büyüklüğün sırası (kanonik biçimde uzunluk önce, sonra en anlamlı bayttan).
+fn cmpMag(a: []const u8, b: []const u8) i64 {
+    if (a.len != b.len) return if (a.len < b.len) -1 else 1;
+    var i = a.len;
+    while (i > 0) {
+        i -= 1;
+        if (a[i] != b[i]) return if (a[i] < b[i]) -1 else 1;
+    }
+    return 0;
+}
+
+/// Taban (floor) bölme, Python `//` / `%` anlamı (kalan bölenin işaretini taşır). b != 0.
+fn floorDivRem(a: i128, b: i128) struct { q: i128, r: i128 } {
+    var q = @divTrunc(a, b);
+    var r = @rem(a, b);
+    if (r != 0 and ((r < 0) != (b < 0))) {
+        q -= 1;
+        r += b;
+    }
+    return .{ .q = q, .r = r };
+}
+
+/// Büyüklük mod küçük sözcük (d > 0): en anlamlı sözcükten 128-bit kalan zinciri.
+fn magModU64(mag: []const u8, d: u64) u64 {
+    var rem: u128 = 0;
+    var i = mag.len;
+    // baştaki eksik sözcük
+    const head = mag.len % 8;
+    if (head != 0) {
+        var buf: [8]u8 = @splat(0);
+        @memcpy(buf[0..head], mag[mag.len - head ..]);
+        rem = std.mem.readInt(u64, &buf, .little) % d;
+        i -= head;
+    }
+    while (i > 0) {
+        i -= 8;
+        const w = std.mem.readInt(u64, mag[i..][0..8], .little);
+        rem = ((rem << 64) | w) % d;
+    }
+    return @intCast(rem);
+}
+
+fn gcdU64(a0: u64, b0: u64) u64 {
+    var a = a0;
+    var b = b0;
+    while (b != 0) {
+        const t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+/// gcd hızlı yolu: işlenenlerden biri tek sözcükse büyüğü o sözcüğe göre indirger, sonra 64-bit Öklid. Uygulanamazsa `null`.
+fn gcdSmall(rt: ?*anyopaque, a: []const u8, b: []const u8) ?[*:0]u8 {
+    if (a.len == 0 or b.len == 0) return null;
+    const sa = smallMag(a);
+    const sb = smallMag(b);
+    if (sa == null and sb == null) return null;
+    const small: u64, const other: []const u8 = if (sb) |v| .{ v, a } else .{ sa.?, b };
+    if (small == 0) return storeBytes(rt, false, other[1..]);
+    const r = magModU64(other[1..], small);
+    return storeMag128(rt, false, gcdU64(small, r));
 }
 
 fn errStr() ?[*:0]u8 {
@@ -95,30 +203,18 @@ pub export fn nox_bigint_is_error(s: ?[*:0]const u8) callconv(.c) i64 {
 }
 
 pub export fn nox_bigint_from_i64(rt: ?*anyopaque, v: i64) callconv(.c) ?[*:0]u8 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var m = Managed.initSet(ar.alloc(), v) catch return errStr();
-    defer m.deinit();
-    return store(rt, m);
+    return storeI128(rt, v);
 }
 
 pub export fn nox_bigint_fits_i64(s: ?[*:0]const u8) callconv(.c) i64 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var m = load(ar.alloc(), bytesOf(s)) catch return 0;
-    defer m.deinit();
-    return @intFromBool(m.fits(i64));
+    const v = smallI128(bytesOf(s)) orelse return 0;
+    return @intFromBool(v >= std.math.minInt(i64) and v <= std.math.maxInt(i64));
 }
 
 pub export fn nox_bigint_to_i64(s: ?[*:0]const u8) callconv(.c) i64 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var m = load(ar.alloc(), bytesOf(s)) catch return 0;
-    defer m.deinit();
-    return m.toInt(i64) catch 0;
+    const v = smallI128(bytesOf(s)) orelse return 0;
+    if (v < std.math.minInt(i64) or v > std.math.maxInt(i64)) return 0;
+    return @intCast(v);
 }
 
 /// Python `int(s, base)` benzeri: isteğe bağlı işaret, `_` ayırıcıları, taban 2..36. Boş/geçersiz girdide hata.
@@ -147,8 +243,65 @@ pub export fn nox_bigint_parse_raw(rt: ?*anyopaque, s: ?[*:0]const u8, base: i64
     return store(rt, m);
 }
 
+/// Onluk yazı: büyüklük 32-bit yarım sözcüklere açılır ve her geçişte 10^9'a bölünür (sabite 64-bit bölme çarpmaya derlenir; `Const.toString`in
+/// her 9 basamakta bir genel `divTrunc` çağrısından ~4-5 kat hızlı). Sonuç `Const.toString(10)` ile aynıdır.
+fn toDecimal(rt: ?*anyopaque, al: std.mem.Allocator, s: []const u8) ?[*:0]u8 {
+    const mag = s[1..];
+    if (mag.len == 0) return str_mod.nox_str_from_bytes(rt, "0");
+    var n: usize = (mag.len + 3) / 4;
+    const w = al.alloc(u32, n) catch return errStr();
+    @memset(w, 0);
+    for (mag, 0..) |b, i| w[i / 4] |= @as(u32, b) << @intCast((i % 4) * 8);
+    const chunk_cap = (mag.len * 8) / 29 + 2; // her 10^9 parçası en az ~29.9 bit tüketir
+    const chunks = al.alloc(u32, chunk_cap) catch return errStr();
+    var nc: usize = 0;
+    while (n > 0) {
+        var rem: u64 = 0;
+        var i = n;
+        while (i > 0) {
+            i -= 1;
+            const cur = (rem << 32) | w[i];
+            w[i] = @intCast(cur / 1_000_000_000);
+            rem = cur % 1_000_000_000;
+        }
+        while (n > 0 and w[n - 1] == 0) n -= 1;
+        chunks[nc] = @intCast(rem);
+        nc += 1;
+    }
+    const neg = isNeg(s);
+    const out = al.alloc(u8, nc * 9 + 1) catch return errStr();
+    var len: usize = 0;
+    if (neg) {
+        out[0] = '-';
+        len = 1;
+    }
+    var top_buf: [10]u8 = undefined;
+    const top = std.fmt.bufPrint(&top_buf, "{d}", .{chunks[nc - 1]}) catch unreachable;
+    @memcpy(out[len..][0..top.len], top);
+    len += top.len;
+    var k = nc - 1;
+    while (k > 0) {
+        k -= 1;
+        var v = chunks[k];
+        var d: usize = 9;
+        while (d > 0) {
+            d -= 1;
+            out[len + d] = '0' + @as(u8, @intCast(v % 10));
+            v /= 10;
+        }
+        len += 9;
+    }
+    return str_mod.nox_str_from_bytes(rt, out[0..len]);
+}
+
 pub export fn nox_bigint_to_string(rt: ?*anyopaque, s: ?[*:0]const u8, base: i64) callconv(.c) ?[*:0]u8 {
     if (base < 2 or base > 36) return errStr();
+    if (base == 10 and bytesOf(s).len > 0) {
+        var ard: Arena = undefined;
+        ard.start();
+        defer ard.deinit();
+        return toDecimal(rt, ard.alloc(), bytesOf(s));
+    }
     var ar: Arena = undefined;
     ar.start();
     defer ar.deinit();
@@ -159,21 +312,33 @@ pub export fn nox_bigint_to_string(rt: ?*anyopaque, s: ?[*:0]const u8, base: i64
 }
 
 /// Öklid algoritması (`Managed.gcd` Lehmer uygulaması bazı girdilerde dizin taşması veriyor; bu yüzden kendi döngümüz). r = gcd(|x|, |y|).
+/// Ara değerler kopyalanmaz, üç tampon döndürülür; bölen tek sözcüğe inince 64-bit Öklid'e geçilir.
 fn gcdEuclid(al: std.mem.Allocator, r: *Managed, x: *Managed, y: *Managed) !void {
-    var a = try x.clone();
-    defer a.deinit();
-    var b = try y.clone();
-    defer b.deinit();
-    a.abs();
-    b.abs();
+    var bufs: [3]Managed = .{ try x.clone(), try y.clone(), try Managed.init(al) };
+    defer for (&bufs) |*m| m.deinit();
     var q = try Managed.init(al);
     defer q.deinit();
-    var rem = try Managed.init(al);
-    defer rem.deinit();
+    var a = &bufs[0];
+    var b = &bufs[1];
+    var rem = &bufs[2];
+    a.abs();
+    b.abs();
     while (!b.eqlZero()) {
-        try q.divFloor(&rem, &a, &b);
-        try a.copy(b.toConst());
-        try b.copy(rem.toConst());
+        if (b.len() == 1) {
+            const d: u64 = b.limbs[0];
+            const am = std.mem.sliceAsBytes(a.limbs[0..a.len()]);
+            const g = gcdU64(d, if (native_le) magModU64(am, d) else blk: {
+                try q.divFloor(rem, a, b);
+                break :blk rem.limbs[0];
+            });
+            try r.set(g);
+            return;
+        }
+        try q.divFloor(rem, a, b);
+        const t = a;
+        a = b;
+        b = rem;
+        rem = t;
     }
     try r.copy(a.toConst());
 }
@@ -245,7 +410,9 @@ fn mulSmall(rt: ?*anyopaque, a: []const u8, b: []const u8) ?[*:0]u8 {
         const lo = wi * 8;
         const n = @min(8, mag.len - lo);
         var w: u64 = 0;
-        for (mag[lo .. lo + n], 0..) |byte, k| w |= @as(u64, byte) << @intCast(k * 8);
+        if (n == 8) {
+            w = std.mem.readInt(u64, mag[lo..][0..8], .little);
+        } else for (mag[lo .. lo + n], 0..) |byte, k| w |= @as(u64, byte) << @intCast(k * 8);
         const prod = @as(u128, w) * m + carry;
         std.mem.writeInt(u64, out[lo..][0..8], @truncate(prod), .little);
         carry = @truncate(prod >> 64);
@@ -265,8 +432,12 @@ fn storeBytes(rt: ?*anyopaque, negative: bool, mag: []const u8) ?[*:0]u8 {
 }
 
 fn binary(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const u8, comptime op: enum { add, sub, mul, gcd, bit_and, bit_or, bit_xor }) ?[*:0]u8 {
-    if (op == .mul) {
-        if (mulSmall(rt, bytesOf(a), bytesOf(b))) |r| return r;
+    switch (op) {
+        .mul => if (mulSmall(rt, bytesOf(a), bytesOf(b))) |r| return r,
+        .add, .sub => if (smallI128(bytesOf(a))) |x| if (smallI128(bytesOf(b))) |y|
+            return storeI128(rt, if (op == .add) x + y else x - y),
+        .gcd => if (gcdSmall(rt, bytesOf(a), bytesOf(b))) |r| return r,
+        else => {},
     }
     var ar: Arena = undefined;
     ar.start();
@@ -314,6 +485,24 @@ pub export fn nox_bigint_xor(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const 
 
 /// Taban (floor) bölme: `want_rem` yanlışsa bölüm, doğruysa kalan döner (Python `//` ve `%`: kalan bölenin işaretini taşır). Sıfıra bölmede hata.
 fn divide(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const u8, want_rem: bool) ?[*:0]u8 {
+    if (smallI128(bytesOf(b))) |y| {
+        if (y == 0) return errStr();
+        if (smallI128(bytesOf(a))) |x| {
+            const qr = floorDivRem(x, y);
+            return storeI128(rt, if (want_rem) qr.r else qr.q);
+        }
+        // büyük / tek sözcük, yalnızca kalan istenirken: tek geçişli kalan (Python işaret kuralıyla)
+        if (want_rem and native_le) {
+            const as = bytesOf(a);
+            if (as.len == 0) return errStr();
+            const ay: i128 = @intCast(@abs(y));
+            const m: i128 = magModU64(as[1..], @intCast(ay));
+            // a = sa*|a|; a mod |y| (≥0) = m ya da (m>0 ve a<0 ise) |y|-m; sonra bölenin işaretine taşı
+            var r: i128 = if (isNeg(as) and m != 0) ay - m else m;
+            if (y < 0 and r != 0) r -= ay;
+            return storeI128(rt, r);
+        }
+    }
     var ar: Arena = undefined;
     ar.start();
     defer ar.deinit();
@@ -339,40 +528,34 @@ pub export fn nox_bigint_mod(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const 
 }
 
 pub export fn nox_bigint_neg(rt: ?*anyopaque, a: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var x = load(ar.alloc(), bytesOf(a)) catch return errStr();
-    defer x.deinit();
-    if (!x.eqlZero()) x.negate();
-    return store(rt, x);
+    const s = bytesOf(a);
+    if (s.len == 0) return errStr();
+    return storeBytes(rt, !isNeg(s), s[1..]);
 }
 
 pub export fn nox_bigint_abs(rt: ?*anyopaque, a: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var x = load(ar.alloc(), bytesOf(a)) catch return errStr();
-    defer x.deinit();
-    x.abs();
-    return store(rt, x);
+    const s = bytesOf(a);
+    if (s.len == 0) return errStr();
+    return storeBytes(rt, false, s[1..]);
 }
 
-/// -1, 0 ya da 1.
+/// -1, 0 ya da 1. Kanonik serileştirme üzerinde doğrudan (yükleme yok).
 pub export fn nox_bigint_cmp(a: ?[*:0]const u8, b: ?[*:0]const u8) callconv(.c) i64 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    const al = ar.alloc();
-    var x = load(al, bytesOf(a)) catch return 0;
-    defer x.deinit();
-    var y = load(al, bytesOf(b)) catch return 0;
-    defer y.deinit();
-    return switch (x.order(y)) {
-        .lt => -1,
-        .eq => 0,
-        .gt => 1,
-    };
+    const x = bytesOf(a);
+    const y = bytesOf(b);
+    if (x.len == 0 or y.len == 0) return 0;
+    const xn = isNeg(x);
+    if (xn != isNeg(y)) return if (xn) -1 else 1;
+    const c = cmpMag(x[1..], y[1..]);
+    return if (xn) -c else c;
+}
+
+/// `a` ile 64-bit `v`yi karşılaştırır (-1/0/1); geçici BigInt kurmadan `x > 1` gibi sınamalar için.
+pub export fn nox_bigint_cmp_i64(a: ?[*:0]const u8, v: i64) callconv(.c) i64 {
+    const s = bytesOf(a);
+    if (s.len == 0) return 0;
+    const x = smallI128(s) orelse return if (isNeg(s)) -1 else 1;
+    return if (x < v) -1 else if (x > v) 1 else 0;
 }
 
 pub export fn nox_bigint_sign(a: ?[*:0]const u8) callconv(.c) i64 {
@@ -393,6 +576,42 @@ pub export fn nox_bigint_pow(rt: ?*anyopaque, a: ?[*:0]const u8, e: i64) callcon
     defer r.deinit();
     r.pow(&x, @intCast(e)) catch return errStr();
     return store(rt, r);
+}
+
+/// n! (n < 2 için 1). Ürün tek bir uzuv tamponunda yerinde biriktirilir; ardışık çarpanlar 64-bite sığdıkça tek çarpana paketlenir
+/// (3000! için ~600 geçiş; Nox tarafındaki çarpan başına nesne/çağrı yükü yok). Sonuç ardışık `mul` ile birebir aynıdır.
+pub export fn nox_bigint_fact(rt: ?*anyopaque, n: i64) callconv(.c) ?[*:0]u8 {
+    if (n < 2) return storeMag128(rt, false, 1);
+    var ar: Arena = undefined;
+    ar.start();
+    defer ar.deinit();
+    const al = ar.alloc();
+    var words = std.ArrayList(u64).initCapacity(al, 16) catch return errStr();
+    words.appendAssumeCapacity(1);
+    var i: u64 = 2;
+    const top: u64 = @intCast(n);
+    while (i <= top) {
+        var m: u64 = 1;
+        while (i <= top) {
+            const p = @mulWithOverflow(m, i);
+            if (p[1] != 0) break;
+            m = p[0];
+            i += 1;
+        }
+        var carry: u64 = 0;
+        for (words.items) |*wd| {
+            const prod = @as(u128, wd.*) * m + carry;
+            wd.* = @truncate(prod);
+            carry = @truncate(prod >> 64);
+        }
+        if (carry != 0) words.append(al, carry) catch return errStr();
+    }
+    const bytes = std.mem.sliceAsBytes(words.items);
+    const buf = al.alloc(u8, bytes.len) catch return errStr();
+    for (words.items, 0..) |wd, k| std.mem.writeInt(u64, buf[k * 8 ..][0..8], wd, .little);
+    var len = buf.len;
+    while (len > 0 and buf[len - 1] == 0) len -= 1;
+    return storeBytes(rt, false, buf[0..len]);
 }
 
 /// `base ** exp mod m` (m > 0, exp >= 0); sonuç `[0, m)` aralığında.
@@ -464,12 +683,10 @@ pub export fn nox_bigint_shr(rt: ?*anyopaque, a: ?[*:0]const u8, n: i64) callcon
 }
 
 pub export fn nox_bigint_bit_length(a: ?[*:0]const u8) callconv(.c) i64 {
-    var ar: Arena = undefined;
-    ar.start();
-    defer ar.deinit();
-    var x = load(ar.alloc(), bytesOf(a)) catch return 0;
-    defer x.deinit();
-    return @intCast(x.bitCountAbs());
+    const s = bytesOf(a);
+    if (s.len <= 1) return 0;
+    const top = s[s.len - 1];
+    return @intCast((s.len - 2) * 8 + (8 - @as(usize, @clz(top))));
 }
 
 pub export fn nox_bigint_isqrt(rt: ?*anyopaque, a: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
@@ -700,4 +917,59 @@ test "bigint: tek sözcüklü çarpan hızlı yolu genel yolla aynı sonucu veri
     const z = g.keep(nox_bigint_mul(rt, g.int(-5), g.int(0)));
     try std.testing.expectEqual(@as(i64, 0), nox_bigint_sign(z));
     try std.testing.expectEqual(@as(i64, 0), nox_bigint_cmp(z, g.int(0)));
+}
+
+test "bigint: küçük değer/tek sözcük hızlı yolları (64-bit sınırları, Python referansı)" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = testRt() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var g: Bag = .{ .rt = rt };
+    defer g.deinit();
+    // i128 toplama/çıkarma 2^64 sınırında taşmaz
+    try std.testing.expectEqualStrings("36893488147419103230", g.show(g.keep(nox_bigint_add(rt, g.dec("18446744073709551615"), g.dec("18446744073709551615")))));
+    try std.testing.expectEqualStrings("-36893488147419103230", g.show(g.keep(nox_bigint_sub(rt, g.dec("-18446744073709551615"), g.dec("18446744073709551615")))));
+    try std.testing.expectEqualStrings("0", g.show(g.keep(nox_bigint_sub(rt, g.int(5), g.int(5)))));
+    // taban bölme, karışık işaretler (Python): -(2**64-1) // 7 == -2635249153387078803, % == 6
+    try std.testing.expectEqualStrings("-2635249153387078803", g.show(g.keep(nox_bigint_floordiv(rt, g.dec("-18446744073709551615"), g.int(7)))));
+    try std.testing.expectEqualStrings("6", g.show(g.keep(nox_bigint_mod(rt, g.dec("-18446744073709551615"), g.int(7)))));
+    // büyük % tek sözcük: (10**30 + 7) % -1000000007 == -342993, -(10**30+7) % 1000000007 == 342993
+    try std.testing.expectEqualStrings("-342993", g.show(g.keep(nox_bigint_mod(rt, g.dec("1000000000000000000000000000007"), g.int(-1000000007)))));
+    try std.testing.expectEqualStrings("342993", g.show(g.keep(nox_bigint_mod(rt, g.dec("-1000000000000000000000000000007"), g.int(1000000007)))));
+    // gcd: büyük × küçük ve büyük × büyük (tek uzuva inerek): gcd(2**100 * 3, 6) == 6; gcd(2**70*15, 2**65*35) == 5 * 2**65
+    try std.testing.expectEqualStrings("6", g.show(g.keep(nox_bigint_gcd(rt, g.dec("3802951800684688204490109616128"), g.int(-6)))));
+    try std.testing.expectEqualStrings("184467440737095516160", g.show(g.keep(nox_bigint_gcd(rt, g.dec("17708874310761169551360"), g.dec("1291272085159668613120")))));
+    try std.testing.expectEqualStrings("12", g.show(g.keep(nox_bigint_gcd(rt, g.int(0), g.int(-12)))));
+    // karşılaştırma ve i64 dönüşümleri
+    try std.testing.expectEqual(@as(i64, -1), nox_bigint_cmp(g.dec("-18446744073709551616"), g.dec("-18446744073709551615")));
+    try std.testing.expectEqual(@as(i64, 1), nox_bigint_cmp(g.int(0), g.int(-1)));
+    try std.testing.expectEqual(@as(i64, 1), nox_bigint_cmp_i64(g.dec("9223372036854775808"), std.math.maxInt(i64)));
+    try std.testing.expectEqual(@as(i64, -1), nox_bigint_cmp_i64(g.dec("-9223372036854775809"), std.math.minInt(i64)));
+    try std.testing.expectEqual(@as(i64, 0), nox_bigint_cmp_i64(g.int(1), 1));
+    try std.testing.expectEqual(@as(i64, 1), nox_bigint_fits_i64(g.int(std.math.minInt(i64))));
+    try std.testing.expectEqual(@as(i64, 0), nox_bigint_fits_i64(g.dec("9223372036854775808")));
+    try std.testing.expectEqual(@as(i64, std.math.minInt(i64)), nox_bigint_to_i64(g.int(std.math.minInt(i64))));
+    try std.testing.expectEqual(@as(i64, 65), nox_bigint_bit_length(g.dec("-18446744073709551616")));
+    try std.testing.expectEqualStrings("18446744073709551616", g.show(g.keep(nox_bigint_abs(rt, g.dec("-18446744073709551616")))));
+    try std.testing.expectEqual(@as(i64, 0), nox_bigint_sign(g.keep(nox_bigint_neg(rt, g.int(0)))));
+}
+
+test "bigint: onluk yazı ve faktöriyel (Python referansı)" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = testRt() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var g: Bag = .{ .rt = rt };
+    defer g.deinit();
+    // 10^9 parça sınırları ve iç sıfır dolgusu
+    for ([_][]const u8{ "0", "7", "-1", "999999999", "1000000000", "-1000000001", "18446744073709551616", "100000000000000000000000000000000000001", "-4294967296000000000" }) |txt|
+        try std.testing.expectEqualStrings(txt, g.show(g.dec(txt)));
+    // 30! ve 100! (Python math.factorial); küçük n için 1
+    try std.testing.expectEqualStrings("265252859812191058636308480000000", g.show(g.keep(nox_bigint_fact(rt, 30))));
+    try std.testing.expectEqualStrings("93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000", g.show(g.keep(nox_bigint_fact(rt, 100))));
+    try std.testing.expectEqualStrings("1", g.show(g.keep(nox_bigint_fact(rt, 0))));
+    try std.testing.expectEqualStrings("1", g.show(g.keep(nox_bigint_fact(rt, -5))));
+    // ardışık çarpımla aynı (genel yol karşılaştırması)
+    var acc = g.int(1);
+    var k: i64 = 2;
+    while (k <= 400) : (k += 1) acc = g.keep(nox_bigint_mul(rt, acc, g.int(k)));
+    try std.testing.expectEqual(@as(i64, 0), nox_bigint_cmp(acc, g.keep(nox_bigint_fact(rt, 400))));
 }

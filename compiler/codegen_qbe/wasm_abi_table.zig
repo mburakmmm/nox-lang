@@ -50,6 +50,8 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_bigint_and", Entry{ .params = "PPP", .ret = 'P' } },
     .{ "nox_bigint_bit_length", Entry{ .params = "P", .ret = 'L' } },
     .{ "nox_bigint_cmp", Entry{ .params = "PP", .ret = 'L' } },
+    .{ "nox_bigint_cmp_i64", Entry{ .params = "PL", .ret = 'L' } },
+    .{ "nox_bigint_fact", Entry{ .params = "PL", .ret = 'P' } },
     .{ "nox_bigint_fits_i64", Entry{ .params = "P", .ret = 'L' } },
     .{ "nox_bigint_floordiv", Entry{ .params = "PPP", .ret = 'P' } },
     .{ "nox_bigint_from_i64", Entry{ .params = "PL", .ret = 'P' } },
