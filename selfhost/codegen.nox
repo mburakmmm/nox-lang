@@ -11269,6 +11269,45 @@ def body_has_kind(cg: Cg, s: int, kind: int) -> bool:
     return False
 
 def gen_function(cg: Cg, fd: int) -> None:
+    gen_fn_body(cg, fd, "")
+
+# GG.12 `markBorrowedFieldLocals` adayı: `x: <yığın tipi> = self.alan` (iç içe bloklar dahil; `with`/`lowlevel` muhafazakâr). Nox'ta henüz yok.
+def has_self_field_decl(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + 0]
+        tag: int = a.n[kn]
+        if tag == 17 or tag == 18 or tag == 19:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            ve: int = a.n[pay + 3]
+            if a.n[ve] == 9:
+                ob: int = a.n[a.n[ve + 1] + 0]
+                if a.n[ob] == 5 and ast_name(cg, ob, 1) == "self":
+                    if is_heap_managed(resolve_type(cg, a.n[pay + 2]).heap):
+                        return True
+        elif tag == 4:
+            if has_self_field_decl(cg, sl_at(a, pay, 1)):
+                return True
+            ecs: int = sl_at(a, pay, 3)
+            for j in range(pky(ecs)):
+                if has_self_field_decl(cg, sl_at(a, stmt_at(a, ecs, j), 1)):
+                    return True
+            if a.n[pay + 5] != -4611686018427387904 and has_self_field_decl(cg, sl_at(a, pay, 5)):
+                return True
+        elif tag == 5:
+            if has_self_field_decl(cg, sl_at(a, pay, 1)):
+                return True
+        elif tag == 6:
+            if has_self_field_decl(cg, sl_at(a, pay, 3)):
+                return True
+        elif tag == 13 or tag == 21 or tag == 14:
+            return True
+    return False
+
+# `genFunction` (`cls` = "") ve `genMethod` (`cls` = sınıf: ilk parametre `self` sınıf tipli, sembol `<Sınıf>_<metod>`).
+def gen_fn_body(cg: Cg, fd: int, cls: str) -> None:
     a: Ast = cg.a
     if a.n[fd + 10] != 0:
         raise unsup(cg, "fn:async")
@@ -11283,7 +11322,16 @@ def gen_function(cg: Cg, fd: int) -> None:
     if body_has_kind(cg, body, 22):
         raise unsup(cg, "fn:defer")
     name: str = fd_name(cg, fd)
+    sym: str = user_fn_name(cg, name)
+    p0: int = 0
+    if cls != "":
+        sym = cls + "_" + name
+        p0 = 1
+        if has_self_field_decl(cg, body):
+            raise unsup(cg, "method:borrowed-field")
     j: int = ca_find(cg, cg.ca, name)
+    if cls != "":
+        j = ca_find(cg, cg.ca, sym)
     if j >= 0 and cg.ca.ro[j] and has_param_attr_decl(cg, body, ps):
         raise unsup(cg, "fn:borrowed-alias")
     reset_fn_state(cg)
@@ -11291,7 +11339,12 @@ def gen_function(cg: Cg, fd: int) -> None:
     cg.in_fn = True
     rt: TI = resolve_type(cg, a.n[fd + 6])
     cg.fn_rti = rt
-    for k in range(pky(ps)):
+    if cls != "":
+        st: TI = class_ti(cg, cls)
+        lv_add(cg, "self", st.qt, st.heap)
+        cg.lv_ti[len(cg.lv_ti) - 1] = st
+        cg.lv_param[len(cg.lv_param) - 1] = True
+    for k in range(p0, pky(ps)):
         p: int = stmt_at(a, ps, k)
         pt: TI = resolve_type(cg, a.n[p + 6])
         if pt.fixed >= 0:
@@ -11305,9 +11358,11 @@ def gen_function(cg: Cg, fd: int) -> None:
     for i in range(len(stmts)):
         collect_local_stmt(cg, stmts[i])
     mark_move_sites(cg, body)
-    func_header_start(cg, rt.qt, "$" + user_fn_name(cg, name))
+    func_header_start(cg, rt.qt, "$" + sym)
     func_param(cg, QT_L, "%rt", True)
-    for k in range(pky(ps)):
+    if cls != "":
+        func_param(cg, QT_L, "%p_self", False)
+    for k in range(p0, pky(ps)):
         p2: int = stmt_at(a, ps, k)
         func_param(cg, cg.lv_qt[k], "%p_" + ast_name(cg, p2, 0), False)
     func_header_end(cg)
@@ -11318,12 +11373,15 @@ def gen_function(cg: Cg, fd: int) -> None:
     prepare_inline_sites(cg, stmts)
     # Parametre yerel bildirimle gölgelenirse Zig `vars` SON kaydı tutar: parametre değeri o yuvaya yazılır.
     for k in range(pky(ps)):
+        if k < p0:
+            store_l(cg, "%p_self", cg.lv_slot[lv_find(cg, "self")])
+            continue
         pk_: int = lv_find(cg, cg.lv_name[k])
         store(cg, cg.lv_qt[pk_], "%p_" + cg.lv_name[k], cg.lv_slot[pk_])
     # `ownReassignedParams`: gövdede yeniden atanan yığın parametresi girişte retain edilip sahipli yerele çevrilir.
     rs: list[str] = []
     collect_reassigned(cg, body, rs)
-    for k in range(pky(ps)):
+    for k in range(p0, pky(ps)):
         if not str_in(rs, cg.lv_name[k]):
             continue
         q: int = lv_find(cg, cg.lv_name[k])
@@ -11360,6 +11418,24 @@ def gen_functions(cg: Cg, body: int) -> None:
             fds.append(a.n[kn + 1])
     for j in range(len(cg.ck.inst_fds)):
         fds.append(cg.ck.inst_fds[j])
+    # `genMethod`: düz enum olmayan her kayıtlı sınıfın kendi metodları (Zig bunları globals/işlevlerden ÖNCE üretir; karşılaştırma ada göre).
+    for ci in range(len(cg.cis)):
+        info: CI = cg.cis[ci]
+        if not info.registered or info.node < 0 or set_has(cg, cg.flat, info.name):
+            continue
+        ms: int = sl_at(a, info.node, 16)
+        for m in range(pky(ms)):
+            sm: Snap = snap(cg)
+            try:
+                gen_fn_body(cg, stmt_at(a, ms, m), info.name)
+            except CgUnsupported:
+                cg.in_fn = False
+                cg.inl_on = False
+                cg.blk_ret = False
+                if cg.mode == 0:
+                    raise unsup(cg, cg.cur_why)
+                restore(cg, sm)
+                cg.why.append(cg.cur_why)
     for k in range(len(fds)):
         s: Snap = snap(cg)
         try:

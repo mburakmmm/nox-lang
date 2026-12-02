@@ -1,84 +1,84 @@
-# Selfhost 4.4b-2b: `$main`de sınıf metod çağrıları — doğrudan (`$Sahip_metod`, `must_not_raise` ise denetimsiz), kalıtılan metod (sahip sembolü),
-# vtable üzerinden dolaylı çağrı (her zaman istisna denetimi), str/int/sınıf argüman ve dönüşü, `None` dönüşlü metod deyim olarak, geçici alıcının
-# ve geçici dönüşün bırakılması, fırlatabilen metod.
-class Box:
-    label: str
-    n: int
+# Selfhost 4.6d: metod gövdeleri (`genMethod`): `self` parametre yuvası, `__init__` (alan atamaları), alan okuma/yazma, alanı döndürmek (retain),
+# başka metodu çağırma, yeni nesne döndürme, metod içinde `raise` ve yayılım, döngü + liste alanı, kalıtımda geçersiz kılma, örtük `None` dönüşü.
+class ZmErr(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
 
-    def __init__(self, label: str, n: int) -> None:
-        self.label = label
-        self.n = n
+class ZmCounter:
+    def __init__(self, name: str, start: int) -> None:
+        self.name: str = "#" + name
+        self.n = start
+        self.hist: list[int] = []
 
-    def size(self) -> int:
+    def bump(self, k: int) -> int:
+        self.n = self.n + k
+        self.hist.append(self.n)
         return self.n
 
-    def tagged(self, suffix: str) -> str:
-        return self.label + suffix
-
-    def bump(self, k: int) -> None:
-        self.n = self.n + k
-
-    def split(self, d: int) -> int:
-        return self.n // d
-
-    def twin(self) -> Box:
-        return Box(self.label + "2", self.n)
-
-    def scale(self, f: float) -> float:
-        return f * 2.0
-
-class Plain:
-    tag: str
-    v: int
-
-    def __init__(self, tag: str, v: int) -> None:
-        self.tag = tag
-        self.v = v
-
-    def get(self) -> int:
-        return self.v
-
-    def div(self, d: int) -> int:
-        return self.v // d
-
-class Shape:
-    name: str
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    def area(self) -> int:
-        return 0
-
-    def describe(self) -> str:
+    def label(self) -> str:
         return self.name
 
-class Sq(Shape):
-    def area(self) -> int:
-        return 4
+    def rename(self, s: str) -> None:
+        self.name = s + "!"
 
-class Sub(Box):
-    def extra(self) -> int:
-        return 7
+    def total(self) -> int:
+        t: int = 0
+        for h in self.hist:
+            t = t + h
+        return t
 
-mb_b: Box = Box("b", 3)
-print(mb_b.size())
-print(mb_b.tagged("!"))
-print(mb_b.tagged(mb_b.label))
-mb_b.bump(2)
-print(mb_b.size())
-print(mb_b.split(2))
-mb_t: Box = mb_b.twin()
-print(mb_t.label)
-print(mb_b.twin().size())
-print(Box("tmp", 9).size())
-print(mb_b.scale(3))
-mb_s: Shape = Sq("sq")
-print(mb_s.area())
-print(mb_s.describe())
-mb_u: Sub = Sub("u", 1)
-print(mb_u.size())
-print(mb_u.extra())
-mb_p: Plain = Plain("p", 8)
-print(mb_p.get())
-print(mb_p.div(2))
+    def twice(self) -> int:
+        return self.bump(1) + self.bump(1)
+
+    def clone(self) -> ZmCounter:
+        c: ZmCounter = ZmCounter(self.name + "'", self.n)
+        return c
+
+    def checked(self, k: int) -> int:
+        if k < 0:
+            e: ZmErr = ZmErr("neg")
+            raise e
+        return self.bump(k)
+
+class ZmBase:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def describe(self) -> str:
+        return "base" + str(self.v)
+
+class ZmChild(ZmBase):
+    def __init__(self, v: int) -> None:
+        self.v = v * 10
+
+    def describe(self) -> str:
+        return "child" + str(self.v)
+
+# GG.12 ödünç alan yereli (`x: list = self.alan`): Nox kapsam dışı — `Zm` önekinin dışında (kapıda beklenmez; üretilirse yine karşılaştırılır).
+class ZbHolder:
+    def __init__(self, xs: list[int]) -> None:
+        self.xs = xs
+
+    def first(self) -> int:
+        hs: list[int] = self.xs
+        t: int = 0
+        for h in hs:
+            t = t + h
+        return t
+
+zz_c: ZmCounter = ZmCounter("c", 1)
+print(zz_c.bump(2))
+print(zz_c.label())
+zz_c.rename("cc")
+print(zz_c.label())
+print(zz_c.twice())
+print(zz_c.total())
+print(ZbHolder([4, 5]).first())
+print(zz_c.clone().label())
+try:
+    zz_c.checked(-1)
+except ZmErr as zz_e:
+    print(zz_e.message)
+zz_b: ZmBase = ZmChild(2)
+print(zz_b.describe())
+print(ZmBase(3).describe())

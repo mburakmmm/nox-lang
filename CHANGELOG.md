@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.164] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.6d — metod gövdeleri (Nox kod üreteci, `noxc-nightly`):** `registration.genMethod` birebir port — `gen_function` ortak gövde üretecine (`gen_fn_body`) taşındı: `self` sınıf tipli ilk parametre (`%p_self`), `<Sınıf>_<metod>` sembolü, düz enum olmayan her kayıtlı sınıfın kendi metodları (`__init__` dahil). Kapsam dışı: GG.12 `x: <yığın> = self.alan` ödünç alan yerelleri (`markBorrowedFieldLocals`), tüketen klonlar (`___init___c`, `_c`).
+- Korpusta eşleşen işlev 107156 → 117994, fark 0 (iki backend). Fikstür `m_methods` (`Zm*` kapıda zorunlu).
+
+### Düzeltilenler
+- **`cg_regress` `main m` kapısı:** `--expect` yalnız tam ad, `önek*` ve `*sonek` destekler; v2.2.162'de eklenen ortası yıldızlı kalıplar (`nox_*_globals`) hiçbir şeye uymuyor, globals sentetiklerini zorunlu tutmuyordu. Kalıplar tam adlara çevrildi (`nox_init_globals`, `nox_deinit_globals`); tüm `m_*` fikstürleri yeni kapıda eksiksiz.
+- Mutasyon: 3 yeni (`md-*`) — toplam 579.
+
 ## [2.2.163] - 2026-12-02
 
 ### Eklenenler

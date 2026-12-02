@@ -677,4 +677,10 @@ MUTANTS = [
     ('fn-raise-exc', CG, '        cg.prop_exc = ast_name(cg, e, 1)\n', '        pass\n'),
     ('fn-default-ret', CG, '    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False', '    label(cg, new_label(cg, "fn_end"))\n    ret(cg, False, "")\n    func_end(cg)\n    cg.in_fn = False'),
     ('fn-param-qt', CG, '        func_param(cg, cg.lv_qt[k], "%p_" + ast_name(cg, p2, 0), False)', '        func_param(cg, QT_L, "%p_" + ast_name(cg, p2, 0), False)'),
+    # 4.6d (metod gövdeleri): `self` parametre başlığı ve yuvası, `<Sınıf>_<metod>` sembolü, ilk parametrenin atlanması, ödünç alan alan yereli kapısı (GG.12).
+    # Eklenmedi: `ownReassignedParams`te `self`in atlanması (`self` hiç yeniden atanmaz; eşdeğer); GG.12 kapısı (yalnız kapsam dışı bırakır;
+    # fikstürdeki uygun örnek başka bir kapsam dışı kuralına da takılıyor — korpus kapısı kapsar).
+    ('md-self-param', CG, '        func_param(cg, QT_L, "%p_self", False)\n', '        pass\n'),
+    ('md-self-store', CG, '            store_l(cg, "%p_self", cg.lv_slot[lv_find(cg, "self")])\n', '            pass\n'),
+    ('md-sym', CG, '        sym = cls + "_" + name\n', '        sym = name\n'),
 ]
