@@ -1,0 +1,45 @@
+# Selfhost 4.7a: eşzamansız `$main` (`genMainAsync`: `$main_body` fiber girişi + `$main` sürücüsü), `spawn f(x)` (kapanış paketleme, str argüman
+# retain/geçici bırakma, `spawn_wrap_<n>`), `await` (görev: iptal denetimi + `nox_async_await_cancellable` + istisna denetimi; `await spawn`
+# tutamacı yıkar), `Channel[T](n)` + `await ch.send(v)` / `await ch.recv()`, `Task`/`Channel` yerelleri (takma ad retain, yeniden atamada eskiyi yık, kapsam sonu).
+async def square(n: int) -> int:
+    return n * n
+
+async def greet(name: str) -> str:
+    return "hi " + name
+
+async def produce(ch: Channel[int], n: int) -> None:
+    i: int = 0
+    while i < n:
+        await ch.send(i * 10)
+        i = i + 1
+
+async def flag(b: bool) -> bool:
+    return not b
+
+zz_t: Task[int] = spawn square(7)
+print(await zz_t)
+zz_g: Task[str] = spawn greet("nox" + str(1))
+print(await zz_g)
+print(await spawn square(3))
+zz_ch: Channel[int] = Channel[int](4)
+spawn produce(zz_ch, 3)
+zz_sum: int = 0
+zz_k: int = 0
+while zz_k < 3:
+    zz_sum = zz_sum + await zz_ch.recv()
+    zz_k = zz_k + 1
+print(zz_sum)
+zz_t = spawn square(5)
+print(await zz_t)
+zz_fb: Task[bool] = spawn flag(False)
+print(await zz_fb)
+zz_alias: Channel[int] = zz_ch
+await zz_alias.send(99)
+print(await zz_ch.recv())
+zz_ch2: Channel[str] = Channel[str](1)
+await zz_ch2.send("msg")
+print(await zz_ch2.recv())
+zz_s: str = "payload" + str(zz_sum)
+await zz_ch2.send(zz_s)
+print(await zz_ch2.recv())
+print(zz_s)

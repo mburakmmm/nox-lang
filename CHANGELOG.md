@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.160] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.7a — eşzamansız `$main` (Nox kod üreteci, `noxc-nightly`):** `genMainAsync` birebir port — `$main_body` (üst düzey deyimler fiber girişi: `%rt` `%argp`den, yereller, `$nox_free(argp)`) ve `$main` sürücüsü (M:N havuzunda `nox_pool_main_init` + `nox_async_spawn_pinned` + `nox_pool_main_spawn_workers` + `nox_pool_main_join_and_destroy`; aksi halde `nox_runtime_init`/`nox_async_spawn`; kilitlenme denetimi, görev yıkımı).
+- `spawn f(x)` (kapanış paketleme, `str` argüman retain + geçici bırakma, havuzda liste/sınıf/sözlük retain, `Task`/`Channel` argümanı `nox_task_retain`/`nox_channel_retain`, `spawn_wrap_<n>`), `await` (görev: `nox_task_check_cancelled` → `CancelledError`, `nox_async_await_cancellable`, `await spawn` tutamacı yıkar, iptal-uyandırma ve istisna denetimi; kanal: `await ch.send(v)` takma ad retain + yük, `await ch.recv()`), `Channel[T](n)`.
+- `Task[T]`/`Channel[T]` yerelleri: yuva sıfırlama, yeniden atamada eski tutamacı yıkma, kapsam sonu yıkım, takma ad retain (`retainNonArcValue`).
+- Eşzamansız modülde (globalsiz, sınır geçişi dinamik değil) ve çoklu-işçi havuzu modüllerinde paylaşım bariyeri yok: `$main` yolları ve sınıf eşitlik işlevleri artık Nox'ta üretilir (önceden `*:dyn-share`). Korpusta eşleşen işlev 75999 → 77553.
+- Fikstürler: `m_async`, `m_async_nested` (eski `u_async_nested`); kapsam dışı kapıları `u_async_globals`, `u_spawn_counter`. Mutasyon: 31 yeni mutant (`as-*`, `sp-*`, `aw-*`, `ch-*`, `am-*`), 7 eskimiş çapa onarıldı — toplam 544.
+
+### Kapsam dışı (bilinçli)
+- Eşzamansız modülde modül globalleri (`async:globals`), sınır geçişi sınıf/liste/sözlük taşıyan async işlevler (`async:dyn-crossing`), `$main`den önce üretilen gövdelerde `spawn` (`spawn:counter`), `ThreadChannel`/`ThreadHandle.join`/`TaskLocal`/kullanıcı generic sınıf kurucusu.
+
 ## [2.2.159] - 2026-12-02
 
 ### Eklenenler

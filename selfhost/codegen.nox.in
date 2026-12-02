@@ -366,6 +366,10 @@ class Cg:
     mp_kind: list[int]
     mp_a: list[int]
     mp_b: list[int]
+    # 4.7a: `spawn_wrapper_counter` (`$main`de) ve sayacın bilinirliği (önceki gövdelerde `spawn` yok).
+    spawn_n: int
+    spawn_ok: bool
+    mg_done: bool
 
     def __init__(self, a: Ast, ck: Ck, backend: int, mode: int) -> None:
         self.a = a
@@ -505,6 +509,9 @@ class Cg:
         self.mp_kind = []
         self.mp_a = []
         self.mp_b = []
+        self.spawn_n = 0
+        self.spawn_ok = False
+        self.mg_done = False
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
     cg.cur_why = why
@@ -1820,6 +1827,12 @@ def gen_expr(cg: Cg, e: int) -> Val:
         return lvv
     if tag == {{T:Expr.attribute}}:
         return gen_field_read(cg, a.n[e + 1])
+    if tag == {{T:Expr.spawn_expr}}:
+        return gen_spawn(cg, a.n[e + 1])
+    if tag == {{T:Expr.await_expr}}:
+        return gen_await(cg, a.n[e + 1])
+    if tag == {{T:Expr.generic_construct}}:
+        return gen_generic_construct(cg, a.n[e + 1])
     if tag == {{T:Expr.list_lit}}:
         return gen_list_lit(cg, pk(a.n[e + 1], a.n[e + 2]), e)
     if tag == {{T:Expr.dict_lit}}:
@@ -6256,6 +6269,13 @@ def gen_expr_stmt(cg: Cg, e: int) -> None:
     a: Ast = cg.a
     if expr_rewritten(cg.ck, e):
         raise unsup(cg, "rw:expr")
+    if a.n[e] == {{T:Expr.await_expr}} or a.n[e] == {{T:Expr.spawn_expr}}:
+        sv: Val = gen_expr(cg, e)
+        release_if_temporary(cg, e, sv)
+        # Ateşle-ve-unut `spawn f(x)`: bağlanmayan `Task` tutamacı bırakılır (görev çalışmaya devam eder).
+        if a.n[e] == {{T:Expr.spawn_expr}} and sv.heap == HK_TASK:
+            destroy_non_arc(cg, sv.text, HK_TASK)
+        return
     if a.n[e] != {{T:Expr.call}}:
         raise unsup(cg, "expr_stmt:non-call")
     c: int = a.n[e + 1]
@@ -6298,6 +6318,8 @@ def gen_stmt(cg: Cg, st: int) -> None:
         v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_local(cg, ve, li)), cg.lv_qt[li])
         if is_heap_managed(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "":
             release_local_slot(cg, li)
+        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+            destroy_non_arc_slot(cg, li)
         store(cg, cg.lv_qt[li], v.text, cg.lv_slot[li])
         mc_invalidate_slot(cg, cg.lv_slot[li])
         return
@@ -6325,6 +6347,8 @@ def gen_stmt(cg: Cg, st: int) -> None:
         av: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_local(cg, ae, ti)), cg.lv_qt[ti])
         if is_heap_managed(cg.lv_heap[ti]):
             release_local_slot(cg, ti)
+        elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "":
+            destroy_non_arc_slot(cg, ti)
         store(cg, cg.lv_qt[ti], av.text, cg.lv_slot[ti])
         mc_invalidate_slot(cg, cg.lv_slot[ti])
         return
@@ -6420,6 +6444,8 @@ def release_all_locals(cg: Cg) -> None:
         li: int = lv_find(cg, cg.lv_name[i])
         if is_heap_managed(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
             release_local_slot(cg, li)
+        elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
+            destroy_non_arc_slot(cg, li)
 
 # `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
 def release_slot_if_set(cg: Cg, slot: str, heap: int) -> None:
@@ -6493,6 +6519,8 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
                 return v
     if not v.fresh and is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
         emit_inline_retain(cg, v.text, v.heap)
+    elif not v.fresh and is_aliasing_expr(cg, e) and is_spawn_rc(cg, v.heap):
+        retain_non_arc(cg, v.text, v.heap)
     return v
 
 # `tryGenStrAppendAssign`: `s = s + a + b ...` (sağ parçalar `s`yi anmıyorsa) -> `nox_str_append` zinciri yuvada.
@@ -6550,7 +6578,7 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + {{O:VarDecl.type_expr}}])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT:
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL:
                 raise unsup(cg, "local:heap")
             if t.fixed >= 0:
                 raise unsup(cg, "local:fixed-int")
@@ -6588,7 +6616,7 @@ def alloc_local_slots(cg: Cg) -> None:
         else:
             alloc(cg, slot, 8, 8)
         # Yığın yönetimli yuva "henüz atanmadı" (0) ile başlar (ilk atamadaki eski-değer bırakması null-güvenli).
-        if is_heap_managed(cg.lv_heap[i]) and not cg.lv_param[i]:
+        if (is_heap_managed(cg.lv_heap[i]) or is_non_arc_handle(cg.lv_heap[i])) and not cg.lv_param[i]:
             store_l(cg, "0", slot)
         cg.lv_slot[i] = slot
         # `allocSlotEx`: `stack_local_names` / `growable_arena_names` ad ile.
@@ -7725,7 +7753,7 @@ def expr_uses(cg: Cg, e: int, k: int) -> bool:
         return True
     p: int = a.n[e + 1]
     if tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
-        if k == 0:
+        if k == 0 or (k == 4 and tag == {{T:Expr.spawn_expr}}):
             return True
         return expr_uses(cg, p, k)
     if tag == {{T:Expr.generic_construct}}:
@@ -9206,6 +9234,37 @@ def destroy_non_arc(cg: Cg, ptr: str, heap: int) -> None:
             fname = "nox_threadchannel_destroy"
     call(cg, "", QT_NONE, "$" + fname, [QT_L, QT_L], ["%rt", ptr])
 
+# `isSpawnRefcountedType`
+def is_spawn_rc(cg: Cg, heap: int) -> bool:
+    if heap == HK_TASK or heap == HK_CHANNEL:
+        return True
+    if heap == HK_THREAD_HANDLE or heap == HK_THREAD_CHANNEL:
+        return mn(cg)
+    return False
+
+# ARC dışı tutamaç türleri (`releaseOneLocalIfManaged`/`destroyNonArcSlotIfSet` dalı).
+def is_non_arc_handle(heap: int) -> bool:
+    return heap == HK_TASK or heap == HK_CHANNEL or heap == HK_THREAD_HANDLE or heap == HK_THREAD_CHANNEL or heap == HK_TASK_LOCAL
+
+# `retainNonArcValue`
+def retain_non_arc(cg: Cg, ptr: str, heap: int) -> None:
+    fname: str = "$nox_channel_retain"
+    if heap == HK_TASK or heap == HK_THREAD_HANDLE:
+        fname = "$nox_task_retain"
+    call(cg, "", QT_NONE, fname, [QT_L], [ptr])
+
+# `releaseNonArcIfTemporary`
+def release_non_arc_if_temporary(cg: Cg, e: int, v: Val) -> None:
+    if not v.pinned and not v.sa and is_spawn_rc(cg, v.heap) and (v.fresh or is_temporary_expr(cg, e)):
+        destroy_non_arc(cg, v.text, v.heap)
+
+# `destroyNonArcSlotIfSet`
+def destroy_non_arc_slot(cg: Cg, li: int) -> None:
+    p: str = new_temp(cg)
+    load_l(cg, p, cg.lv_slot[li])
+    destroy_non_arc(cg, p, cg.lv_heap[li])
+    store_imm_l(cg, 0, cg.lv_slot[li])
+
 # `genListElemRelease`
 def gen_list_elem_release(cg: Cg, name: str, ehi: int) -> None:
     cg.tc = 0
@@ -10251,6 +10310,16 @@ def gen_classes(cg: Cg, body: int) -> None:
         restore(cg, s)
         cg.why.append(cg.cur_why)
         return
+    if cg.eq_dyn_risk:
+        # 4.7a: globalsiz ve sınır geçişi dinamik olmayan eşzamansız modülde Zig `dyn_classes`/`list_locks` boştur: eşitlik işlevleri olağandır.
+        try:
+            collect_module_globals(cg, body)
+            cg.mg_done = True
+            if len(cg.mg_name) == 0:
+                check_async_crossing(cg, body)
+                cg.eq_dyn_risk = False
+        except CgUnsupported:
+            reset_module_globals(cg)
     for k in range(len(order)):
         info: CI = cg.cis[order[k]]
         if info.del_owner != "":
@@ -10371,15 +10440,359 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     ret(cg, True, "0")
     func_end(cg)
 
+# ---- 4.7a: eşzamansız `$main` (`registration.genMainAsync`), `spawn`/`await` (`async_thread.genSpawnExpr`/`genAwaitExpr`/`genChannelOp`),
+# `Channel[T](n)` (`calls.genGenericConstruct`). Yalnız globalsiz ve sınır geçişi dinamik paylaşım gerektirmeyen modüller. ----
+# `emitRaiseCancelled`: `CancelledError("gorev iptal edildi")` + satır + `nox_raise` + istisna denetimi.
+def emit_raise_cancelled(cg: Cg) -> None:
+    msg: Val = Val(emit_string_literal_text(cg, "gorev iptal edildi"), QT_L, HK_STR)
+    msg.pinned = True
+    ci: int = rc_cls(cg, "CancelledError")
+    if ci < 0:
+        raise unsup(cg, "await:no-cancellederror")
+    co: Val = construct_from_values(cg, "CancelledError", cg.cis[ci], -1, [msg], "", "")
+    exc_line_store(cg, co.text, "CancelledError", cg.raise_line)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", co.text, str(cg.raise_line)])
+    emit_exception_check(cg)
+
+# `emitCancelWokenCheck`
+def emit_cancel_woken_check(cg: Cg) -> None:
+    wk: str = new_temp(cg)
+    call(cg, wk, QT_W, "$nox_task_take_cancel_woken", [QT_L], ["%rt"])
+    wl: str = new_label(cg, "wait_cancelled")
+    ol: str = new_label(cg, "wait_not_cancelled")
+    jnz(cg, wk, wl, ol)
+    label(cg, wl)
+    emit_raise_cancelled(cg)
+    label(cg, ol)
+
+# `valueFromElemDescriptor`: görev/kanal yükünden okunan değer.
+def elem_val(cg: Cg, conv: Val, h: Val) -> Val:
+    v: Val = val_of_ti(conv.text, elem_ti(cg, h))
+    v.qt = conv.qt
+    return v
+
+def gen_spawn(cg: Cg, e: int) -> Val:
+    a: Ast = cg.a
+    if a.n[e] != {{T:Expr.call}}:
+        raise unsup(cg, "spawn:non-call")
+    c: int = a.n[e + 1]
+    callee: int = a.n[c + {{O:Call.callee}}]
+    if a.n[callee] != {{T:Expr.identifier}}:
+        raise unsup(cg, "spawn:callee")
+    # `spawn_wrap_<n>` numarası modül sırasıyla artar: `$main`den önce üretilen gövdelerde `spawn` varsa sayaç Nox'ta bilinmez.
+    if not cg.spawn_ok:
+        raise unsup(cg, "spawn:counter")
+    name: str = ast_name(cg, callee, 1)
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+    if fd < 0:
+        raise unsup(cg, "spawn:unknown")
+    args: int = call_args_plain(cg, c)
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if pky(ps) != pky(args):
+        raise unsup(cg, "spawn:arity")
+    vals: list[Val] = []
+    for i in range(pky(args)):
+        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
+        vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
+    clo: str = new_temp(cg)
+    call(cg, clo, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", str(8 + 8 * len(vals))])
+    store_l(cg, "%rt", clo)
+    for i in range(len(vals)):
+        av: Val = vals[i]
+        if av.heap == HK_STR:
+            emit_inline_retain(cg, av.text, HK_STR)
+        elif mn(cg) and (av.heap == HK_LIST or av.heap == HK_CLASS or av.heap == HK_DICT):
+            emit_inline_retain(cg, av.text, av.heap)
+        elif is_spawn_rc(cg, av.heap):
+            retain_non_arc(cg, av.text, av.heap)
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", clo, 8 + 8 * i)
+        store(cg, av.qt, av.text, ad)
+    for i in range(len(vals)):
+        if vals[i].heap == HK_STR or (mn(cg) and (vals[i].heap == HK_LIST or vals[i].heap == HK_CLASS or vals[i].heap == HK_DICT)):
+            release_if_temporary(cg, stmt_at(a, args, i), vals[i])
+    for i in range(len(vals)):
+        release_non_arc_if_temporary(cg, stmt_at(a, args, i), vals[i])
+    wn: str = "spawn_wrap_" + str(cg.spawn_n)
+    cg.spawn_n = cg.spawn_n + 1
+    cg.defined.append(wn)
+    tp: str = new_temp(cg)
+    call(cg, tp, QT_L, "$nox_async_spawn", [QT_L, QT_L, QT_L], ["%rt", "$" + wn, clo])
+    rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+    v: Val = Val(tp, QT_L, HK_TASK)
+    v.elem_qt = rt.qt
+    if rt.heap == HK_CLASS or rt.heap == HK_LIST:
+        cg.ehs.append(EH(rt.heap, rt.cls, rt.elem_qt, rt.eh, rt.elem_is_str, -1, -1))
+        v.eh = len(cg.ehs) - 1
+    v.elem_is_str = rt.heap == HK_STR
+    return v
+
+def gen_await(cg: Cg, e: int) -> Val:
+    a: Ast = cg.a
+    if a.n[e] == {{T:Expr.call}}:
+        c: int = a.n[e + 1]
+        callee: int = a.n[c + {{O:Call.callee}}]
+        if a.n[callee] == {{T:Expr.attribute}}:
+            att: int = a.n[callee + 1]
+            an: str = ast_name(cg, att, {{O:Attribute.attr}})
+            if an == "send" or an == "recv":
+                oe: int = a.n[att + {{O:Attribute.obj}}]
+                rv: Val = gen_expr(cg, oe)
+                if rv.heap != HK_CHANNEL:
+                    raise unsup(cg, "await:thread-channel")
+                cr: Val = gen_channel_op(cg, an, call_args_plain(cg, c), rv)
+                if rv.fresh:
+                    release_non_arc_if_temporary(cg, oe, rv)
+                if an == "recv":
+                    emit_cancel_woken_check(cg)
+                return cr
+            if an == "join":
+                raise unsup(cg, "await:join")
+    tv: Val = gen_expr(cg, e)
+    ck: str = new_temp(cg)
+    call(cg, ck, QT_W, "$nox_task_check_cancelled", [QT_L], ["%rt"])
+    cl: str = new_label(cg, "task_cancelled")
+    pl: str = new_label(cg, "task_not_cancelled")
+    jnz(cg, ck, cl, pl)
+    label(cg, cl)
+    emit_raise_cancelled(cg)
+    label(cg, pl)
+    pt: str = new_temp(cg)
+    call(cg, pt, QT_L, "$nox_async_await_cancellable", [QT_L, QT_L], ["%rt", tv.text])
+    if a.n[e] == {{T:Expr.spawn_expr}} and tv.heap == HK_TASK:
+        destroy_non_arc(cg, tv.text, HK_TASK)
+    elif tv.fresh:
+        release_non_arc_if_temporary(cg, e, tv)
+    emit_cancel_woken_check(cg)
+    emit_exception_check(cg)
+    return elem_val(cg, from_payload(cg, pt, tv.elem_qt), tv)
+
+# `genChannelOp` (`Channel[T]`; `ThreadChannel` kapsam dışı).
+def gen_channel_op(cg: Cg, an: str, args: int, ch: Val) -> Val:
+    a: Ast = cg.a
+    if an == "send":
+        if pky(args) != 1:
+            raise unsup(cg, "channel:arity")
+        ae: int = stmt_at(a, args, 0)
+        v: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr(cg, ae)), ch.elem_qt)
+        pl: Val = to_payload(cg, v)
+        call(cg, "", QT_NONE, "$nox_channel_send", [QT_L, QT_L, QT_L], ["%rt", ch.text, pl.text])
+        return val_s("0", QT_NONE)
+    if pky(args) != 0:
+        raise unsup(cg, "channel:arity")
+    pt: str = new_temp(cg)
+    call(cg, pt, QT_L, "$nox_channel_recv_cancellable", [QT_L, QT_L], ["%rt", ch.text])
+    return elem_val(cg, from_payload(cg, pt, ch.elem_qt), ch)
+
+# `genGenericConstruct`: yalnız `Channel[T](kapasite)` (kullanıcı generic sınıfı / `ptr[T]` / `TaskLocal` / `ThreadChannel` kapsam dışı).
+def gen_generic_construct(cg: Cg, g: int) -> Val:
+    a: Ast = cg.a
+    gn: str = ast_name(cg, g, {{O:GenericConstruct.name}})
+    if gn == "ptr":
+        raise unsup(cg, "gc:ptr")
+    if a.n[g + {{O:GenericConstruct.resolved_class_name}}] != {{NONE}}:
+        raise unsup(cg, "gc:generic-class")
+    if gn != "Channel":
+        raise unsup(cg, "gc:" + gn)
+    tas: int = sl_at(a, g, {{O:GenericConstruct.type_args}})
+    gas: int = sl_at(a, g, {{O:GenericConstruct.args}})
+    if pky(tas) != 1 or pky(gas) != 1:
+        raise unsup(cg, "gc:arity")
+    el: TI = resolve_type(cg, stmt_at(a, tas, 0))
+    cap: Val = gen_expr(cg, stmt_at(a, gas, 0))
+    ch: str = new_temp(cg)
+    call(cg, ch, QT_L, "$nox_channel_new", [QT_L, QT_L], ["%rt", cap.text])
+    v: Val = Val(ch, QT_L, HK_CHANNEL)
+    v.elem_qt = el.qt
+    if el.heap == HK_CLASS or el.heap == HK_LIST:
+        cg.ehs.append(EH(el.heap, el.cls, el.elem_qt, el.eh, el.elem_is_str, -1, -1))
+        v.eh = len(cg.ehs) - 1
+    v.elem_is_str = el.heap == HK_STR
+    return v
+
+# `crossRoot` (globalsiz modülde): görev/kanal öğe tipi ya da async işlev imzası sınıf/liste/sözlük taşıyorsa Zig dinamik paylaşım bariyerleri
+# üretir (`dyn_classes`/`dyn_crossing`): kapsam dışı.
+def cross_dyn(cg: Cg, t: TI, depth: int) -> bool:
+    if depth > 4:
+        return True
+    if t.heap == HK_TASK or t.heap == HK_CHANNEL or t.heap == HK_THREAD_CHANNEL:
+        et: TI = TI(t.elem_qt, HK_NONE)
+        if t.eh >= 0:
+            h: EH = cg.ehs[t.eh]
+            et = TI(h.elem_qt, h.heap)
+            et.cls = h.cls
+            et.eh = h.nested
+            et.elem_is_str = h.elem_is_str
+            et.di = h.di
+            et.qt = QT_L
+        elif t.elem_is_str:
+            return False
+        if et.heap == HK_NONE or et.heap == HK_STR:
+            return False
+        return cross_dyn(cg, et, depth + 1)
+    return t.heap == HK_CLASS or t.heap == HK_LIST or t.heap == HK_DICT
+
+def async_fn_dyn(cg: Cg, fd: int) -> bool:
+    a: Ast = cg.a
+    if a.n[fd + {{O:FuncDef.is_async}}] == 0:
+        return False
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    for k in range(pky(ps)):
+        if cross_dyn(cg, resolve_type(cg, a.n[stmt_at(a, ps, k) + {{O:Param.type_expr}}]), 0):
+            return True
+    return cross_dyn(cg, resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}]), 0)
+
+def check_async_crossing(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}} and async_fn_dyn(cg, a.n[kn + 1]):
+            raise unsup(cg, "async:dyn-crossing")
+    for j in range(len(cg.ck.inst_fds)):
+        if async_fn_dyn(cg, cg.ck.inst_fds[j]):
+            raise unsup(cg, "async:dyn-crossing")
+    for k in range(len(cg.cis)):
+        for f in range(len(cg.cis[k].f_ti)):
+            ft: TI = cg.cis[k].f_ti[f]
+            if (ft.heap == HK_CHANNEL or ft.heap == HK_TASK) and cross_dyn(cg, ft, 0):
+                raise unsup(cg, "async:dyn-crossing")
+
+# `$main`den önce üretilen gövdelerde (`spawn_wrapper_counter`) `spawn` var mı: işlevler, metodlar, örneklemeler.
+def spawn_before_main(cg: Cg, body: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        tag: int = a.n[a.n[st + {{O:Stmt.kind}}]]
+        if (tag == {{T:StmtKind.func_def}} or tag == {{T:StmtKind.class_def}}) and stmt_uses(cg, st, 4):
+            return True
+    for j in range(len(cg.ck.inst_fds)):
+        if func_uses(cg, cg.ck.inst_fds[j], 4):
+            return True
+    return False
+
+# `registration.genMainAsync` (kitaplık kipi dışı): `$main_body` (üst düzey deyimler fiber girişi), sonra `$main` sürücüsü.
+def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
+    ln: list[str] = []
+    ls: list[str] = []
+    lq: list[int] = []
+    lh: list[int] = []
+    cg.lv_name = ln
+    cg.lv_slot = ls
+    cg.lv_qt = lq
+    cg.lv_heap = lh
+    lcl: list[TI] = []
+    cg.lv_ti = lcl
+    lpa: list[bool] = []
+    lpi: list[bool] = []
+    cg.lv_param = lpa
+    cg.lv_pin = lpi
+    lsk: list[bool] = []
+    lga: list[str] = []
+    cg.lv_stk = lsk
+    cg.lv_ga = lga
+    llp: list[bool] = []
+    cg.lv_loop = llp
+    cg.promo = [0]
+    cg.mv_sites = []
+    cg.apm = []
+    sts: list[IS] = []
+    cg.sites = sts
+    mk: list[str] = []
+    mt: list[str] = []
+    mq: list[int] = []
+    cg.mc_key = mk
+    cg.mc_text = mt
+    cg.mc_qt = mq
+    for i in range(len(loose)):
+        collect_local_stmt(cg, loose[i])
+    cg.tc = 0
+    cg.lc = 0
+    func_header_start(cg, QT_L, "$main_body")
+    func_param(cg, QT_L, "%argp", True)
+    func_header_end(cg)
+    load_l(cg, "%rt", "%argp")
+    register_local_stack_slots(cg, loose)
+    alloc_local_slots(cg)
+    prepare_inline_sites(cg, loose)
+    for i in range(len(loose)):
+        cg.sib = loose
+        cg.sib_i = i
+        gen_stmt(cg, loose[i])
+    drain_function_arena(cg)
+    release_all_locals(cg)
+    call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", "%argp", "8"])
+    el: str = new_label(cg, "fn_end")
+    label(cg, el)
+    ret(cg, True, "0")
+    func_end(cg)
+    cg.tc = 0
+    cg.lc = 0
+    mkl: list[str] = []
+    mkt: list[str] = []
+    mkq: list[int] = []
+    cg.mc_key = mkl
+    cg.mc_text = mkt
+    cg.mc_qt = mkq
+    func_header_start(cg, QT_W, "$main")
+    func_param(cg, QT_W, "%argc", True)
+    func_param(cg, QT_L, "%argv", False)
+    func_header_end(cg)
+    pool: bool = mn(cg)
+    if pool:
+        wt: str = "0"
+        if wmp:
+            wt = "1"
+        call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
+    else:
+        call(cg, "%rt", QT_L, "$nox_runtime_init", [], [])
+    call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
+    call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    call(cg, "", QT_NONE, "$nox_async_init", [QT_L], ["%rt"])
+    clo: str = new_temp(cg)
+    call(cg, clo, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", "8"])
+    store_l(cg, "%rt", clo)
+    tk: str = new_temp(cg)
+    sp: str = "$nox_async_spawn"
+    if pool:
+        sp = "$nox_async_spawn_pinned"
+    call(cg, tk, QT_L, sp, [QT_L, QT_L, QT_L], ["%rt", "$main_body", clo])
+    if pool:
+        call(cg, "", QT_NONE, "$nox_pool_main_spawn_workers", [QT_L, QT_L, QT_L], ["%rt", "0", "0"])
+    rr: str = new_temp(cg)
+    call(cg, rr, QT_W, "$nox_async_run_to_completion", [QT_L], ["%rt"])
+    dl: str = new_label(cg, "deadlock")
+    ol: str = new_label(cg, "no_deadlock")
+    jnz(cg, rr, dl, ol)
+    label(cg, dl)
+    call(cg, "", QT_NONE, "$nox_async_deadlock_abort", [QT_L], ["%rt"])
+    ret(cg, True, "0")
+    label(cg, ol)
+    call(cg, "", QT_NONE, "$nox_async_destroy_task", [QT_L, QT_L], ["%rt", tk])
+    call(cg, "", QT_NONE, "$nox_async_deinit", [QT_L], ["%rt"])
+    if pool:
+        call(cg, "", QT_NONE, "$nox_pool_main_join_and_destroy", [QT_L], ["%rt"])
+    else:
+        call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
+    ret(cg, True, "0")
+    func_end(cg)
+
 # `generateModuleWithMetaSinkSplit`in `$main` hazırlığı: gevşek deyimler (tanım/içe aktarma dışı üst düzey deyimler, kaynak sırasıyla), `use_async`
 # (`genMainAsync` yolu 4.7'de) ve `mn_qbe` (hosted QBE'de async ya da çoklu-işçi havuzu -> M:N paylaşımlı çalışma zamanı). 4.0'da gevşek deyim yalnız
 # `expr_stmt`tir: modül globali / `$nox_init_globals` dilimi (`stmtRunsInGlobalInit`, `main_plan`) gerektiren her deyim 4.6'ya dek kapsam dışıdır.
 def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     a: Ast = cg.a
-    if module_uses(cg, body, 0):
-        raise unsup(cg, "main:async")
-    cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and module_uses(cg, body, 1)
-    collect_module_globals(cg, body)
+    if not cg.mg_done:
+        collect_module_globals(cg, body)
+    # 4.7a: eşzamanlılık kullanan modül. Çoklu-işçi havuzunda (`wants_multicore_pool`) ve globalsiz eşzamansız modülde sınır geçişi dinamik değilse
+    # Zig paylaşım bariyerlerini (`dyn_classes`/`list_locks`/`owned_dict_reads`/`dyn_crossing`) temizler: `$main` yolları eşzamanlı olmayanla aynıdır.
+    if module_uses(cg, body, 0) and len(cg.mg_name) > 0:
+        # Eşzamansız modülde globaller: paylaşım biçimi (`sharedGlobalsKind`), `$main_body` dilimi ve havuz ginit/gdeinit sarmalayıcıları sonraki dilimde.
+        raise unsup(cg, "async:globals")
+    if cg.conc:
+        if module_uses(cg, body, 0) and not module_uses(cg, body, 1):
+            check_async_crossing(cg, body)
+        cg.conc = False
+    cg.spawn_ok = not spawn_before_main(cg, body)
     if len(cg.mg_name) > 0:
         # Zig `generateModule` globals varken `$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals` tanımlar (LLVM `declare` yok).
         cg.defined.append("nox_init_globals")
@@ -10918,6 +11331,18 @@ def collect_module_globals(cg: Cg, body: int) -> None:
         idx = idx + 1
     cg.mg_size = idx * FIELD_SLOT_SIZE
 
+def reset_module_globals(cg: Cg) -> None:
+    nm: list[str] = []
+    tt: list[TI] = []
+    of: list[int] = []
+    cg.mg_name = nm
+    cg.mg_ti = tt
+    cg.mg_off = of
+    cg.mg_set = Map2()
+    cg.mg_size = 0
+    cg.mg_last = 0
+    cg.mg_done = False
+
 # Modül globalinin indeksi (-1 = yok).
 def mg_find(cg: Cg, sym: int) -> int:
     e: int = m2_get(cg.mg_set, 0, sym)
@@ -11091,7 +11516,11 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     s: Snap = snap(cg)
     try:
         loose: list[int] = plan_main(cg, body, flags)
-        gen_main(cg, loose)
+        if module_uses(cg, body, 0):
+            cg.defined.append("main_body")
+            gen_main_async(cg, loose, module_uses(cg, body, 1))
+        else:
+            gen_main(cg, loose)
     except CgUnsupported:
         if cg.mode == 0:
             raise unsup(cg, cg.cur_why)

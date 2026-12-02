@@ -1,0 +1,9 @@
+# Kapsam dışı olmalı (4.7a): `$main`den önce üretilen bir işlev gövdesinde `spawn` var -> `spawn_wrap_<n>` sayacı Nox'ta bilinmez.
+async def one() -> int:
+    return 1
+
+async def two() -> int:
+    t: Task[int] = spawn one()
+    return await t + 1
+
+print(await spawn two())
