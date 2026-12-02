@@ -1,0 +1,117 @@
+# Selfhost 4.6c: üst düzey işlev gövdeleri (`genFunction`): parametre yuvaları, `return` (parametreyi/alanı döndürmek retain, döndürülen yerel
+# bırakılmaz), örtük `None` dönüşü, yerel bildirimle gölgelenen parametre, gövdede yeniden atanan yığın parametresi (girişte retain), işlev içinde
+# `raise <yerel>` (yayılımda o yerel bırakılmaz), çağrı sonrası istisna yayılımında yerellerin bırakılması, `try/except`, döngüler, liste/sözlük yerelleri, parametrenin alanına kaçan yerel (parametre kaçış özeti `cur_ps`).
+class Pt:
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+class Box:
+    def __init__(self, item: Pt) -> None:
+        self.item = item
+
+class BadArg(Exception):
+    def __init__(self, msg: str) -> None:
+        self.message = msg
+
+def zf_add(a: int, b: int) -> int:
+    return a + b
+
+def zf_ratio(a: float, b: float) -> float:
+    return a / b
+
+def zf_echo(s: str) -> str:
+    return s
+
+def zf_greet(name: str) -> str:
+    msg: str = "hi " + name
+    return msg
+
+def zf_bang(s: str) -> str:
+    s = s + "!"
+    return s
+
+def zf_first(xs: list[int]) -> int:
+    if len(xs) == 0:
+        return -1
+    return xs[0]
+
+def zf_sum(xs: list[int]) -> int:
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+def zf_shadow(xs: list[int]) -> int:
+    xs: list[int] = [7, 8]
+    return len(xs)
+
+def zf_count(d: dict[str, int], k: str) -> int:
+    if k in d:
+        return d[k]
+    return 0
+
+def zf_mk(x: int) -> Pt:
+    p: Pt = Pt(x, x * 2)
+    return p
+
+def zf_getx(p: Pt) -> int:
+    return p.x
+
+def zf_check(n: int) -> int:
+    if n < 0:
+        err: BadArg = BadArg("negative")
+        raise err
+    return n * 2
+
+def zf_wrap(n: int) -> int:
+    tag: str = "w" + str(n)
+    v: int = zf_check(n)
+    return v + len(tag)
+
+def zf_safe(n: int) -> int:
+    try:
+        return zf_check(n)
+    except BadArg as e:
+        print(e.message)
+        return 0
+
+def zf_put(b: Box, x: int) -> None:
+    p: Pt = Pt(x, x)
+    b.item = p
+
+def zf_rebind(b: Box, x: int) -> int:
+    p: Pt = Pt(x, x)
+    b = Box(Pt(1, 1))
+    b.item = p
+    return b.item.y
+
+def zf_log(s: str) -> None:
+    print(s)
+
+def zf_loop(n: int) -> int:
+    i: int = 0
+    acc: int = 0
+    while i < n:
+        acc = acc + i
+        i = i + 1
+    return acc
+
+print(zf_add(2, 3))
+print(zf_ratio(1.0, 4.0))
+print(zf_echo("e"))
+print(zf_greet("nox"))
+print(zf_bang("x"))
+print(zf_first([5, 6]))
+print(zf_sum([1, 2, 3]))
+print(zf_shadow([1]))
+print(zf_count({"a": 4}, "a"))
+print(zf_getx(zf_mk(3)))
+print(zf_wrap(4))
+print(zf_safe(-1))
+zz_box: Box = Box(Pt(0, 0))
+zf_put(zz_box, 9)
+print(zz_box.item.x)
+print(zf_rebind(zz_box, 4))
+zf_log("done")
+print(zf_loop(5))

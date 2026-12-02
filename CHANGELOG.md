@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.163] - 2026-12-02
+
+### Eklenenler
+- **Selfhost 4.6c — üst düzey işlev gövdeleri (Nox kod üreteci, `noxc-nightly`):** `registration.genFunction` birebir port: parametre yuvaları (yerel bildirimle gölgelenen parametre SON kayda yazılır), parametre kaçış özetiyle yığın/arena terfisi (`registerLocalStackSlots(body, params)`), satır içi siteler, `ownReassignedParams` (gövdede yeniden atanan yığın parametresi girişte retain), `return` (retain, dönüş tipine dönüşüm, `finally`/arena boşaltma, döndürülen yerel hariç bırakma, `after_return`), işlev bağlamında istisna yayılımı (yereller bırakılır, `raise <ad>` o adı hariç tutar — `emitExceptionCheckExcept`), örtük varsayılan dönüş. Kapsam dışı: metodlar, async/dekoratörlü işlevler, tüketen klonlar (`_c`), `defer`, iç içe `def`, işlev içi `spawn`, ödünç alan takma ad yerelleri.
+- Korpusta eşleşen işlev 78359 → 107156 (prelude/stdlib işlevleri dahil), fark 0 (iki backend). `cg_regress` `main m` kapısı `zf_*` işlevlerini zorunlu tutar. Fikstür `m_functions`. Mutasyon: 11 yeni (`fn-*`), 4 çapa onarıldı — toplam 576.
+
+### Düzeltilenler
+- **mobile CI (iOS simülatör):** `host_guard.c` iOS/simülatör arm64 nesnesinde de `<setjmp.h>` bulamıyordu (Android düzeltmesiyle aynı sebep; Android işi o geçene dek önce düşüyordu). Darwin arm64 `jmp_buf` (`int[48]`) ve `_setjmp`/`_longjmp` bildirimleri; `zig build mobile-rt-simulator` yerelde yeşil.
+
 ## [2.2.162] - 2026-12-02
 
 ### Değiştirilenler

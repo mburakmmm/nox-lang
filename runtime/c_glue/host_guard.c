@@ -27,6 +27,14 @@ extern int _setjmp(long *env);
 extern void _longjmp(long *env, int val) __attribute__((noreturn));
 #define NOX_SETJMP(b) _setjmp(b)
 #define NOX_LONGJMP(b) _longjmp((b), 1)
+#elif defined(__APPLE__) && defined(__aarch64__) && !defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+/* iOS/simülatör çalışma zamanı nesnesi de libc başlıksız derlenir. Darwin arm64 `jmp_buf` = `int[_JBLEN]`, `_JBLEN` = (14 + 8 + 2) * 2 = 48;
+ * `_setjmp`/`_longjmp` libSystem'dedir. macOS masaüstü başlıklı yoldan devam eder. */
+typedef int nox_jb[48];
+extern int _setjmp(int *env);
+extern void _longjmp(int *env, int val) __attribute__((noreturn));
+#define NOX_SETJMP(b) _setjmp(b)
+#define NOX_LONGJMP(b) _longjmp((b), 1)
 #else
 #include <setjmp.h>
 typedef jmp_buf nox_jb;

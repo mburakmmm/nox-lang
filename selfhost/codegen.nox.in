@@ -376,6 +376,11 @@ class Cg:
     in_gi: bool
     # 4.7b: eşzamansız globals sınıflaması başarılı (plan_main `async_globals_kind` sonrası).
     agk_ok: bool
+    # 4.6c: işlev gövdesi üretiliyor (`in_main` değil) ve dönüş tipi (`current_ret_info`).
+    in_fn: bool
+    fn_rti: TI
+    # `emitExceptionCheckExcept`in `except_name`i ("" = yok).
+    prop_exc: str
     # `idn_*` taramasında görülen `spawn` ifadeleri (sayaç başlangıcı).
     spawn_seen: int
 
@@ -523,6 +528,9 @@ class Cg:
         self.agk = 0
         self.in_gi = False
         self.agk_ok = False
+        self.in_fn = False
+        self.fn_rti = TI(0, 0)
+        self.prop_exc = ""
         self.spawn_seen = 0
 
 def unsup(cg: Cg, why: str) -> CgUnsupported:
@@ -2029,7 +2037,11 @@ def gen_raise(cg: Cg, e: int) -> None:
     call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])
     if moves:
         store_imm_l(cg, 0, cg.lv_slot[li])
+    # `emitExceptionCheckExcept(except_name)`: `raise <ad>` işlevi terk ederken o adı bırakmaz (sahiplik `nox_raise`e geçti).
+    if a.n[e] == {{T:Expr.identifier}}:
+        cg.prop_exc = ast_name(cg, e, 1)
     emit_exception_check(cg)
+    cg.prop_exc = ""
 
 # `genTry`: korumalı gövde (`current_catch_label` = dispatch), normal tamamlanmada `finally`, dispatch (`nox_exception_take` + etiket), yan tümceler
 # (alt sınıfsız sınıfta tek `ceql`; çıplak `except:` koşulsuz), bağlama (eski değer bırakılır, sınıf yan tümceye bağlanır) ya da dinamik bırakma, gövde +
@@ -4797,6 +4809,10 @@ def class_safe_for_stack(info: CI) -> bool:
 # `local_escape.registerLocalStackSlots` (`$main`: parametre yok): üst düzey `var_decl` adaylarını `classifyVarDecl` ile sınıflandırır ve
 # `materializeConstructSite` ile yuvaları/arenayı hemen üretir (GG.17 `alloc8` yuvası, GG.18/19 işlev arenası `nox_arena_create`).
 def register_local_stack_slots(cg: Cg, stmts: list[int]) -> None:
+    register_local_stack_slots_ps(cg, stmts, -1)
+
+# `registerLocalStackSlots(body, params)`: işlevde parametre kaçış özeti (`cur_ps`) ve sınıf parametreleri (`collectClassParams`).
+def register_local_stack_slots_ps(cg: Cg, stmts: list[int], ps: int) -> None:
     a: Ast = cg.a
     for i in range(len(stmts)):
         kn: int = a.n[stmts[i] + {{O:Stmt.kind}}]
@@ -4804,7 +4820,9 @@ def register_local_stack_slots(cg: Cg, stmts: list[int]) -> None:
             raise unsup(cg, "escape:analysis")
     body: int = ast_stmt_list(a, stmts)
     le: LE = LE(cg.pe)
-    cg.pe.cur_ps = -1
+    cg.pe.cur_ps = ps
+    if ps >= 0:
+        class_params(cg, ps, le.cn, le.cc)
     running: list[int] = cg.promo
     for i in range(len(stmts)):
         kn2: int = a.n[stmts[i] + {{O:Stmt.kind}}]
@@ -5021,6 +5039,13 @@ def emit_propagate_body(cg: Cg) -> None:
         # `$nox_init_globals` (`void`): yakalanmayan istisna programı sonlandırır.
         call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
         ret(cg, False, "")
+        return
+    if cg.in_fn:
+        # İşlev: boşaltmalar, yereller bırakılır, varsayılan dönüş (istisna çağırana yayılır).
+        drain_finally(cg)
+        drain_function_arena(cg)
+        release_all_locals_except(cg, cg.prop_exc)
+        default_ret(cg)
         return
     drain_finally(cg)
     drain_function_arena(cg)
@@ -5522,6 +5547,9 @@ def return_needs_retain(cg: Cg, e: int) -> bool:
 # `stmt.genStmts` `.return_stmt` + `inline_return_target`: sonuç yuvasına yaz, callee'nin kendi adlarını bırak, `inline_done`a atla.
 def gen_inline_return(cg: Cg, e: int) -> None:
     if not cg.inl_on:
+        if cg.in_fn:
+            gen_fn_return(cg, e)
+            return
         raise unsup(cg, "stmt:return")
     if e >= 0:
         v0: Val = gen_arg_for_target(cg, e, cg.inl_rti)
@@ -6461,12 +6489,18 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
 # `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
 # (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
 def release_all_locals(cg: Cg) -> None:
+    release_all_locals_except(cg, "")
+
+# `releaseAllLocalsExcept` (`exc`: döndürülen yerel; "" = yok).
+def release_all_locals_except(cg: Cg, exc: str) -> None:
     for i in range(len(cg.lv_name)):
         first: bool = True
         for j in range(i):
             if cg.lv_name[j] == cg.lv_name[i]:
                 first = False
         if not first:
+            continue
+        if exc != "" and cg.lv_name[i] == exc:
             continue
         li: int = lv_find(cg, cg.lv_name[i])
         if is_heap_managed(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "":
@@ -10493,7 +10527,7 @@ def gen_spawn(cg: Cg, e: int) -> Val:
     if a.n[callee] != {{T:Expr.identifier}}:
         raise unsup(cg, "spawn:callee")
     # `spawn_wrap_<n>` numarası modül sırasıyla artar: `$main`den önce üretilen gövdelerde `spawn` varsa sayaç Nox'ta bilinmez.
-    if not cg.spawn_ok:
+    if not cg.spawn_ok or cg.in_fn:
         raise unsup(cg, "spawn:counter")
     name: str = ast_name(cg, callee, 1)
     fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
@@ -10997,6 +11031,48 @@ def reset_fn_state(cg: Cg) -> None:
     cg.loop_fin = []
     cg.tc = 0
     cg.lc = 0
+    sk: list[int] = []
+    ss: list[str] = []
+    ak: list[int] = []
+    ah: list[str] = []
+    sn: list[str] = []
+    gn: list[str] = []
+    gh: list[str] = []
+    cg.st_key = sk
+    cg.st_slot = ss
+    cg.ar_key = ak
+    cg.ar_h = ah
+    cg.st_names = sn
+    cg.ga_names = gn
+    cg.ga_h = gh
+    cg.inl_on = False
+    cg.blk_ret = False
+    # Kapsam dışına düşen (yarıda kalan) bir önceki işlevin yığınları geri yüklenmez: döngü/sınır/önbellek durumu her girişte boşaltılır.
+    nn: list[str] = []
+    cg.nonneg = nn
+    cg.be_list = ""
+    cg.be_idx = ""
+    hb: list[str] = []
+    hi: list[str] = []
+    hv: list[Val] = []
+    cg.hr_base = hb
+    cg.hr_idx = hi
+    cg.hr_val = hv
+    s1: list[str] = []
+    s2: list[str] = []
+    s3: list[str] = []
+    s4: list[str] = []
+    cg.sl_name = s1
+    cg.sl_len = s2
+    cg.sl_asc = s3
+    cg.scan_names = s4
+    lb: list[str] = []
+    lcn: list[str] = []
+    cg.loop_brk = lb
+    cg.loop_cont = lcn
+    pc: list[str] = []
+    cg.pcs = pc
+    cg.rn_fresh = False
 
 def emit_globals_alloc(cg: Cg) -> str:
     blk: str = new_temp(cg)
@@ -11087,6 +11163,209 @@ def gen_globals_items(cg: Cg, body: int) -> None:
                 gen_nox_deinit_globals(cg)
         except CgUnsupported:
             cg.in_gi = False
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
+# ---- 4.6c: üst düzey işlev gövdeleri (`registration.genFunction`, `stmt.genStmts` `.return_stmt`, `emitPropagateBody` işlev dalı,
+# `ownReassignedParams`). Metodlar, async/dekoratörlü/generic şablon işlevler, tüketen klonlar (`_c`), `defer`, iç içe `def`, işlev içi `spawn` ve
+# ödünç alan takma ad yerelleri (`markBorrowedAliasLocals`) sonraki dilimlerde. ----
+# `return e` (satır içi olmayan): retain, dönüş tipine dönüşüm, `finally`/arena boşaltma, döndürülen yerel hariç yerellerin bırakılması, `ret`.
+def gen_fn_return(cg: Cg, e: int) -> None:
+    if e >= 0:
+        v0: Val = gen_arg_for_target(cg, e, cg.fn_rti)
+        cg.rn_fresh = v0.fresh
+        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):
+            emit_inline_retain(cg, v0.text, v0.heap)
+        elif is_spawn_rc(cg, v0.heap) and return_needs_retain(cg, e):
+            retain_non_arc(cg, v0.text, v0.heap)
+        cg.rn_fresh = False
+        v: Val = convert(cg, v0, cg.fn_rti.qt)
+        drain_finally(cg)
+        drain_function_arena(cg)
+        exc: str = ""
+        if cg.a.n[e] == {{T:Expr.identifier}}:
+            exc = ast_name(cg, e, 1)
+        release_all_locals_except(cg, exc)
+        ret(cg, True, v.text)
+    else:
+        drain_finally(cg)
+        drain_function_arena(cg)
+        release_all_locals_except(cg, "")
+        ret(cg, False, "")
+    label(cg, new_label(cg, "after_return"))
+
+# `markBorrowedAliasLocals` adayı var mı: salt-okur işlevde sınıf parametresinin alanından bildirilen yerel (`x: T = p.alan`). Nox'ta henüz yok.
+def has_param_attr_decl(cg: Cg, s: int, ps: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            ve: int = a.n[pay + {{O:VarDecl.value}}]
+            if a.n[ve] == {{T:Expr.attribute}}:
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if has_param_attr_decl(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), ps):
+                return True
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if has_param_attr_decl(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), ps):
+                    return True
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and has_param_attr_decl(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), ps):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if has_param_attr_decl(cg, sl_at(a, pay, {{O:WhileStmt.body}}), ps):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if has_param_attr_decl(cg, sl_at(a, pay, {{O:ForStmt.body}}), ps):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            return True
+    return False
+
+def body_has_kind(cg: Cg, s: int, kind: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == kind:
+            return True
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.if_stmt}}:
+            if body_has_kind(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), kind):
+                return True
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if body_has_kind(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), kind):
+                    return True
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and body_has_kind(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), kind):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if body_has_kind(cg, sl_at(a, pay, {{O:WhileStmt.body}}), kind):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if body_has_kind(cg, sl_at(a, pay, {{O:ForStmt.body}}), kind):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            if body_has_kind(cg, sl_at(a, pay, {{O:TryStmt.try_body}}), kind):
+                return True
+            xcs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                if body_has_kind(cg, sl_at(a, stmt_at(a, xcs, x), {{O:ExceptClause.body}}), kind):
+                    return True
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}} and body_has_kind(cg, sl_at(a, pay, {{O:TryStmt.finally_body}}), kind):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}} or tag == {{T:StmtKind.lowlevel_stmt}}:
+            return True
+    return False
+
+def gen_function(cg: Cg, fd: int) -> None:
+    a: Ast = cg.a
+    if a.n[fd + {{O:FuncDef.is_async}}] != 0:
+        raise unsup(cg, "fn:async")
+    if pky(sl_at(a, fd, {{O:FuncDef.decorators}})) > 0:
+        raise unsup(cg, "fn:decorated")
+    if not cg.ca_ok:
+        raise unsup(cg, "fn:analysis")
+    body: int = sl_at(a, fd, {{O:FuncDef.body}})
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if has_nested_fd(cg, body):
+        raise unsup(cg, "fn:nested-def")
+    if body_has_kind(cg, body, {{T:StmtKind.defer_stmt}}):
+        raise unsup(cg, "fn:defer")
+    name: str = fd_name(cg, fd)
+    j: int = ca_find(cg, cg.ca, name)
+    if j >= 0 and cg.ca.ro[j] and has_param_attr_decl(cg, body, ps):
+        raise unsup(cg, "fn:borrowed-alias")
+    reset_fn_state(cg)
+    cg.promo = [0]
+    cg.in_fn = True
+    rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+    cg.fn_rti = rt
+    for k in range(pky(ps)):
+        p: int = stmt_at(a, ps, k)
+        pt: TI = resolve_type(cg, a.n[p + {{O:Param.type_expr}}])
+        if pt.fixed >= 0:
+            raise unsup(cg, "fn:fixed-param")
+        lv_add(cg, ast_name(cg, p, {{O:Param.name}}), pt.qt, pt.heap)
+        cg.lv_ti[len(cg.lv_ti) - 1] = pt
+        cg.lv_param[len(cg.lv_param) - 1] = True
+    stmts: list[int] = []
+    for i in range(pky(body)):
+        stmts.append(stmt_at(a, body, i))
+    for i in range(len(stmts)):
+        collect_local_stmt(cg, stmts[i])
+    mark_move_sites(cg, body)
+    func_header_start(cg, rt.qt, "$" + user_fn_name(cg, name))
+    func_param(cg, QT_L, "%rt", True)
+    for k in range(pky(ps)):
+        p2: int = stmt_at(a, ps, k)
+        func_param(cg, cg.lv_qt[k], "%p_" + ast_name(cg, p2, {{O:Param.name}}), False)
+    func_header_end(cg)
+    sv_ps: int = cg.pe.cur_ps
+    register_local_stack_slots_ps(cg, stmts, ps)
+    cg.pe.cur_ps = sv_ps
+    alloc_local_slots(cg)
+    prepare_inline_sites(cg, stmts)
+    # Parametre yerel bildirimle gölgelenirse Zig `vars` SON kaydı tutar: parametre değeri o yuvaya yazılır.
+    for k in range(pky(ps)):
+        pk_: int = lv_find(cg, cg.lv_name[k])
+        store(cg, cg.lv_qt[pk_], "%p_" + cg.lv_name[k], cg.lv_slot[pk_])
+    # `ownReassignedParams`: gövdede yeniden atanan yığın parametresi girişte retain edilip sahipli yerele çevrilir.
+    rs: list[str] = []
+    collect_reassigned(cg, body, rs)
+    for k in range(pky(ps)):
+        if not str_in(rs, cg.lv_name[k]):
+            continue
+        q: int = lv_find(cg, cg.lv_name[k])
+        if not cg.lv_param[q] or not is_heap_managed(cg.lv_heap[q]) or cg.lv_ga[q] != "" or cg.lv_stk[q]:
+            continue
+        t: str = new_temp(cg)
+        load(cg, t, cg.lv_qt[q], cg.lv_qt[q], cg.lv_slot[q])
+        emit_inline_retain(cg, t, cg.lv_heap[q])
+        cg.lv_param[q] = False
+    for i in range(len(stmts)):
+        cg.sib = stmts
+        cg.sib_i = i
+        gen_stmt(cg, stmts[i])
+        if cg.blk_ret:
+            cg.blk_ret = False
+            break
+    drain_function_arena(cg)
+    release_all_locals(cg)
+    label(cg, new_label(cg, "fn_end"))
+    default_ret(cg)
+    func_end(cg)
+    cg.in_fn = False
+
+# Modül işlevleri (`genFunction`): generic şablonlar hariç üst düzey `def`ler + denetleyici örneklemeleri; her biri kendi anlık görüntüsüyle.
+def gen_functions(cg: Cg, body: int) -> None:
+    a: Ast = cg.a
+    if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and not cg.agk_ok:
+        cg.why.append("fn:async-share")
+        return
+    fds: list[int] = []
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}} and not is_generic_fn(cg, a.n[kn + 1]):
+            fds.append(a.n[kn + 1])
+    for j in range(len(cg.ck.inst_fds)):
+        fds.append(cg.ck.inst_fds[j])
+    for k in range(len(fds)):
+        s: Snap = snap(cg)
+        try:
+            gen_function(cg, fds[k])
+        except CgUnsupported:
+            cg.in_fn = False
+            cg.inl_on = False
+            cg.blk_ret = False
             if cg.mode == 0:
                 raise unsup(cg, cg.cur_why)
             restore(cg, s)
@@ -11894,6 +12173,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     # 4.6b: globals sentetikleri `$main`den bağımsız (Zig onları işlevlerden önce üretir; karşılaştırma işlev adıyla).
     if cg.mg_done and len(cg.mg_name) > 0:
         gen_globals_items(cg, body)
+    gen_functions(cg, body)
     drain_list_releases(cg)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:

@@ -105,8 +105,8 @@ for s in 1 2 3 4; do
   add_job "seam $s" "$BIN cg-diff seam $((N * 20)) $s"
 done
 for bk in qbe llvm; do
-  # 4.6b/4.7: `$main_body` (async) ve globals sentetikleri (`$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals`, havuz ginit/gdeinit) da zorunlu.
-  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --expect main --expect main_body --expect 'nox_*_globals' --expect nox_globals_alloc --expect 'main_pool_g*' --backend $bk tests/fixtures/cg_main/m_*.nox"
+  # 4.6b/4.6c/4.7: `$main_body` (async), `zf_*` işlev gövdeleri (4.6c) ve globals sentetikleri (`$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals`, havuz ginit/gdeinit) da zorunlu.
+  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --expect main --expect main_body --expect 'nox_*_globals' --expect nox_globals_alloc --expect 'main_pool_g*' --expect 'zf_*' --backend $bk tests/fixtures/cg_main/m_*.nox"
   add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/u_*.nox"
   # 4.2a: sınıf makinesi (release + vtable + sınıf adı/release dispatch + List_*_release) — sınıf fixture'ları + prelude (her dosyada).
   add_job "class $bk" "$BIN cg-diff ir --per-fn --summary $CLASS_EXPECT --backend $bk tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"

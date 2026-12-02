@@ -214,7 +214,7 @@ MUTANTS = [
     ("an-inl-loop", CG, "        else:\n            return -1\n    return total", "        else:\n            total = total + 1\n    return total"),
     ("an-inl-mnr", CG, "if j < 0 or ca.rec[j] or not ca.mnr[j]:", "if j < 0 or ca.rec[j]:"),
     ("an-inl-rec", CG, "if j < 0 or ca.rec[j] or not ca.mnr[j]:", "if j < 0 or not ca.mnr[j]:"),
-    ("an-fns-generic", CG, "and not is_generic_fn(cg, a.n[kn + 1]):", ":"),
+    ("an-fns-generic", CG, "elif a.n[kn] == 7 and not is_generic_fn(cg, a.n[kn + 1]):", "elif a.n[kn] == 7:"),
     ("an-inst-fns", CG, "        m2_put(fns, 0, str_sym(cg, fd_name(cg, ck.inst_fds[j])), 1)\n", "        pass\n"),
     ("an-put-first", CG, "        ca.fis[j] = fi\n        return", "        return"),
     ("an-init-flag", CG, 'FI(sym, ctx != "" and fd_name(cg, fd) == "__init__")', "FI(sym, False)"),
@@ -242,7 +242,7 @@ MUTANTS = [
     ("inl-param-zero", CG, "    if is_heap_managed(heap) and not is_param:\n", "    if is_heap_managed(heap):\n"),
     ("inl-ret-store", CG, "            store(cg, cg.inl_rqt, v.text, cg.inl_rslot)", "            pass"),
     ("inl-ret-except", CG, "        release_named_locals_except(cg, cg.inl_owned, exc)", "        release_named_locals_except(cg, cg.inl_owned, \"\")"),
-    ("inl-ret-retain", CG, "        cg.rn_fresh = v0.fresh\n        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):", "        cg.rn_fresh = v0.fresh\n        if False:"),
+    ("inl-ret-retain", CG, "        cg.rn_fresh = v0.fresh\n        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False", "        cg.rn_fresh = v0.fresh\n        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False"),
     ("inl-pin", CG, "        pin: bool = s.p_heap[i] == HK_STR and always_pinned_str(cg, stmt_at(a, args, i), 0)", "        pin: bool = False"),
     ("inl-pin-depth", CG, "    if depth > 2:\n        return False", "    if depth > 0:\n        return False"),
     ("inl-blk-ret", CG, "            cg.blk_ret = False\n            return", "            cg.blk_ret = False"),
@@ -562,9 +562,9 @@ MUTANTS = [
     ('ih-cs-classify', CG, '        cand: int = classify_var_decl(cg, le, body, i, vd, cg.promo)', '        cand: int = -1'),
     ('ih-apm', CG, '                    cg.apm.append(mk)\n                    mvd = True', '                    mvd = True'),
     ('ih-moved-release', CG, '        release_value_if_set(cg, cur, s.p_ti[i])\n', '        pass\n'),
-    ('ih-mark', CG, '    mark_move_sites(cg, body)\n', ''),
+    ('ih-mark', CG, '    apm_n: int = len(cg.apm)\n    mark_move_sites(cg, body)\n', '    apm_n: int = len(cg.apm)\n'),
     ('ih-rel-stk', CG, '        if cg.lv_param[li] or cg.lv_ga[li] != "" or cg.lv_stk[li]:', '        if cg.lv_param[li]:'),
-    ('ih-ret-retain', CG, '        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)', '        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)'),
+    ('ih-ret-retain', CG, '        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False\n        v: Val = convert(cg, v0, cg.inl_rqt)', '        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)\n        cg.rn_fresh = False\n        v: Val = convert(cg, v0, cg.inl_rqt)'),
     ('ih-loc-ti', CG, '        cg.lv_ti[k] = s.l_ti[i]\n', '        pass\n'),
     ('ih-move-store', CG, '                store_imm_l(cg, 0, cg.lv_slot[li])\n                mc_invalidate_slot(cg, cg.lv_slot[li])\n                return v', '                return v'),
     # 4.5 (v2.2.150): istisnalar (`genRaise`/`genTry`/`drainFinally*`/`runDetachedFinally`, `emitPropagateBody` dispatch dalı).
@@ -661,4 +661,20 @@ MUTANTS = [
     ('gi-alloc-set', CG, '    call(cg, "", QT_NONE, "$nox_globals_set", [QT_L, QT_L], ["%rt", blk])\n', ''),
     ('gi-default-ret', CG, '    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)\n    default_ret(cg)', '    call(cg, "", QT_NONE, "$nox_out_of_memory", nq, nt)\n    ret(cg, True, "0")'),
     ('gi-deinit-order', CG, '    gi: int = len(cg.mg_name)\n    while gi > 0:\n        gi = gi - 1\n', '    gi: int = -1\n    while gi + 1 < len(cg.mg_name):\n        gi = gi + 1\n'),
+    # 4.6c (üst düzey işlev gövdeleri): parametre yuvaları (gölgelenmiş parametre dahil), yeniden atanan yığın parametresinin girişte retain'i, `return`
+    # (retain, döndürülen yerel hariç bırakma, `after_return`), işlev bağlamında istisna yayılımı (`raise <yerel>` hariç tutma), örtük varsayılan dönüş,
+    # parametre tipleri, parametre kaçış özeti. Eklenmedi: işlev girişinde yığın/önbellek durumunun sıfırlanması (yalnız kapsam dışına düşen bir önceki
+    # işlevden sonra görünür; korpus kapısı yakalar), `cur_ps` (parametre kaçış özetinin parametre kümesi: tek-yazım çözümünü parametrelerde keser;
+    # fikstürle ayırt edici örnek kurulamadı, korpus kapısı kapsar).
+    ('fn-param-store', CG, '        store(cg, cg.lv_qt[pk_], "%p_" + cg.lv_name[k], cg.lv_slot[pk_])\n', '        pass\n'),
+    ('fn-shadow', CG, '        pk_: int = lv_find(cg, cg.lv_name[k])', '        pk_: int = k'),
+    ('fn-own-retain', CG, '        emit_inline_retain(cg, t, cg.lv_heap[q])\n        cg.lv_param[q] = False', '        cg.lv_param[q] = False'),
+    ('fn-ret-retain', CG, '        if is_heap_managed(v0.heap) and return_needs_retain(cg, e):\n            emit_inline_retain(cg, v0.text, v0.heap)\n        elif is_spawn_rc(cg, v0.heap) and return_needs_retain(cg, e):\n            retain_non_arc', '        if False:\n            emit_inline_retain(cg, v0.text, v0.heap)\n        elif is_spawn_rc(cg, v0.heap) and return_needs_retain(cg, e):\n            retain_non_arc'),
+    ('fn-ret-except', CG, '            exc = ast_name(cg, e, 1)\n        release_all_locals_except(cg, exc)\n        ret(cg, True, v.text)', '            pass\n        release_all_locals_except(cg, exc)\n        ret(cg, True, v.text)'),
+    ('fn-after-return', CG, '    label(cg, new_label(cg, "after_return"))\n', ''),
+    ('fn-prop-exc', CG, '        release_all_locals_except(cg, cg.prop_exc)\n', '        release_all_locals_except(cg, "")\n'),
+    ('fn-prop-release', CG, '        release_all_locals_except(cg, cg.prop_exc)\n', ''),
+    ('fn-raise-exc', CG, '        cg.prop_exc = ast_name(cg, e, 1)\n', '        pass\n'),
+    ('fn-default-ret', CG, '    label(cg, new_label(cg, "fn_end"))\n    default_ret(cg)\n    func_end(cg)\n    cg.in_fn = False', '    label(cg, new_label(cg, "fn_end"))\n    ret(cg, False, "")\n    func_end(cg)\n    cg.in_fn = False'),
+    ('fn-param-qt', CG, '        func_param(cg, cg.lv_qt[k], "%p_" + ast_name(cg, p2, 0), False)', '        func_param(cg, QT_L, "%p_" + ast_name(cg, p2, 0), False)'),
 ]
