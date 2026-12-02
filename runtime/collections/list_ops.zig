@@ -201,7 +201,7 @@ pub export fn nox_list_move_last(list: ?*anyopaque, idx: i64, esz_i: i64) void {
     var tmp: [8]u8 = undefined;
     const d = dat(base);
     @memcpy(tmp[0..esz], d[(n - 1) * esz ..][0..esz]);
-    std.mem.copyBackwards(u8, d[(pos + 1) * esz ..][0 .. (n - 1 - pos) * esz], d[pos * esz ..][0 .. (n - 1 - pos) * esz]);
+    @memmove(d[(pos + 1) * esz ..][0 .. (n - 1 - pos) * esz], d[pos * esz ..][0 .. (n - 1 - pos) * esz]); // v2.2.156: tek memmove
     @memcpy(d[pos * esz ..][0..esz], tmp[0..esz]);
 }
 
@@ -213,7 +213,8 @@ pub export fn nox_list_remove_at(list: ?*anyopaque, idx_i: i64, esz_i: i64) void
     const n = hdrLen(base);
     const idx: usize = @intCast(idx_i);
     if (idx >= n) return;
-    if (idx + 1 < n) std.mem.copyForwards(u8, dat(base)[idx * esz ..][0 .. (n - 1 - idx) * esz], dat(base)[(idx + 1) * esz ..][0 .. (n - 1 - idx) * esz]);
+    // v2.2.156: tek `memmove` (eskiden bayt bayt `copyForwards` döngüsü: `pop(0)` Python'dan ~11× yavaştı).
+    if (idx + 1 < n) @memmove(dat(base)[idx * esz ..][0 .. (n - 1 - idx) * esz], dat(base)[(idx + 1) * esz ..][0 .. (n - 1 - idx) * esz]);
     setLen(base, n - 1);
 }
 
@@ -375,6 +376,37 @@ test "nox_list_ops: copy/concat/repeat/slice/reverse/move_last/remove_at (int el
     try std.testing.expectEqual(@as(i64, 99), rd.at(m, 1));
     try std.testing.expectEqual(@as(i64, 2), rd.at(m, 2));
     try std.testing.expectEqual(@as(i64, 4), rd.at(m, 4));
+}
+
+test "v2.2.156: remove_at/move_last memmove — öndan/sondan, 1/4/8 bayt elemanlar sırayı korur" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    inline for (.{ u8, u32, u64 }) |T| {
+        const esz = @sizeOf(T);
+        const n = 37;
+        const l = newList(rt, n, esz);
+        defer testFreeEsz(rt, l, esz);
+        const b: [*]u8 = @ptrCast(l);
+        for (0..n) |i| @as(*align(1) T, @ptrCast(dat(b) + i * esz)).* = @intCast(i);
+        nox_list_remove_at(l, 0, esz); // pop(0)
+        nox_list_remove_at(l, n - 2, esz); // pop() (son)
+        nox_list_remove_at(l, 10, esz); // ortadan (eski 11)
+        try std.testing.expectEqual(@as(usize, n - 3), hdrLen(b));
+        var want: T = 1;
+        for (0..n - 3) |i| {
+            if (want == 11) want += 1;
+            try std.testing.expectEqual(want, @as(*align(1) const T, @ptrCast(dat(b) + i * esz)).*);
+            want += 1;
+        }
+        nox_list_remove_at(l, @intCast(n), esz); // aralık dışı: değişmez
+        try std.testing.expectEqual(@as(usize, n - 3), hdrLen(b));
+        // move_last öne: son eleman (35) 0. konuma, geri kalanlar bir kayar
+        nox_list_move_last(l, 0, esz);
+        try std.testing.expectEqual(@as(T, 35), @as(*align(1) const T, @ptrCast(dat(b))).*);
+        try std.testing.expectEqual(@as(T, 1), @as(*align(1) const T, @ptrCast(dat(b) + esz)).*);
+        try std.testing.expectEqual(@as(T, 34), @as(*align(1) const T, @ptrCast(dat(b) + (n - 4) * esz)).*);
+    }
 }
 
 test "v1.154.0: nox_list_empty/nox_list_push büyür, bayt genişlikleri doğru" {

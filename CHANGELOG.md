@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.156] - 2026-12-02
+
+### Değiştirilenler
+- **Perf: `list.pop(0)`/`pop(i)`/`del`/`remove`/`insert` (runtime):** `nox_list_remove_at`/`nox_list_move_last` kuyruğu bayt bayt döngü yerine tek `memmove` ile kaydırır — `pop0` 20k: ~31× hızlı, C ile aynı, Python'dan hızlı.
+- **Perf: `list[int]`/`list[float]`.sort() (runtime):** yerinde MSD radix (tahsis yok); `int` ~3.5×, `float` ~2.9× hızlı (500k), C `qsort`tan hızlı. NaN ya da `0.0`/`-0.0` karışık `float` listesi eski kararlı yolda kalır; sonuçlar Python ile birebir. `list[str]` kararlı kalır, karşılaştırıcı 8 baytlık bloklarla (~1.3×). ABI/imzalar değişmedi. Golden `list_sort_pop_large` + runtime birim testleri (spec §3.588).
 ## [2.2.155] - 2026-12-02
 
 ### Değiştirilenler

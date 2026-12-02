@@ -1,0 +1,72 @@
+# v2.2.156: büyük listelerde radix sıralama (int/float), kararlı str sıralama, memmove'lu pop(0)/insert(0).
+seed: int = 987654321
+xs: list[int] = []
+i: int = 0
+while i < 3000:
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    if i % 7 == 0:
+        xs.append(-seed * 4096)
+    else:
+        xs.append(seed % 1000 - 500)
+    i = i + 1
+xs.append(9223372036854775807)
+xs.append(-9223372036854775807 - 1)
+xs.sort()
+ok: bool = True
+i = 1
+while i < len(xs):
+    if xs[i - 1] > xs[i]:
+        ok = False
+    i = i + 1
+acc: int = 0
+i = 0
+while i < len(xs):
+    acc = (acc * 31 + (xs[i] & 0xFFFFFF)) % 1000000007
+    i = i + 1
+print(ok, xs[0], xs[1], xs[1500], xs[len(xs) - 1], acc)
+
+fs: list[float] = []
+i = 0
+while i < 2000:
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    fs.append(float(seed % 20001 - 10000) / 8.0)
+    i = i + 1
+fs.sort()
+fok: bool = True
+fsum: float = 0.0
+i = 1
+while i < len(fs):
+    if fs[i - 1] > fs[i]:
+        fok = False
+    i = i + 1
+i = 0
+while i < len(fs):
+    fsum = fsum + fs[i] * float(i % 13)
+    i = i + 1
+print(fok, fs[0], fs[999], fs[1999], fsum)
+
+ws: list[str] = []
+i = 0
+while i < 1500:
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    ws.append("k_" + str(seed % 500) + "_suffix_long")
+    i = i + 1
+ws.sort()
+wok: bool = True
+i = 1
+while i < len(ws):
+    if ws[i - 1] > ws[i]:
+        wok = False
+    i = i + 1
+print(wok, ws[0], ws[750], ws[1499])
+
+ps: list[str] = []
+i = 0
+while i < 400:
+    ps.insert(0, "p" + str(i))
+    i = i + 1
+total: int = 0
+first: str = ps.pop(0)
+while len(ps) > 0:
+    total = total + len(ps.pop(0))
+print(first, total)
