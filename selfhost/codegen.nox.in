@@ -404,6 +404,10 @@ class Cg:
     # 4.7a: `spawn_wrapper_counter` (`$main`de) ve sayacın bilinirliği (önceki gövdelerde `spawn` yok).
     spawn_n: int
     spawn_ok: bool
+    # Tur I: bekleyen `spawn_wrap_<n>` sarmalayıcıları (`spawn_wrappers`): numara, hedef `FuncDef`, hedef sembol.
+    spw_n: list[int]
+    spw_fd: list[int]
+    spw_tgt: list[str]
     mg_done: bool
     # 4.7b: eşzamansız globals paylaşım biçimi (0 = `none`, 1 = `shared_block`).
     agk: int
@@ -611,6 +615,9 @@ class Cg:
         self.mp_b = []
         self.spawn_n = 0
         self.spawn_ok = False
+        self.spw_n = []
+        self.spw_fd = []
+        self.spw_tgt = []
         self.mg_done = False
         self.agk = 0
         self.in_gi = False
@@ -2704,6 +2711,50 @@ def gen_parse_or_raise(cg: Cg, ae: int, v: Val, valid_fn: str, conv_fn: str, rq:
     call(cg, rt_, rq, "$" + conv_fn, [QT_L], [v.text])
     return val_s(rt_, rq)
 
+# Tur I: `calls.zig` `__nox_reflect_*` yerleşikleri — `$__nox_reflect_*(rt, l...)` doğrudan çağrısı (argümanlar `l`). Sabit imzalılar arite denetler;
+# meta olanlar (`reflectMetaResult`) her ariteyi geçirir. Sonuç: `str` (pinned tablo dizesi), `w` (bool) ya da `closure` (taze tutamaç).
+REFLECT_FIXED_NAMES: list[str] = ["__nox_reflect_decorator_count", "__nox_reflect_decorator_target_name", "__nox_reflect_decorator_name", "__nox_reflect_decorator_arg_count", "__nox_reflect_decorator_arg", "__nox_reflect_decorator_arg_kind", "__nox_reflect_decorator_arg_int", "__nox_reflect_decorator_arg_bool", "__nox_reflect_decorator_arg_list_len", "__nox_reflect_decorator_arg_list_item", "__nox_reflect_decorator_is_handler", "__nox_reflect_decorator_handler"]
+REFLECT_FIXED_ARGC: list[int] = [0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 1, 1]
+REFLECT_FIXED_HEAP: list[int] = [0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 7]
+REFLECT_FIXED_BOOL: list[bool] = [False, False, False, False, False, False, False, True, False, False, True, False]
+REFLECT_META_STR: list[bool] = [False, True, False, True, True, True, False, True, False, True, True]
+
+def gen_reflect_builtin(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    heap: int = HK_NONE
+    rq: int = QT_L
+    fi: int = -1
+    for k in range(len(REFLECT_FIXED_NAMES)):
+        if REFLECT_FIXED_NAMES[k] == name:
+            fi = k
+    if fi >= 0:
+        if pky(args) != REFLECT_FIXED_ARGC[fi]:
+            raise unsup(cg, "call:builtin-arity")
+        heap = REFLECT_FIXED_HEAP[fi]
+        if REFLECT_FIXED_BOOL[fi]:
+            rq = QT_W
+    else:
+        mi: int = -1
+        for k in range(len(REFLECT_META_NAMES)):
+            if REFLECT_META_NAMES[k] == name:
+                mi = k
+        if mi < 0:
+            raise unsup(cg, "call:builtin:" + name)
+        if REFLECT_META_STR[mi]:
+            heap = HK_STR
+    qs: list[int] = [QT_L]
+    ts: list[str] = ["%rt"]
+    for i in range(pky(args)):
+        v: Val = gen_expr(cg, stmt_at(a, args, i))
+        qs.append(QT_L)
+        ts.append(v.text)
+    r: str = new_temp(cg)
+    call(cg, r, rq, "$" + name, qs, ts)
+    if heap == HK_NONE:
+        return val_s(r, rq)
+    return Val(r, QT_L, heap)
+
 def gen_call(cg: Cg, c: int) -> Val:
     a: Ast = cg.a
     callee: int = a.n[c + {{O:Call.callee}}]
@@ -2755,6 +2806,46 @@ def gen_call(cg: Cg, c: int) -> Val:
         return gen_nox_hash(cg, c)
     if name == "__nox_bind_method":
         return gen_bind_method(cg, c)
+    if str_starts(name, "__nox_reflect_"):
+        return gen_reflect_builtin(cg, c, name)
+    if name == "sizeof" or name == "alignof" or name == "offsetof":
+        # Tur I: derleme anı sabitleri (`usize`): sınıfın `total_size`ı / 8, skalerin depolama boyutu; `offsetof(C, "alan")` alan ofseti.
+        sza: int = call_args_plain(cg, c)
+        n0: int = 0
+        if name == "offsetof":
+            if pky(sza) != 2 or a.n[stmt_at(a, sza, 0)] != {{T:Expr.identifier}} or a.n[stmt_at(a, sza, 1)] != {{T:Expr.string_lit}}:
+                raise unsup(cg, "call:builtin-arity")
+            oci: int = ci_find(cg, ast_name(cg, stmt_at(a, sza, 0), 1))
+            if oci < 0:
+                raise unsup(cg, "offsetof:class")
+            ofi: int = ci_field(cg.cis[oci], ast_name(cg, stmt_at(a, sza, 1), 1))
+            if ofi < 0:
+                raise unsup(cg, "offsetof:field")
+            n0 = cg.cis[oci].f_off[ofi]
+        else:
+            if pky(sza) != 1 or a.n[stmt_at(a, sza, 0)] != {{T:Expr.identifier}}:
+                raise unsup(cg, "call:builtin-arity")
+            sti: TI = resolve_simple_name(cg, ast_name(cg, stmt_at(a, sza, 0), 1))
+            if sti.heap == HK_CLASS:
+                n0 = 8
+                if name == "sizeof":
+                    n0 = cg.cis[ci_find(cg, sti.cls)].total_size
+            else:
+                n0 = storage_size(sti.qt, sti.fixed)
+        szv: Val = val_s(str(n0), QT_L)
+        szv.fixed = fik_index("usize")
+        return szv
+    if name == "ffi_box":
+        # Tur I: kapanışı `{rt, closure+1}` kutusuna sarar; geçici argümanın çağrı referansı bırakılır.
+        fba: int = call_args_plain(cg, c)
+        if pky(fba) != 1:
+            raise unsup(cg, "call:builtin-arity")
+        fbe: int = stmt_at(a, fba, 0)
+        fbv: Val = gen_expr(cg, fbe)
+        fbr: str = new_temp(cg)
+        call(cg, fbr, QT_L, "$nox_cb_box_new", [QT_L, QT_L], ["%rt", fbv.text])
+        release_if_temporary(cg, fbe, fbv)
+        return val_s(fbr, QT_L)
     if is_call_builtin(name):
         raise unsup(cg, "call:builtin:" + name)
     if ci_find(cg, name) >= 0:
@@ -4921,9 +5012,7 @@ def gen_field_read_parts(cg: Cg, oe: int, fname: str) -> Val:
         dv.fixed = ft.fixed
         dv.fresh = True
         return dv
-    # Tur A: sözlük ve görev/kanal alanları da düz yükleme (`genFieldRead` türden bağımsız); kapanış/kutulu alanlar kapsam dışı.
-    if ft.heap == HK_CLOSURE or ft.heap == HK_BOXED or ft.heap == HK_TASK_LOCAL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TYPED_PTR:
-        raise unsup(cg, "field:heap-kind:" + str(ft.heap))
+    # Tur A/I: `genFieldRead` türden bağımsız düz yükleme (kapanış alanı `func_sig`ini taşır).
     addr: str = new_temp(cg)
     op2imm(cg, addr, QT_L, "add", obj.text, info.f_off[fi])
     res: str = new_temp(cg)
@@ -5155,6 +5244,17 @@ def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
         # İç içe boş değişmez (`{"a": []}`): sözlüğün değer tipi değer değişmezlerine hedef olur.
         if t.di >= 0 and cg.dis[t.di].val_ti >= 0:
             return gen_dict_lit(cg, ps, cg.dis[t.di].val_ti)
+    # Tur I: `[None]` (üreteç hücresi) ve iç içe boş değişmez (`[[], [1]]`): hedefin eleman tipi elemanlara hedef olur.
+    if a.n[e] == {{T:Expr.list_lit}} and t.heap == HK_LIST and t.eh >= 0:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        if pky(el) > 0:
+            all_none: bool = True
+            for i in range(pky(el)):
+                if a.n[stmt_at(a, el, i)] != {{T:Expr.none_lit}}:
+                    all_none = False
+            ei: EH = cg.ehs[t.eh]
+            if all_none or (literal_has_empty_exact(cg, e) and (ei.heap == HK_LIST or ei.heap == HK_DICT)):
+                return gen_list_lit_hint(cg, el, e, ti_of_eh(cg, t.eh), True)
     v0: Val = gen_expr(cg, e)
     # FF.6.4: kutulu Optional-ilkel hedefe çıplak skaler yeni kutuya yazılır (zaten kutuluysa olduğu gibi).
     if t.heap == HK_BOXED and v0.heap != HK_BOXED:
@@ -5175,6 +5275,39 @@ def gen_empty_list_lit(cg: Cg, t: TI, ga: str) -> Val:
     v.sa = ga != ""
     return v
 
+# `literalHasEmpty` (Zig birebir: dolu sözlük yalnız boş değer değişmezi içeriyorsa).
+def literal_has_empty_exact(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    if a.n[e] == {{T:Expr.list_lit}}:
+        el: int = pk(a.n[e + 1], a.n[e + 2])
+        if pky(el) == 0:
+            return True
+        for i in range(pky(el)):
+            if literal_has_empty_exact(cg, stmt_at(a, el, i)):
+                return True
+        return False
+    if a.n[e] == {{T:Expr.dict_lit}}:
+        ps: int = pk(a.n[e + 1], a.n[e + 2])
+        if pky(ps) == 0:
+            return True
+        for i in range(pky(ps)):
+            if literal_has_empty_exact(cg, a.n[stmt_at(a, ps, i) + {{O:DictPair.value}}]):
+                return True
+        return False
+    return False
+
+# `ElemHeapInfo` -> eleman hedef `TypeInfo`su (`qtype = l`).
+def ti_of_eh(cg: Cg, ehi: int) -> TI:
+    ei: EH = cg.ehs[ehi]
+    t: TI = TI(QT_L, ei.heap)
+    t.cls = ei.cls
+    t.elem_qt = ei.elem_qt
+    t.eh = ei.nested
+    t.elem_is_str = ei.elem_is_str
+    t.di = ei.di
+    t.fs = ei.fs
+    return t
+
 def literal_has_empty(cg: Cg, e: int) -> bool:
     a: Ast = cg.a
     if a.n[e] == {{T:Expr.list_lit}}:
@@ -5191,25 +5324,36 @@ def literal_has_empty(cg: Cg, e: int) -> bool:
 
 # `key`: değişmezin ifade düğümü (`stack_construct_sites`/`arena_local_construct_sites` anahtarı).
 def gen_list_lit(cg: Cg, el: int, key: int) -> Val:
+    return gen_list_lit_hint(cg, el, key, TI(QT_NONE, HK_NONE), False)
+
+# Tur I: `genListLitHint` — `has_hint` iken her eleman `genExprForTarget(el, hint)` ile üretilir (iç boş değişmezler hedef tipten).
+def gen_list_lit_hint(cg: Cg, el: int, key: int, hint: TI, has_hint: bool) -> Val:
     a: Ast = cg.a
     n: int = pky(el)
     if n == 0:
         raise unsup(cg, "list:empty-no-target")
-    for i in range(n):
-        if literal_has_empty(cg, stmt_at(a, el, i)):
-            raise unsup(cg, "list:nested-empty")
+    if not has_hint:
+        for i in range(n):
+            if literal_has_empty_exact(cg, stmt_at(a, el, i)):
+                raise unsup(cg, "list:nested-empty")
     vals: list[Val] = []
     for i in range(n):
         e: int = stmt_at(a, el, i)
-        v0: Val = gen_expr(cg, e)
-        if v0.heap != HK_NONE and v0.heap != HK_STR and v0.heap != HK_CLASS and v0.heap != HK_LIST:
+        v0: Val = val_s("0", QT_L)
+        if has_hint:
+            v0 = gen_expr_for_ti(cg, e, hint)
+        else:
+            v0 = gen_expr(cg, e)
+        if v0.heap != HK_NONE and v0.heap != HK_STR and v0.heap != HK_CLASS and v0.heap != HK_LIST and v0.heap != HK_CLOSURE and v0.heap != HK_DICT:
             raise unsup(cg, "list:elem-kind")
         vals.append(retain_if_aliasing(cg, e, v0))
     first: Val = vals[0]
     eq: int = elem_storage_qt(first.qt, first.fixed, first.heap)
     eh: int = -1
-    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR:
-        eh = eh_of(cg, val_ti(first))
+    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR or first.heap == HK_CLOSURE or first.heap == HK_DICT:
+        ft: TI = val_ti(first)
+        ft.fs = first.fs
+        eh = eh_of(cg, ft)
     esz: int = qt_size(eq)
     payload: int = LIST_HEADER_SIZE + esz * n
     t: str = ""
@@ -6065,7 +6209,7 @@ def extern_ty(cg: Cg, heap: int) -> None:
         raise unsup(cg, "extern:heap-kind:" + str(heap))
 
 def inline_ty(cg: Cg, heap: int) -> None:
-    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT:
+    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT and heap != HK_CLOSURE:
         raise unsup(cg, "inline:heap-kind:" + str(heap))
 
 # `genExprForTarget` (4.4a-2 alt kümesi): yığın hedefe çıplak `None` -> `"0"`; aksi halde `genExpr`.
@@ -6152,21 +6296,71 @@ def gen_user_call_args(cg: Cg, name: str, args: int) -> Val:
 # `genCall` extern dalı + `genExternCallEmit` (`@ffi.callback`'siz; dar sabit genişlikli dönüş kapsam dışı). Extern çağrısı istisna denetimi üretmez.
 def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     a: Ast = cg.a
-    decs: int = sl_at(a, ed, {{O:ExternDef.decorators}})
-    for i in range(pky(decs)):
-        if ast_name(cg, stmt_at(a, decs, i), {{O:Decorator.name}}) == "ffi.callback":
-            raise unsup(cg, "call:ffi-callback")
+    cb: list[int] = ext_cb_info(cg, ed)
     args: int = call_args_plain(cg, c)
     ps: int = sl_at(a, ed, {{O:ExternDef.params}})
-    if pky(ps) != pky(args):
-        raise unsup(cg, "call:arity")
     vals: list[Val] = []
-    for i in range(pky(args)):
-        pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
-        if pt.fixed >= 0:
-            raise unsup(cg, "extern:fixed")
-        extern_ty(cg, call_val_heap(cg, pt))
-        vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
+    # Tur I: `@ffi.callback` — bağlam yuvası `%rt` (ya da `None` hedefte 0), geri çağrı yuvası `$<hedef>__cbtramp[_u<k>]`; argümanda yazılmaz.
+    rel_e: list[int] = []
+    if len(cb) > 0:
+        if pky(ps) != pky(args) + 1:
+            raise unsup(cg, "call:arity")
+        cpos: int = cb[0]
+        if cb[1] < cb[0]:
+            cpos = cb[0] - 1
+        ce: int = stmt_at(a, args, cpos)
+        null_cb: bool = a.n[ce] == {{T:Expr.none_lit}}
+        # `nox.ffi.Callback` tutamacı (denetleyici `.box` alanına yeniden yazmıştır): userdata = kutu, geri çağrı = `$<extern>__clotramp`.
+        clo_h: bool = a.n[ce] == {{T:Expr.attribute}}
+        udv: Val = val_s("%rt", QT_L)
+        if null_cb:
+            udv = val_s("0", QT_L)
+        elif clo_h:
+            udv = gen_expr(cg, ce)
+            if udv.heap != HK_NONE:
+                raise unsup(cg, "call:ffi-callback-ud-heap")
+        ai: int = 0
+        for pi in range(pky(ps)):
+            if pi == cb[1]:
+                vals.append(udv)
+                rel_e.append(-1)
+                continue
+            if pi == cb[0]:
+                ts0: str = "0"
+                if clo_h:
+                    ts0 = "$" + ast_name(cg, ed, {{O:ExternDef.name}}) + "__clotramp"
+                elif not null_cb:
+                    if cb[3] < 0:
+                        raise unsup(cg, "call:ffi-callback-sig")
+                    te: int = stmt_at(a, args, ai)
+                    if a.n[te] != {{T:Expr.identifier}}:
+                        raise unsup(cg, "call:ffi-callback-target")
+                    if cb[2] == len(cg.fss[cb[3]].params) - 1:
+                        ts0 = "$" + ast_name(cg, te, 1) + "__cbtramp"
+                    else:
+                        ts0 = "$" + ast_name(cg, te, 1) + "__cbtramp_u" + str(cb[2])
+                ai = ai + 1
+                vals.append(val_s(ts0, QT_L))
+                rel_e.append(-1)
+                continue
+            pt0: TI = resolve_type(cg, a.n[stmt_at(a, ps, pi) + {{O:Param.type_expr}}])
+            if pt0.fixed >= 0:
+                raise unsup(cg, "extern:fixed")
+            extern_ty(cg, call_val_heap(cg, pt0))
+            ae: int = stmt_at(a, args, ai)
+            vals.append(convert(cg, gen_expr(cg, ae), pt0.qt))
+            rel_e.append(ae)
+            ai = ai + 1
+    else:
+        if pky(ps) != pky(args):
+            raise unsup(cg, "call:arity")
+        for i in range(pky(args)):
+            pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
+            if pt.fixed >= 0:
+                raise unsup(cg, "extern:fixed")
+            extern_ty(cg, call_val_heap(cg, pt))
+            vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
+            rel_e.append(stmt_at(a, args, i))
     rt: TI = resolve_type(cg, a.n[ed + {{O:ExternDef.return_type}}])
     rh: int = HEAP_NONE
     res: str = ""
@@ -6185,7 +6379,9 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
         qs.append(vals[i].qt)
         ts.append(vals[i].text)
     call(cg, res, rt.qt, "$" + ast_name(cg, ed, {{O:ExternDef.name}}), qs, ts)
-    release_temporary_args(cg, args, vals)
+    for i in range(len(vals)):
+        if rel_e[i] >= 0:
+            release_if_temporary(cg, rel_e[i], vals[i])
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
     # Dönen liste/sınıf/sözlük değerinin eleman/sınıf/sözlük betimleyicisi (ARC izlemesi) korunur.
@@ -7485,12 +7681,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
     l0: Val = gen_expr(cg, le)
     r0: Val = val_s("0", QT_L)
     if op == {{E:BinaryOp.add}} and l0.heap == HK_LIST and a.n[re] == {{T:Expr.list_lit}}:
-        # v2.0.70: `xs + [[]]`: sağ liste değişmezi sol işlenenin tipini hedef alır (yalnız boş değişmez; iç içe boş/`[None]` kapsam dışı).
-        rl: int = pk(a.n[re + 1], a.n[re + 2])
-        if pky(rl) > 0 and literal_has_empty(cg, re):
-            raise unsup(cg, "list-concat:nested-empty")
-        if pky(rl) > 0 and a.n[stmt_at(a, rl, 0)] == {{T:Expr.none_lit}}:
-            raise unsup(cg, "list-concat:none-lit")
+        # v2.0.70: `xs + [[]]`: sağ liste değişmezi sol işlenenin tipini hedef alır (`genExprForTarget`; Tur I: iç içe boş ve `[None]` dahil).
         r0 = gen_expr_target_list(cg, re, val_ti(l0), "")
     else:
         r0 = gen_expr(cg, re)
@@ -7498,6 +7689,24 @@ def gen_binary(cg: Cg, b: int) -> Val:
         raise unsup(cg, "expr:opt-eq")
     if l0.heap == HEAP_STR or r0.heap == HEAP_STR:
         return gen_str_binop(cg, op, le, re, l0, r0)
+    # Tur I: `list == list` / `sınıf == sınıf` / `dict == dict` — derin yapısal eşitlik (küçük sınıf satır içi, aksi halde `$..._eq`).
+    if (l0.heap == HK_LIST or l0.heap == HK_CLASS or l0.heap == HK_DICT) and r0.heap == l0.heap and (op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}):
+        if cg.conc:
+            raise unsup(cg, "eq:dyn-share")
+        eqt: str = ""
+        if l0.heap == HK_CLASS and class_eq_inline_ok(cg, l0.cls):
+            eqt = gen_class_eq_inline(cg, ci_find(cg, l0.cls), l0.text, r0.text)
+        else:
+            eqt = emit_non_null_eq(cg, l0.text, r0.text, l0.heap, l0.cls, l0.elem_qt, l0.eh, l0.elem_is_str, l0.di)
+        if op == {{E:BinaryOp.ne}}:
+            nqt: str = new_temp(cg)
+            op2imm(cg, nqt, QT_W, "xor", eqt, 1)
+            eqt = nqt
+        release_if_temporary(cg, le, l0)
+        release_if_temporary(cg, re, r0)
+        if any_user_eq(cg):
+            emit_exception_check(cg)
+        return val_s(eqt, QT_W)
     # v1.150.0: `list + list` / `list * n` / `n * list` — yeni taze liste (`nox_list_concat`/`nox_list_repeat`).
     if l0.heap == HK_LIST and r0.heap == HK_LIST and op == {{E:BinaryOp.add}}:
         if cg.conc:
@@ -7926,7 +8135,10 @@ def gen_expr_stmt(cg: Cg, e: int) -> None:
             destroy_non_arc(cg, sv.text, HK_TASK)
         return
     if a.n[e] != {{T:Expr.call}}:
-        raise unsup(cg, "expr_stmt:non-call")
+        # Tur I: çağrı olmayan ifade deyimi (belge dizesi, çıplak ad, ...): `genExpr` + `releaseIfTemporary`.
+        nv: Val = gen_expr(cg, e)
+        release_if_temporary(cg, e, nv)
+        return
     c: int = a.n[e + 1]
     callee: int = a.n[c + {{O:Call.callee}}]
     if a.n[callee] == {{T:Expr.identifier}} and sref_is(a, pk(a.n[callee + 1], a.n[callee + 2]), "print"):
@@ -9951,32 +10163,40 @@ def resolve_type(cg: Cg, te: int) -> TI:
     a: Ast = cg.a
     tag: int = a.n[te]
     if tag == {{T:TypeExpr.simple}}:
-        nm: str = ast_name(cg, te, 1)
-        if nm == "int":
-            return TI(QT_L, HK_NONE)
-        if nm == "float":
-            return TI(QT_D, HK_NONE)
-        if nm == "bool":
-            return TI(QT_W, HK_NONE)
-        if nm == "None":
-            return TI(QT_NONE, HK_NONE)
-        if nm == "str" or nm == "bytes":
-            return TI(QT_L, HK_STR)
-        if nm == "ptr":
-            return TI(QT_L, HK_NONE)
-        fk: int = fik_index(nm)
-        if fk >= 0:
-            ft: TI = TI(fik_class(fk), HK_NONE)
-            ft.fixed = fk
-            return ft
-        if ci_find(cg, nm) >= 0:
-            return class_ti(cg, nm)
-        mangled: str = from_import_of(cg, nm)
-        if mangled != "" and ci_find(cg, mangled) >= 0:
-            return class_ti(cg, mangled)
-        if ci_find(cg, nm + "__Base") >= 0:
-            return class_ti(cg, nm + "__Base")
-        raise unsup(cg, "type:unknown")
+        return resolve_simple_name(cg, ast_name(cg, te, 1))
+    return resolve_type_rest(cg, te)
+
+# `resolveType(.{ .simple = nm })`
+def resolve_simple_name(cg: Cg, nm: str) -> TI:
+    if nm == "int":
+        return TI(QT_L, HK_NONE)
+    if nm == "float":
+        return TI(QT_D, HK_NONE)
+    if nm == "bool":
+        return TI(QT_W, HK_NONE)
+    if nm == "None":
+        return TI(QT_NONE, HK_NONE)
+    if nm == "str" or nm == "bytes":
+        return TI(QT_L, HK_STR)
+    if nm == "ptr":
+        return TI(QT_L, HK_NONE)
+    fk: int = fik_index(nm)
+    if fk >= 0:
+        ft: TI = TI(fik_class(fk), HK_NONE)
+        ft.fixed = fk
+        return ft
+    if ci_find(cg, nm) >= 0:
+        return class_ti(cg, nm)
+    mangled: str = from_import_of(cg, nm)
+    if mangled != "" and ci_find(cg, mangled) >= 0:
+        return class_ti(cg, mangled)
+    if ci_find(cg, nm + "__Base") >= 0:
+        return class_ti(cg, nm + "__Base")
+    raise unsup(cg, "type:unknown")
+
+def resolve_type_rest(cg: Cg, te: int) -> TI:
+    a: Ast = cg.a
+    tag: int = a.n[te]
     if tag == {{T:TypeExpr.generic}}:
         g: int = a.n[te + 1]
         gn: str = ast_name(cg, g, {{O:Generic.name}})
@@ -11460,6 +11680,53 @@ def gen_eq_compare_or_jump(cg: Cg, va: str, vb: str, qt: int, heap: int, cls: st
     if success != "":
         jmp(cg, success)
 
+# `classEqInlineEligible` (≤ 8 alan, kullanıcı `__eq__` yok) ve paylaşım-yetenekli olmayan sınıf.
+def class_eq_inline_ok(cg: Cg, cls: str) -> bool:
+    ci: int = ci_find(cg, cls)
+    if ci < 0:
+        raise unsup(cg, "eq:class")
+    info: CI = cg.cis[ci]
+    return len(info.f_ti) <= 8 and not info.user_eq and not is_dyn_class(cg, cls)
+
+# `anyClassHasUserEq`
+def any_user_eq(cg: Cg) -> bool:
+    for i in range(len(cg.cis)):
+        if cg.cis[i].registered and cg.cis[i].user_eq:
+            return True
+    return False
+
+# `genClassEqInline` (GG.13): alan alana karşılaştırma kullanım sitesinde; sonuç `phi` (eşleşme 1, uyuşmazlık 0).
+def gen_class_eq_inline(cg: Cg, ci: int, pa: str, pb: str) -> str:
+    info: CI = cg.cis[ci]
+    mm: str = new_label(cg, "eqinline_mismatch")
+    ml: str = new_label(cg, "eqinline_match")
+    n: int = len(info.f_ti)
+    if n == 0:
+        jmp(cg, ml)
+    for k in range(n):
+        t: TI = info.f_ti[k]
+        aa: str = new_temp(cg)
+        op2imm(cg, aa, QT_L, "add", pa, info.f_off[k])
+        ab: str = new_temp(cg)
+        op2imm(cg, ab, QT_L, "add", pb, info.f_off[k])
+        va: str = new_temp(cg)
+        narrow_load(cg, va, t, info.layout, aa)
+        vb: str = new_temp(cg)
+        narrow_load(cg, vb, t, info.layout, ab)
+        sc: str = ""
+        if k == n - 1:
+            sc = ml
+        gen_eq_compare_or_jump(cg, va, vb, t.qt, t.heap, t.cls, t.elem_qt, t.eh, t.elem_is_str, t.di, mm, sc)
+    label(cg, ml)
+    dl: str = new_label(cg, "eqinline_done")
+    jmp(cg, dl)
+    label(cg, mm)
+    jmp(cg, dl)
+    label(cg, dl)
+    r: str = new_temp(cg)
+    phi(cg, r, QT_W, ml, "1", mm, "0")
+    return r
+
 # `genClassEq`: kullanıcı `__eq__` varsa ona devreder (kalıtımlıda vtable üzerinden), yoksa alan alana yapısal.
 def gen_class_eq(cg: Cg, ci: int) -> None:
     cg.tc = 0
@@ -12034,8 +12301,9 @@ class Snap:
     dfn: int
     str_n: int
     fmt_n: int
+    spw: int
 
-    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int) -> None:
+    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int) -> None:
         self.out_n = out_n
         self.sd = sd
         self.fd = fd
@@ -12043,9 +12311,10 @@ class Snap:
         self.dfn = dfn
         self.str_n = str_n
         self.fmt_n = fmt_n
+        self.spw = spw
 
 def snap(cg: Cg) -> Snap:
-    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n)
+    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n))
 
 def restore(cg: Cg, s: Snap) -> None:
     if cg.hoist_active:
@@ -12066,6 +12335,10 @@ def restore(cg: Cg, s: Snap) -> None:
         cg.decl_lines.pop()
     while len(cg.defined) > s.dfn:
         cg.defined.pop()
+    while len(cg.spw_n) > s.spw:
+        cg.spw_n.pop()
+        cg.spw_fd.pop()
+        cg.spw_tgt.pop()
     cg.str_n = s.str_n
     cg.fmt_n = s.fmt_n
     cg.in_class_release = False
@@ -12347,6 +12620,9 @@ def gen_spawn(cg: Cg, e: int) -> Val:
     for i in range(len(vals)):
         release_non_arc_if_temporary(cg, stmt_at(a, args, i), vals[i])
     wn: str = "spawn_wrap_" + str(cg.spawn_n)
+    cg.spw_n.append(cg.spawn_n)
+    cg.spw_fd.append(fd)
+    cg.spw_tgt.append(user_fn_name(cg, name))
     cg.spawn_n = cg.spawn_n + 1
     cg.defined.append(wn)
     tp: str = new_temp(cg)
@@ -14882,6 +15158,77 @@ def gen_functions(cg: Cg, body: int) -> None:
     gen_clones(cg, body)
     gen_closures(cg)
     gen_bound_trampolines(cg)
+    gen_spawn_wrappers(cg)
+
+# `async_thread.genSpawnWrapper`: `spawn_wrap_<n>(argp) l` kapanış bloğundan argümanları okur, hedefi çağırır, sonucu yüke çevirir, sarmalayıcının
+# sahip olduğu argüman referanslarını bırakır ve bloğu serbest bırakır. Zig kuyruğu sondan tüketir: büyük numara önce.
+def gen_spawn_wrappers(cg: Cg) -> None:
+    a: Ast = cg.a
+    while len(cg.spw_n) > 0:
+        best: int = 0
+        for j in range(len(cg.spw_n)):
+            if cg.spw_n[j] > cg.spw_n[best]:
+                best = j
+        num: int = cg.spw_n[best]
+        fd: int = cg.spw_fd[best]
+        tgt: str = cg.spw_tgt[best]
+        cg.spw_n.pop(best)
+        cg.spw_fd.pop(best)
+        cg.spw_tgt.pop(best)
+        s: Snap = snap(cg)
+        try:
+            ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+            pts: list[TI] = []
+            for i in range(pky(ps)):
+                pts.append(resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}]))
+            rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+            cg.tc = 0
+            cg.lc = 0
+            cg.ret_qt = QT_L
+            func_header_start(cg, QT_L, "$spawn_wrap_" + str(num))
+            func_param(cg, QT_L, "%argp", True)
+            func_header_end(cg)
+            load_l(cg, "%rt", "%argp")
+            ats: list[str] = []
+            for i in range(len(pts)):
+                ad: str = new_temp(cg)
+                op2imm(cg, ad, QT_L, "add", "%argp", 8 + 8 * i)
+                v: str = new_temp(cg)
+                load(cg, v, pts[i].qt, pts[i].qt, ad)
+                ats.append(v)
+            qs: list[int] = [QT_L]
+            ts: list[str] = ["%rt"]
+            for i in range(len(pts)):
+                qs.append(pts[i].qt)
+                ts.append(ats[i])
+            pl: str = "0"
+            if rt.qt == QT_NONE:
+                call(cg, "", QT_NONE, "$" + tgt, qs, ts)
+            else:
+                res: str = new_temp(cg)
+                call(cg, res, rt.qt, "$" + tgt, qs, ts)
+                if cg.sg_crossing and (rt.heap == HK_CLASS or rt.heap == HK_LIST or rt.heap == HK_DICT):
+                    emit_publish_value(cg, res, rt)
+                pl = to_payload(cg, val_s(res, rt.qt)).text
+            for i in range(len(pts)):
+                if pts[i].heap == HK_STR:
+                    release_value_if_set(cg, ats[i], pts[i])
+            if mn(cg):
+                for i in range(len(pts)):
+                    h: int = pts[i].heap
+                    if h == HK_LIST or h == HK_CLASS or h == HK_DICT:
+                        release_value_if_set(cg, ats[i], pts[i])
+            for i in range(len(pts)):
+                if is_spawn_rc(cg, pts[i].heap):
+                    destroy_non_arc(cg, ats[i], pts[i].heap)
+            call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", "%argp", str(8 + 8 * len(pts))])
+            ret(cg, True, pl)
+            func_end(cg)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
 
 # Bir klon üretimi (kendi anlık görüntüsüyle; kapsam dışıysa geri alınır).
 def try_clone(cg: Cg, fd: int, cls: str) -> None:
@@ -16626,6 +16973,8 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.mdl_skip = False
     drain_list_releases(cg)
     gen_fnval_trampolines(cg)
+    gen_cb_trampolines(cg)
+    gen_clo_trampolines(cg)
     gen_reflect_templates(cg, body)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:
@@ -16879,6 +17228,242 @@ def gen_fnval_trampolines(cg: Cg) -> None:
                 raise unsup(cg, cg.cur_why)
             restore(cg, s)
             cg.why.append(cg.cur_why)
+
+# Tur I: `ffi_callback.genFfiCallbackTrampoline` — denetleyicinin `callback_targets` (`ck.cb_targets`; `ad` ya da `ad@k`) her hedefi için ham C ABI
+# `<ad>__cbtramp[_u<k>](p..., ctx_rt @ k)`: hedefi `%ctx_rt` ile çağırır; yakalanmamış istisnada `$nox_unhandled_exception`.
+def gen_cb_trampolines(cg: Cg) -> None:
+    a: Ast = cg.a
+    m: Map2 = cg.ck.cb_targets
+    for i in range(len(m.k1)):
+        if m.dead[i] != 0:
+            continue
+        key: str = sym_str(cg, m.k2[i])
+        nm: str = key
+        ud_at: int = -1
+        at: int = -1
+        for q in range(len(key)):
+            if at < 0 and key[q] == "@":
+                at = q
+        if at >= 0:
+            nm = key[0:at]
+            ud_at = 0
+            for q in range(at + 1, len(key)):
+                ud_at = ud_at * 10 + (ord(key[q]) - 48)
+        fd: int = rc_get(cg.fn_fd, str_sym(cg, nm))
+        if fd < 0 or fd_name(cg, fd) != nm:
+            continue
+        s: Snap = snap(cg)
+        try:
+            ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+            pts: list[TI] = []
+            for j in range(pky(ps)):
+                pts.append(resolve_type(cg, a.n[stmt_at(a, ps, j) + {{O:Param.type_expr}}]))
+            rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+            tn: str = nm + "__cbtramp"
+            if ud_at >= 0:
+                tn = nm + "__cbtramp_u" + str(ud_at)
+            cg.tc = 0
+            cg.lc = 0
+            cg.ret_qt = rt.qt
+            func_header_start(cg, rt.qt, "$" + tn)
+            ud_k: int = len(pts)
+            if ud_at >= 0:
+                ud_k = ud_at
+            jj: int = 0
+            for pos in range(len(pts) + 1):
+                if pos == ud_k:
+                    func_param(cg, QT_L, "%ctx_rt", pos == 0)
+                else:
+                    func_param(cg, pts[jj].qt, "%p" + str(jj), pos == 0)
+                    jj = jj + 1
+            func_header_end(cg)
+            res: str = ""
+            if rt.qt != QT_NONE:
+                res = new_temp(cg)
+            qs: list[int] = [QT_L]
+            ts: list[str] = ["%ctx_rt"]
+            for j in range(len(pts)):
+                qs.append(pts[j].qt)
+                ts.append("%p" + str(j))
+            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm), qs, ts)
+            pend: str = new_temp(cg)
+            call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%ctx_rt"])
+            al: str = new_label(cg, "cb_exc_abort")
+            ol: str = new_label(cg, "cb_exc_ok")
+            jnz(cg, pend, al, ol)
+            label(cg, al)
+            call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%ctx_rt"])
+            emit_default_return(cg, rt.qt)
+            label(cg, ol)
+            ret(cg, rt.qt != QT_NONE, res)
+            func_end(cg)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
+# `Codegen.usesFfiCallbackHandles`: `fn` + `box` alanlı bir `nox_ffi_Callback__*` sınıfı kayıtlı mı?
+def uses_ffi_cb_handles(cg: Cg) -> bool:
+    for i in range(len(cg.cis)):
+        info: CI = cg.cis[i]
+        if not info.registered or not str_starts(info.name, "nox_ffi_Callback__"):
+            continue
+        if str_in(info.f_name, "fn") and str_in(info.f_name, "box"):
+            return True
+    return False
+
+# `ffi_callback.genClosureCallbackTrampoline`: `@ffi.callback` extern def başına `<extern>__clotramp(p..., ud @ k)` — kutudan (`[rt@0, closure@8]`)
+# `rt` ve kapanışı okur (kapalıysa `$nox_cb_closed_abort`), kapanışın `fn_ptr`ini `(rt, closure, p...)` ile çağırır. Ad sırasıyla üretilir.
+def gen_clo_trampolines(cg: Cg) -> None:
+    if not uses_ffi_cb_handles(cg):
+        return
+    a: Ast = cg.a
+    m: Map2 = cg.ext_ed
+    names: list[str] = []
+    eds: list[int] = []
+    for i in range(len(m.k1)):
+        if m.dead[i] != 0:
+            continue
+        ed0: int = m.vv[i]
+        s0: Snap = snap(cg)
+        try:
+            if len(ext_cb_info(cg, ed0)) > 0:
+                names.append(sym_str(cg, m.k2[i]))
+                eds.append(ed0)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s0)
+            cg.why.append(cg.cur_why)
+            return
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if str_lt(names[j], names[i]):
+                tn: str = names[i]
+                names[i] = names[j]
+                names[j] = tn
+                te: int = eds[i]
+                eds[i] = eds[j]
+                eds[j] = te
+    for k in range(len(names)):
+        s: Snap = snap(cg)
+        try:
+            cb: list[int] = ext_cb_info(cg, eds[k])
+            if cb[3] < 0:
+                raise unsup(cg, "clotramp:sig")
+            fs: FS = cg.fss[cb[3]]
+            if len(fs.params) == 0:
+                raise unsup(cg, "clotramp:sig")
+            ud_k: int = cb[2]
+            rq: int = fs.ret.qt
+            cg.tc = 0
+            cg.lc = 0
+            cg.ret_qt = rq
+            func_header_start(cg, rq, "$" + names[k] + "__clotramp")
+            jj: int = 0
+            for pos in range(len(fs.params)):
+                if pos == ud_k:
+                    func_param(cg, QT_L, "%ud", pos == 0)
+                else:
+                    func_param(cg, fs.params[pos].qt, "%p" + str(jj), pos == 0)
+                    jj = jj + 1
+            func_header_end(cg)
+            rt: str = new_temp(cg)
+            load_l(cg, rt, "%ud")
+            cs: str = new_temp(cg)
+            op2imm(cg, cs, QT_L, "add", "%ud", 8)
+            clo: str = new_temp(cg)
+            load_l(cg, clo, cs)
+            ct: str = new_temp(cg)
+            op2imm(cg, ct, QT_W, "ceql", clo, 0)
+            cl: str = new_label(cg, "clocb_closed")
+            ll: str = new_label(cg, "clocb_live")
+            jnz(cg, ct, cl, ll)
+            label(cg, cl)
+            nq: list[int] = []
+            nt: list[str] = []
+            call(cg, "", QT_NONE, "$nox_cb_closed_abort", nq, nt)
+            emit_default_return(cg, rq)
+            label(cg, ll)
+            fp: str = new_temp(cg)
+            load_l(cg, fp, clo)
+            res: str = ""
+            if rq != QT_NONE:
+                res = new_temp(cg)
+            qs: list[int] = [QT_L, QT_L]
+            ts: list[str] = [rt, clo]
+            jj = 0
+            for pos in range(len(fs.params)):
+                if pos == ud_k:
+                    continue
+                qs.append(fs.params[pos].qt)
+                ts.append("%p" + str(jj))
+                jj = jj + 1
+            call(cg, res, rq, fp, qs, ts)
+            pend: str = new_temp(cg)
+            call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], [rt])
+            al: str = new_label(cg, "clocb_exc_abort")
+            ol: str = new_label(cg, "clocb_exc_ok")
+            jnz(cg, pend, al, ol)
+            label(cg, al)
+            call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], [rt])
+            emit_default_return(cg, rq)
+            label(cg, ol)
+            ret(cg, rq != QT_NONE, res)
+            func_end(cg)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
+# `ownership.emitDefaultReturn`
+def emit_default_return(cg: Cg, q: int) -> None:
+    if q == QT_NONE:
+        ret(cg, False, "")
+    elif q == QT_D:
+        ret(cg, True, "d_0")
+    else:
+        ret(cg, True, "0")
+
+# `registration.registerExtern` `callback_info`: `@ffi.callback("param", "context"[, ud_index=k])` -> [param_idx, context_idx, ud_pos] (yoksa []).
+def ext_cb_info(cg: Cg, ed: int) -> list[int]:
+    a: Ast = cg.a
+    out: list[int] = []
+    ps: int = sl_at(a, ed, {{O:ExternDef.params}})
+    decs: int = sl_at(a, ed, {{O:ExternDef.decorators}})
+    for i in range(pky(decs)):
+        d: int = stmt_at(a, decs, i)
+        if ast_name(cg, d, {{O:Decorator.name}}) != "ffi.callback":
+            continue
+        das: int = sl_at(a, d, {{O:Decorator.args}})
+        if pky(das) < 2 or a.n[stmt_at(a, das, 0)] != {{T:Expr.string_lit}} or a.n[stmt_at(a, das, 1)] != {{T:Expr.string_lit}}:
+            continue
+        for j in range(2, pky(das)):
+            ex: int = stmt_at(a, das, j)
+            if a.n[ex] == {{T:Expr.kwarg}}:
+                kp: int = a.n[ex + 1]
+                kv: int = a.n[kp + {{O:Kwarg.value}}]
+                if ast_name(cg, kp, {{O:Kwarg.name}}) == "ud_index" and a.n[kv] == {{T:Expr.int_lit}}:
+                    raise unsup(cg, "call:ffi-callback-ud-index")
+        p0: str = ast_name(cg, stmt_at(a, das, 0), 1)
+        p1: str = ast_name(cg, stmt_at(a, das, 1), 1)
+        pi: int = -1
+        ci: int = -1
+        for j in range(pky(ps)):
+            pn: str = ast_name(cg, stmt_at(a, ps, j), {{O:Param.name}})
+            if pn == p0:
+                pi = j
+            if pn == p1:
+                ci = j
+        if pi >= 0 and ci >= 0:
+            pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, pi) + {{O:Param.type_expr}}])
+            fn_n: int = 1
+            if pt.fs >= 0:
+                fn_n = len(cg.fss[pt.fs].params)
+            out = [pi, ci, fn_n - 1, pt.fs]
+    return out
 
 # `genReflectMetadata` (`uses_reflect_meta`): imza ve sınıf kurucusu tabloları + erişimciler.
 def emit_meta_pairs(cg: Cg, nms: list[str], tys: list[str], st: int, n: int, out: list[str]) -> None:

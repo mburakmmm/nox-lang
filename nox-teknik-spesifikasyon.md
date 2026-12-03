@@ -30836,3 +30836,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.605 v2.2.173 — selfhost tur H: dekoratörlü yansıma tabloları ve `nox.reflect` meta tabloları (2026-12-03)
 - **Dil davranışı değişmedi.** Nox kod üreteci dekoratör kayıtlarını ve yansıma meta tablolarını Zig ile birebir üretir; Nox denetleyicisinin handler biçimi ölçütü Zig'e (`(Context) -> HttpResponse`) hizalandı.
 - **Selfhost:** korpusta 153052 / 154685 işlev iki backend'de birebir; yansıma erişimcisi eksiği kalmadı.
+
+### 3.606 v2.2.174 — selfhost tur I: spawn sarmalayıcıları, `@ffi.callback` trampolinleri, derin eşitlik (2026-12-03)
+- **Dil davranışı değişmedi.** Nox kod üreteci `spawn_wrap_<n>` sarmalayıcılarını (Zig kuyruğu gibi büyük numara önce), `@ffi.callback` çağrı sitelerini ve `__cbtramp`/`__clotramp` trampolinlerini, `ffi_box`ı, `__nox_reflect_*` yerleşik çağrılarını, liste/sınıf/sözlük derin eşitliğini (≤ 8 alanlı sınıfta satır içi), `sizeof`/`alignof`/`offsetof` sabitlerini, kapanış tipli satır içi açmayı ve kapanış/sözlük elemanlı ya da `[None]` liste değişmezlerini Zig ile birebir üretir.
+- **Selfhost:** korpusta 154419 / 154984 işlev iki backend'de birebir (eksik 1669 → 569), fark 0.

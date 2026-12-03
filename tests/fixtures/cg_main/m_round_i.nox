@@ -1,0 +1,92 @@
+# Tur I (v2.2.174): kapanış tipli satır içi açma, kapanış/sözlük elemanlı liste değişmezi, `[None]` üreteç hücresi (`with` içeren üreteç),
+# çağrı olmayan ifade deyimi, `@ffi.callback` çağrısı + `__cbtramp`, derin eşitlik (satır içi sınıf / `$..._eq`), `sizeof`/`alignof`/`offsetof`,
+# kapanış alanı okuması.
+
+class ZiPair:
+    a: int
+    b: str
+    def __init__(self, a: int, b: str) -> None:
+        self.a = a
+        self.b = b
+
+class ZiBox:
+    f: (int) -> int
+    def __init__(self, f: (int) -> int) -> None:
+        self.f = f
+
+class ZiRes:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __enter__(self) -> ZiRes:
+        print("enter " + self.name)
+        return self
+
+    def __exit__(self) -> None:
+        print("exit " + self.name)
+
+def zi_inc(x: int) -> int:
+    return x + 1
+
+def zi_dbl(x: int) -> int:
+    return x * 2
+
+def zi_apply(f: (int) -> int, x: int) -> int:
+    return f(x)
+
+def zi_pick(k: int) -> (int) -> int:
+    if k == 0:
+        return zi_inc
+    return zi_dbl
+
+def zi_run(n: int) -> int:
+    """Belge dizesi: çağrı olmayan ifade deyimi."""
+    t: int = zi_apply(zi_inc, n)
+    g: (int) -> int = zi_pick(n)
+    return t + g(n)
+
+def zi_table(n: int) -> int:
+    fs: list[(int) -> int] = [zi_inc, zi_dbl]
+    ds: list[dict[str, int]] = [{"a": n}, {"b": n + 1}]
+    return fs[1](n) + len(ds) + len([zi_inc, zi_dbl])
+
+def zi_gen(name: str) -> Iterator[int]:
+    with ZiRes(name) as r:
+        yield 1
+        yield 2
+
+def zi_sum_gen(name: str) -> int:
+    t: int = 0
+    for v in zi_gen(name):
+        t = t + v
+    return t
+
+def zi_eq(p: ZiPair, q: ZiPair, xs: list[int], ys: list[int]) -> bool:
+    d1: dict[str, int] = {"k": p.a}
+    d2: dict[str, int] = {"k": q.a}
+    return p == q and xs != ys and d1 == d2
+
+def zi_sizes() -> int:
+    return int(sizeof(ZiPair)) + int(alignof(i32)) + int(offsetof(ZiPair, "b")) + int(sizeof(u16))
+
+def zi_field(bx: ZiBox, x: int) -> int:
+    h: (int) -> int = bx.f
+    return h(x) + bx.f(x)
+
+def zi_add(a: int, b: int) -> int:
+    return a + b
+
+@ffi.callback("cb", "userdata")
+extern def nox_test_invoke_callback(cb: (int, int, ptr) -> int, a: int, b: int, userdata: ptr) -> int from "fake_callback.o"
+
+def zi_cb(a: int) -> int:
+    return nox_test_invoke_callback(zi_add, a, 4)
+
+"Modül düzeyi belge dizesi."
+print(zi_run(3))
+print(zi_table(2))
+print(zi_sum_gen("g"))
+print(zi_eq(ZiPair(1, "x"), ZiPair(1, "x"), [1, 2], [1, 3]))
+print(zi_sizes())
+print(zi_field(ZiBox(zi_dbl), 5))
+print(zi_cb(3))

@@ -232,7 +232,7 @@ MUTANTS = [
     ("link-name", CG, "        return ast_name(cg, fd, 13)", "        return name"),
     ("call-arg-convert", CG, "vals.append(convert(cg, v0, pt.qt))", "vals.append(v0)"),
     ("call-none-arg", CG, 'nv: Val = Val("0", t.qt, hp)', 'nv: Val = Val("1", t.qt, hp)'),
-    ("extern-release-args", CG, '    call(cg, res, rt.qt, "$" + ast_name(cg, ed, 0), qs, ts)\n    release_temporary_args(cg, args, vals)', '    call(cg, res, rt.qt, "$" + ast_name(cg, ed, 0), qs, ts)'),
+    ("extern-release-args", CG, '        if rel_e[i] >= 0:\n            release_if_temporary(cg, rel_e[i], vals[i])', '        if False:\n            release_if_temporary(cg, rel_e[i], vals[i])'),
     ("stmt-call-release", CG, "    v: Val = gen_expr(cg, e)\n    release_if_temporary(cg, e, v)", "    v: Val = gen_expr(cg, e)"),
     ("printf-variadic", CG, 'variadic: bool = variadic_site or name == "printf"', "variadic: bool = variadic_site"),
     # 4.4a-3 (v2.2.131): GG.2 satır içi açma (`prepareInlineSites`/`registerInlineSite`/`genInlinedCall`, satır içi `return`).
@@ -296,7 +296,7 @@ MUTANTS = [
     ("list-elem-off", CG, "        op2imm(cg, addr, QT_L, \"add\", t, LIST_HEADER_SIZE + esz * i)", "        op2imm(cg, addr, QT_L, \"add\", t, LIST_DATA_OFF + esz * i)"),
     ("list-elem-retain", CG, "        vals.append(retain_if_aliasing(cg, e, v0))", "        vals.append(v0)"),
     ("list-elem-storage", CG, "    eq: int = elem_storage_qt(first.qt, first.fixed, first.heap)", "    eq: int = first.qt"),
-    ("list-eh", CG, "    if first.heap == HK_CLASS or first.heap == HK_LIST or first.heap == HK_STR:\n        eh = eh_of(cg, val_ti(first))", "    if first.heap == HK_CLASS or first.heap == HK_LIST:\n        eh = eh_of(cg, val_ti(first))"),
+    ("list-eh", CG, "first.heap == HK_LIST or first.heap == HK_STR or first.heap == HK_CLOSURE", "first.heap == HK_LIST or first.heap == HK_CLOSURE"),
     ("list-empty-target", CG, "    if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:", "    if False:"),
     # list-guard kaldırıldı (v2.2.137): `local_stack_guard` yerini gerçek terfiye (`register_local_stack_slots`) bıraktı; bkz. reg-*/slot-*/drain-* mutantları.
     ("len-release", CG, "    load_list_len(cg, r, v.text)\n    release_if_temporary(cg, e, v)\n    return val_s(r, QT_L)", "    load_list_len(cg, r, v.text)\n    return val_s(r, QT_L)"),
@@ -553,7 +553,7 @@ MUTANTS = [
     ('ps-none-nl', CG, '    if not frag:\n        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])', '    if False:\n        call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])'),
     # Tur v2.2.149: yığın tipli satır içi açma (`registerInlineSite` GG.19, `genInlinedCall` taşımaları/`ownReassignedParams`, `markMoveSites`, `releaseNamedLocalsExcept`).
     # Eklenmedi (fikstürde eşdeğer): `findCtorMoveSite` bağlam eşitliği, sonuç tip betimleyicisi, callee döngü değişkeni yuva sıfırlaması, `cur_ps` bağlamı.
-    ('ih-ty', CG, 'and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT:', 'and heap != HK_DICT:'),
+    ('ih-ty', CG, 'and heap != HK_LIST and heap != HK_CLASS and heap != HK_DICT and heap != HK_CLOSURE:', 'and heap != HK_DICT and heap != HK_CLOSURE:'),
     ('ih-own-retain', CG, '        emit_inline_retain(cg, rt0, cg.lv_heap[pi])\n', '        pass\n'),
     ('ih-own-param', CG, '        cg.lv_param[pi] = False\n        cg.lv_pin[pi] = False', '        cg.lv_pin[pi] = False'),
     ('ih-cs-stk', CG, '                    cg.lv_stk[k] = True', '                    pass'),
@@ -692,7 +692,7 @@ MUTANTS = [
     ('cl-init-loop', CG, '            if str_in(cg.defined, cs) and not str_in(done, cs):', '            if False:'),
     # Tur A: sözlük alanı okuma, `int()`/`float()`, GG.12 ve takma ad ödünç yerelleri (işaretleme + bildirim/bırakma etkileri).
     # Eklenmedi: `extern` yığın argümanı/dönüşü ve dekoratör kısıtının kalkması (fikstürde `extern` yok; korpus kapısı 1550+ siteyle kapsar).
-    ('ra-field-dict', CG, '    if ft.heap == HK_CLOSURE or ft.heap == HK_BOXED', '    if ft.heap == HK_DICT or ft.heap == HK_CLOSURE or ft.heap == HK_BOXED'),
+    ('ra-field-dict', CG, '    narrow_load(cg, res, ft, info.layout, addr)\n    if is_temporary_expr(cg, oe) and is_heap_managed(ft.heap):', '    narrow_load(cg, res, ft, info.layout, addr)\n    if False:'),
     ('ra-int-extuw', CG, '                op1(cg, t, QT_L, "extuw", v.text)', '                op1(cg, t, QT_L, "extsw", v.text)'),
     ('ra-int-trunc', CG, '            r: Val = convert(cg, v, QT_L)\n', '            r: Val = v\n'),
     ('ra-float-int', CG, '        return convert(cg, v, QT_D)\n    r3: Val', '        return v\n    r3: Val'),
@@ -857,7 +857,7 @@ MUTANTS = [
     ('rg-pop-abort', CG, '    abort_mut(cg, mc)\n    msg: Val = Val(emit_string_literal_text(cg, "cannot pop', '    msg: Val = Val(emit_string_literal_text(cg, "cannot pop'),
     ('rg-pop-store', CG, '    store_list_len(cg, nl, tx)', '    store_l(cg, nl, tx)'),
     ('rg-locks-gate', CG, '    if cg.sg_locks and not (m == "sort" or (m == "pop" and pky(args) == 0)):', '    if cg.sg_locks:'),
-    ('rg-fnval-call', CG, '            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm), qs, ts)', '            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm) + "_c", qs, ts)'),
+    ('rg-fnval-call', CG, '            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm), qs, ts)\n            ret(cg, rt.qt != QT_NONE, res)', '            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm) + "_c", qs, ts)\n            ret(cg, rt.qt != QT_NONE, res)'),
     ('rg-fnval-rel', CG, '            gen_closure_release(cg, tn, nt)\n', ''),
     ('rg-fnval-name', CG, '            tn: str = nm + "__fnval"', '            tn: str = nm + "__fnv"'),
     ('rg-refl-data', CG, '            line = line + "l 0"', '            line = line + "l 1"'),
@@ -880,4 +880,26 @@ MUTANTS = [
     ('rh-meta-paircnt', CG, '        co = 8\n        so = 16', '        co = 0\n        so = 16'),
     ('rh-meta-ccount', CG, '    ret(cg, True, str(len(ck.ctor_cls)))', '    ret(cg, True, "0")'),
     ('rh-llvm-add', CG, '                items = items + "i64 add (i64 ptrtoint (ptr @" + sy + " to i64), i64 " + off + ")"', '                items = items + "i64 sub (i64 ptrtoint (ptr @" + sy + " to i64), i64 " + off + ")"'),
+    # Tur I (v2.2.174): spawn sarmalayıcıları, kapanış satır içi açma/listeleri, `[None]` hücresi, ifade deyimi, `@ffi.callback`, derin eşitlik, `sizeof`.
+    ('ri-spw-free', CG, '["%rt", "%argp", str(8 + 8 * len(pts))]', '["%rt", "%argp", str(8 * len(pts))]'),
+    ('ri-spw-ld', CG, '                op2imm(cg, ad, QT_L, "add", "%argp", 8 + 8 * i)', '                op2imm(cg, ad, QT_L, "add", "%argp", 8 * i)'),
+    ('ri-spw-strrel', CG, '                if pts[i].heap == HK_STR:\n                    release_value_if_set(cg, ats[i], pts[i])', '                if False:\n                    release_value_if_set(cg, ats[i], pts[i])'),
+    ('ri-spw-rc', CG, '                if is_spawn_rc(cg, pts[i].heap):\n                    destroy_non_arc(cg, ats[i], pts[i].heap)', '                if False:\n                    destroy_non_arc(cg, ats[i], pts[i].heap)'),
+    ('ri-spw-pay', CG, '                pl = to_payload(cg, val_s(res, rt.qt)).text', '                pl = res'),
+    ('ri-inl-clo', CG, 'heap != HK_CLASS and heap != HK_DICT and heap != HK_CLOSURE:\n        raise unsup(cg, "inline:heap-kind:"', 'heap != HK_CLASS and heap != HK_DICT:\n        raise unsup(cg, "inline:heap-kind:"'),
+    ('ri-list-clo', CG, 'first.heap == HK_STR or first.heap == HK_CLOSURE or first.heap == HK_DICT:\n        ft: TI', 'first.heap == HK_STR or first.heap == HK_DICT:\n        ft: TI'),
+    ('ri-none-cell', CG, '            v0 = gen_expr_for_ti(cg, e, hint)', '            v0 = gen_expr(cg, e)'),
+    ('ri-exprstmt', CG, '        nv: Val = gen_expr(cg, e)', '        nv: Val = val_s("0", QT_L)'),
+    ('ri-cb-tramp', CG, '                        ts0 = "$" + ast_name(cg, te, 1) + "__cbtramp"', '                        ts0 = "$" + ast_name(cg, te, 1) + "__cbtrampx"'),
+    ('ri-cb-ud', CG, '        udv: Val = val_s("%rt", QT_L)', '        udv: Val = val_s("0", QT_L)'),
+    ('ri-cbt-abort', CG, '            al: str = new_label(cg, "cb_exc_abort")', '            al: str = new_label(cg, "cb_exc_abrt")'),
+    ('ri-clo-off', CG, '            op2imm(cg, cs, QT_L, "add", "%ud", 8)', '            op2imm(cg, cs, QT_L, "add", "%ud", 16)'),
+    ('ri-clo-closed', CG, '            op2imm(cg, ct, QT_W, "ceql", clo, 0)', '            op2imm(cg, ct, QT_W, "cnel", clo, 0)'),
+    ('ri-eq-inline', CG, '    return len(info.f_ti) <= 8 and not info.user_eq', '    return len(info.f_ti) <= 0 and not info.user_eq'),
+    ('ri-eq-ne', CG, '            op2imm(cg, nqt, QT_W, "xor", eqt, 1)', '            op2imm(cg, nqt, QT_W, "or", eqt, 1)'),
+    ('ri-eq-phi', CG, '    phi(cg, r, QT_W, ml, "1", mm, "0")', '    phi(cg, r, QT_W, ml, "0", mm, "1")'),
+    ('ri-sizeof', CG, '                    n0 = cg.cis[ci_find(cg, sti.cls)].total_size', '                    n0 = 8'),
+    ('ri-storage', CG, '                n0 = storage_size(sti.qt, sti.fixed)', '                n0 = qt_size(sti.qt)'),
+    ('ri-refl-argq', CG, '        v: Val = gen_expr(cg, stmt_at(a, args, i))\n        qs.append(QT_L)', '        v: Val = gen_expr(cg, stmt_at(a, args, i))\n        qs.append(QT_W)'),
+    ('ri-ffibox', CG, '        call(cg, fbr, QT_L, "$nox_cb_box_new", [QT_L, QT_L], ["%rt", fbv.text])', '        call(cg, fbr, QT_L, "$nox_cb_box_neww", [QT_L, QT_L], ["%rt", fbv.text])'),
 ]

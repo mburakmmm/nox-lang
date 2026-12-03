@@ -1,0 +1,39 @@
+# Tur I (v2.2.174): `spawn_wrap_<n>` sarmalayıcıları (`async_thread.genSpawnWrapper`) — argümanları kapanış bloğundan okur, hedefi çağırır,
+# sonucu yüke çevirir; `str` ve `Task` argüman referanslarını bırakır, bloğu serbest bırakır. Zig kuyruğu sondan tüketir.
+
+class ZiItem:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+async def zi_len(s: str) -> int:
+    return len(s)
+
+async def zi_flt(x: float, k: int) -> float:
+    return x * 2.0 + float(k)
+
+async def zi_flag(b: bool) -> bool:
+    return not b
+
+async def zi_mk(n: int) -> ZiItem:
+    return ZiItem(n)
+
+async def zi_wait(t: Task[int]) -> int:
+    return await t
+
+async def zi_none(n: int) -> None:
+    print(n)
+
+t1: Task[int] = spawn zi_len("abc" + str(4))
+print(await t1)
+t2: Task[float] = spawn zi_flt(1.5, 3)
+print(await t2)
+t3: Task[bool] = spawn zi_flag(True)
+print(await t3)
+t4: Task[ZiItem] = spawn zi_mk(7)
+it: ZiItem = await t4
+print(it.n)
+t5: Task[int] = spawn zi_len("xy")
+t6: Task[int] = spawn zi_wait(t5)
+print(await t6)
+t7: Task[None] = spawn zi_none(9)
+await t7

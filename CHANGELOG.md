@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.174] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur I (Nox kod üreteci, `noxc-nightly`): spawn sarmalayıcıları, `@ffi.callback`, derin eşitlik ve daha fazlası.**
+  - `async_thread.genSpawnWrapper`: `spawn_wrap_<n>` (argümanları kapanış bloğundan okur, hedefi çağırır, sonucu yüke çevirir, `str`/`Task` referanslarını bırakır); Zig kuyruğu gibi büyük numara önce. Başarısız gövdede kayıt anlık görüntüyle geri alınır.
+  - `@ffi.callback` extern çağrısı (bağlam yuvası `%rt`/`None`/`Callback` kutusu), `<hedef>__cbtramp[_u<k>]` ve `<extern>__clotramp` trampolinleri, `ffi_box` yerleşiği.
+  - `__nox_reflect_*` yerleşik çağrıları (sabit imzalılar + meta erişimcileri), `sizeof`/`alignof`/`offsetof`.
+  - Liste/sınıf/sözlük `==`/`!=` derin eşitliği (≤ 8 alanlı sınıfta `genClassEqInline`, kullanıcı `__eq__` varsa istisna denetimi).
+  - Kapanış tipli işlevlerin satır içi açılması, kapanış/sözlük elemanlı liste değişmezleri, `genExprForTarget`in `[None]` (üreteç hücresi) ve iç içe boş değişmez dalları, çağrı olmayan ifade deyimi (belge dizeleri), türden bağımsız alan okuması.
+- Korpusta eşleşen işlev 153327 → 154419, eksik 1669 → 569, fark 0 (iki backend). Fikstürler `m_round_i`, `m_round_i_spawn`, `m_round_i_handle` (`zi_*`); `main m` kapısı artık `spawn_wrap_*`, `*__cbtramp*`, `*__clotramp` sentetiklerini de kapsar. Mutasyon: 21 yeni (`ri-*`), 5 çapa onarıldı — toplam 777.
+
+### Değiştirilmedi
+- `lowlevel`, `with`, iş parçacığı tutamacı yerelleri, görev metodları, `repr`, kalan kilitli liste metodları sonraki turlara (tur J).
+
 ## [2.2.173] - 2026-12-03
 
 ### Eklenenler

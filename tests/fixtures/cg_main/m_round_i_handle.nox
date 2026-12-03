@@ -1,0 +1,21 @@
+# Tur I (v2.2.174): `nox.ffi.Callback` tutamacı — `ffi_box` yerleşiği, `@ffi.callback` extern çağrısında kutu userdata'sı ve
+# `$<extern>__clotramp` kapanış trampolini (ad sırasıyla), düz `def` hedefinde `__cbtramp`.
+import nox.ffi
+from nox.ffi import Callback
+
+@ffi.callback("cb", "userdata")
+extern def zi_invoke(cb: (int, int, ptr) -> int, a: int, b: int, userdata: ptr) -> int from "fake_callback.o"
+
+@ffi.callback("fn", "ud")
+extern def zi_each(fn: (int, ptr) -> None, n: int, ud: ptr) -> None from "fake_callback.o"
+
+def zi_mul(a: int, b: int) -> int:
+    return a * b
+
+def zi_handle(k: int) -> int:
+    h: Callback[(int, int) -> int] = Callback[(int, int) -> int](lambda x, y: x + y + k)
+    r: int = zi_invoke(h, 2, 3) + zi_invoke(zi_mul, 2, 3)
+    h.close()
+    return r
+
+print(zi_handle(1))
