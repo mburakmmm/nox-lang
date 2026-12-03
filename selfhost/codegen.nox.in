@@ -1515,8 +1515,10 @@ def has_rw(m: Map2, node: int) -> bool:
 def expr_rewritten(ck: Ck, e: int) -> bool:
     return has_rw(ck.rw_expr, e) or has_rw(ck.rw_coerce, e) or has_rw(ck.rw_infer, e) or has_rw(ck.rw_call_args, e) or has_rw(ck.rw_call_order, e) or has_rw(ck.rw_comp, e) or has_rw(ck.rw_lambda, e)
 
+# Tur G: `rw_stmt` (eleman büyütme/`extend` döngüleri, yineleyici protokolü `for`u, özellik ayarlayıcı, açma okuması) denetleyicinin sonunda
+# (`apply_call_expansions_run`) AST'ye uygulanır: kod üreteci yeniden yazılmış deyimi Zig gibi görür (korpus paritesiyle doğrulandı).
 def stmt_rewritten(ck: Ck, st: int) -> bool:
-    return has_rw(ck.rw_stmt, st) or has_rw(ck.rw_for_it, st) or has_rw(ck.rw_for_hoist, st)
+    return has_rw(ck.rw_for_it, st) or has_rw(ck.rw_for_hoist, st)
 
 # ---- deyim / ifade (4.3/4.4'te genişler) ----
 # Codegen `Value` alt kümesi: metin + qtype + yığın türü (HEAP_NONE/HEAP_STR) + sabit genişlik (-1 = yok; 4.1b'de hep -1).
@@ -3565,22 +3567,24 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         return gen_list_append(cg, oe, obj, args)
     if cg.conc:
         raise unsup(cg, "list-method:dyn-share")
-    if cg.sg_locks:
-        # Tur E: `list_locks` kipinde liste metodları (`enterMut`/`snapshotRead`, atomik uzunluk) henüz yok.
+    # Tur G: `list_locks` kipinde `sort` ve argümansız `pop` `enterMut` altında; diğer metodlar (`insert`/`remove`/`extend`/`clear`/...) kapsam dışı.
+    if cg.sg_locks and not (m == "sort" or (m == "pop" and pky(args) == 0)):
         raise unsup(cg, "list-method:list-locks")
     esz: str = str(qt_size(obj.elem_qt))
     if m == "sort":
         if pky(args) != 0:
             raise unsup(cg, "sort:args")
+        smc: MC = enter_mut(cg, oe, obj)
         lt: str = new_temp(cg)
-        load_l(cg, lt, obj.text)
-        dt: str = emit_list_data(cg, obj.text)
+        load_l(cg, lt, smc.text)
+        dt: str = emit_list_data(cg, smc.text)
         fsym: str = "$nox_list_sort_int"
         if obj.elem_qt == QT_D:
             fsym = "$nox_list_sort_float"
         elif obj.elem_is_str:
             fsym = "$nox_list_sort_str"
         call(cg, "", QT_NONE, fsym, [QT_L, QT_L], [dt, lt])
+        finish_mut(cg, smc)
         release_if_temporary(cg, oe, obj)
         return val_none()
     if m == "pop":
@@ -3617,8 +3621,11 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
 
 # `genListPop`: boşsa soğuk `IndexError`; `len` önce azaltılır, son eleman (sahipliği çağırana geçer) okunur.
 def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
+    # Tur G: yığın elemanlı paylaşılan listede uzunluk, eleman ve yeni uzunluk kilit altında (`enterMut`).
+    mc: MC = enter_mut(cg, oe, obj)
+    tx: str = mc.text
     lt: str = new_temp(cg)
-    load_l(cg, lt, obj.text)
+    load_list_len(cg, lt, tx)
     em: str = new_temp(cg)
     op2imm(cg, em, QT_W, "ceql", lt, 0)
     el: str = new_label(cg, "list_pop_err")
@@ -3626,6 +3633,7 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
     jnz_cold(cg, em, el, okl)
     cs: int = begin_cold(cg)
     label(cg, el)
+    abort_mut(cg, mc)
     msg: Val = Val(emit_string_literal_text(cg, "cannot pop from an empty list"), QT_L, HK_STR)
     msg.pinned = True
     ici: int = rc_cls(cg, "IndexError")
@@ -3640,14 +3648,15 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
     label(cg, okl)
     nl: str = new_temp(cg)
     op2imm(cg, nl, QT_L, "sub", lt, 1)
-    store_l(cg, nl, obj.text)
+    store_list_len(cg, nl, tx)
     bo: str = new_temp(cg)
     op2imm(cg, bo, QT_L, "mul", nl, qt_size(obj.elem_qt))
-    dt: str = emit_list_data(cg, obj.text)
+    dt: str = emit_list_data(cg, tx)
     ad: str = new_temp(cg)
     op2(cg, ad, QT_L, "add", dt, bo)
     res: str = new_temp(cg)
     load_list_elem(cg, res, obj.elem_qt, ad)
+    finish_mut(cg, mc)
     release_if_temporary(cg, oe, obj)
     return val_of_ti(res, elem_ti(cg, obj))
 
@@ -16616,11 +16625,280 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     gen_functions(cg, body)
     cg.mdl_skip = False
     drain_list_releases(cg)
+    gen_fnval_trampolines(cg)
+    gen_reflect_templates(cg, body)
     emit_data_section(cg)
     if cg.backend == BK_LLVM:
         emit_llvm_tail(cg)
     mangle_non_ascii(cg)
     return 0
+
+# ---- Tur G: `decorators.genDecoratorMetadata` (+ `genReflectMetadata`) — dekoratörsüz, yansıma meta yerleşiklerini anmayan modülde
+# sabit şablon: boş tablolar (`$__nox_decorators`/`_args`/`_arg_kinds`/`_list_items`, tek `0` kelimesi) + 12 erişimci. Dekoratörlü ya da
+# `uses_reflect_meta` modül kapsam dışı (erişimciler eksik kalır). ----
+REFLECT_META_NAMES: list[str] = ["__nox_reflect_decorator_param_count", "__nox_reflect_decorator_return_type", "__nox_reflect_decorator_kind", "__nox_reflect_decorator_owner", "__nox_reflect_decorator_param_name", "__nox_reflect_decorator_param_type", "__nox_reflect_class_count", "__nox_reflect_class_name", "__nox_reflect_class_init_param_count", "__nox_reflect_class_init_param_name", "__nox_reflect_class_init_param_type"]
+DEC_RECORD_SIZE: int = 40
+
+def cd_has_decorators(cg: Cg, cd: int) -> bool:
+    a: Ast = cg.a
+    if pky(sl_at(a, cd, {{O:ClassDef.decorators}})) > 0:
+        return True
+    ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
+    for i in range(pky(ms)):
+        if pky(sl_at(a, stmt_at(a, ms, i), {{O:FuncDef.decorators}})) > 0:
+            return True
+    return False
+
+def reflect_template_ok(cg: Cg, body: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}} and pky(sl_at(a, a.n[kn + 1], {{O:FuncDef.decorators}})) > 0:
+            return False
+        if a.n[kn] == {{T:StmtKind.class_def}} and cd_has_decorators(cg, a.n[kn + 1]):
+            return False
+    for j in range(len(cg.ck.inst_fds)):
+        if pky(sl_at(a, cg.ck.inst_fds[j], {{O:FuncDef.decorators}})) > 0:
+            return False
+    for j in range(len(cg.ck.inst_cds)):
+        if cd_has_decorators(cg, cg.ck.inst_cds[j]):
+            return False
+    ids: Map2 = Map2()
+    idn_stmts(cg, body, ids)
+    for k in range(len(REFLECT_META_NAMES)):
+        if mset_has(ids, str_sym(cg, REFLECT_META_NAMES[k])):
+            return False
+    return True
+
+def emit_empty_data_words(cg: Cg, sym: str) -> None:
+    if cg.backend == BK_QBE:
+        w(cg, "data $" + sym + " = { l 0 }\n")
+    else:
+        w(cg, "@" + sym + " = private unnamed_addr constant [1 x i64] [i64 0]\n")
+
+def rf_header(cg: Cg, rq: int, name: str, params: list[str]) -> None:
+    func_header_start(cg, rq, "$" + name)
+    func_param(cg, QT_L, "%rt", True)
+    for i in range(len(params)):
+        func_param(cg, QT_L, params[i], False)
+    func_header_end(cg)
+
+# `genReflectFieldGetter` / `genReflectDecoratorIsHandler`: `$__nox_decorators + %i*40 + off` (is_handler `w` daraltmalı).
+def gen_reflect_field_getter(cg: Cg, name: str, off: int, narrow: bool) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    rq: int = QT_L
+    if narrow:
+        rq = QT_W
+    rf_header(cg, rq, name, ["%i"])
+    o: str = new_temp(cg)
+    op2imm(cg, o, QT_L, "mul", "%i", DEC_RECORD_SIZE)
+    b: str = new_temp(cg)
+    op2(cg, b, QT_L, "add", "$__nox_decorators", o)
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", b, off)
+    v: str = new_temp(cg)
+    load_l(cg, v, ad)
+    if narrow:
+        nv: str = new_temp(cg)
+        op1(cg, nv, QT_W, "copy", v)
+        ret(cg, True, nv)
+    else:
+        ret(cg, True, v)
+    func_end(cg)
+
+# `emitArgSlotAddr`
+def rf_arg_slot(cg: Cg, table: str) -> str:
+    ro: str = new_temp(cg)
+    op2imm(cg, ro, QT_L, "mul", "%i", DEC_RECORD_SIZE)
+    rb: str = new_temp(cg)
+    op2(cg, rb, QT_L, "add", "$__nox_decorators", ro)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "add", rb, 24)
+    st: str = new_temp(cg)
+    load_l(cg, st, sa)
+    ix: str = new_temp(cg)
+    op2(cg, ix, QT_L, "add", st, "%j")
+    ao: str = new_temp(cg)
+    op2imm(cg, ao, QT_L, "mul", ix, 8)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", table, ao)
+    return ad
+
+def rf_kind(cg: Cg) -> str:
+    ka: str = rf_arg_slot(cg, "$__nox_decorator_arg_kinds")
+    k: str = new_temp(cg)
+    load_l(cg, k, ka)
+    return k
+
+# `genReflectDecoratorArgInt`/`ArgBool`/`ArgListLen` ortak iskeleti: tür eşleşmezse 0.
+def gen_reflect_arg_typed(cg: Cg, name: str, rq: int, kind: int, tag: str) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    rf_header(cg, rq, name, ["%i", "%j"])
+    k: str = rf_kind(cg)
+    isk: str = new_temp(cg)
+    op2imm(cg, isk, QT_W, "ceql", k, kind)
+    ml: str = new_label(cg, "dec_arg_is_" + tag)
+    nl: str = new_label(cg, "dec_arg_not_" + tag)
+    jnz(cg, isk, ml, nl)
+    label(cg, nl)
+    ret(cg, True, "0")
+    label(cg, ml)
+    ad: str = rf_arg_slot(cg, "$__nox_decorator_args")
+    v: str = new_temp(cg)
+    load_l(cg, v, ad)
+    if kind == 2:
+        nv: str = new_temp(cg)
+        op1(cg, nv, QT_W, "copy", v)
+        ret(cg, True, nv)
+    elif kind == 3:
+        cnt: str = new_temp(cg)
+        op2imm(cg, cnt, QT_L, "and", v, 4294967295)
+        ret(cg, True, cnt)
+    else:
+        ret(cg, True, v)
+    func_end(cg)
+
+# `closures.genFunctionValueTrampoline`: denetleyicinin `functions_used_as_value` (`ck.fn_used_val`) her işlevi için `<f>__fnval(rt, env,
+# p...)` (`env` yok sayılır, işlev doğrudan çağrılır) + yakalamasız `_release`. Modülün kendi işlevi değilse kapsam dışı (eksik kalır).
+def gen_fnval_trampolines(cg: Cg) -> None:
+    a: Ast = cg.a
+    m: Map2 = cg.ck.fn_used_val
+    for i in range(len(m.k1)):
+        if m.dead[i] != 0:
+            continue
+        nm: str = sym_str(cg, m.k2[i])
+        fd: int = rc_get(cg.fn_fd, m.k2[i])
+        if fd < 0 or fd_name(cg, fd) != nm:
+            continue
+        s: Snap = snap(cg)
+        try:
+            ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+            pts: list[TI] = []
+            for j in range(pky(ps)):
+                pts.append(resolve_type(cg, a.n[stmt_at(a, ps, j) + {{O:Param.type_expr}}]))
+            rt: TI = resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}])
+            tn: str = nm + "__fnval"
+            cg.tc = 0
+            cg.lc = 0
+            func_header_start(cg, rt.qt, "$" + tn)
+            func_param(cg, QT_L, "%rt", True)
+            func_param(cg, QT_L, "%env", False)
+            for j in range(len(pts)):
+                func_param(cg, pts[j].qt, "%p" + str(j), False)
+            func_header_end(cg)
+            res: str = ""
+            if rt.qt != QT_NONE:
+                res = new_temp(cg)
+            qs: list[int] = [QT_L]
+            ts: list[str] = ["%rt"]
+            for j in range(len(pts)):
+                qs.append(pts[j].qt)
+                ts.append("%p" + str(j))
+            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm), qs, ts)
+            ret(cg, rt.qt != QT_NONE, res)
+            func_end(cg)
+            nt: list[TI] = []
+            gen_closure_release(cg, tn, nt)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
+def gen_reflect_templates(cg: Cg, body: int) -> None:
+    if not reflect_template_ok(cg, body) or is_wasm(cg):
+        return
+    s: Snap = snap(cg)
+    try:
+        emit_empty_data_words(cg, "__nox_decorators")
+        emit_empty_data_words(cg, "__nox_decorator_args")
+        emit_empty_data_words(cg, "__nox_decorator_arg_kinds")
+        emit_empty_data_words(cg, "__nox_decorator_list_items")
+        rf_header(cg, QT_L, "__nox_reflect_decorator_count", [])
+        ret(cg, True, "0")
+        func_end(cg)
+        gen_reflect_field_getter(cg, "__nox_reflect_decorator_target_name", 0, False)
+        gen_reflect_field_getter(cg, "__nox_reflect_decorator_name", 8, False)
+        gen_reflect_field_getter(cg, "__nox_reflect_decorator_arg_count", 16, False)
+        # `genReflectDecoratorArg`: tür dize değilse sabitlenmiş boş dize.
+        cg.tc = 0
+        cg.lc = 0
+        rf_header(cg, QT_L, "__nox_reflect_decorator_arg", ["%i", "%j"])
+        k1: str = rf_kind(cg)
+        iss: str = new_temp(cg)
+        op2imm(cg, iss, QT_W, "ceql", k1, 0)
+        sl: str = new_label(cg, "dec_arg_is_string")
+        ol: str = new_label(cg, "dec_arg_not_string")
+        jnz(cg, iss, sl, ol)
+        label(cg, ol)
+        ret(cg, True, emit_string_literal_text(cg, ""))
+        label(cg, sl)
+        a1: str = rf_arg_slot(cg, "$__nox_decorator_args")
+        v1: str = new_temp(cg)
+        load_l(cg, v1, a1)
+        ret(cg, True, v1)
+        func_end(cg)
+        # `genReflectDecoratorArgKind`
+        cg.tc = 0
+        cg.lc = 0
+        rf_header(cg, QT_L, "__nox_reflect_decorator_arg_kind", ["%i", "%j"])
+        ret(cg, True, rf_kind(cg))
+        func_end(cg)
+        gen_reflect_arg_typed(cg, "__nox_reflect_decorator_arg_int", QT_L, 1, "int")
+        gen_reflect_arg_typed(cg, "__nox_reflect_decorator_arg_bool", QT_W, 2, "bool")
+        gen_reflect_arg_typed(cg, "__nox_reflect_decorator_arg_list_len", QT_L, 3, "list")
+        # `genReflectDecoratorArgListItem`
+        cg.tc = 0
+        cg.lc = 0
+        rf_header(cg, QT_L, "__nox_reflect_decorator_arg_list_item", ["%i", "%j", "%k"])
+        k2: str = rf_kind(cg)
+        isl: str = new_temp(cg)
+        op2imm(cg, isl, QT_W, "ceql", k2, 3)
+        mt: str = new_label(cg, "dec_arg_list_item_match")
+        mm: str = new_label(cg, "dec_arg_list_item_mismatch")
+        jnz(cg, isl, mt, mm)
+        label(cg, mm)
+        ret(cg, True, emit_string_literal_text(cg, ""))
+        label(cg, mt)
+        a2: str = rf_arg_slot(cg, "$__nox_decorator_args")
+        pv: str = new_temp(cg)
+        load_l(cg, pv, a2)
+        cn: str = new_temp(cg)
+        op2imm(cg, cn, QT_L, "and", pv, 4294967295)
+        ib: str = new_temp(cg)
+        op2(cg, ib, QT_W, "cultl", "%k", cn)
+        bo: str = new_label(cg, "dec_arg_list_item_bounds_ok")
+        bb: str = new_label(cg, "dec_arg_list_item_bounds_bad")
+        jnz(cg, ib, bo, bb)
+        label(cg, bb)
+        ret(cg, True, emit_string_literal_text(cg, ""))
+        label(cg, bo)
+        ls: str = new_temp(cg)
+        op2imm(cg, ls, QT_L, "shr", pv, 32)
+        ii: str = new_temp(cg)
+        op2(cg, ii, QT_L, "add", ls, "%k")
+        io: str = new_temp(cg)
+        op2imm(cg, io, QT_L, "mul", ii, 8)
+        ia: str = new_temp(cg)
+        op2(cg, ia, QT_L, "add", "$__nox_decorator_list_items", io)
+        iv: str = new_temp(cg)
+        load_l(cg, iv, ia)
+        ret(cg, True, iv)
+        func_end(cg)
+        gen_reflect_field_getter(cg, "__nox_reflect_decorator_is_handler", 32, True)
+        # `genReflectDecoratorHandler` (kayıt yok): her zaman None.
+        cg.tc = 0
+        cg.lc = 0
+        rf_header(cg, QT_L, "__nox_reflect_decorator_handler", ["%i"])
+        ret(cg, True, "0")
+        func_end(cg)
+    except CgUnsupported:
+        if cg.mode == 0:
+            raise unsup(cg, cg.cur_why)
+        restore(cg, s)
+        cg.why.append(cg.cur_why)
 
 # `codegen.mangleNonAsciiSymbols`: tırnak DIŞINDAKİ her UTF-8 baytı `.xhh` (küçük harf); tırnak içi (kaçışlarıyla) aynen kalır. Salt ASCII çıktı değişmez.
 HEX_LOWER: str = "0123456789abcdef"

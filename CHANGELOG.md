@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.172] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur G (Nox kod üreteci, `noxc-nightly`).**
+  - **Yansıma şablonu** (`decorators.genDecoratorMetadata`): dekoratörsüz ve yansıma meta yerleşiklerini anmayan modülde boş tablolar (`$__nox_decorators`, `_args`, `_arg_kinds`, `_list_items`) ve 12 `$__nox_reflect_decorator_*` erişimcisi birebir.
+  - **İşlev değeri trampolinleri** (`<f>__fnval` + `_release`): denetleyicinin `functions_used_as_value` listesindeki her modül işlevi için.
+  - **Denetleyici deyim yeniden yazımları** (`rw_stmt`: `extend`/eleman büyütme döngüsü, yineleyici protokolü `for`u, özellik ayarlayıcı) denetimin sonunda AST'ye uygulandığı için artık kod üretiminde kapsam dışı değil (korpus paritesiyle doğrulandı).
+  - **`list_locks` kipinde `xs.sort()` ve `xs.pop()`** `enterMut` altında (boş listede soğuk `IndexError` yolu kilitleri bırakır).
+- Korpusta eşleşen işlev 136609 → 151118, fark 0 (iki backend); eksik işlevlerin büyük kısmını oluşturan yansıma erişimcileri (~13,5 bin) ve `__fnval` trampolinleri (720) kapandı. İlk kez bir fikstür (`m_round_g`) tüm modül işlevleriyle eşleşiyor. Yeni kapı işi `main reflect` (`__nox_reflect_*`, `*__fnval*`; dekoratörlü `m_round_a` hariç); fikstürler `m_round_g`, `m_round_g_async`. Mutasyon: 15 yeni (`rg-*`, hepsi yakalanıyor), 1 çapa onarıldı — toplam 744.
+
+### Değiştirilmedi
+- Dekoratörlü / yansıma meta kullanan modüllerin tabloları, `with`, `lowlevel`, diğer kilitli liste metodları, `spawn_wrap_*` ve HTTP/iş parçacığı sarmalayıcıları sonraki turlara.
+
 ## [2.2.171] - 2026-12-03
 
 ### Eklenenler

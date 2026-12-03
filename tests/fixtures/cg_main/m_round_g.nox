@@ -1,0 +1,35 @@
+# Tur G (v2.2.172): işlev değeri trampolinleri (`<f>__fnval` + `_release`, denetleyicinin `functions_used_as_value` listesinden), dekoratörsüz
+# modülün yansıma şablonu (`$__nox_reflect_decorator_*` + boş tablolar), denetleyicinin AST'ye uyguladığı deyim yeniden yazımları
+# (`xs.extend(ys)` döngüsü, yineleyici protokolü `for`u).
+def zg_double(x: int) -> int:
+    return x * 2
+
+def zg_add(a: int, b: int) -> int:
+    return a + b
+
+class ZgCount:
+    n: int
+    i: int
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.i = 0
+    def __iter__(self) -> ZgCount:
+        return self
+    def __next__(self) -> int | None:
+        if self.i >= self.n:
+            return None
+        self.i = self.i + 1
+        return self.i
+
+def zg_use(n: int) -> int:
+    f: (int) -> int = zg_double
+    g: (int, int) -> int = zg_add
+    xs: list[int] = [1, 2]
+    ys: list[int] = [3, n]
+    xs.extend(ys)
+    t: int = 0
+    for v in ZgCount(n):
+        t = t + v
+    return f(n) + g(n, 1) + len(xs) + t
+
+print(zg_use(4))

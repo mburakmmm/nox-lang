@@ -30828,3 +30828,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.603 v2.2.171 — selfhost tur F: kavramalar, karma/bağlı metod ilkelleri, generic işlev çağrısı, TaskLocal, kilitli indeksli yazma (2026-12-03)
 - **Dil davranışı değişmedi.** Nox kod üreteci Zig'in liste/sözlük kavrama üretimini (`genCompClauses`/`genCompFor`/`genCompLeaf`), `__nox_hash` (satır içi tohumlu tamsayı karması dahil), `__nox_bind_method` (+ `<C>_<m>__bound` trampolini), açık tip argümanlı generic işlev çağrısını, `TaskLocal[T]` kurucusunu ve işlemlerini, `list_locks` kipinde `enterMut` altında `xs[i] = v`/`del xs[i]`yi ve indekslenen kapanış çağrısını birebir uygular.
 - **Selfhost:** korpusta 136609 işlev iki backend'de birebir; `with`, `lowlevel`, kilitli liste metodları sonraki turlarda.
+
+### 3.604 v2.2.172 — selfhost tur G: yansıma şablonu, işlev değeri trampolinleri, yeniden yazılmış deyimler, kilitli sort/pop (2026-12-03)
+- **Dil davranışı değişmedi.** Nox kod üreteci dekoratörsüz modülün yansıma tablolarını/erişimcilerini, `functions_used_as_value` trampolinlerini ve `list_locks` kipinde `sort`/`pop()`u Zig ile birebir üretir; denetleyicinin AST'ye uyguladığı deyim yeniden yazımları artık normal deyim olarak üretilir.
+- **Selfhost:** korpusta 151118 / 154501 işlev iki backend'de birebir.
