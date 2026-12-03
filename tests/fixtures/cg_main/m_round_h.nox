@@ -1,0 +1,30 @@
+# Tur H (v2.2.173): dekoratörlü modülün yansıma tabloları (`$__nox_decorators`: dize/int/bool/dize listesi argümanları, handler bayrağı) ve
+# `nox.reflect` imza/sınıf kurucusu meta tabloları (`$__nox_dec_sigs`, `$__nox_class_table`) + erişimcileri.
+import nox.reflect
+
+class ZhPoint:
+    x: int
+    y: int
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+@tagged("alpha", 7, True, ["a", "b"])
+def zh_one(n: int, label: str) -> int:
+    return n + len(label)
+
+@marker
+def zh_two() -> str:
+    return "two"
+
+def zh_show() -> int:
+    t: int = 0
+    i: int = 0
+    while i < nox.reflect.decorator_count():
+        t = t + nox.reflect.decorator_arg_count(i) + nox.reflect.decorator_param_count(i)
+        i = i + 1
+    return t + nox.reflect.class_count() * 0 + zh_one(1, "x") + len(zh_two())
+
+print(zh_show())
+print(nox.reflect.decorator_name(0))
+print(nox.reflect.decorator_arg_list_item(0, 3, 1))

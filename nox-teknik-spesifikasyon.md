@@ -30832,3 +30832,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.604 v2.2.172 — selfhost tur G: yansıma şablonu, işlev değeri trampolinleri, yeniden yazılmış deyimler, kilitli sort/pop (2026-12-03)
 - **Dil davranışı değişmedi.** Nox kod üreteci dekoratörsüz modülün yansıma tablolarını/erişimcilerini, `functions_used_as_value` trampolinlerini ve `list_locks` kipinde `sort`/`pop()`u Zig ile birebir üretir; denetleyicinin AST'ye uyguladığı deyim yeniden yazımları artık normal deyim olarak üretilir.
 - **Selfhost:** korpusta 151118 / 154501 işlev iki backend'de birebir.
+
+### 3.605 v2.2.173 — selfhost tur H: dekoratörlü yansıma tabloları ve `nox.reflect` meta tabloları (2026-12-03)
+- **Dil davranışı değişmedi.** Nox kod üreteci dekoratör kayıtlarını ve yansıma meta tablolarını Zig ile birebir üretir; Nox denetleyicisinin handler biçimi ölçütü Zig'e (`(Context) -> HttpResponse`) hizalandı.
+- **Selfhost:** korpusta 153052 / 154685 işlev iki backend'de birebir; yansıma erişimcisi eksiği kalmadı.

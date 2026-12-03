@@ -10427,6 +10427,13 @@ def ty_str(ck: Ck, ty: int) -> str:
         _ = ck.mb.pop()
     return out
 
+# `from_imports.get(ad) orelse ad` (karıştırılmış ad).
+def fimp_name(ck: Ck, nm: str) -> str:
+    e: int = m2_get(ck.fimp, 0, sym_lit(ck, nm))
+    if e < 0:
+        return nm
+    return sym_to_str(ck, ck.fimp.vv[e])
+
 def ck_record_dec(ck: Ck, a: Ast, fn_name: str, dec: int, pnames: list[int], ptys: list[int], ret_t: int, kind: int, owner: str) -> None:
     dnm: int = pk(a.n[dec + {{O:Decorator.name}}], a.n[dec + {{O:Decorator.name}} + 1])
     dargs: int = sl_at(a, dec, {{O:Decorator.args}})
@@ -10435,8 +10442,9 @@ def ck_record_dec(ck: Ck, a: Ast, fn_name: str, dec: int, pnames: list[int], pty
     ck.dec_ret.append(ty_str(ck, ret_t) if ret_t >= 0 else "")
     ck.dec_kind.append(kind)
     ck.dec_own.append(owner)
+    # Zig `registerDecorators`: handler biçimi `(Context) -> HttpResponse`; adlar programın `from_imports` eşlemesinden (yoksa ham ad).
     is_hdl: int = 0
-    if kind == 0 and len(ptys) == 1 and ty_str(ck, ptys[0]) == "nox_http_HttpRequest" and ret_t >= 0 and ty_str(ck, ret_t) == "nox_http_HttpResponse":
+    if kind == 0 and len(ptys) == 1 and ty_str(ck, ptys[0]) == fimp_name(ck, "Context") and ret_t >= 0 and ty_str(ck, ret_t) == fimp_name(ck, "HttpResponse"):
         is_hdl = 1
         m2_put(ck.fn_used_val, 0, sym_lit(ck, fn_name), 1)
     ck.dec_hdl.append(is_hdl)

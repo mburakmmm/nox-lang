@@ -16651,32 +16651,105 @@ def cd_has_decorators(cg: Cg, cd: int) -> bool:
             return True
     return False
 
-def reflect_template_ok(cg: Cg, body: int) -> bool:
-    a: Ast = cg.a
-    for i in range(pky(body)):
-        kn: int = a.n[stmt_at(a, body, i) + 0]
-        if a.n[kn] == 7 and pky(sl_at(a, a.n[kn + 1], 11)) > 0:
-            return False
-        if a.n[kn] == 8 and cd_has_decorators(cg, a.n[kn + 1]):
-            return False
-    for j in range(len(cg.ck.inst_fds)):
-        if pky(sl_at(a, cg.ck.inst_fds[j], 11)) > 0:
-            return False
-    for j in range(len(cg.ck.inst_cds)):
-        if cd_has_decorators(cg, cg.ck.inst_cds[j]):
-            return False
+# Tur H: `uses_reflect_meta` yaklaşımı — Zig bayrağı meta yerleşiklerinden biri ÜRETİLİRKEN kurar; Nox modülde anılmasına bakar.
+def reflect_uses_meta(cg: Cg, body: int) -> bool:
     ids: Map2 = Map2()
     idn_stmts(cg, body, ids)
     for k in range(len(REFLECT_META_NAMES)):
         if mset_has(ids, str_sym(cg, REFLECT_META_NAMES[k])):
-            return False
-    return True
+            return True
+    return False
 
-def emit_empty_data_words(cg: Cg, sym: str) -> None:
+# `internPinnedStringConst`: dize havuzuna kayıt, `$strN+16` sembol ifadesi (çalışma zamanı komutu yok).
+def intern_pinned_const(cg: Cg, text: str) -> str:
+    sym: str = "$str" + str(cg.str_n)
+    cg.str_n = cg.str_n + 1
+    cg.sd_sym.append(sym)
+    cg.sd_off.append(pool_str(cg, text))
+    cg.sd_len.append(pool_str_len(cg, text))
+    return sym + "+" + str(STR_PAYLOAD_OFF)
+
+# `emitDataWords` (`[N x i64]` / `data`; boş liste tek `0`).
+def emit_data_words(cg: Cg, sym: str, words: list[str]) -> None:
     if cg.backend == BK_QBE:
-        w(cg, "data $" + sym + " = { l 0 }\n")
-    else:
-        w(cg, "@" + sym + " = private unnamed_addr constant [1 x i64] [i64 0]\n")
+        line: str = "data $" + sym + " = { "
+        if len(words) == 0:
+            line = line + "l 0"
+        for i in range(len(words)):
+            if i > 0:
+                line = line + ", "
+            line = line + "l " + words[i]
+        w(cg, line + " }\n")
+        return
+    items: str = ""
+    if len(words) == 0:
+        items = "i64 0"
+    for i in range(len(words)):
+        if i > 0:
+            items = items + ", "
+        wd: str = words[i]
+        if str_starts(wd, "$"):
+            sy: str = ""
+            off: str = ""
+            seen: bool = False
+            for ci in range(1, len(wd)):
+                ch: str = wd[ci]
+                if ch == "+" and not seen:
+                    seen = True
+                elif seen:
+                    off = off + ch
+                else:
+                    sy = sy + ch
+            if seen:
+                items = items + "i64 add (i64 ptrtoint (ptr @" + sy + " to i64), i64 " + off + ")"
+            else:
+                items = items + "i64 ptrtoint (ptr @" + sy + " to i64)"
+        else:
+            items = items + "i64 " + wd
+    n: int = len(words)
+    if n == 0:
+        n = 1
+    w(cg, "@" + sym + " = private unnamed_addr constant [" + str(n) + " x i64] [" + items + "]\n")
+
+# `genDecoratorTable`: kayıt `[işlev, dekoratör, argüman sayısı, argüman başı, handler]`; argümanlar/türler/liste öğeleri düz tablolar.
+def emit_decorator_tables(cg: Cg) -> None:
+    ck: Ck = cg.ck
+    aw: list[str] = []
+    kw: list[str] = []
+    lw: list[str] = []
+    rw_: list[str] = []
+    for i in range(len(ck.dec_fn)):
+        fp: str = intern_pinned_const(cg, ck.dec_fn[i])
+        dp: str = intern_pinned_const(cg, ck.dec_nm[i])
+        ast_: int = len(aw)
+        an: int = ck.dec_an[i]
+        for j in range(an):
+            ai: int = ck.dec_as[i] + j
+            tg: int = ck.dec_atag[ai]
+            if tg == 0:
+                aw.append(intern_pinned_const(cg, ck.dec_astr[ai]))
+                kw.append("0")
+            elif tg == 1:
+                aw.append(str(ck.dec_aint[ai]))
+                kw.append("1")
+            elif tg == 2:
+                aw.append(str(ck.dec_aint[ai]))
+                kw.append("2")
+            else:
+                ls: int = len(lw)
+                for l in range(ck.dec_aln[ai]):
+                    lw.append(intern_pinned_const(cg, ck.dec_alpool[ck.dec_als[ai] + l]))
+                aw.append(str((ls << 32) | ck.dec_aln[ai]))
+                kw.append("3")
+        rw_.append(fp)
+        rw_.append(dp)
+        rw_.append(str(an))
+        rw_.append(str(ast_))
+        rw_.append(str(ck.dec_hdl[i]))
+    emit_data_words(cg, "__nox_decorators", rw_)
+    emit_data_words(cg, "__nox_decorator_args", aw)
+    emit_data_words(cg, "__nox_decorator_arg_kinds", kw)
+    emit_data_words(cg, "__nox_decorator_list_items", lw)
 
 def rf_header(cg: Cg, rq: int, name: str, params: list[str]) -> None:
     func_header_start(cg, rq, "$" + name)
@@ -16809,17 +16882,120 @@ def gen_fnval_trampolines(cg: Cg) -> None:
             restore(cg, s)
             cg.why.append(cg.cur_why)
 
+# `genReflectMetadata` (`uses_reflect_meta`): imza ve sınıf kurucusu tabloları + erişimciler.
+def emit_meta_pairs(cg: Cg, nms: list[str], tys: list[str], st: int, n: int, out: list[str]) -> None:
+    for i in range(n):
+        out.append(intern_pinned_const(cg, nms[st + i]))
+        out.append(intern_pinned_const(cg, tys[st + i]))
+
+def gen_meta_word_getter(cg: Cg, name: str, table: str, stride: int, off: int) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    rf_header(cg, QT_L, name, ["%i"])
+    o: str = new_temp(cg)
+    op2imm(cg, o, QT_L, "mul", "%i", stride)
+    b: str = new_temp(cg)
+    op2(cg, b, QT_L, "add", table, o)
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", b, off)
+    v: str = new_temp(cg)
+    load_l(cg, v, ad)
+    ret(cg, True, v)
+    func_end(cg)
+
+def gen_meta_pair_getter(cg: Cg, name: str, table: str, items: str, item_off: int) -> None:
+    is_cls: bool = table == "$__nox_class_table"
+    co: int = 0
+    so: int = 8
+    rs: int = 40
+    if is_cls:
+        co = 8
+        so = 16
+        rs = 24
+    cg.tc = 0
+    cg.lc = 0
+    rf_header(cg, QT_L, name, ["%i", "%k"])
+    ro: str = new_temp(cg)
+    op2imm(cg, ro, QT_L, "mul", "%i", rs)
+    rc: str = new_temp(cg)
+    op2(cg, rc, QT_L, "add", table, ro)
+    ca: str = new_temp(cg)
+    op2imm(cg, ca, QT_L, "add", rc, co)
+    cn: str = new_temp(cg)
+    load_l(cg, cn, ca)
+    ib: str = new_temp(cg)
+    op2(cg, ib, QT_W, "cultl", "%k", cn)
+    okl: str = new_label(cg, "meta_pair_ok")
+    bad: str = new_label(cg, "meta_pair_bad")
+    jnz(cg, ib, okl, bad)
+    label(cg, bad)
+    ret(cg, True, emit_string_literal_text(cg, ""))
+    label(cg, okl)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "add", rc, so)
+    st: str = new_temp(cg)
+    load_l(cg, st, sa)
+    ix: str = new_temp(cg)
+    op2(cg, ix, QT_L, "add", st, "%k")
+    po: str = new_temp(cg)
+    op2imm(cg, po, QT_L, "mul", ix, 16)
+    pr: str = new_temp(cg)
+    op2(cg, pr, QT_L, "add", items, po)
+    ia: str = new_temp(cg)
+    op2imm(cg, ia, QT_L, "add", pr, item_off)
+    v: str = new_temp(cg)
+    load_l(cg, v, ia)
+    ret(cg, True, v)
+    func_end(cg)
+
+def gen_reflect_meta(cg: Cg) -> None:
+    ck: Ck = cg.ck
+    sw: list[str] = []
+    sp: list[str] = []
+    for i in range(len(ck.dec_fn)):
+        st: int = len(sp) // 2
+        emit_meta_pairs(cg, ck.dec_pnm, ck.dec_pty, ck.dec_ps[i], ck.dec_pn[i], sp)
+        sw.append(str(ck.dec_pn[i]))
+        sw.append(str(st))
+        sw.append(intern_pinned_const(cg, ck.dec_ret[i]))
+        sw.append(str(ck.dec_kind[i]))
+        sw.append(intern_pinned_const(cg, ck.dec_own[i]))
+    emit_data_words(cg, "__nox_dec_sigs", sw)
+    emit_data_words(cg, "__nox_dec_sig_params", sp)
+    cw: list[str] = []
+    cp: list[str] = []
+    for i in range(len(ck.ctor_cls)):
+        cst: int = len(cp) // 2
+        emit_meta_pairs(cg, ck.ctor_pnm, ck.ctor_pty, ck.ctor_ps[i], ck.ctor_pn[i], cp)
+        cw.append(intern_pinned_const(cg, ck.ctor_cls[i]))
+        cw.append(str(ck.ctor_pn[i]))
+        cw.append(str(cst))
+    emit_data_words(cg, "__nox_class_table", cw)
+    emit_data_words(cg, "__nox_class_params", cp)
+    gen_meta_word_getter(cg, "__nox_reflect_decorator_param_count", "$__nox_dec_sigs", 40, 0)
+    gen_meta_word_getter(cg, "__nox_reflect_decorator_return_type", "$__nox_dec_sigs", 40, 16)
+    gen_meta_word_getter(cg, "__nox_reflect_decorator_kind", "$__nox_dec_sigs", 40, 24)
+    gen_meta_word_getter(cg, "__nox_reflect_decorator_owner", "$__nox_dec_sigs", 40, 32)
+    gen_meta_pair_getter(cg, "__nox_reflect_decorator_param_name", "$__nox_dec_sigs", "$__nox_dec_sig_params", 0)
+    gen_meta_pair_getter(cg, "__nox_reflect_decorator_param_type", "$__nox_dec_sigs", "$__nox_dec_sig_params", 8)
+    cg.tc = 0
+    cg.lc = 0
+    rf_header(cg, QT_L, "__nox_reflect_class_count", [])
+    ret(cg, True, str(len(ck.ctor_cls)))
+    func_end(cg)
+    gen_meta_word_getter(cg, "__nox_reflect_class_name", "$__nox_class_table", 24, 0)
+    gen_meta_word_getter(cg, "__nox_reflect_class_init_param_count", "$__nox_class_table", 24, 8)
+    gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_name", "$__nox_class_table", "$__nox_class_params", 0)
+    gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_type", "$__nox_class_table", "$__nox_class_params", 8)
+
 def gen_reflect_templates(cg: Cg, body: int) -> None:
-    if not reflect_template_ok(cg, body) or is_wasm(cg):
+    if is_wasm(cg):
         return
     s: Snap = snap(cg)
     try:
-        emit_empty_data_words(cg, "__nox_decorators")
-        emit_empty_data_words(cg, "__nox_decorator_args")
-        emit_empty_data_words(cg, "__nox_decorator_arg_kinds")
-        emit_empty_data_words(cg, "__nox_decorator_list_items")
+        emit_decorator_tables(cg)
         rf_header(cg, QT_L, "__nox_reflect_decorator_count", [])
-        ret(cg, True, "0")
+        ret(cg, True, str(len(cg.ck.dec_fn)))
         func_end(cg)
         gen_reflect_field_getter(cg, "__nox_reflect_decorator_target_name", 0, False)
         gen_reflect_field_getter(cg, "__nox_reflect_decorator_name", 8, False)
@@ -16890,12 +17066,26 @@ def gen_reflect_templates(cg: Cg, body: int) -> None:
         ret(cg, True, iv)
         func_end(cg)
         gen_reflect_field_getter(cg, "__nox_reflect_decorator_is_handler", 32, True)
-        # `genReflectDecoratorHandler` (kayıt yok): her zaman None.
+        # `genReflectDecoratorHandler`: handler biçimli her kayıt için `%i` karşılaştırması + işlev değeri.
         cg.tc = 0
         cg.lc = 0
         rf_header(cg, QT_L, "__nox_reflect_decorator_handler", ["%i"])
+        for hi in range(len(cg.ck.dec_fn)):
+            if cg.ck.dec_hdl[hi] == 0:
+                continue
+            hc: str = new_temp(cg)
+            op2imm(cg, hc, QT_W, "ceql", "%i", hi)
+            hm: str = new_label(cg, "dec_handler_match")
+            hn: str = new_label(cg, "dec_handler_next")
+            jnz(cg, hc, hm, hn)
+            label(cg, hm)
+            hv: Val = gen_fn_value(cg, cg.ck.dec_fn[hi])
+            ret(cg, True, hv.text)
+            label(cg, hn)
         ret(cg, True, "0")
         func_end(cg)
+        if reflect_uses_meta(cg, body):
+            gen_reflect_meta(cg)
     except CgUnsupported:
         if cg.mode == 0:
             raise unsup(cg, cg.cur_why)

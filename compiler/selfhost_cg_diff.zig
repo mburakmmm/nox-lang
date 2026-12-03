@@ -203,7 +203,11 @@ pub fn compareFns(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8) 
     while (ddit.next()) |e| {
         if (isNumberedLiteral(e.key_ptr.*)) continue;
         const zd = z.data.get(e.key_ptr.*) orelse "<yok>";
-        if (!std.mem.eql(u8, zd, e.value_ptr.*)) {
+        // Selfhost tur H: adlandırılmış tablolardaki (`$__nox_decorators` vb.) `$strN+16` başvuruları da işlev gövdeleri gibi içerikle
+        // normalleştirilir (numara, Nox'un üretmediği önceki işlevlerin değişmezlerine göre kayabilir).
+        const zdn = try normalize(a, zd, &z.data);
+        const ndn = try normalize(a, e.value_ptr.*, &n.data);
+        if (!std.mem.eql(u8, zdn, ndn)) {
             st.data_diff += 1;
             if (st.first == null) st.first = .{ .what = try std.fmt.allocPrint(a, "<data {s}>", .{e.key_ptr.*}), .line = 1, .zig = zd, .nox = e.value_ptr.* };
         }

@@ -11,6 +11,21 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.173] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur H (Nox kod üreteci, `noxc-nightly`): dekoratörlü modüllerin yansıma tabloları ve `nox.reflect` meta tabloları.**
+  - `decorators.genDecoratorMetadata` artık genel: denetleyicinin `decorated_functions` kayıtlarından `$__nox_decorators` (işlev/dekoratör adı, argüman sayısı ve başı, handler bayrağı), argüman/tür/liste öğesi tabloları (dize/int/bool/dize listesi), kayıt sayısı ve handler dallanma zinciri (`<f>__fnval_static` işlev değeri).
+  - `genReflectMetadata` (`uses_reflect_meta`): `$__nox_dec_sigs`/`$__nox_dec_sig_params`/`$__nox_class_table`/`$__nox_class_params` ve 11 erişimci. LLVM `[N x i64]` sabitleri (`ptrtoint`/`add` sembol sözcükleri).
+- Korpusta eşleşen işlev 151118 → 153052, fark 0 (iki backend); `__nox_reflect_*` eksiği 0. Fikstür `m_round_h` (`zh_*`); `main reflect` kapısı artık tüm `m_*` fikstürlerini (dekoratörlü `m_round_a` dahil) ve `__nox_dec*`/`__nox_class_*` tablolarını kapsar. Mutasyon: 12 yeni (`rh-*`, hepsi yakalanıyor), 2 çapa onarıldı — toplam 756.
+
+### Düzeltilenler
+- **Nox denetleyicisi (selfhost):** dekoratör kaydının handler biçimi Zig ile hizalandı — `(Context) -> HttpResponse` (adlar `from_imports` eşlemesinden); önceden `HttpRequest` parametresi aranıyordu, bu yüzden handler kayıtları ve `functions_used_as_value` Zig'den ayrışıyordu.
+- **`cg-diff` karşılaştırıcısı:** adlandırılmış `data` tanımlarındaki `$strN+16` başvuruları da işlev gövdeleri gibi içerikle normalleştirilir (numara, Nox'un üretmediği önceki işlevlerin değişmezlerine göre kayabilir).
+
+### Değiştirilmedi
+- `spawn_wrap_*`, `closure_*` eksikleri, `with`, `lowlevel`, `__nox_reflect_*` yerleşik çağrıları (`nox.reflect` sarmalayıcı gövdeleri), kalan kilitli liste metodları sonraki turlara.
+
 ## [2.2.172] - 2026-12-03
 
 ### Eklenenler
