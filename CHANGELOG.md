@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.171] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur F (Nox kod üreteci, `noxc-nightly`).**
+  - **Liste/sözlük kavrama** (`[e for x in it if c]`, `{k: v for ...}`): döngüler satır içi (aralık: sabit/negatif/dinamik adım, sıfır adımda `ValueError`; liste: anlık kopya üzerinden), tek `for` yan tümcesinde sonuç listesi ön ayırma (`nox_list_reserve`), 8 baytlık elemanlarda satır içi ekleme.
+  - **`__nox_hash`** (`set`/`dict` karması: `str`/`float`/tamsayı — barındırılan hedefte satır içi tohumlu karma) ve **`__nox_bind_method`** (alan okuması ya da alıcıyı yakalayan kapanış bloğu + `<C>_<m>__bound` trampolini ve `_release`).
+  - **Açık tip argümanlı generic işlev çağrısı** (`f[int](x)`), **`TaskLocal[T]()`** (türe uygun bırakıcıyla) ve `get`/`set`/`clear`; TaskLocal dönüş tipi ve yerel değişken.
+  - **`list_locks` kipinde `xs[i] = v` ve `del xs[i]`** (`enterMut`: tutan/yuva/blok kilidi, kilit altında sınırın yeniden doğrulanması, soğuk hata yolunda kilitlerin bırakılması).
+  - **İndekslenen kapanış çağrısı** (`fs[i](x)`).
+- Korpusta eşleşen işlev 135834 → 136609, fark 0 (iki backend). Fikstürler `m_round_f` ve `m_round_f_async` (`zf_*`) kapıda. Mutasyon: 27 yeni (`rf-*`, hepsi yakalanıyor; 2 denk mutant notla çıkarıldı), 2 çapa onarıldı — toplam 729.
+
+### Değiştirilmedi
+- `with`, `lowlevel`, `list_locks` kipindeki liste metodları (`u_dyn_list_method`), HTTP/iş parçacığı içsel sarmalayıcıları ve `spawn_wrap_*`/`__fnval` sentetikleri sonraki turlara.
+
 ## [2.2.170] - 2026-12-03
 
 ### Eklenenler

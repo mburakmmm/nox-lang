@@ -1,0 +1,44 @@
+# Tur F (v2.2.171): liste/sözlük kavrama (aralık ve liste yineleme, `if` yan tümcesi, ön ayırma), açık tip argümanlı generic işlev çağrısı
+# (`zf_pick[int](..)`), bağlı metod değeri (`__nox_bind_method`; sınıf adı öneksiz: `__bound` trampolini sentetik), `__nox_hash` (str/int/float/bool), indekslenen kapanış çağrısı (`fs[i](x)`).
+class AccF:
+    total: int
+    def __init__(self) -> None:
+        self.total = 0
+    def add(self, v: int) -> int:
+        self.total = self.total + v
+        return self.total
+
+def zf_pick[T](a: T, b: T, first: bool) -> T:
+    if first:
+        return a
+    return b
+
+def zf_h(s: str, n: int, f: float, b: bool) -> int:
+    return __nox_hash(s) + __nox_hash(n) + __nox_hash(f) + __nox_hash(b)
+
+def zf_comp(n: int, words: list[str]) -> int:
+    sq: list[int] = [i * i for i in range(n)]
+    ev: list[int] = [x for x in sq if x % 2 == 0]
+    back: list[int] = [i for i in range(n, 0, -1)]
+    lens: dict[str, int] = {w: len(w) for w in words}
+    names: list[str] = [w + "!" for w in words if len(w) > 1]
+    up: list[str] = [w for w in words + ["q"]]
+    return len(sq) + len(ev) + len(back) + len(lens) + len(names) + len(up)
+
+def zf_calls(n: int) -> int:
+    acc: AccF = AccF()
+    f: (int) -> int = acc.add
+    f(n)
+    fs: list[(int) -> int] = []
+    fs.append(lambda x: x + 1)
+    fs.append(lambda x: x * 2)
+    seen: set[int] = set()
+    seen.add(n)
+    seen.add(n + 1)
+    tags: set[str] = set()
+    tags.add("t" + str(n))
+    return zf_pick[int](f(1), fs[1](n), True) + len(zf_pick[str]("a", "bc", False)) + len(seen) + len(tags)
+
+print(zf_comp(5, ["a", "bb", "ccc"]))
+print(zf_calls(4))
+print(zf_h("a", 3, 1.5, True) != 0)

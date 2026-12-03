@@ -439,6 +439,12 @@ class Cg:
     snap_cs: str
     blk_fl: str
     sg_ok: bool
+    # Tur F: `cold_unlock` (etkin `MutCtx`; soğuk hata yolları kilitleri bırakır).
+    cu_on: bool
+    cu: MC
+    # Tur F: `bound_method_specs` (sınıf, metod; `<C>_<m>__bound` trampolini modül sonunda üretilir).
+    bm_cls: list[str]
+    bm_m: list[str]
     sg_scls: list[str]
     sg_sdict: list[str]
     sg_rlist: list[str]
@@ -631,6 +637,10 @@ class Cg:
         self.snap_cs = ""
         self.blk_fl = ""
         self.sg_ok = False
+        self.cu_on = False
+        self.cu = MC("")
+        self.bm_cls = []
+        self.bm_m = []
         self.sg_scls = []
         self.sg_sdict = []
         self.sg_rlist = []
@@ -1515,6 +1525,35 @@ def stmt_rewritten(ck: Ck, st: int) -> bool:
 HEAP_NONE: int = 0
 HEAP_STR: int = 1
 
+# Tur F: `dyn_share.MutCtx` — yığın elemanlı paylaşılan listeyi değiştiren işlemin kilit bağlamı.
+class MC:
+    active: bool
+    text: str
+    holder: str
+    hfl: str
+    bfl: str
+    gslot: bool
+    recv_oe: int
+    base_text: str
+    base_fresh: bool
+    base_pinned: bool
+    base_heap: int
+    base_cls: str
+
+    def __init__(self, text: str) -> None:
+        self.active = False
+        self.text = text
+        self.holder = ""
+        self.hfl = ""
+        self.bfl = ""
+        self.gslot = False
+        self.recv_oe = -1
+        self.base_text = ""
+        self.base_fresh = False
+        self.base_pinned = False
+        self.base_heap = 0
+        self.base_cls = ""
+
 class Val:
     text: str
     qt: int
@@ -1537,6 +1576,8 @@ class Val:
     fresh: bool
     # Yığın yuvası / arena kaynaklı olabilir (`is_stack_slot`/`arena`): tüketen klon seçiminde muhafazakâr kapsam dışı.
     sa: bool
+    # Tur F: kapanış değerinin işlev imzası (`Value.func_sig`, `Cg.fss` indeksi, -1 = bilinmiyor).
+    fs: int
 
     def __init__(self, text: str, qt: int, heap: int) -> None:
         self.text = text
@@ -1553,6 +1594,7 @@ class Val:
         self.di = -1
         self.fresh = False
         self.sa = False
+        self.fs = -1
 
 # Değerin release/retain için `TypeInfo`su.
 def val_ti(v: Val) -> TI:
@@ -1567,6 +1609,7 @@ def val_ti(v: Val) -> TI:
 
 def val_of_ti(text: str, t: TI) -> Val:
     v: Val = Val(text, t.qt, t.heap)
+    v.fs = t.fs
     v.cls = t.cls
     v.fixed = t.fixed
     v.elem_qt = t.elem_qt
@@ -2079,7 +2122,335 @@ def gen_expr(cg: Cg, e: int) -> Val:
             arg: int = stmt_at(a, cargs, 0)
             return gen_str_from_value(cg, arg, gen_expr(cg, arg))
         return gen_call(cg, c)
+    if tag == 21:
+        return gen_list_comp(cg, a.n[e + 1])
+    if tag == 22:
+        return gen_dict_comp(cg, a.n[e + 1])
     raise unsup(cg, "expr:" + str(tag))
+
+# ---- Tur F: liste/sözlük kavrama (`calls.genListComp`/`genDictComp`/`genCompClauses`/`genCompFor`/`genCompLeaf`): döngüler satır içi ----
+class CST:
+    res: str
+    is_list: bool
+    elem: int
+    esz: str
+    et: TI
+    key: int
+    value: int
+    di: int
+    reserve: bool
+
+    def __init__(self, res: str) -> None:
+        self.res = res
+        self.is_list = True
+        self.elem = -1
+        self.esz = "8"
+        self.et = TI(QT_L, HK_NONE)
+        self.key = -1
+        self.value = -1
+        self.di = -1
+        self.reserve = False
+
+def gen_list_comp(cg: Cg, lc: int) -> Val:
+    a: Ast = cg.a
+    rte: int = a.n[lc + 3]
+    if rte == -4611686018427387904 or rte < 0:
+        raise unsup(cg, "comp:result-type")
+    ti: TI = resolve_type(cg, rte)
+    if ti.heap != HK_LIST:
+        raise unsup(cg, "comp:result-kind")
+    rs: str = new_temp(cg)
+    alloc(cg, rs, 8, 8)
+    em: str = new_temp(cg)
+    call(cg, em, QT_L, "$nox_list_empty", [QT_L], ["%rt"])
+    store_l(cg, em, rs)
+    st: CST = CST(rs)
+    st.elem = a.n[lc + 0]
+    st.esz = str(qt_size(ti.elem_qt))
+    st.et = elem_ti(cg, val_of_ti("0", ti))
+    cls: int = sl_at(a, lc, 1)
+    st.reserve = pky(cls) == 1 and a.n[stmt_at(a, cls, 0)] == 0
+    gen_comp_clauses(cg, cls, 0, st)
+    r: str = new_temp(cg)
+    load_l(cg, r, rs)
+    v: Val = val_of_ti(r, ti)
+    v.qt = QT_L
+    return v
+
+def gen_dict_comp(cg: Cg, dc: int) -> Val:
+    a: Ast = cg.a
+    rte: int = a.n[dc + 4]
+    if rte == -4611686018427387904 or rte < 0:
+        raise unsup(cg, "comp:result-type")
+    ti: TI = resolve_type(cg, rte)
+    if ti.heap != HK_DICT or ti.di < 0:
+        raise unsup(cg, "comp:result-kind")
+    rs: str = new_temp(cg)
+    alloc(cg, rs, 8, 8)
+    d: str = new_temp(cg)
+    call(cg, d, QT_L, "$nox_dict_new", [QT_L, QT_W], ["%rt", b01(cg.dis[ti.di].key_is_str)])
+    emit_dict_install_value_release(cg, d, ti.di)
+    store_l(cg, d, rs)
+    st: CST = CST(rs)
+    st.is_list = False
+    st.key = a.n[dc + 0]
+    st.value = a.n[dc + 1]
+    st.di = ti.di
+    gen_comp_clauses(cg, sl_at(a, dc, 2), 0, st)
+    r: str = new_temp(cg)
+    load_l(cg, r, rs)
+    v: Val = Val(r, QT_L, HK_DICT)
+    v.di = ti.di
+    return v
+
+def emit_comp_reserve(cg: Cg, st: CST, cnt: str) -> None:
+    if not st.reserve or not st.is_list:
+        return
+    cur: str = new_temp(cg)
+    load_l(cg, cur, st.res)
+    np: str = new_temp(cg)
+    call(cg, np, QT_L, "$nox_list_reserve", [QT_L, QT_L, QT_L, QT_L], ["%rt", cur, cnt, st.esz])
+    store_l(cg, np, st.res)
+
+def gen_comp_clauses(cg: Cg, cls: int, i: int, st: CST) -> None:
+    a: Ast = cg.a
+    if i == pky(cls):
+        gen_comp_leaf(cg, st)
+        return
+    cl: int = stmt_at(a, cls, i)
+    if a.n[cl] == 0:
+        gen_comp_for(cg, cls, i, a.n[cl + 1], st)
+        return
+    c: Val = gen_expr(cg, a.n[cl + 1])
+    tl: str = new_label(cg, "comp_if_then")
+    sk: str = new_label(cg, "comp_if_skip")
+    jnz(cg, c.text, tl, sk)
+    label(cg, tl)
+    gen_comp_clauses(cg, cls, i + 1, st)
+    jmp(cg, sk)
+    label(cg, sk)
+
+def gen_comp_for(cg: Cg, cls: int, i: int, fc: int, st: CST) -> None:
+    a: Ast = cg.a
+    vn: str = ast_name(cg, fc, 0)
+    it: int = a.n[fc + 2]
+    # `bindCompVar`: ad varsa girdisi geçici olarak değiştirilir (sonra geri konur), yoksa eklenir (sonra çıkarılır).
+    li: int = lv_find(cg, vn)
+    sv_slot: str = ""
+    sv_qt: int = 0
+    sv_heap: int = 0
+    sv_ti: TI = TI(QT_L, HK_NONE)
+    sv_param: bool = False
+    sv_pin: bool = False
+    sv_stk: bool = False
+    sv_ga: str = ""
+    sv_loop: bool = False
+    sv_bf: bool = False
+    if li >= 0:
+        sv_slot = cg.lv_slot[li]
+        sv_qt = cg.lv_qt[li]
+        sv_heap = cg.lv_heap[li]
+        sv_ti = cg.lv_ti[li]
+        sv_param = cg.lv_param[li]
+        sv_pin = cg.lv_pin[li]
+        sv_stk = cg.lv_stk[li]
+        sv_ga = cg.lv_ga[li]
+        sv_loop = cg.lv_loop[li]
+        sv_bf = cg.lv_bf[li]
+    n0: int = len(cg.lv_name)
+    ms: McSnap = mc_snapshot(cg)
+    vs: str = new_temp(cg)
+    alloc(cg, vs, 8, 8)
+    cl: str = new_label(cg, "comp_cond")
+    bl: str = new_label(cg, "comp_body")
+    el: str = new_label(cg, "comp_end")
+    if is_range_call(cg, it):
+        rc: int = a.n[it + 1]
+        ra: int = sl_at(a, rc, 1)
+        lo: str = "0"
+        hi: str = ""
+        step: str = "1"
+        sgn: int = 1
+        if pky(ra) == 1:
+            hi = convert(cg, gen_expr(cg, stmt_at(a, ra, 0)), QT_L).text
+        else:
+            lo = convert(cg, gen_expr(cg, stmt_at(a, ra, 0)), QT_L).text
+            hi = convert(cg, gen_expr(cg, stmt_at(a, ra, 1)), QT_L).text
+            if pky(ra) == 3:
+                sa: int = stmt_at(a, ra, 2)
+                step = convert(cg, gen_expr(cg, sa), QT_L).text
+                if a.n[sa] == 0 and a.n[sa + 1] > 0:
+                    sgn = 1
+                elif a.n[sa] == 6 and a.n[a.n[sa + 1] + 0] == 0 and a.n[a.n[a.n[sa + 1] + 1]] == 0 and a.n[a.n[a.n[sa + 1] + 1] + 1] > 0:
+                    sgn = -1
+                else:
+                    sgn = 0
+                    bad: str = new_temp(cg)
+                    op2imm(cg, bad, QT_W, "ceql", step, 0)
+                    ne: list[int] = []
+                    nv: list[Val] = []
+                    emit_cold_error(cg, bad, "ValueError", "range step cannot be zero", ne, nv)
+        if st.reserve and sgn == 1 and step == "1":
+            cnt: str = new_temp(cg)
+            op2(cg, cnt, QT_L, "sub", hi, lo)
+            emit_comp_reserve(cg, st, cnt)
+        store_l(cg, lo, vs)
+        jmp(cg, cl)
+        label(cg, cl)
+        cur: str = new_temp(cg)
+        load_l(cg, cur, vs)
+        cont: str = new_temp(cg)
+        if sgn == 1:
+            op2(cg, cont, QT_W, "csltl", cur, hi)
+        elif sgn == -1:
+            op2(cg, cont, QT_W, "csgtl", cur, hi)
+        else:
+            pos: str = new_temp(cg)
+            op2imm(cg, pos, QT_W, "csgtl", step, 0)
+            ltt: str = new_temp(cg)
+            op2(cg, ltt, QT_W, "csltl", cur, hi)
+            gtt: str = new_temp(cg)
+            op2(cg, gtt, QT_W, "csgtl", cur, hi)
+            a1: str = new_temp(cg)
+            op2(cg, a1, QT_W, "and", pos, ltt)
+            npos: str = new_temp(cg)
+            op2imm(cg, npos, QT_W, "xor", pos, 1)
+            a2: str = new_temp(cg)
+            op2(cg, a2, QT_W, "and", npos, gtt)
+            op2(cg, cont, QT_W, "or", a1, a2)
+        jnz(cg, cont, bl, el)
+        label(cg, bl)
+        comp_bind(cg, vn, li, vs, TI(QT_L, HK_NONE))
+        gen_comp_clauses(cg, cls, i + 1, st)
+        c2: str = new_temp(cg)
+        load_l(cg, c2, vs)
+        nx: str = new_temp(cg)
+        op2(cg, nx, QT_L, "add", c2, step)
+        store_l(cg, nx, vs)
+        jmp(cg, cl)
+        label(cg, el)
+    else:
+        it0: Val = gen_expr(cg, it)
+        if it0.heap != HK_LIST:
+            raise unsup(cg, "comp:iterable")
+        snv: Val = snapshot_read(cg, it0)
+        sncs: str = cg.snap_cs
+        isl: str = new_temp(cg)
+        alloc(cg, isl, 8, 8)
+        store_imm_l(cg, 0, isl)
+        ln: str = new_temp(cg)
+        load_l(cg, ln, snv.text)
+        jmp(cg, cl)
+        label(cg, cl)
+        ix: str = new_temp(cg)
+        load_l(cg, ix, isl)
+        cont2: str = new_temp(cg)
+        op2(cg, cont2, QT_W, "csltl", ix, ln)
+        jnz(cg, cont2, bl, el)
+        label(cg, bl)
+        ev: Val = load_elem_at(cg, snv, ix)
+        store(cg, ev.qt, ev.text, vs)
+        comp_bind(cg, vn, li, vs, val_ti(ev))
+        gen_comp_clauses(cg, cls, i + 1, st)
+        ix2: str = new_temp(cg)
+        op2imm(cg, ix2, QT_L, "add", ix, 1)
+        store_l(cg, ix2, isl)
+        jmp(cg, cl)
+        label(cg, el)
+        release_snap(cg, snv, sncs)
+        release_if_temporary(cg, it, it0)
+    mc_restore(cg, ms)
+    if li >= 0:
+        cg.lv_slot[li] = sv_slot
+        cg.lv_qt[li] = sv_qt
+        cg.lv_heap[li] = sv_heap
+        cg.lv_ti[li] = sv_ti
+        cg.lv_param[li] = sv_param
+        cg.lv_pin[li] = sv_pin
+        cg.lv_stk[li] = sv_stk
+        cg.lv_ga[li] = sv_ga
+        cg.lv_loop[li] = sv_loop
+        cg.lv_bf[li] = sv_bf
+    else:
+        lv_truncate(cg, n0)
+
+# `bindCompVar`: döngü değişkeni ödünç (`is_param`) olarak bağlanır.
+def comp_bind(cg: Cg, vn: str, li: int, slot: str, t: TI) -> None:
+    if li >= 0:
+        cg.lv_slot[li] = slot
+        cg.lv_qt[li] = t.qt
+        cg.lv_heap[li] = t.heap
+        cg.lv_ti[li] = t
+        cg.lv_param[li] = True
+        cg.lv_pin[li] = False
+        cg.lv_stk[li] = False
+        cg.lv_ga[li] = ""
+        cg.lv_loop[li] = False
+        cg.lv_bf[li] = False
+    elif lv_find(cg, vn) < 0:
+        lv_push(cg, vn, slot, t.qt, t.heap, True, False)
+        cg.lv_ti[len(cg.lv_ti) - 1] = t
+    else:
+        lj: int = lv_find(cg, vn)
+        cg.lv_slot[lj] = slot
+        cg.lv_qt[lj] = t.qt
+        cg.lv_heap[lj] = t.heap
+        cg.lv_ti[lj] = t
+    mc_invalidate_slot(cg, slot)
+
+def gen_comp_leaf(cg: Cg, st: CST) -> None:
+    a: Ast = cg.a
+    if st.is_list:
+        ev0: Val = gen_expr_for_ti(cg, st.elem, st.et)
+        ev: Val = retain_if_aliasing(cg, st.elem, ev0)
+        pl: Val = to_payload(cg, ev)
+        cur: str = new_temp(cg)
+        load_l(cg, cur, st.res)
+        if st.esz == "8":
+            ln: str = new_temp(cg)
+            load_l(cg, ln, cur)
+            ca: str = new_temp(cg)
+            op2imm(cg, ca, QT_L, "add", cur, 8)
+            ct: str = new_temp(cg)
+            load_l(cg, ct, ca)
+            full: str = new_temp(cg)
+            op2(cg, full, QT_W, "csgel", ln, ct)
+            sl: str = new_label(cg, "comp_push_slow")
+            fl: str = new_label(cg, "comp_push_fast")
+            dl: str = new_label(cg, "comp_push_done")
+            jnz(cg, full, sl, fl)
+            label(cg, fl)
+            of: str = new_temp(cg)
+            op2imm(cg, of, QT_L, "mul", ln, 8)
+            dt: str = emit_list_data(cg, cur)
+            ad: str = new_temp(cg)
+            op2(cg, ad, QT_L, "add", dt, of)
+            store_l(cg, pl.text, ad)
+            nl: str = new_temp(cg)
+            op2imm(cg, nl, QT_L, "add", ln, 1)
+            store_l(cg, nl, cur)
+            jmp(cg, dl)
+            label(cg, sl)
+            np: str = new_temp(cg)
+            call(cg, np, QT_L, "$nox_list_push", [QT_L, QT_L, QT_L, QT_L], ["%rt", cur, pl.text, st.esz])
+            store_l(cg, np, st.res)
+            jmp(cg, dl)
+            label(cg, dl)
+        else:
+            np2: str = new_temp(cg)
+            call(cg, np2, QT_L, "$nox_list_push", [QT_L, QT_L, QT_L, QT_L], ["%rt", cur, pl.text, st.esz])
+            store_l(cg, np2, st.res)
+        return
+    dd: DI = cg.dis[st.di]
+    k0: Val = gen_expr(cg, st.key)
+    kv: Val = retain_if_aliasing(cg, st.key, k0)
+    v0: Val = gen_expr_for_ti(cg, st.value, dict_val_ti(dict_value_value(cg, st.di, "0", dd.val_qt)))
+    vv: Val = retain_if_aliasing(cg, st.value, v0)
+    kp: Val = to_payload(cg, kv)
+    vp: Val = to_payload(cg, vv)
+    d: str = new_temp(cg)
+    load_l(cg, d, st.res)
+    call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", d, b01(dd.key_is_str), b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp.text, vp.text])
 
 # ---- 4.4a-2 çağrılar (`calls.genCall`: kullanıcı işlevi ve extern dalları; kurucu/metod/kapanış/satır içi açma sonraki dilimlerde) ----
 # `genCall`in `.identifier` dalında kullanıcı işlevinden ÖNCE yakalanan yerleşik adlar (+ `reflectMetaResult` tablosu `__nox_` önekiyle, sabit genişlikli
@@ -2090,6 +2461,141 @@ RESERVED_SYMBOLS: list[str] = ["memccpy", "memchr", "memcmp", "memcpy", "memmove
 
 # Zig'in `genCall`inde yakalanan `__nox_` adları: diğer `__nox_*` adlar (ör. `__nox_str_rfind__str` generic örneklemesi) kullanıcı işlevidir.
 NOX_BUILTINS: list[str] = ["__nox_bind_method", "__nox_flat", "__nox_hash", "__nox_str_chars"]
+
+# ---- Tur F: `calls.genNoxHash` / `emitInlineIntHash` / `genBindMethod` ----
+RT_HOT_HASH_SEED_BACK: int = 40
+
+# `emitInlineIntHash`: barındırılan hedefte tohum (`rt - 40`) satır içi; tohum kurulmamışsa `nox_hash_int(rt, 0)` kurar.
+def emit_inline_int_hash(cg: Cg, res: str, key: str) -> None:
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "sub", "%rt", RT_HOT_HASH_SEED_BACK)
+    s0: str = new_temp(cg)
+    load_l(cg, s0, sa)
+    un: str = new_temp(cg)
+    op2imm(cg, un, QT_W, "ceql", s0, 0)
+    il: str = new_label(cg, "hash_seed_init")
+    okl: str = new_label(cg, "hash_seed_ok")
+    jnz(cg, un, il, okl)
+    label(cg, il)
+    call(cg, "", QT_NONE, "$nox_hash_int", [QT_L, QT_L], ["%rt", "0"])
+    jmp(cg, okl)
+    label(cg, okl)
+    sd: str = new_temp(cg)
+    load_l(cg, sd, sa)
+    k0: str = new_temp(cg)
+    op2(cg, k0, QT_L, "xor", key, sd)
+    s1: str = new_temp(cg)
+    op2imm(cg, s1, QT_L, "shr", k0, 33)
+    k1: str = new_temp(cg)
+    op2(cg, k1, QT_L, "xor", k0, s1)
+    k2: str = new_temp(cg)
+    op2imm(cg, k2, QT_L, "mul", k1, -49064778989728563)
+    s2: str = new_temp(cg)
+    op2imm(cg, s2, QT_L, "shr", k2, 33)
+    k3: str = new_temp(cg)
+    op2(cg, k3, QT_L, "xor", k2, s2)
+    k4: str = new_temp(cg)
+    op2imm(cg, k4, QT_L, "mul", k3, -4265267296055464877)
+    s3: str = new_temp(cg)
+    op2imm(cg, s3, QT_L, "shr", k4, 33)
+    k5: str = new_temp(cg)
+    op2(cg, k5, QT_L, "xor", k4, s3)
+    op2imm(cg, res, QT_L, "and", k5, 9223372036854775807)
+
+# `genNoxHash`: `str` -> `nox_hash_str`, `float` -> `nox_hash_float`, tamsayı/bool -> satır içi karma (barındırılan), diğer -> 0.
+def gen_nox_hash(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 1:
+        raise unsup(cg, "call:builtin-arity")
+    ae: int = stmt_at(a, args, 0)
+    v: Val = gen_expr(cg, ae)
+    r: str = new_temp(cg)
+    if v.heap == HK_STR:
+        call(cg, r, QT_L, "$nox_hash_str", [QT_L, QT_L], ["%rt", v.text])
+    elif v.heap == HK_NONE and v.qt == QT_D:
+        call(cg, r, QT_L, "$nox_hash_float", [QT_L, QT_D], ["%rt", v.text])
+    elif v.heap == HK_NONE and (v.qt == QT_L or v.qt == QT_W):
+        lt: str = v.text
+        if v.qt == QT_W:
+            ex: str = new_temp(cg)
+            op1(cg, ex, QT_L, "extuw", v.text)
+            lt = ex
+        if cg.ck.cfg_profile == 0:
+            emit_inline_int_hash(cg, r, lt)
+        else:
+            call(cg, r, QT_L, "$nox_hash_int", [QT_L, QT_L], ["%rt", lt])
+    elif v.heap == HK_NONE:
+        raise unsup(cg, "hash:qtype")
+    else:
+        op1(cg, r, QT_L, "copy", "0")
+    release_if_temporary(cg, ae, v)
+    return val_s(r, QT_L)
+
+# `genBindMethod`: `__nox_bind_method(obj, "ad")` — alan ise `obj.ad` okuması (+ takma ad retain'i); metod ise alıcıyı yakalayan
+# `{<C>_<m>__bound, _release, self}` kapanış bloğu (trampolin sentetiği Nox'ta henüz üretilmez; Zig tanımladığı için `defined`).
+def gen_bind_method(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 2 or a.n[stmt_at(a, args, 1)] != 3:
+        raise unsup(cg, "bind:args")
+    attr: str = ast_name(cg, stmt_at(a, args, 1), 1)
+    re0: int = stmt_at(a, args, 0)
+    recv: int = re0
+    flat: str = ""
+    if a.n[re0] == 8:
+        fc: int = a.n[re0 + 1]
+        fce: int = a.n[fc + 0]
+        if a.n[fce] == 5 and ast_name(cg, fce, 1) == "__nox_flat":
+            fargs: int = call_args_plain(cg, fc)
+            if pky(fargs) == 2 and a.n[stmt_at(a, fargs, 0)] == 3:
+                flat = ast_name(cg, stmt_at(a, fargs, 0), 1)
+                recv = stmt_at(a, fargs, 1)
+    obj: Val = gen_expr(cg, recv)
+    if flat == "" and (obj.heap != HK_CLASS or obj.cls == ""):
+        raise unsup(cg, "bind:recv")
+    cn: str = flat
+    if cn == "":
+        cn = obj.cls
+    ci: int = ci_find(cg, cn)
+    if ci < 0:
+        raise unsup(cg, "bind:class")
+    info: CI = cg.cis[ci]
+    if ci_field(info, attr) >= 0:
+        fv: Val = gen_field_read_parts(cg, re0, attr)
+        if not fv.pinned and not fv.fresh and not is_temporary_expr(cg, re0):
+            if is_heap_managed(fv.heap):
+                emit_inline_retain(cg, fv.text, fv.heap)
+            elif is_spawn_rc(cg, fv.heap):
+                retain_non_arc(cg, fv.text, fv.heap)
+        return fv
+    if ci_method(info, attr) < 0:
+        raise unsup(cg, "bind:method")
+    base: str = cn + "_" + attr + "__bound"
+    if not str_in(cg.defined, base):
+        cg.defined.append(base)
+        cg.defined.append(base + "_release")
+    seen: bool = False
+    for bi in range(len(cg.bm_cls)):
+        if cg.bm_cls[bi] == cn and cg.bm_m[bi] == attr:
+            seen = True
+    if not seen:
+        cg.bm_cls.append(cn)
+        cg.bm_m.append(attr)
+    blk: str = new_temp(cg)
+    call(cg, blk, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(CLOSURE_HEADER_SIZE + 8)])
+    store_l(cg, "$" + base, blk)
+    ra: str = new_temp(cg)
+    op2imm(cg, ra, QT_L, "add", blk, CLOSURE_RELEASE_FN_PTR_OFFSET)
+    store_l(cg, "$" + base + "_release", ra)
+    ss: str = new_temp(cg)
+    op2imm(cg, ss, QT_L, "add", blk, CLOSURE_HEADER_SIZE)
+    if flat == "":
+        emit_inline_retain(cg, obj.text, HK_CLASS)
+    store_l(cg, obj.text, ss)
+    v: Val = Val(blk, QT_L, HK_CLOSURE)
+    v.fresh = True
+    return v
 
 def is_call_builtin(name: str) -> bool:
     return str_starts(name, "__nox_reflect_") or str_in(NOX_BUILTINS, name) or str_in(CALL_BUILTINS, name)
@@ -2205,6 +2711,12 @@ def gen_call(cg: Cg, c: int) -> Val:
         if nox_attr_intrinsic(cg, callee) >= 0:
             raise unsup(cg, "call:intrinsic")
         return gen_method_call(cg, c, a.n[callee + 1])
+    if a.n[callee] == 10:
+        # Tur F: `hooks[i](x)` — indekslenen kapanış değeri üzerinden dolaylı çağrı.
+        iv: Val = gen_index(cg, a.n[callee + 1])
+        if iv.heap != HK_CLOSURE or iv.fs < 0:
+            raise unsup(cg, "call:index-callee")
+        return gen_closure_call(cg, iv.text, iv.fs, call_args_plain(cg, c))
     if a.n[callee] != 5:
         raise unsup(cg, "call:callee")
     name: str = ast_name(cg, callee, 1)
@@ -2239,6 +2751,10 @@ def gen_call(cg: Cg, c: int) -> Val:
         cr: Val = gen_narrowing_cast(cg, cv, fik_index(name))
         release_if_temporary(cg, cae, cv)
         return cr
+    if name == "__nox_hash":
+        return gen_nox_hash(cg, c)
+    if name == "__nox_bind_method":
+        return gen_bind_method(cg, c)
     if is_call_builtin(name):
         raise unsup(cg, "call:builtin:" + name)
     if ci_find(cg, name) >= 0:
@@ -2895,12 +3411,14 @@ def gen_del(cg: Cg, e: int) -> None:
     oe: int = a.n[ix + 0]
     ie: int = a.n[ix + 1]
     obj: Val = gen_expr(cg, oe)
-    if obj.heap == HK_LIST and cg.sg_locks:
-        # Tur E: `list_locks` kipinde (`enterMut` kilit bağlamı, atomik uzunluk) henüz yok.
-        raise unsup(cg, "del:list-locks")
     if obj.heap == HK_LIST:
         iv: Val = convert(cg, gen_expr(cg, ie), QT_L)
+        # Tur F: `genListDelete` `enterMut` altında (liste tutandan yeniden okunuyorsa kapsam dışı: hata yolu taban değeri ayrı bırakır).
+        dmc: MC = enter_mut(cg, oe, obj)
+        if dmc.text != obj.text:
+            raise unsup(cg, "del:mut-holder")
         ev: Val = list_remove_at_checked(cg, oe, obj, ie, iv.text)
+        finish_mut(cg, dmc)
         release_list_elem(cg, obj, ev.text)
         release_if_temporary(cg, oe, obj)
         return
@@ -2946,7 +3464,7 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     iv: Val = gen_expr(cg, ie)
     lt: str = new_temp(cg)
     cg.mem_tag = 1
-    load_l(cg, lt, obj.text)
+    load_list_len(cg, lt, obj.text)
     cg.mem_tag = 0
     it: str = normalize_neg_index(cg, ie, iv.text, lt)
     aob: str = new_temp(cg)
@@ -2969,9 +3487,20 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     emit_propagate_body(cg)
     stash_cold(cg, cs)
     label(cg, okl)
+    # Tur E/F: yığın elemanlı paylaşılan liste — yeni eleman yayımlanır, kilit altında sınır yeniden doğrulanıp yer değiştirilir.
+    mc: MC = enter_mut(cg, oe, obj)
+    tx: str = mc.text
+    if mc.active:
+        emit_publish_elem_if_shared(cg, tx, val.text, obj)
+        l2: str = new_temp(cg)
+        load_atomic_l(cg, l2, tx)
+        it = normalize_neg_index(cg, ie, it, l2)
+        ob2: str = new_temp(cg)
+        op2(cg, ob2, QT_W, "cugel", it, l2)
+        emit_cold_error(cg, ob2, "IndexError", "list index out of range", [oe, ve], [obj, vo])
     bo: str = new_temp(cg)
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
-    dt: str = emit_list_data(cg, obj.text)
+    dt: str = emit_list_data(cg, tx)
     ad: str = new_temp(cg)
     op2(cg, ad, QT_L, "add", dt, bo)
     needs: bool = obj.elem_is_str or (obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap))
@@ -2979,11 +3508,13 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
         old: str = new_temp(cg)
         load_l(cg, old, ad)
         store(cg, obj.elem_qt, val.text, ad)
+        finish_mut(cg, mc)
         release_value_if_set(cg, old, list_elem_rel_ti(cg, obj))
     else:
         cg.mem_tag = 2
         store(cg, obj.elem_qt, val.text, ad)
         cg.mem_tag = 0
+        finish_mut(cg, mc)
     release_if_temporary(cg, oe, obj)
 
 # Eleman bırakma tipi (`releaseValueIfSet(eh.heap, eh.elem_qtype, eh.class_name, eh.nested, eh.dict_info)`; `eh` yoksa str).
@@ -3252,9 +3783,6 @@ def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
         gen_slist_set(cg, rgi, a.n[ix + 1], ve)
         return
     obj: Val = gen_expr(cg, a.n[ix + 0])
-    if obj.heap == HK_LIST and cg.sg_locks:
-        # Tur E: `list_locks` kipinde indeksli yazma (`enterMut`, atomik uzunluk) henüz yok.
-        raise unsup(cg, "assign:list-locks")
     if obj.heap == HK_LIST:
         gen_list_assign(cg, obj, ix, ve)
         return
@@ -3438,6 +3966,8 @@ def emit_cold_error(cg: Cg, bad: str, cls: str, msg: str, rel_e: list[int], rel_
     jnz_cold(cg, bad, el, okl)
     cs: int = begin_cold(cg)
     label(cg, el)
+    if cg.cu_on:
+        abort_mut(cg, cg.cu)
     mv: Val = Val(emit_string_literal_text(cg, msg), QT_L, HK_STR)
     mv.pinned = True
     ci: int = rc_cls(cg, cls)
@@ -4359,15 +4889,18 @@ def emit_class_alloc(cg: Cg, size: int) -> str:
 # `genFieldRead` (paylaşım-yetenekli sınıfların bariyerli okuması — eşzamanlı modüller — 4.6/4.7'de; sözlük alanları sonraki dilimde).
 def gen_field_read(cg: Cg, att: int) -> Val:
     a: Ast = cg.a
+    return gen_field_read_parts(cg, a.n[att + 0], ast_name(cg, att, 1))
+
+# `genFieldRead` (taban ifadesi + alan adı; `__nox_bind_method` alan dalı da kullanır).
+def gen_field_read_parts(cg: Cg, oe: int, fname: str) -> Val:
     if cg.conc:
         raise unsup(cg, "field:dyn-share")
-    oe: int = a.n[att + 0]
     obj: Val = gen_expr(cg, oe)
     if obj.heap != HK_CLASS:
         raise unsup(cg, "field:non-class")
     ci: int = ci_find(cg, obj.cls)
     info: CI = cg.cis[ci]
-    fi: int = ci_field(info, ast_name(cg, att, 1))
+    fi: int = ci_field(info, fname)
     if fi < 0:
         raise unsup(cg, "field:unknown")
     ft: TI = info.f_ti[fi]
@@ -4495,6 +5028,8 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
         return gen_dict_method(cg, oe, obj, ast_name(cg, att, 1), args)
     if obj.heap == HK_LIST:
         return gen_list_method(cg, oe, obj, ast_name(cg, att, 1), args)
+    if obj.heap == HK_TASK_LOCAL:
+        return gen_task_local_op(cg, oe, obj, ast_name(cg, att, 1), args)
     if obj.heap != HK_CLASS:
         raise unsup(cg, "method:recv-kind")
     ci: int = ci_find(cg, obj.cls)
@@ -4712,6 +5247,8 @@ def elem_ti(cg: Cg, v: Val) -> TI:
         t.eh = h.nested
         t.elem_is_str = h.elem_is_str
         t.di = h.di
+        if h.heap == HK_CLOSURE:
+            t.fs = h.fs
     elif v.elem_is_str:
         t.heap = HK_STR
     t.fixed = v.elem_fixed
@@ -5509,6 +6046,8 @@ def call_val_heap(cg: Cg, t: TI) -> int:
         return HK_CLOSURE
     if t.heap == HK_BOXED:
         return HK_BOXED
+    if t.heap == HK_TASK_LOCAL:
+        return HK_TASK_LOCAL
     raise unsup(cg, "call:heap-kind:" + str(t.heap))
 
 # Satır içi açılan callee'nin parametre/yerel/dönüş tipi (4.4a-3): skaler ve `str` (sınıf parametreli gövde GG.21/ödünç alan analizleri ister).
@@ -5559,7 +6098,17 @@ def gen_user_call(cg: Cg, c: int, name: str) -> Val:
     si: int = site_find(cg, a.n[c + 0])
     if si >= 0 and a.n[c + 5] == -4611686018427387904:
         return gen_inlined_call(cg, c, cg.sites[si])
-    args: int = call_args_plain(cg, c)
+    return gen_user_call_args(cg, name, call_args_plain(cg, c))
+
+# `genCall` kullanıcı işlevi dalı (satır içi açma sitesi olmayan çağrı; tur F: `f[int](x)` açık tip argümanlı generic çağrı da).
+def gen_user_call_args(cg: Cg, name: str, args: int) -> Val:
+    a: Ast = cg.a
+    fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
+    if fd < 0:
+        raise unsup(cg, "call:unknown")
+    if not cg.ca_ok:
+        raise unsup(cg, "call:analysis")
+    j: int = ca_find(cg, cg.ca, name)
     ps: int = sl_at(a, fd, 4)
     if pky(ps) != pky(args):
         raise unsup(cg, "call:arity")
@@ -7690,7 +8239,7 @@ def collect_local_stmt(cg: Cg, st: int) -> None:
             t: TI = resolve_type(cg, a.n[pay + 2])
             # 4.4b: `str` (ve `str | None`) yerelleri; diğer yığın türleri (liste/sözlük/sınıf/kapanış/kutulu) sonraki dilimlerde.
             # 4.4b-2: sınıf yerelleri (yığın/arena terfisi `local_stack_guard` ile kapsam dışı: 4.4c).
-            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL and t.heap != HK_CLOSURE and t.heap != HK_BOXED:
+            if t.heap != HK_NONE and t.heap != HK_STR and t.heap != HK_CLASS and t.heap != HK_LIST and t.heap != HK_DICT and t.heap != HK_TASK and t.heap != HK_CHANNEL and t.heap != HK_CLOSURE and t.heap != HK_BOXED and t.heap != HK_TASK_LOCAL:
                 raise unsup(cg, "local:heap:" + str(t.heap))
             # Tur C: kutulu Optional yerel `$main`de üst düzey koruma daraltması (`top_guards`) ister: Nox'ta yok.
             if t.heap == HK_BOXED and not cg.in_fn:
@@ -11844,6 +12393,88 @@ def gen_await(cg: Cg, e: int) -> Val:
     emit_exception_check(cg)
     return elem_val(cg, from_payload(cg, pt, tv.elem_qt), tv)
 
+# ---- Tur F: `TaskLocal[T]()` (`genGenericConstruct` OO.2) ve `async_thread.genTaskLocalOp` ----
+def gen_task_local_new(cg: Cg, g: int) -> Val:
+    a: Ast = cg.a
+    tas: int = sl_at(a, g, 2)
+    if pky(tas) != 1 or pky(sl_at(a, g, 4)) != 0:
+        raise unsup(cg, "gc:arity")
+    el: TI = resolve_type(cg, stmt_at(a, tas, 0))
+    rel: str = "0"
+    if el.heap == HK_STR:
+        rel = "$nox_str_release"
+    elif el.heap == HK_CLASS:
+        rel = "$nox_rc_release_enqueue_dynamic"
+    elif el.heap == HK_LIST:
+        cg.ehs.append(EH(HK_LIST, "", el.elem_qt, el.eh, el.elem_is_str, -1, -1))
+        rel = "$" + release_fn_name_for(cg, len(cg.ehs) - 1) + "_release"
+    elif el.heap == HK_DICT and el.di >= 0:
+        dd: DI = cg.dis[el.di]
+        combo: int = 0
+        if dd.key_is_str:
+            combo = combo + 4
+        if dd.val_is_str:
+            combo = combo + 2
+        if dict_val_is_arc(dd):
+            combo = combo + 1
+        th: str = new_temp(cg)
+        call(cg, th, QT_L, "$nox_dict_release_thunk", [QT_W], [str(combo)])
+        rel = th
+    tl: str = new_temp(cg)
+    call(cg, tl, QT_L, "$nox_tasklocal_new", [QT_L, QT_L], ["%rt", rel])
+    v: Val = Val(tl, QT_L, HK_TASK_LOCAL)
+    v.elem_qt = el.qt
+    if el.heap == HK_CLASS or el.heap == HK_LIST:
+        cg.ehs.append(EH(el.heap, el.cls, el.elem_qt, el.eh, el.elem_is_str, -1, -1))
+        v.eh = len(cg.ehs) - 1
+    v.elem_is_str = el.heap == HK_STR
+    return v
+
+def gen_task_local_op(cg: Cg, oe: int, tv: Val, m: str, args: int) -> Val:
+    a: Ast = cg.a
+    eh: int = HK_NONE
+    ecls: str = ""
+    nested: int = -1
+    if tv.eh >= 0:
+        eh = cg.ehs[tv.eh].heap
+        ecls = cg.ehs[tv.eh].cls
+        nested = cg.ehs[tv.eh].nested
+    elif tv.elem_is_str:
+        eh = HK_STR
+    rt: TI = TI(QT_L, eh)
+    rt.cls = ecls
+    rt.elem_qt = tv.elem_qt
+    rt.eh = nested
+    if m == "get":
+        if pky(args) != 0:
+            raise unsup(cg, "tasklocal:arity")
+        p: str = new_temp(cg)
+        call(cg, p, QT_L, "$nox_tasklocal_get", [QT_L, QT_L], ["%rt", tv.text])
+        emit_inline_retain(cg, p, eh)
+        release_if_temporary(cg, oe, tv)
+        return val_of_ti(p, elem_ti(cg, tv))
+    if m == "set" or m == "clear":
+        if eh == HK_DICT or not is_heap_managed(eh):
+            raise unsup(cg, "tasklocal:elem")
+        old: str = ""
+        if m == "set":
+            if pky(args) != 1:
+                raise unsup(cg, "tasklocal:arity")
+            ae: int = stmt_at(a, args, 0)
+            cv: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr(cg, ae)), tv.elem_qt)
+            pl: Val = to_payload(cg, cv)
+            old = new_temp(cg)
+            call(cg, old, QT_L, "$nox_tasklocal_set", [QT_L, QT_L, QT_L], ["%rt", tv.text, pl.text])
+        else:
+            if pky(args) != 0:
+                raise unsup(cg, "tasklocal:arity")
+            old = new_temp(cg)
+            call(cg, old, QT_L, "$nox_tasklocal_clear", [QT_L, QT_L], ["%rt", tv.text])
+        release_value_if_set(cg, old, rt)
+        release_if_temporary(cg, oe, tv)
+        return val_s("0", QT_NONE)
+    raise unsup(cg, "tasklocal:method")
+
 # `genChannelOp` (`Channel[T]`; `ThreadChannel` kapsam dışı).
 def gen_channel_op(cg: Cg, an: str, args: int, ch: Val) -> Val:
     a: Ast = cg.a
@@ -11873,7 +12504,12 @@ def gen_generic_construct(cg: Cg, g: int) -> Val:
         mgn: str = ast_name(cg, g, 6)
         if ci_find(cg, mgn) >= 0:
             return gen_construct_args(cg, mgn, sl_at(a, g, 4), -1, -1)
+        # Tur F: `f[int](x)` — denetleyicinin somutlaştırdığı işlev adına sıradan (satır içi açılmayan) çağrı.
+        if rc_get(cg.fn_fd, str_sym(cg, mgn)) >= 0:
+            return gen_user_call_args(cg, mgn, sl_at(a, g, 4))
         raise unsup(cg, "gc:generic-class")
+    if gn == "TaskLocal":
+        return gen_task_local_new(cg, g)
     if gn != "Channel":
         raise unsup(cg, "gc:" + gn)
     tas: int = sl_at(a, g, 2)
@@ -13092,6 +13728,7 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
 # ---- 4.6b: `globals.genNoxInitGlobals`/`genNoxGlobalsAlloc`/`genNoxDeinitGlobals` (yalnız paylaşımsız globals: yönlendirilmiş/yuva bariyerli yok). ----
 # İşlev girişi sıfırlaması (`vars` boş: dilimdeki adlar yalnız globallere çözülür; satır içi site yok).
 def reset_fn_state(cg: Cg) -> None:
+    cg.cu_on = False
     nul: list[str] = []
     cg.nu = nul
     ln: list[str] = []
@@ -14100,6 +14737,75 @@ def gen_closure_release(cg: Cg, mangled: str, tis: list[TI]) -> None:
     ret(cg, False, "")
     func_end(cg)
 
+# `genBoundMethodTrampoline`: `<C>_<m>__bound(rt, env, p...)` alıcıyı kapanış bloğundan okuyup metodu (vtable'lı sınıfta yuvadan) çağırır;
+# `_release` alıcıyı yakalanan `self` olarak bırakır.
+def gen_bound_trampolines(cg: Cg) -> None:
+    a: Ast = cg.a
+    k: int = len(cg.bm_cls) - 1
+    while k >= 0:
+        cn: str = cg.bm_cls[k]
+        mname: str = cg.bm_m[k]
+        k = k - 1
+        s: Snap = snap(cg)
+        try:
+            ci: int = ci_find(cg, cn)
+            info: CI = cg.cis[ci]
+            mj: int = ci_method(info, mname)
+            fd: int = method_fd(cg, info.m_owner[mj], mname)
+            if fd < 0:
+                raise unsup(cg, "bound:def")
+            ps: int = sl_at(a, fd, 4)
+            pts: list[TI] = []
+            for i in range(1, pky(ps)):
+                pts.append(resolve_type(cg, a.n[stmt_at(a, ps, i) + 6]))
+            rt: TI = resolve_type(cg, a.n[fd + 6])
+            base: str = cn + "_" + mname + "__bound"
+            cg.tc = 0
+            cg.lc = 0
+            cg.ret_qt = rt.qt
+            func_header_start(cg, rt.qt, "$" + base)
+            func_param(cg, QT_L, "%rt", True)
+            func_param(cg, QT_L, "%env", False)
+            for i in range(len(pts)):
+                func_param(cg, pts[i].qt, "%p" + str(i), False)
+            func_header_end(cg)
+            sa: str = new_temp(cg)
+            op2imm(cg, sa, QT_L, "add", "%env", CLOSURE_HEADER_SIZE)
+            sp: str = new_temp(cg)
+            load_l(cg, sp, sa)
+            res: str = ""
+            if rt.qt != QT_NONE:
+                res = new_temp(cg)
+            qs: list[int] = [QT_L, QT_L]
+            ts: list[str] = ["%rt", sp]
+            for i in range(len(pts)):
+                qs.append(pts[i].qt)
+                ts.append("%p" + str(i))
+            if info.has_vtable:
+                va: str = new_temp(cg)
+                op2imm(cg, va, QT_L, "add", sp, TAG_SIZE)
+                vp: str = new_temp(cg)
+                load_l(cg, vp, va)
+                sla: str = new_temp(cg)
+                op2imm(cg, sla, QT_L, "add", vp, info.m_slot[mj] * 8)
+                fp: str = new_temp(cg)
+                load_l(cg, fp, sla)
+                call(cg, res, rt.qt, fp, qs, ts)
+            else:
+                call(cg, res, rt.qt, "$" + info.m_owner[mj] + "_" + mname, qs, ts)
+            ret(cg, rt.qt != QT_NONE, res)
+            func_end(cg)
+            st: TI = TI(QT_L, HK_CLASS)
+            st.cls = cn
+            if set_has(cg, cg.flat, cn):
+                st = TI(QT_L, HK_NONE)
+            gen_closure_release(cg, base, [st])
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
 # `closure_funcs` tüketimi (modül sonunda; gövdeler yeni kapanış ekleyebilir). Aynı sembol bir kez üretilir.
 def gen_closures(cg: Cg) -> None:
     i: int = 0
@@ -14168,6 +14874,7 @@ def gen_functions(cg: Cg, body: int) -> None:
     cg.mdl_skip = False
     gen_clones(cg, body)
     gen_closures(cg)
+    gen_bound_trampolines(cg)
 
 # Bir klon üretimi (kendi anlık görüntüsüyle; kapsam dışıysa geri alınır).
 def try_clone(cg: Cg, fd: int, cls: str) -> None:
@@ -15278,6 +15985,79 @@ def emit_publish_elem_if_shared(cg: Cg, lt: str, val: str, obj: Val) -> None:
     emit_publish_value(cg, val, et)
     jmp(cg, done)
     label(cg, done)
+
+# `enterMut`: (yuva bariyerli global / paylaşım-yetenekli sınıfın liste alanı ise) tutan kilidi + liste bloğu kilidi; liste tutandan YENİDEN okunur.
+def enter_mut(cg: Cg, recv: int, obj: Val) -> MC:
+    a: Ast = cg.a
+    m: MC = MC(obj.text)
+    if not list_heap_elems(cg, obj):
+        return m
+    m.active = True
+    lt: str = obj.text
+    if a.n[recv] == 5 and lv_find(cg, ast_name(cg, recv, 1)) < 0:
+        gi: int = mg_find(cg, nsym(cg, recv, 1))
+        if is_dslot_global(cg, gi):
+            emit_gslot_lock(cg)
+            b: str = new_temp(cg)
+            call(cg, b, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+            ad: str = new_temp(cg)
+            op2imm(cg, ad, QT_L, "add", b, cg.mg_off[gi])
+            t: str = new_temp(cg)
+            load_l(cg, t, ad)
+            lt = t
+            m.gslot = True
+    if a.n[recv] == 9:
+        fa: int = a.n[recv + 1]
+        fo: int = a.n[fa + 0]
+        base: Val = gen_expr(cg, fo)
+        if base.heap == HK_CLASS and is_dyn_class(cg, base.cls):
+            info: CI = cg.cis[ci_find(cg, base.cls)]
+            fi: int = ci_field(info, ast_name(cg, fa, 1))
+            if fi >= 0:
+                fl: str = emit_shared_flag(cg, base.text)
+                emit_cond_lock(cg, fl, base.text)
+                ad2: str = new_temp(cg)
+                op2imm(cg, ad2, QT_L, "add", base.text, info.f_off[fi])
+                t2: str = new_temp(cg)
+                load_l(cg, t2, ad2)
+                lt = t2
+                m.holder = base.text
+                m.hfl = fl
+        m.recv_oe = fo
+        m.base_text = base.text
+        m.base_fresh = base.fresh
+        m.base_pinned = base.pinned
+        m.base_heap = base.heap
+        m.base_cls = base.cls
+    m.bfl = emit_block_lock(cg, lt)
+    m.text = lt
+    cg.cu = m
+    cg.cu_on = True
+    return m
+
+# `exitMut` (blok, tutan, yuva); `abortMut` (+ tutan taban ifadesinin geçici referansı); `finishMut` (+ bağlamı kapatır).
+def exit_mut(cg: Cg, m: MC) -> None:
+    if not m.active:
+        return
+    if m.bfl != "":
+        emit_cond_unlock(cg, m.bfl, m.text)
+    if m.holder != "":
+        emit_cond_unlock(cg, m.hfl, m.holder)
+    if m.gslot:
+        emit_gslot_unlock(cg)
+
+def abort_mut(cg: Cg, m: MC) -> None:
+    exit_mut(cg, m)
+    if m.active and m.recv_oe >= 0:
+        bv: Val = Val(m.base_text, QT_L, m.base_heap)
+        bv.cls = m.base_cls
+        bv.fresh = m.base_fresh
+        bv.pinned = m.base_pinned
+        release_if_temporary(cg, m.recv_oe, bv)
+
+def finish_mut(cg: Cg, m: MC) -> None:
+    abort_mut(cg, m)
+    cg.cu_on = False
 
 # `snapshotRead`: blok paylaşılansa kilit altında özel bir kopya (elemanlar retain); `cg.snap_cs` kopya bayrağı yuvası ("" = kopya yok).
 def snapshot_read(cg: Cg, v: Val) -> Val:

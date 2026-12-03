@@ -1,0 +1,28 @@
+# Tur F (v2.2.171): `TaskLocal[T]()` (türe uygun bırakıcıyla `nox_tasklocal_new`) ve `get`/`set`/`clear`; `str` elemanlı liste sınırı geçince
+# (`list_locks`) indeksli yazma (`zf_tl_new`/`zf_tl_list` `$main`den çağrılmaz: satır içi açma TaskLocal'ı desteklemez) ve `del xs[i]` `enterMut` kilit bağlamında (yayımla, kilit altında sınırı yeniden doğrula, soğuk hata yolunda bırak).
+def zf_tl_new() -> TaskLocal[str]:
+    return TaskLocal[str]()
+
+def zf_tl_list() -> TaskLocal[list[int]]:
+    return TaskLocal[list[int]]()
+
+def zf_tl_use(tl: TaskLocal[str], n: int) -> int:
+    tl.set("v" + str(n))
+    s: str | None = tl.get()
+    tl.clear()
+    if s is None:
+        return 0
+    return 1
+
+def zf_edit(xs: list[str]) -> int:
+    xs[0] = "z"
+    xs[-1] = xs[0] + "!"
+    del xs[1]
+    return len(xs)
+
+async def zf_tags(xs: list[str]) -> int:
+    return len(xs)
+
+print(await spawn zf_tags(["a", "b", "c"]))
+print(zf_tl_use(TaskLocal[str](), 3))
+print(zf_edit(["a", "b", "c"]))
