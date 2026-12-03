@@ -435,6 +435,10 @@ class Cg:
     sg_dslot: list[str]
     sg_dpub: list[str]
     sg_dyncls: list[str]
+    # Tur E: `snapshot_read`in kopya bayrağı yuvası ("" = kopya yok); `blk_fl`: `genIndex` blok kilidi bayrağı (sınır hatası yolunda bırakılır).
+    snap_cs: str
+    blk_fl: str
+    sg_ok: bool
     sg_scls: list[str]
     sg_sdict: list[str]
     sg_rlist: list[str]
@@ -624,6 +628,9 @@ class Cg:
         self.sg_dslot = []
         self.sg_dpub = []
         self.sg_dyncls = []
+        self.snap_cs = ""
+        self.blk_fl = ""
+        self.sg_ok = False
         self.sg_scls = []
         self.sg_sdict = []
         self.sg_rlist = []
@@ -1708,7 +1715,10 @@ def gen_print_frag_raw(cg: Cg, v: Val) -> None:
     if v.heap == HK_LIST:
         if cg.conc:
             raise unsup(cg, "print:dyn-share")
-        gen_print_list(cg, v)
+        snp: Val = snapshot_read(cg, v)
+        sncp: str = cg.snap_cs
+        gen_print_list(cg, snp)
+        release_snap(cg, snp, sncp)
         return
     if v.heap == HK_CLASS:
         gen_print_class(cg, v)
@@ -1875,6 +1885,8 @@ def gen_print_class(cg: Cg, v: Val) -> None:
         raise unsup(cg, "print:dyn-share")
     info: CI = cg.cis[ci]
     q: list[int] = [QT_L]
+    if str_starts(v.cls, "tuple__") and is_dyn_class(cg, v.cls):
+        raise unsup(cg, "print:dyn-tuple")
     if str_starts(v.cls, "tuple__"):
         call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, "(")])
         for k in range(len(info.f_ti)):
@@ -1934,11 +1946,21 @@ def gen_print_class(cg: Cg, v: Val) -> None:
         call(cg, "", QT_NONE, "$printf", q, [intern_fmt_string(cg, info.f_name[k] + "=")])
         fa: str = new_temp(cg)
         op2imm(cg, fa, QT_L, "add", v.text, info.f_off[k])
-        fv: str = new_temp(cg)
-        load(cg, fv, info.f_ti[k].qt, info.f_ti[k].qt, fa)
+        # Tur E: paylaşım-yetenekli sınıfın yığın alanı sahipli okunur, basıldıktan sonra bırakılır.
+        dynf: bool = is_dyn_class(cg, v.cls) and is_barrier_field(info.f_ti[k])
+        fv: str = ""
+        if dynf:
+            if is_spawn_rc(cg, info.f_ti[k].heap) or not barrier_heap_ok(cg, info.f_ti[k].heap):
+                raise unsup(cg, "print:dyn-heap-kind")
+            fv = emit_owned_field_load(cg, v.text, info.f_ti[k], info.f_off[k], info.layout == LM_PACKED)
+        else:
+            fv = new_temp(cg)
+            load(cg, fv, info.f_ti[k].qt, info.f_ti[k].qt, fa)
         ffv: Val = val_of_ti(fv, info.f_ti[k])
         ffv.di = -1
         gen_print_fragment(cg, ffv)
+        if dynf:
+            release_value_if_set(cg, fv, info.f_ti[k])
     call(cg, "", QT_NONE, "$printf", q, ["$fmt_rparen"])
     cg.pcs.pop()
 
@@ -2508,7 +2530,9 @@ def gen_for_list(cg: Cg, f: int) -> None:
     lp: str = new_temp(cg)
     load_l(cg, lp, cg.lv_slot[lsi])
     lt: str = new_temp(cg)
-    load_l(cg, lt, lp)
+    load_list_len(cg, lt, lp)
+    # Tur E: yığın elemanlı paylaşılan liste — her yinelemede blok kilidi altında uzunluk yeniden doğrulanır, eleman sahipli yüklenir.
+    itl: bool = list_heap_elems(cg, val_of_ti(lp, lst))
     cl: str = new_label(cg, "forlist_cond")
     bl: str = new_label(cg, "forlist_body")
     el: str = new_label(cg, "forlist_end")
@@ -2522,9 +2546,28 @@ def gen_for_list(cg: Cg, f: int) -> None:
     ic: str = new_temp(cg)
     load_l(cg, ic, isl)
     fcm: str = new_temp(cg)
-    op2(cg, fcm, QT_W, "csltl", ic, lt)
+    if itl:
+        ln2: str = new_temp(cg)
+        load_list_len(cg, ln2, lp)
+        op2(cg, fcm, QT_W, "csltl", ic, ln2)
+    else:
+        op2(cg, fcm, QT_W, "csltl", ic, lt)
     jnz(cg, fcm, bl, el)
     label(cg, bl)
+    ifl: str = ""
+    if itl:
+        ifl = emit_block_lock(cg, lp)
+        lx: str = new_temp(cg)
+        load_l(cg, lx, lp)
+        still: str = new_temp(cg)
+        op2(cg, still, QT_W, "csltl", ic, lx)
+        gol: str = new_label(cg, "forlist_go")
+        bal: str = new_label(cg, "forlist_bail")
+        jnz(cg, still, gol, bal)
+        label(cg, bal)
+        emit_cond_unlock(cg, ifl, lp)
+        jmp(cg, el)
+        label(cg, gol)
     bo: str = new_temp(cg)
     emit_scaled_byte_offset(cg, bo, ic, qt_size(lst.elem_qt))
     dt: str = emit_list_data(cg, lp)
@@ -2535,6 +2578,8 @@ def gen_for_list(cg: Cg, f: int) -> None:
     if not cg.lv_param[vi] and is_heap_managed(cg.lv_heap[vi]):
         release_local_slot(cg, vi)
         emit_inline_retain(cg, ev, cg.lv_heap[vi])
+    if ifl != "":
+        emit_cond_unlock(cg, ifl, lp)
     store(cg, cg.lv_qt[vi], ev, cg.lv_slot[vi])
     cg.loop_brk.append(el)
     cg.loop_cont.append(sl)
@@ -2850,6 +2895,9 @@ def gen_del(cg: Cg, e: int) -> None:
     oe: int = a.n[ix + 0]
     ie: int = a.n[ix + 1]
     obj: Val = gen_expr(cg, oe)
+    if obj.heap == HK_LIST and cg.sg_locks:
+        # Tur E: `list_locks` kipinde (`enterMut` kilit bağlamı, atomik uzunluk) henüz yok.
+        raise unsup(cg, "del:list-locks")
     if obj.heap == HK_LIST:
         iv: Val = convert(cg, gen_expr(cg, ie), QT_L)
         ev: Val = list_remove_at_checked(cg, oe, obj, ie, iv.text)
@@ -2988,6 +3036,9 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         return gen_list_append(cg, oe, obj, args)
     if cg.conc:
         raise unsup(cg, "list-method:dyn-share")
+    if cg.sg_locks:
+        # Tur E: `list_locks` kipinde liste metodları (`enterMut`/`snapshotRead`, atomik uzunluk) henüz yok.
+        raise unsup(cg, "list-method:list-locks")
     esz: str = str(qt_size(obj.elem_qt))
     if m == "sort":
         if pky(args) != 0:
@@ -3157,7 +3208,7 @@ def emit_list_count(cg: Cg, coll: Val, x: Val) -> str:
     store_imm_l(cg, 0, isl)
     store_imm_l(cg, 0, csl)
     lt: str = new_temp(cg)
-    load_l(cg, lt, coll.text)
+    load_list_len(cg, lt, coll.text)
     cl: str = new_label(cg, "count_cond")
     bl: str = new_label(cg, "count_body")
     il: str = new_label(cg, "count_inc")
@@ -3201,6 +3252,9 @@ def gen_index_assign(cg: Cg, ix: int, ve: int) -> None:
         gen_slist_set(cg, rgi, a.n[ix + 1], ve)
         return
     obj: Val = gen_expr(cg, a.n[ix + 0])
+    if obj.heap == HK_LIST and cg.sg_locks:
+        # Tur E: `list_locks` kipinde indeksli yazma (`enterMut`, atomik uzunluk) henüz yok.
+        raise unsup(cg, "assign:list-locks")
     if obj.heap == HK_LIST:
         gen_list_assign(cg, obj, ix, ve)
         return
@@ -3269,9 +3323,12 @@ def gen_in(cg: Cg, op: int, le: int, re: int) -> Val:
         found = t2
     elif coll.heap == HK_LIST:
         if cg.conc:
-            # Paylaşımlı blokta anlık kopya (`dyn_share.snapshotRead`) gerekir: kapsam dışı.
             raise unsup(cg, "in:dyn-share")
-        hit: str = emit_list_find(cg, coll, x)
+        # Tur E: paylaşımlı blokta anlık kopya (`dyn_share.snapshotRead`).
+        snc: Val = snapshot_read(cg, coll)
+        scs: str = cg.snap_cs
+        hit: str = emit_list_find(cg, snc, x)
+        release_snap(cg, snc, scs)
         w2: str = new_temp(cg)
         op2imm(cg, w2, QT_W, "cnel", hit, -1)
         found = w2
@@ -3286,7 +3343,16 @@ def gen_in(cg: Cg, op: int, le: int, re: int) -> Val:
     return val_s(found, QT_W)
 
 # `emitValueEq` (str ve skaler alt kümesi; sınıf/liste elemanı `$X_eq` ister: kapsam dışı).
-def emit_value_eq(cg: Cg, l0: Val, r0: Val) -> str:
+def emit_value_eq(cg: Cg, l0_in: Val, r0_in: Val) -> str:
+    l0: Val = l0_in
+    r0: Val = r0_in
+    lcs: str = ""
+    rcs: str = ""
+    if l0.heap == HK_LIST and r0.heap == HK_LIST:
+        l0 = snapshot_read(cg, l0_in)
+        lcs = cg.snap_cs
+        r0 = snapshot_read(cg, r0_in)
+        rcs = cg.snap_cs
     if l0.heap == HK_STR and r0.heap == HK_STR:
         et: str = new_temp(cg)
         call(cg, et, QT_W, "$nox_str_eq", [QT_L, QT_L], [l0.text, r0.text])
@@ -3303,6 +3369,8 @@ def emit_value_eq(cg: Cg, l0: Val, r0: Val) -> str:
         else:
             esym = "$" + eq_fn_name_list(cg, l0.elem_qt, l0.eh, l0.elem_is_str) + "_eq"
         call(cg, qt_, QT_W, esym, [QT_L, QT_L, QT_L], ["%rt", l0.text, r0.text])
+        release_snap(cg, l0, lcs)
+        release_snap(cg, r0, rcs)
         return qt_
     if l0.heap != HK_NONE or r0.heap != HK_NONE:
         raise unsup(cg, "in:elem-kind")
@@ -3326,7 +3394,7 @@ def emit_list_find(cg: Cg, coll: Val, x: Val) -> str:
     store_imm_l(cg, 0, isl)
     store_imm_l(cg, -1, rsl)
     lt: str = new_temp(cg)
-    load_l(cg, lt, coll.text)
+    load_list_len(cg, lt, coll.text)
     cl: str = new_label(cg, "find_cond")
     bl: str = new_label(cg, "find_body")
     nl: str = new_label(cg, "find_next")
@@ -3420,7 +3488,10 @@ def gen_slice(cg: Cg, p: int) -> Val:
         raise unsup(cg, "slice:kind")
     if cg.conc:
         raise unsup(cg, "slice:dyn-share")
-    call(cg, res, QT_L, "$nox_list_slice", [QT_L, QT_L, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W], ["%rt", obj.text, bt[0], bh[0], bt[1], bh[1], bt[2], bh[2], str(qt_size(obj.elem_qt)), list_kind_lit(cg, obj)])
+    sns: Val = snapshot_read(cg, obj)
+    sncs: str = cg.snap_cs
+    call(cg, res, QT_L, "$nox_list_slice", [QT_L, QT_L, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W, QT_L, QT_W], ["%rt", sns.text, bt[0], bh[0], bt[1], bh[1], bt[2], bh[2], str(qt_size(obj.elem_qt)), list_kind_lit(cg, obj)])
+    release_snap(cg, sns, sncs)
     release_if_temporary(cg, oe, obj)
     fv: Val = val_of_ti(res, val_ti(obj))
     fv.qt = QT_L
@@ -4100,6 +4171,14 @@ def gen_construct(cg: Cg, c: int, name: str) -> Val:
     ce: int = a.n[c + 0]
     sti: int = site_index(cg.st_key, ce)
     ari: int = site_index(cg.ar_key, ce)
+    return gen_construct_args(cg, name, args, sti, ari)
+
+# `calls.genConstruct` (argüman listesi; `sti`/`ari`: bekleyen yığın yuvası / arena sitesi, -1 = yok).
+def gen_construct_args(cg: Cg, name: str, args: int, sti: int, ari: int) -> Val:
+    a: Ast = cg.a
+    ci: int = ci_find(cg, name)
+    if not cg.cis[ci].registered:
+        raise unsup(cg, "ctor:class")
     if set_has(cg, cg.flat, name):
         # R2-C.1/C.2: düz enum `Ad(tag)` tahsissiz; değer etiketin kendisi. Zig'de bu sitenin yığın yuvası tüketilmeden bekler (sonraki kurucuya
         # sızabilir): kapsam dışı.
@@ -4292,6 +4371,16 @@ def gen_field_read(cg: Cg, att: int) -> Val:
     if fi < 0:
         raise unsup(cg, "field:unknown")
     ft: TI = info.f_ti[fi]
+    # Tur E: paylaşım-yetenekli sınıfın yığın alanı — sahipli okuma (paylaşılan örnekte kilit altında retain).
+    if is_dyn_class(cg, obj.cls) and is_barrier_field(ft):
+        if not barrier_heap_ok(cg, ft.heap):
+            raise unsup(cg, "field:dyn-heap-kind")
+        dr: str = emit_owned_field_load(cg, obj.text, ft, info.f_off[fi], info.layout == LM_PACKED)
+        release_if_temporary(cg, oe, obj)
+        dv: Val = val_of_ti(dr, ft)
+        dv.fixed = ft.fixed
+        dv.fresh = True
+        return dv
     # Tur A: sözlük ve görev/kanal alanları da düz yükleme (`genFieldRead` türden bağımsız); kapanış/kutulu alanlar kapsam dışı.
     if ft.heap == HK_CLOSURE or ft.heap == HK_BOXED or ft.heap == HK_TASK_LOCAL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TYPED_PTR:
         raise unsup(cg, "field:heap-kind:" + str(ft.heap))
@@ -4413,7 +4502,17 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     attr: str = ast_name(cg, att, 1)
     mj: int = ci_method(info, attr)
     if mj < 0:
-        raise unsup(cg, "method:field-call")
+        # Tur E (Faz U.4.5): metod değilse işlev tipli ALAN — alanın kapanış işaretçisi okunup dolaylı çağrılır (`genIndirectCallThroughClosurePtr`).
+        ffi: int = ci_field(info, attr)
+        if ffi < 0 or info.f_ti[ffi].heap != HK_CLOSURE or info.f_ti[ffi].fs < 0:
+            raise unsup(cg, "method:field-call")
+        fad: str = new_temp(cg)
+        op2imm(cg, fad, QT_L, "add", obj.text, info.f_off[ffi])
+        fcp: str = new_temp(cg)
+        load_l(cg, fcp, fad)
+        fres: Val = gen_closure_call(cg, fcp, info.f_ti[ffi].fs, args)
+        release_if_temporary(cg, oe, obj)
+        return fres
     owner: str = info.m_owner[mj]
     fd: int = method_fd(cg, owner, attr)
     if fd < 0:
@@ -4647,6 +4746,7 @@ def gen_index(cg: Cg, ix: int) -> Val:
     a: Ast = cg.a
     if cg.conc:
         raise unsup(cg, "index:dyn-share")
+    # Tur E: yığın elemanlı paylaşılan liste — eleman okuması (sınır + yükleme + retain) blok kilidi altında, sonuç sahipli.
     oe: int = a.n[ix + 0]
     ie: int = a.n[ix + 1]
     rgi: int = routed_list_gi(cg, oe)
@@ -4672,9 +4772,32 @@ def gen_index(cg: Cg, ix: int) -> Val:
         raise unsup(cg, "index:kind")
     iv: Val = gen_expr(cg, ie)
     it: str = iv.text
+    bfl: str = ""
+    if list_heap_elems(cg, obj):
+        bfl = emit_block_lock(cg, obj.text)
+    cg.blk_fl = bfl
     if not bounds_elide_applies(cg, oe, ie):
         it = emit_list_index_check(cg, oe, ie, obj, it)
+    cg.blk_fl = ""
+    if bfl != "":
+        return finish_list_index_locked(cg, oe, obj, it, bfl)
     return finish_list_index(cg, oe, obj, it)
+
+# `genIndex` blok kilitli sonu: yükle, retain, kilidi bırak, tabanı bırak; sonuç sahipli.
+def finish_list_index_locked(cg: Cg, oe: int, obj: Val, it: str, bfl: str) -> Val:
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, obj.text)
+    addr: str = new_temp(cg)
+    op2(cg, addr, QT_L, "add", dt, bo)
+    res: str = new_temp(cg)
+    load_list_elem(cg, res, obj.elem_qt, addr)
+    emit_inline_retain(cg, res, list_elem_heap(cg, obj))
+    emit_cond_unlock(cg, bfl, obj.text)
+    release_if_temporary(cg, oe, obj)
+    v: Val = val_of_ti(res, elem_ti(cg, obj))
+    v.fresh = True
+    return v
 
 # `normalizeNegativeIndex`: `i < 0` ise `i + len` (dallanmasız); negatif olmayan sabit ya da kanıtlı adda atlanır.
 def normalize_neg_index(cg: Cg, ie: int, it: str, lt: str) -> str:
@@ -4697,7 +4820,7 @@ def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
     a: Ast = cg.a
     lt: str = new_temp(cg)
     cg.mem_tag = 1
-    load_l(cg, lt, obj.text)
+    load_list_len(cg, lt, obj.text)
     cg.mem_tag = 0
     it: str = normalize_neg_index(cg, ie, it0, lt)
     oob: str = new_temp(cg)
@@ -4707,6 +4830,8 @@ def emit_list_index_check(cg: Cg, oe: int, ie: int, obj: Val, it0: str) -> str:
     jnz_cold(cg, oob, el, okl)
     cs: int = begin_cold(cg)
     label(cg, el)
+    if cg.blk_fl != "":
+        emit_cond_unlock(cg, cg.blk_fl, obj.text)
     msg: Val = Val(emit_string_literal_text(cg, "list index out of range"), QT_L, HK_STR)
     msg.pinned = True
     ici: int = rc_cls(cg, "IndexError")
@@ -5181,6 +5306,10 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     if cg.conc:
         raise unsup(cg, "append:dyn-share")
     recv: str = ""
+    # Tur E: paylaşım-yetenekli sınıfın liste alanına / yuva bariyerli global listeye `append` örnek/yuva kilidi altında; liste işaretçisi kilitten
+    # SONRA yeniden okunur.
+    holder: str = ""
+    gsl: bool = False
     if a.n[oe] == 9:
         fa: int = a.n[oe + 1]
         fo: int = a.n[fa + 0]
@@ -5191,20 +5320,40 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
                 if bci >= 0:
                     bfi: int = ci_field(cg.cis[bci], ast_name(cg, fa, 1))
                     if bfi >= 0:
+                        if is_dyn_class(cg, base.cls):
+                            holder = base.text
                         recv = new_temp(cg)
                         op2imm(cg, recv, QT_L, "add", base.text, cg.cis[bci].f_off[bfi])
     elif a.n[oe] != 5:
         raise unsup(cg, "append:recv")
+    elif lv_find(cg, ast_name(cg, oe, 1)) < 0:
+        agi: int = mg_find(cg, nsym(cg, oe, 1))
+        if is_dslot_global(cg, agi):
+            ab: str = new_temp(cg)
+            call(cg, ab, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+            recv = new_temp(cg)
+            op2imm(cg, recv, QT_L, "add", ab, cg.mg_off[agi])
+            gsl = True
     v0: Val = gen_expr_target_list(cg, ae, elem_ti(cg, obj), "")
     v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)
     esz: int = qt_size(obj.elem_qt)
+    hfl: str = ""
+    if gsl:
+        emit_gslot_lock(cg)
+    if holder != "":
+        hfl = emit_shared_flag(cg, holder)
+        emit_cond_lock(cg, hfl, holder)
     lst: str = obj.text
     if recv != "":
         lst = new_temp(cg)
         load_l(cg, lst, recv)
+    bfl: str = ""
+    if list_heap_elems(cg, obj):
+        bfl = emit_block_lock(cg, lst)
+        emit_publish_elem_if_shared(cg, lst, v.text, obj)
     lt: str = new_temp(cg)
     cg.mem_tag = 1
-    load_l(cg, lt, lst)
+    load_list_len(cg, lt, lst)
     cg.mem_tag = 0
     ca: str = new_temp(cg)
     op2imm(cg, ca, QT_L, "add", lst, LIST_CAP_OFF)
@@ -5246,8 +5395,14 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     nl: str = new_temp(cg)
     op2imm(cg, nl, QT_L, "add", lt, 1)
     cg.mem_tag = 1
-    store_l(cg, nl, lst)
+    store_list_len(cg, nl, lst)
     cg.mem_tag = 0
+    if bfl != "":
+        emit_cond_unlock(cg, bfl, lst)
+    if hfl != "":
+        emit_cond_unlock(cg, hfl, holder)
+    if gsl:
+        emit_gslot_unlock(cg)
     release_if_temporary(cg, oe, obj)
     return val_s("0", QT_W)
 
@@ -5256,6 +5411,7 @@ def gen_len(cg: Cg, c: int) -> Val:
     a: Ast = cg.a
     if cg.conc:
         raise unsup(cg, "len:dyn-share")
+    # Tur E: `list_locks` kipinde liste uzunluğu atomik okunur (`load_list_len`).
     args: int = call_args_plain(cg, c)
     if pky(args) != 1:
         raise unsup(cg, "len:arity")
@@ -5274,7 +5430,7 @@ def gen_len(cg: Cg, c: int) -> Val:
         # v1.149.0: `len(d)` = `d.len()`.
         call(cg, r, QT_L, "$nox_dict_len", [QT_L], [v.text])
     else:
-        load_l(cg, r, v.text)
+        load_list_len(cg, r, v.text)
     release_if_temporary(cg, e, v)
     return val_s(r, QT_L)
 
@@ -6790,8 +6946,14 @@ def gen_binary(cg: Cg, b: int) -> Val:
     if l0.heap == HK_LIST and r0.heap == HK_LIST and op == 0:
         if cg.conc:
             raise unsup(cg, "list-concat:dyn-share")
+        snl: Val = snapshot_read(cg, l0)
+        sncl: str = cg.snap_cs
+        snr: Val = snapshot_read(cg, r0)
+        sncr: str = cg.snap_cs
         cr: str = new_temp(cg)
-        call(cg, cr, QT_L, "$nox_list_concat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", l0.text, r0.text, str(qt_size(l0.elem_qt)), list_kind_lit(cg, l0)])
+        call(cg, cr, QT_L, "$nox_list_concat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", snl.text, snr.text, str(qt_size(l0.elem_qt)), list_kind_lit(cg, l0)])
+        release_snap(cg, snl, sncl)
+        release_snap(cg, snr, sncr)
         release_if_temporary(cg, le, l0)
         release_if_temporary(cg, re, r0)
         cfv: Val = val_of_ti(cr, val_ti(l0))
@@ -6809,7 +6971,10 @@ def gen_binary(cg: Cg, b: int) -> Val:
             raise unsup(cg, "list-repeat:dyn-share")
         nn: Val = convert(cg, n0, QT_L)
         rr: str = new_temp(cg)
-        call(cg, rr, QT_L, "$nox_list_repeat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", lst.text, nn.text, str(qt_size(lst.elem_qt)), list_kind_lit(cg, lst)])
+        snx: Val = snapshot_read(cg, lst)
+        sncx: str = cg.snap_cs
+        call(cg, rr, QT_L, "$nox_list_repeat", [QT_L, QT_L, QT_L, QT_L, QT_W], ["%rt", snx.text, nn.text, str(qt_size(lst.elem_qt)), list_kind_lit(cg, lst)])
+        release_snap(cg, snx, sncx)
         release_if_temporary(cg, lse, lst)
         rfv: Val = val_of_ti(rr, val_ti(lst))
         rfv.qt = QT_L
@@ -10801,9 +10966,44 @@ def gen_list_eq(cg: Cg, name: str, elem_qt: int, ehi: int, elem_is_str: bool) ->
     elem_is_heap: bool = elem_is_str
     if ehi >= 0 and is_heap_managed(cg.ehs[ehi].heap):
         elem_is_heap = True
-    if (cg.eq_dyn_risk or cg.sg_locks) and elem_is_heap:
+    if cg.eq_dyn_risk and elem_is_heap:
         raise unsup(cg, "eq:list-locks")
-    func_header_start(cg, QT_W, "$" + name + "_eq")
+    # Tur E: yığın elemanlı paylaşılan listelerde karşılaştırma iki bloğu (adres sıralı) kilitleyen sarmalayıcıdan yapılır; çıplak gövde `_eq_raw`.
+    wrap: bool = cg.sg_locks and elem_is_heap
+    if wrap:
+        cg.defined.append(name + "_eq_raw")
+        func_header_start(cg, QT_W, "$" + name + "_eq")
+        func_param(cg, QT_L, "%rt", True)
+        func_param(cg, QT_L, "%a", False)
+        func_param(cg, QT_L, "%b", False)
+        func_header_end(cg)
+        fa: str = emit_shared_flag(cg, "%a")
+        fb: str = emit_shared_flag(cg, "%b")
+        anyf: str = new_temp(cg)
+        op2(cg, anyf, QT_W, "or", fa, fb)
+        yl: str = new_label(cg, "listeq_lock")
+        gl: str = new_label(cg, "listeq_go")
+        jnz(cg, anyf, yl, gl)
+        label(cg, yl)
+        call(cg, "", QT_NONE, "$nox_obj_lock_pair", [QT_L, QT_L], ["%a", "%b"])
+        jmp(cg, gl)
+        label(cg, gl)
+        wr: str = new_temp(cg)
+        call(cg, wr, QT_W, "$" + name + "_eq_raw", [QT_L, QT_L, QT_L], ["%rt", "%a", "%b"])
+        y2: str = new_label(cg, "listeq_unlock")
+        dl: str = new_label(cg, "listeq_done")
+        jnz(cg, anyf, y2, dl)
+        label(cg, y2)
+        call(cg, "", QT_NONE, "$nox_obj_unlock_pair", [QT_L, QT_L], ["%a", "%b"])
+        jmp(cg, dl)
+        label(cg, dl)
+        ret(cg, True, wr)
+        func_end(cg)
+        cg.tc = 0
+        cg.lc = 0
+        func_header_start(cg, QT_W, "$" + name + "_eq_raw")
+    else:
+        func_header_start(cg, QT_W, "$" + name + "_eq")
     func_param(cg, QT_L, "%rt", True)
     func_param(cg, QT_L, "%a", False)
     func_param(cg, QT_L, "%b", False)
@@ -11345,6 +11545,8 @@ def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) ->
             gen_list_eq(cg, nm, cg.lq_qt, cg.lq_eh, cg.lq_str)
         elif kind == 12:
             gen_dict_eq(cg, nm, ehi)
+        elif kind == 13:
+            gen_publish_functions(cg)
         else:
             gen_list_elem_release(cg, nm, ehi)
     except CgUnsupported:
@@ -11399,7 +11601,10 @@ def gen_classes(cg: Cg, body: int) -> None:
             cg.mg_done = True
             classify_shared(cg, body)
             cg.eq_dyn_risk = False
-            cg.conc = cg.sg_dyn
+            # Tur E: sınıflama biliniyor — bariyerler kesin kümelerle (`sg_dyncls`/`sg_locks`/`sg_dslot`/...) üretilir.
+            cg.conc = False
+            cg.sg_ok = True
+            note_publish_defined(cg)
         except CgUnsupported:
             reset_module_globals(cg)
     for k in range(len(order)):
@@ -11415,6 +11620,8 @@ def gen_classes(cg: Cg, body: int) -> None:
         run_item(cg, 6, order[k], order, "", -1)
         run_item(cg, 7, order[k], order, "", -1)
         run_item(cg, 2, order[k], order, "", -1)
+    if cg.sg_ok and len(cg.sg_dyncls) > 0:
+        run_item(cg, 13, -1, order, "", -1)
     if len(order) > 0:
         run_item(cg, 8, -1, order, "", -1)
         run_item(cg, 9, -1, order, "", -1)
@@ -11662,6 +11869,10 @@ def gen_generic_construct(cg: Cg, g: int) -> Val:
     if gn == "ptr":
         raise unsup(cg, "gc:ptr")
     if a.n[g + 6] != -4611686018427387904:
+        # Tur E (Faz P2.1): kullanıcı generic sınıfı — sıradan kurucu çağrısıyla aynı yol (`genConstruct`); yığın/arena sitesi bu düğümde yok.
+        mgn: str = ast_name(cg, g, 6)
+        if ci_find(cg, mgn) >= 0:
+            return gen_construct_args(cg, mgn, sl_at(a, g, 4), -1, -1)
         raise unsup(cg, "gc:generic-class")
     if gn != "Channel":
         raise unsup(cg, "gc:" + gn)
@@ -12969,6 +13180,7 @@ def emit_globals_alloc(cg: Cg) -> str:
     blk: str = new_temp(cg)
     call(cg, blk, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", str(cg.mg_size)])
     call(cg, "", QT_NONE, "$nox_globals_set", [QT_L, QT_L], ["%rt", blk])
+    emit_gslot_init(cg, blk)
     return blk
 
 def gen_nox_init_globals(cg: Cg, body: int) -> None:
@@ -13631,6 +13843,10 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
         load(cg, v, cg.lv_qt[li2], cg.lv_qt[li2], cg.lv_slot[li2])
         if is_heap_managed(sp.tis[i].heap):
             emit_inline_retain(cg, v, sp.tis[i].heap)
+            # Tur E (`dyn_closures`): yakalanan sınıf/liste/sözlük oluşturulurken geçişli yayımlanır (`emitPublishCrossingInfo`).
+            ch: int = sp.tis[i].heap
+            if cg.sg_closures and cg.sg_crossing and (ch == HK_CLASS or ch == HK_LIST or ch == HK_DICT):
+                emit_publish_value(cg, v, sp.tis[i])
         elif is_spawn_rc(cg, sp.tis[i].heap):
             retain_non_arc(cg, v, sp.tis[i].heap)
         store(cg, cg.lv_qt[li2], v, ad)
@@ -14085,8 +14301,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
         # Tur D: `sharedGlobalsKind` + `crossingSafe` + `makeAllClassesDyn` (havuzlu modülde Zig hep `none`). Dinamik bariyerler (yayımlama,
         # sahipli okuma, liste kilidi, yuva bariyeri) henüz yok: gerekiyorsa kapsam dışı.
         classify_shared(cg, body)
-        if cg.sg_dyn:
-            raise unsup(cg, "async:dyn-barrier")
+        note_publish_defined(cg)
         if cg.sg_kind == 1:
             cg.agk = 1
         elif cg.sg_kind == 2:
@@ -14848,6 +15063,389 @@ def emit_publish_crossing(cg: Cg, v: Val) -> None:
         return
     emit_publish_value(cg, v.text, val_ti(v))
 
+# ---- Tur E: dinamik paylaşım bariyerleri (`dyn_share.zig`: sınıf alan bariyerleri, `$nox_publish_*`, liste blok kilitleri, yuva bariyerli globaller) ----
+HDR_SHARED_BIT: int = 288230376151711744
+
+# `isDynClass`
+def is_dyn_class(cg: Cg, cls: str) -> bool:
+    return cls != "" and str_in(cg.sg_dyncls, cls)
+
+# `isBarrierField`
+def is_barrier_field(t: TI) -> bool:
+    h: int = t.heap
+    return h == HK_STR or h == HK_DICT or h == HK_CLASS or h == HK_LIST or h == HK_CLOSURE or h == HK_BOXED or h == HK_CHANNEL or h == HK_TASK or h == HK_THREAD_CHANNEL or h == HK_THREAD_HANDLE
+
+# Bariyerli alanın tutamaç türü `releaseValueIfSet`/`destroyNonArcValue` ile Nox'ta birebir bırakılabiliyor mu (M:N dışı iş parçacığı tutamaçları: kapsam dışı)?
+def barrier_heap_ok(cg: Cg, h: int) -> bool:
+    if h == HK_THREAD_HANDLE or h == HK_THREAD_CHANNEL:
+        return mn(cg)
+    return True
+
+# `emitSharedFlag`: `payload - 8` başlık sözcüğünün `SHARED` biti (`w`, 1 = paylaşılan).
+def emit_shared_flag(cg: Cg, obj: str) -> str:
+    hdr: str = new_temp(cg)
+    op2imm(cg, hdr, QT_L, "sub", obj, ARC_HEADER_SIZE)
+    wv: str = new_temp(cg)
+    load_atomic_l(cg, wv, hdr)
+    m: str = new_temp(cg)
+    op2imm(cg, m, QT_L, "and", wv, HDR_SHARED_BIT)
+    f: str = new_temp(cg)
+    op2imm(cg, f, QT_W, "cnel", m, 0)
+    return f
+
+# `emitCondCall` (tek `l` argümanlı).
+def emit_cond_call1(cg: Cg, flag: str, sym: str, arg: str, tag: str) -> None:
+    yes: str = new_label(cg, tag)
+    done: str = new_label(cg, "dyn_done")
+    jnz(cg, flag, yes, done)
+    label(cg, yes)
+    call(cg, "", QT_NONE, sym, [QT_L], [arg])
+    jmp(cg, done)
+    label(cg, done)
+
+def emit_cond_lock(cg: Cg, flag: str, obj: str) -> None:
+    emit_cond_call1(cg, flag, "$nox_obj_lock", obj, "dyn_hold_lock")
+
+def emit_cond_unlock(cg: Cg, flag: str, obj: str) -> None:
+    emit_cond_call1(cg, flag, "$nox_obj_unlock", obj, "dyn_hold_unlock")
+
+# `emitBlockLock`: liste bloğunun kendi kilidi (paylaşılansa); bayrak döner.
+def emit_block_lock(cg: Cg, lt: str) -> str:
+    fl: str = emit_shared_flag(cg, lt)
+    emit_cond_lock(cg, fl, lt)
+    return fl
+
+# `listHeapElems`: yığın elemanlı liste VE `list_locks` açık.
+def list_heap_elems(cg: Cg, v: Val) -> bool:
+    if not cg.sg_locks or v.heap != HK_LIST:
+        return False
+    if v.elem_is_str:
+        return True
+    if v.eh >= 0:
+        return is_heap_managed(cg.ehs[v.eh].heap)
+    return False
+
+# `listElemHeap`
+def list_elem_heap(cg: Cg, v: Val) -> int:
+    if v.eh >= 0:
+        return cg.ehs[v.eh].heap
+    return HK_STR
+
+# `list_locks` kipinde liste uzunluğu atomik okunur.
+def load_list_len(cg: Cg, dst: str, lt: str) -> None:
+    if cg.sg_locks:
+        load_atomic_l(cg, dst, lt)
+    else:
+        load_l(cg, dst, lt)
+
+def store_list_len(cg: Cg, v: str, lt: str) -> None:
+    if cg.sg_locks:
+        store_atomic_l(cg, v, lt)
+    else:
+        store_l(cg, v, lt)
+
+# `gslotLockPtr`/`emitGslotLock`/`emitGslotUnlock`/`emitGslotInit`: yuva bariyerli globallerin ortak kilidi (globals bloğunda ayrılmış 16 bayt).
+def gslot_lock_ptr(cg: Cg) -> str:
+    b: str = new_temp(cg)
+    call(cg, b, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+    p: str = new_temp(cg)
+    op2imm(cg, p, QT_L, "add", b, cg.sg_gslot_off + 8)
+    return p
+
+def emit_gslot_lock(cg: Cg) -> None:
+    p: str = gslot_lock_ptr(cg)
+    call(cg, "", QT_NONE, "$nox_obj_lock", [QT_L], [p])
+
+def emit_gslot_unlock(cg: Cg) -> None:
+    p: str = gslot_lock_ptr(cg)
+    call(cg, "", QT_NONE, "$nox_obj_unlock", [QT_L], [p])
+
+def emit_gslot_init(cg: Cg, blk: str) -> None:
+    if len(cg.sg_dslot) == 0:
+        return
+    a1: str = new_temp(cg)
+    op2imm(cg, a1, QT_L, "add", blk, cg.sg_gslot_off)
+    store_imm_l(cg, 0, a1)
+    a2: str = new_temp(cg)
+    op2imm(cg, a2, QT_L, "add", blk, cg.sg_gslot_off + 8)
+    store_imm_l(cg, 0, a2)
+
+def is_dslot_global(cg: Cg, gi: int) -> bool:
+    return gi >= 0 and str_in(cg.sg_dslot, cg.mg_name[gi])
+
+# `genSlotRead`: kilit altında yükle + retain (sahipli).
+def gen_slot_read(cg: Cg, gi: int) -> Val:
+    t: TI = cg.mg_ti[gi]
+    if not barrier_heap_ok(cg, t.heap):
+        raise unsup(cg, "gslot:heap-kind")
+    emit_gslot_lock(cg)
+    b: str = new_temp(cg)
+    call(cg, b, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", b, cg.mg_off[gi])
+    r: str = new_temp(cg)
+    load_l(cg, r, ad)
+    if is_spawn_rc(cg, t.heap):
+        retain_non_arc(cg, r, t.heap)
+    elif is_heap_managed(t.heap):
+        emit_inline_retain(cg, r, t.heap)
+    emit_gslot_unlock(cg)
+    v: Val = val_of_ti(r, t)
+    v.fixed = t.fixed
+    v.fresh = True
+    return v
+
+# `genSlotStore`: yeni değer (sahipli) yayımlanır, kilit altında değiştirilir, eski değer kilit dışında bırakılır.
+def gen_slot_store(cg: Cg, gi: int, val: str) -> None:
+    t: TI = cg.mg_ti[gi]
+    if not barrier_heap_ok(cg, t.heap) or not (is_heap_managed(t.heap) or is_spawn_rc(cg, t.heap)):
+        raise unsup(cg, "gslot:heap-kind")
+    emit_publish_value(cg, val, t)
+    emit_gslot_lock(cg)
+    b: str = new_temp(cg)
+    call(cg, b, QT_L, "$nox_globals_get", [QT_L], ["%rt"])
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", b, cg.mg_off[gi])
+    old: str = new_temp(cg)
+    load_l(cg, old, ad)
+    store_l(cg, val, ad)
+    emit_gslot_unlock(cg)
+    if is_spawn_rc(cg, t.heap):
+        destroy_non_arc(cg, old, t.heap)
+    else:
+        release_value_if_set(cg, old, t)
+
+# `loadSlot`/`storeSlot`: `@packed` sınıfta hizasız.
+def load_slot(cg: Cg, dst: str, ad: str, pk: bool) -> None:
+    if pk:
+        load_special(cg, dst, QT_L, QT_L, ad, 1)
+    else:
+        load_l(cg, dst, ad)
+
+def store_slot(cg: Cg, v: str, ad: str, qt: int, pk: bool) -> None:
+    if pk:
+        store_special(cg, qt, v, ad, 1)
+    else:
+        store(cg, qt, v, ad)
+
+# `emitOwnedFieldLoad`: paylaşılan örnekte kilit altında yükle + retain; sonuç çağırana aittir.
+def emit_owned_field_load(cg: Cg, obj: str, t: TI, off: int, pk: bool) -> str:
+    sh: str = emit_shared_flag(cg, obj)
+    emit_cond_call1(cg, sh, "$nox_obj_lock", obj, "dyn_rd_lock")
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", obj, off)
+    r: str = new_temp(cg)
+    load_slot(cg, r, ad, pk)
+    if is_spawn_rc(cg, t.heap):
+        retain_non_arc(cg, r, t.heap)
+    else:
+        emit_inline_retain(cg, r, t.heap)
+    emit_cond_call1(cg, sh, "$nox_obj_unlock", obj, "dyn_rd_unlock")
+    return r
+
+# `emitBarrierFieldStore`: paylaşılan örnekte yeni değeri yayımla, kilit altında değiştir, kilidi bırak, eskiyi bırak.
+def emit_barrier_field_store(cg: Cg, obj: str, t: TI, off: int, val: str, pk: bool) -> None:
+    sh: str = emit_shared_flag(cg, obj)
+    pl: str = new_label(cg, "dyn_wr_pub")
+    ll: str = new_label(cg, "dyn_wr_lockp")
+    jnz(cg, sh, pl, ll)
+    label(cg, pl)
+    emit_publish_value(cg, val, t)
+    jmp(cg, ll)
+    label(cg, ll)
+    emit_cond_call1(cg, sh, "$nox_obj_lock", obj, "dyn_wr_lock")
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", obj, off)
+    old: str = new_temp(cg)
+    load_slot(cg, old, ad, pk)
+    store_slot(cg, val, ad, t.qt, pk)
+    emit_cond_call1(cg, sh, "$nox_obj_unlock", obj, "dyn_wr_unlock")
+    if is_spawn_rc(cg, t.heap):
+        destroy_non_arc(cg, old, t.heap)
+    else:
+        release_value_if_set(cg, old, t)
+
+# `emitPublishElemIfShared`: liste bloğu paylaşılansa yeni eleman eklenmeden önce yayımlanır.
+def emit_publish_elem_if_shared(cg: Cg, lt: str, val: str, obj: Val) -> None:
+    et: TI = elem_ti(cg, val_of_ti("0", val_ti(obj)))
+    if et.heap != HK_CLASS and et.heap != HK_DICT and et.heap != HK_LIST:
+        return
+    fl: str = emit_shared_flag(cg, lt)
+    yes: str = new_label(cg, "dyn_pub_elem")
+    done: str = new_label(cg, "dyn_pub_done")
+    jnz(cg, fl, yes, done)
+    label(cg, yes)
+    emit_publish_value(cg, val, et)
+    jmp(cg, done)
+    label(cg, done)
+
+# `snapshotRead`: blok paylaşılansa kilit altında özel bir kopya (elemanlar retain); `cg.snap_cs` kopya bayrağı yuvası ("" = kopya yok).
+def snapshot_read(cg: Cg, v: Val) -> Val:
+    cg.snap_cs = ""
+    if not list_heap_elems(cg, v):
+        return v
+    fl: str = emit_shared_flag(cg, v.text)
+    sl: str = new_temp(cg)
+    alloc(cg, sl, 8, 8)
+    store_l(cg, v.text, sl)
+    cs: str = new_temp(cg)
+    alloc(cg, cs, 8, 8)
+    store_imm_l(cg, 0, cs)
+    yes: str = new_label(cg, "dyn_snap")
+    done: str = new_label(cg, "dyn_snap_done")
+    jnz(cg, fl, yes, done)
+    label(cg, yes)
+    call(cg, "", QT_NONE, "$nox_obj_lock", [QT_L], [v.text])
+    c: str = new_temp(cg)
+    call(cg, c, QT_L, "$nox_list_copy", [QT_L, QT_L, QT_L, QT_W], ["%rt", v.text, str(qt_size(v.elem_qt)), list_kind_lit(cg, v)])
+    call(cg, "", QT_NONE, "$nox_obj_unlock", [QT_L], [v.text])
+    store_l(cg, c, sl)
+    store_imm_l(cg, 1, cs)
+    jmp(cg, done)
+    label(cg, done)
+    p: str = new_temp(cg)
+    load_l(cg, p, sl)
+    nv: Val = val_of_ti(p, val_ti(v))
+    nv.fixed = v.fixed
+    nv.pinned = v.pinned
+    nv.fresh = v.fresh
+    nv.sa = v.sa
+    nv.ga = v.ga
+    nv.elem_fixed = v.elem_fixed
+    cg.snap_cs = cs
+    return nv
+
+# `releaseSnap`
+def release_snap(cg: Cg, v: Val, cs: str) -> None:
+    if cs == "":
+        return
+    f: str = new_temp(cg)
+    load_l(cg, f, cs)
+    yes: str = new_label(cg, "dyn_snap_rel")
+    done: str = new_label(cg, "dyn_snap_reld")
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "cnel", f, 0)
+    jnz(cg, nz, yes, done)
+    label(cg, yes)
+    release_value_if_set(cg, v.text, val_ti(v))
+    jmp(cg, done)
+    label(cg, done)
+
+# Zig `$nox_publish_*`i her `dyn_classes` sınıfı için TANIMLAR (LLVM `declare` yazılmaz).
+def note_publish_defined(cg: Cg) -> None:
+    for di in range(len(cg.sg_dyncls)):
+        if not str_in(cg.defined, "nox_publish_" + cg.sg_dyncls[di]):
+            cg.defined.append("nox_publish_" + cg.sg_dyncls[di])
+            cg.defined.append("nox_publish_body_" + cg.sg_dyncls[di])
+
+# `isSubtypeOf` (taban/mixin zinciri; aynı sınıf dahil).
+def dyn_is_subtype(cg: Cg, sub: str, sup: str, depth: int) -> bool:
+    if sub == sup:
+        return True
+    if depth > 16:
+        return False
+    ci: int = ci_find(cg, sub)
+    if ci < 0:
+        return False
+    info: CI = cg.cis[ci]
+    if info.base != "" and dyn_is_subtype(cg, info.base, sup, depth + 1):
+        return True
+    for i in range(len(info.mixins)):
+        if dyn_is_subtype(cg, info.mixins[i], sup, depth + 1):
+            return True
+    return False
+
+# Bayt sırasıyla `a < b` (`std.mem.lessThan`; UTF-8'de kod noktası sırası bayt sırasıdır).
+def str_lt(a: str, b: str) -> bool:
+    n: int = len(a)
+    if len(b) < n:
+        n = len(b)
+    for i in range(n):
+        ca: int = ord(a[i])
+        cb: int = ord(b[i])
+        if ca != cb:
+            return ca < cb
+    return len(a) < len(b)
+
+def sorted_dyncls(cg: Cg) -> list[str]:
+    out: list[str] = []
+    for i in range(len(cg.sg_dyncls)):
+        s: str = cg.sg_dyncls[i]
+        out.append(s)
+        j: int = len(out) - 1
+        while j > 0 and str_lt(out[j], out[j - 1]):
+            tmp: str = out[j - 1]
+            out[j - 1] = out[j]
+            out[j] = tmp
+            j = j - 1
+    return out
+
+# `genPublishFunctions`: her `dyn_classes` sınıfı için `$nox_publish_body_<C>` (yığın alanlarını yayımlar) + `$nox_publish_<C>` (ilk yayımlamada gövdeye;
+# kalıtımda çalışma zamanı etiketine göre gerçek sınıfın gövdesine dağıtır). Ad sırasıyla (Zig de sıralı).
+def gen_publish_functions(cg: Cg) -> None:
+    names: list[str] = sorted_dyncls(cg)
+    for k in range(len(names)):
+        cn: str = names[k]
+        ci: int = ci_find(cg, cn)
+        if ci < 0:
+            continue
+        info: CI = cg.cis[ci]
+        cg.tc = 0
+        cg.lc = 0
+        func_header_start(cg, QT_NONE, "$nox_publish_body_" + cn)
+        func_param(cg, QT_L, "%rt", True)
+        func_param(cg, QT_L, "%p", False)
+        func_header_end(cg)
+        for f in range(len(info.f_ti)):
+            if not is_barrier_field(info.f_ti[f]):
+                continue
+            ad: str = new_temp(cg)
+            op2imm(cg, ad, QT_L, "add", "%p", info.f_off[f])
+            v: str = new_temp(cg)
+            load_slot(cg, v, ad, info.layout == LM_PACKED)
+            emit_publish_value(cg, v, info.f_ti[f])
+        ret(cg, False, "")
+        func_end(cg)
+        cg.tc = 0
+        cg.lc = 0
+        func_header_start(cg, QT_NONE, "$nox_publish_" + cn)
+        func_param(cg, QT_L, "%rt", True)
+        func_param(cg, QT_L, "%p", False)
+        func_header_end(cg)
+        first: str = new_temp(cg)
+        call(cg, first, QT_W, "$nox_obj_publish_begin", [QT_L], ["%p"])
+        bl: str = new_label(cg, "pub_body")
+        dl: str = new_label(cg, "pub_done")
+        jnz(cg, first, bl, dl)
+        label(cg, bl)
+        multi: bool = False
+        for j in range(len(names)):
+            if names[j] != cn and dyn_is_subtype(cg, names[j], cn, 0):
+                multi = True
+        if multi:
+            tg: str = new_temp(cg)
+            load_l(cg, tg, "%p")
+            for j2 in range(len(names)):
+                dn: str = names[j2]
+                if not dyn_is_subtype(cg, dn, cn, 0):
+                    continue
+                eq: str = new_temp(cg)
+                op2imm(cg, eq, QT_W, "ceql", tg, cg.cis[ci_find(cg, dn)].class_id)
+                cl: str = new_label(cg, "pub_case")
+                nl: str = new_label(cg, "pub_next")
+                jnz(cg, eq, cl, nl)
+                label(cg, cl)
+                call(cg, "", QT_NONE, "$nox_publish_body_" + dn, [QT_L, QT_L], ["%rt", "%p"])
+                jmp(cg, dl)
+                label(cg, nl)
+            jmp(cg, dl)
+        else:
+            call(cg, "", QT_NONE, "$nox_publish_body_" + cn, [QT_L, QT_L], ["%rt", "%p"])
+            jmp(cg, dl)
+        label(cg, dl)
+        ret(cg, False, "")
+        func_end(cg)
+
 # Yerel olarak bağlanmamış, yönlendirilmiş `dict[K, str]` global'i (`routed_dict_str`).
 def routed_dict_gi(cg: Cg, e: int) -> int:
     if cg.a.n[e] != 5:
@@ -15045,6 +15643,8 @@ def gen_global_read(cg: Cg, gi: int) -> Val:
         return gen_slist_snapshot(cg, gi)
     if str_in(cg.sg_rstr, cg.mg_name[gi]):
         return gen_sstr_get(cg, gi)
+    if is_dslot_global(cg, gi):
+        return gen_slot_read(cg, gi)
     ad: str = global_addr(cg, gi)
     t: str = new_temp(cg)
     load(cg, t, cg.mg_ti[gi].qt, cg.mg_ti[gi].qt, ad)
@@ -15065,6 +15665,14 @@ def gen_attr_assign(cg: Cg, att: int, ve: int) -> None:
     if fi < 0:
         raise unsup(cg, "assign:attr-unknown")
     ft: TI = info.f_ti[fi]
+    # Tur E: paylaşım-yetenekli sınıfın yığın alanı — yayımla, kilit altında değiştir, eskiyi kilit dışında bırak.
+    if is_dyn_class(cg, obj.cls) and is_barrier_field(ft):
+        if not barrier_heap_ok(cg, ft.heap):
+            raise unsup(cg, "assign:attr-dyn-heap-kind")
+        dv: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)
+        emit_barrier_field_store(cg, obj.text, ft, info.f_off[fi], dv.text, info.layout == LM_PACKED)
+        release_if_temporary(cg, oe, obj)
+        return
     if ft.heap == HK_TASK or ft.heap == HK_CHANNEL or ft.heap == HK_THREAD_HANDLE or ft.heap == HK_THREAD_CHANNEL or ft.heap == HK_TASK_LOCAL:
         raise unsup(cg, "assign:attr-task")
     v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)
@@ -15110,6 +15718,9 @@ def gen_global_assign(cg: Cg, gi: int, ae: int) -> None:
         return
     t: TI = cg.mg_ti[gi]
     v: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr_for_ti(cg, ae, t)), t.qt)
+    if is_dslot_global(cg, gi):
+        gen_slot_store(cg, gi, v.text)
+        return
     ad: str = global_addr(cg, gi)
     if is_heap_managed(t.heap):
         old: str = new_temp(cg)
@@ -15151,6 +15762,8 @@ def gen_gis(cg: Cg, st: int, blk: str) -> None:
         ad: str = new_temp(cg)
         op2imm(cg, ad, QT_L, "add", blk, cg.mg_off[gi])
         store(cg, t.qt, vtx, ad)
+        if str_in(cg.sg_dpub, gnm):
+            emit_publish_value(cg, vtx, t)
         if str_in(cg.sg_scls, gnm):
             gen_mark_shared(cg, t.cls, vtx, 0)
         if str_in(cg.sg_sdict, gnm):

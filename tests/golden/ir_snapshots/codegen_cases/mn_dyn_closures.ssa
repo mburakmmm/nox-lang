@@ -3217,7 +3217,7 @@ export function $Hooks_gc_free(l %rt, l %p) {
     call $nox_rc_free_payload(l %rt, l %p, l 24)
     ret
 }
-export function $nox_publish_body_KeyError(l %rt, l %p) {
+export function $nox_publish_body_AssertionError(l %rt, l %p) {
 @start
     %t0 =l add %p, 16
     %t1 =l loadl %t0
@@ -3225,12 +3225,29 @@ export function $nox_publish_body_KeyError(l %rt, l %p) {
     %t3 =l loadl %t2
     ret
 }
-export function $nox_publish_KeyError(l %rt, l %p) {
+export function $nox_publish_AssertionError(l %rt, l %p) {
 @start
     %t0 =w call $nox_obj_publish_begin(l %p)
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
-    call $nox_publish_body_KeyError(l %rt, l %p)
+    call $nox_publish_body_AssertionError(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
+export function $nox_publish_body_Box(l %rt, l %p) {
+@start
+    %t0 =l add %p, 16
+    %t1 =l loadl %t0
+    %t2 =w call $nox_obj_publish_begin(l %t1)
+    ret
+}
+export function $nox_publish_Box(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_Box(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret
@@ -3267,10 +3284,10 @@ export function $nox_publish_Exception(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     %t1 =l loadl %p
-    %t2 =w ceql %t1, 8
+    %t2 =w ceql %t1, 10
     jnz %t2, @pub_case2, @pub_next3
 @pub_case2
-    call $nox_publish_body_KeyError(l %rt, l %p)
+    call $nox_publish_body_AssertionError(l %rt, l %p)
     jmp @pub_done1
 @pub_next3
     %t3 =w ceql %t1, 5
@@ -3285,66 +3302,48 @@ export function $nox_publish_Exception(l %rt, l %p) {
     call $nox_publish_body_Exception(l %rt, l %p)
     jmp @pub_done1
 @pub_next7
-    %t5 =w ceql %t1, 7
+    %t5 =w ceql %t1, 6
     jnz %t5, @pub_case8, @pub_next9
 @pub_case8
-    call $nox_publish_body_StopIteration(l %rt, l %p)
-    jmp @pub_done1
-@pub_next9
-    %t6 =w ceql %t1, 6
-    jnz %t6, @pub_case10, @pub_next11
-@pub_case10
     call $nox_publish_body_GeneratorExit(l %rt, l %p)
     jmp @pub_done1
-@pub_next11
-    %t7 =w ceql %t1, 11
-    jnz %t7, @pub_case12, @pub_next13
-@pub_case12
-    call $nox_publish_body_RuntimeError(l %rt, l %p)
-    jmp @pub_done1
-@pub_next13
-    %t8 =w ceql %t1, 10
-    jnz %t8, @pub_case14, @pub_next15
-@pub_case14
-    call $nox_publish_body_AssertionError(l %rt, l %p)
-    jmp @pub_done1
-@pub_next15
-    %t9 =w ceql %t1, 13
-    jnz %t9, @pub_case16, @pub_next17
-@pub_case16
-    call $nox_publish_body_ValueError(l %rt, l %p)
-    jmp @pub_done1
-@pub_next17
-    %t10 =w ceql %t1, 9
-    jnz %t10, @pub_case18, @pub_next19
-@pub_case18
-    call $nox_publish_body_ZeroDivisionError(l %rt, l %p)
-    jmp @pub_done1
-@pub_next19
-    %t11 =w ceql %t1, 12
-    jnz %t11, @pub_case20, @pub_next21
-@pub_case20
+@pub_next9
+    %t6 =w ceql %t1, 12
+    jnz %t6, @pub_case10, @pub_next11
+@pub_case10
     call $nox_publish_body_IndexError(l %rt, l %p)
     jmp @pub_done1
-@pub_next21
+@pub_next11
+    %t7 =w ceql %t1, 8
+    jnz %t7, @pub_case12, @pub_next13
+@pub_case12
+    call $nox_publish_body_KeyError(l %rt, l %p)
     jmp @pub_done1
-@pub_done1
-    ret
-}
-export function $nox_publish_body_StopIteration(l %rt, l %p) {
-@start
-    %t0 =l add %p, 16
-    %t1 =l loadl %t0
-    %t2 =l add %p, 32
-    %t3 =l loadl %t2
-    ret
-}
-export function $nox_publish_StopIteration(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
+@pub_next13
+    %t8 =w ceql %t1, 11
+    jnz %t8, @pub_case14, @pub_next15
+@pub_case14
+    call $nox_publish_body_RuntimeError(l %rt, l %p)
+    jmp @pub_done1
+@pub_next15
+    %t9 =w ceql %t1, 7
+    jnz %t9, @pub_case16, @pub_next17
+@pub_case16
     call $nox_publish_body_StopIteration(l %rt, l %p)
+    jmp @pub_done1
+@pub_next17
+    %t10 =w ceql %t1, 13
+    jnz %t10, @pub_case18, @pub_next19
+@pub_case18
+    call $nox_publish_body_ValueError(l %rt, l %p)
+    jmp @pub_done1
+@pub_next19
+    %t11 =w ceql %t1, 9
+    jnz %t11, @pub_case20, @pub_next21
+@pub_case20
+    call $nox_publish_body_ZeroDivisionError(l %rt, l %p)
+    jmp @pub_done1
+@pub_next21
     jmp @pub_done1
 @pub_done1
     ret
@@ -3367,24 +3366,6 @@ export function $nox_publish_GeneratorExit(l %rt, l %p) {
 @pub_done1
     ret
 }
-export function $nox_publish_body_RuntimeError(l %rt, l %p) {
-@start
-    %t0 =l add %p, 16
-    %t1 =l loadl %t0
-    %t2 =l add %p, 32
-    %t3 =l loadl %t2
-    ret
-}
-export function $nox_publish_RuntimeError(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    call $nox_publish_body_RuntimeError(l %rt, l %p)
-    jmp @pub_done1
-@pub_done1
-    ret
-}
 export function $nox_publish_body_Hooks(l %rt, l %p) {
 @start
     %t0 =l add %p, 8
@@ -3400,6 +3381,24 @@ export function $nox_publish_Hooks(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     call $nox_publish_body_Hooks(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
+export function $nox_publish_body_IndexError(l %rt, l %p) {
+@start
+    %t0 =l add %p, 16
+    %t1 =l loadl %t0
+    %t2 =l add %p, 32
+    %t3 =l loadl %t2
+    ret
+}
+export function $nox_publish_IndexError(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_IndexError(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret
@@ -3483,7 +3482,7 @@ export function $nox_publish_JsonValue(l %rt, l %p) {
 @pub_done1
     ret
 }
-export function $nox_publish_body_AssertionError(l %rt, l %p) {
+export function $nox_publish_body_KeyError(l %rt, l %p) {
 @start
     %t0 =l add %p, 16
     %t1 =l loadl %t0
@@ -3491,29 +3490,48 @@ export function $nox_publish_body_AssertionError(l %rt, l %p) {
     %t3 =l loadl %t2
     ret
 }
-export function $nox_publish_AssertionError(l %rt, l %p) {
+export function $nox_publish_KeyError(l %rt, l %p) {
 @start
     %t0 =w call $nox_obj_publish_begin(l %p)
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
-    call $nox_publish_body_AssertionError(l %rt, l %p)
+    call $nox_publish_body_KeyError(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret
 }
-export function $nox_publish_body_Box(l %rt, l %p) {
+export function $nox_publish_body_RuntimeError(l %rt, l %p) {
 @start
     %t0 =l add %p, 16
     %t1 =l loadl %t0
-    %t2 =w call $nox_obj_publish_begin(l %t1)
+    %t2 =l add %p, 32
+    %t3 =l loadl %t2
     ret
 }
-export function $nox_publish_Box(l %rt, l %p) {
+export function $nox_publish_RuntimeError(l %rt, l %p) {
 @start
     %t0 =w call $nox_obj_publish_begin(l %p)
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
-    call $nox_publish_body_Box(l %rt, l %p)
+    call $nox_publish_body_RuntimeError(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
+export function $nox_publish_body_StopIteration(l %rt, l %p) {
+@start
+    %t0 =l add %p, 16
+    %t1 =l loadl %t0
+    %t2 =l add %p, 32
+    %t3 =l loadl %t2
+    ret
+}
+export function $nox_publish_StopIteration(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_StopIteration(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret
@@ -3550,24 +3568,6 @@ export function $nox_publish_ZeroDivisionError(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     call $nox_publish_body_ZeroDivisionError(l %rt, l %p)
-    jmp @pub_done1
-@pub_done1
-    ret
-}
-export function $nox_publish_body_IndexError(l %rt, l %p) {
-@start
-    %t0 =l add %p, 16
-    %t1 =l loadl %t0
-    %t2 =l add %p, 32
-    %t3 =l loadl %t2
-    ret
-}
-export function $nox_publish_IndexError(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    call $nox_publish_body_IndexError(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret

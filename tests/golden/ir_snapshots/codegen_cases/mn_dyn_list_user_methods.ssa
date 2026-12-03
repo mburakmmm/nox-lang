@@ -4008,6 +4008,22 @@ export function $Queue_gc_free(l %rt, l %p) {
     call $nox_rc_free_payload(l %rt, l %p, l 16)
     ret
 }
+export function $nox_publish_body_Job(l %rt, l %p) {
+@start
+    %t0 =l add %p, 8
+    %t1 =l loadl %t0
+    ret
+}
+export function $nox_publish_Job(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_Job(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
 export function $nox_publish_body_Queue(l %rt, l %p) {
 @start
     %t3 =l alloc8 8
@@ -4047,22 +4063,6 @@ export function $nox_publish_Queue(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     call $nox_publish_body_Queue(l %rt, l %p)
-    jmp @pub_done1
-@pub_done1
-    ret
-}
-export function $nox_publish_body_Job(l %rt, l %p) {
-@start
-    %t0 =l add %p, 8
-    %t1 =l loadl %t0
-    ret
-}
-export function $nox_publish_Job(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    call $nox_publish_body_Job(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret

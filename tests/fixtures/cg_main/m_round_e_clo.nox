@@ -1,0 +1,52 @@
+# Tur E (v2.2.170): paylaşılabilir kapanış (`dyn_closures`): yakalanan sınıf örneği kapanış oluşturulurken geçişli yayımlanır; tüm sınıflar
+# paylaşım-yetenekli (`makeAllClassesDyn`), kapanış tipli alan bariyerli yazılır/okunur, liste alanına `append` örnek kilidi altında.
+class ZeLog:
+    n: int
+    log: list[int]
+    def __init__(self: ZeLog) -> None:
+        self.n = 0
+        self.log = []
+    def bump(self: ZeLog, v: int) -> None:
+        self.log.append(v)
+
+class ZeHooks:
+    on_event: (int) -> int
+    def __init__(self: ZeHooks) -> None:
+        self.on_event = lambda x: x
+
+def ze_make_hook(b: ZeLog, k: int) -> (int) -> int:
+    def hook(x: int) -> int:
+        b.bump(x + k)
+        return x + k
+    return hook
+
+ze_box: ZeLog = ZeLog()
+ze_hooks: ZeHooks = ZeHooks()
+
+async def ze_clo_worker(id: int, out: Channel[int]) -> None:
+    acc: int = 0
+    j: int = 0
+    while j < 20:
+        h: (int) -> int = ze_make_hook(ze_box, id)
+        ze_hooks.on_event = h
+        f: (int) -> int = ze_hooks.on_event
+        acc = acc + f(j) % 7
+        j = j + 1
+    await out.send(id)
+
+async def ze_clo_main() -> None:
+    out: Channel[int] = Channel[int](8)
+    k: int = 0
+    while k < 3:
+        t: Task[None] = spawn ze_clo_worker(k, out)
+        k = k + 1
+    s: int = 0
+    k = 0
+    while k < 3:
+        s = s + await out.recv()
+        k = k + 1
+    print(s)
+    print(len(ze_box.log) >= 60)
+
+mt: Task[None] = spawn ze_clo_main()
+await mt

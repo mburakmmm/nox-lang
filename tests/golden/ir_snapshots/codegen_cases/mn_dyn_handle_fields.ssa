@@ -3274,6 +3274,24 @@ export function $Slot_gc_free(l %rt, l %p) {
     call $nox_rc_free_payload(l %rt, l %p, l 24)
     ret
 }
+export function $nox_publish_body_Hub(l %rt, l %p) {
+@start
+    %t0 =l add %p, 8
+    %t1 =l loadl %t0
+    %t2 =l add %p, 16
+    %t3 =l loadl %t2
+    ret
+}
+export function $nox_publish_Hub(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_Hub(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
 export function $nox_publish_body_Slot(l %rt, l %p) {
 @start
     %t0 =l add %p, 8
@@ -3303,24 +3321,6 @@ export function $nox_publish_Tracker(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     call $nox_publish_body_Tracker(l %rt, l %p)
-    jmp @pub_done1
-@pub_done1
-    ret
-}
-export function $nox_publish_body_Hub(l %rt, l %p) {
-@start
-    %t0 =l add %p, 8
-    %t1 =l loadl %t0
-    %t2 =l add %p, 16
-    %t3 =l loadl %t2
-    ret
-}
-export function $nox_publish_Hub(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    call $nox_publish_body_Hub(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret

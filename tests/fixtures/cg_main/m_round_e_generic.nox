@@ -1,0 +1,22 @@
+# Tur E (v2.2.170): kullanıcı generic sınıfının kurucusu (`ZeBox[int](..)`: `resolved_class_name` -> sıradan `genConstruct`) ve işlev tipli
+# ALAN çağrısı (`h.op(x)`: metod değilse alanın kapanış işaretçisi üzerinden dolaylı çağrı). İşlev değeri yerine lambda: `__fnval` trampolinleri (sentetik) Nox'ta henüz yok.
+class ZeBox[T]:
+    item: T
+    def __init__(self, item: T) -> None:
+        self.item = item
+    def get(self) -> T:
+        return self.item
+
+class ZeHook:
+    op: (int) -> int
+    def __init__(self, op: (int) -> int) -> None:
+        self.op = op
+
+def ze_use(n: int) -> int:
+    b: ZeBox[int] = ZeBox[int](n)
+    s: ZeBox[str] = ZeBox[str]("k" + str(n))
+    h: ZeHook = ZeHook(lambda x: x * 2)
+    return b.get() + len(s.get()) + h.op(n) + ZeHook(lambda y: y + 3).op(1)
+
+print(ze_use(5))
+print(ze_use(7))

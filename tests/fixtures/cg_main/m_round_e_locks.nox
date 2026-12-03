@@ -1,0 +1,24 @@
+# Tur E (v2.2.170; eskiden `u_dyn_barrier`): `str` elemanlı liste iş parçacığı sınırını geçer -> `list_locks`: eleman erişimleri blok kilidi
+# altında sahipli (indeks, `for`), uzunluk atomik, salt-okunur tüketiciler anlık görüntüde (`in`, `==`, dilim, birleştirme, tekrar, yazdırma),
+# yığın elemanlı liste eşitliği kilitli sarmalayıcı + `_eq_raw`.
+async def ze_tags(xs: list[str]) -> int:
+    return len(xs)
+
+def ze_scan(xs: list[str], ys: list[str]) -> int:
+    n: int = 0
+    for s in xs:
+        n = n + len(s)
+    if "b" in xs:
+        n = n + 1
+    if ys in [xs]:
+        n = n + 2
+    first: str = xs[0]
+    tail: list[str] = xs[1:]
+    both: list[str] = xs + ys
+    twice: list[str] = ys * 2
+    xs.append(first)
+    print(tail)
+    return n + len(both) + len(twice) + len(xs)
+
+print(await spawn ze_tags(["a", "b"]))
+print(ze_scan(["a", "b", "c"], ["a", "b", "c"]))

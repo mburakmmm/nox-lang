@@ -11,6 +11,22 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.170] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur E (Nox kod üreteci, `noxc-nightly`): dinamik paylaşım bariyerleri (`dyn_share`), generic sınıf kurucusu, işlev tipli alan çağrısı.**
+  - **Paylaşım-yetenekli sınıflar** (`dyn_classes`): yığın tipli alan okuması sahipli (paylaşılan örnekte `nox_obj_lock` altında retain), alan yazması bariyerli (yeni değeri yayımla → kilitle → değiştir → kilidi bırak → eskiyi bırak; `@packed` sınıflarda hizasız), sahipli alanlı yazdırma; `$nox_publish_body_<C>`/`$nox_publish_<C>` (ilk yayımlamada gövde, kalıtımda çalışma zamanı etiketine göre dağıtım).
+  - **Yuva bariyerli globaller** (`dyn_slot_globals`): globals bloğundaki ortak yuva kilidi (`$nox_init_globals`/`$nox_globals_alloc`ta sıfırlanır), sahipli okuma, yayımla-kilitle-değiştir yazma, yuva kilidi altında `append`. Başlangıçta yayımlanan kökler (`dyn_publish_globals`), paylaşılabilir kapanışın yakaladığı sınıf/liste/sözlük (`dyn_closures`).
+  - **Liste blok kilitleri** (`list_locks`): uzunluk atomik; yığın elemanlı listede indeks okuması ve `for` yinelemesi blok kilidi altında sahipli; `append` blok kilidi + yeni elemanı yayımlama (tutan örnek kilidiyle); `in`/`==`/dilim/birleştirme/tekrar/yazdırma paylaşılan blokta anlık kopyada; yığın elemanlı liste eşitliği kilitli sarmalayıcı + `_eq_raw`.
+  - **Generic sınıf kurucusu** (`Kutu[int](x)`: sıradan kurucu yolu) ve **işlev tipli alan çağrısı** (`h.op(x)`: metod değilse alanın kapanış işaretçisi üzerinden).
+- Korpusta eşleşen işlev 133699 → 135834, fark 0 (iki backend); `async:dyn-barrier` kapısı kalktı. Fikstürler `m_round_e`, `m_round_e_slot`, `m_round_e_locks` (eski `u_dyn_barrier`), `m_round_e_clo`, `m_round_e_generic` (`ze_*`/`Ze*`/`closure_ze_*`, `nox_publish_*`, `*_eq_raw` kapıda); yeni kapsam dışı fikstür `u_dyn_list_method`. Mutasyon: 47 yeni (`re-*`, hepsi yakalanıyor; 1 denk mutant notla çıkarıldı), 2 çapa onarıldı — toplam 702.
+
+### Değişenler
+- Zig `genPublishFunctions` sınıfları ve kalıtım dağıtımını ada göre sıralı gezer (HashMap sırası yerine; belirlenimcilik). 10 IR anlık görüntüsü (`mn_dyn_*` ve `router_registration_all_workers`) yalnız `$nox_publish_*` işlev ve dağıtım sırası değişikliğiyle yenilendi; davranış aynı.
+
+### Değiştirilmedi
+- `list_locks` kipinde `enterMut` kilit bağlamı isteyen liste metodları, `xs[i] = v` ve `del xs[i]` sonraki tura; bu işlevler kapsam dışı kalır.
+
 ## [2.2.169] - 2026-12-03
 
 ### Eklenenler

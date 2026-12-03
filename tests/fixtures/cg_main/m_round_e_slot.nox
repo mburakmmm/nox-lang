@@ -1,0 +1,47 @@
+# Tur E (v2.2.170): eşzamansız işçilerin YENİDEN ATADIĞI modül globalleri -> yuva bariyerli globaller (`dyn_slot_globals`): ortak yuva kilidi
+# (globals bloğunda 16 bayt, `$nox_init_globals`/`$nox_globals_alloc`ta sıfırlanır), sahipli okuma (kilit + retain), yayımla-kilitle-değiştir
+# yazma, yuva kilidi altında `append`; başlangıçta yayımlanan kökler (`dyn_publish_globals`).
+class ZeSlot:
+    name: str
+    level: int
+    def __init__(self: ZeSlot, name: str, level: int) -> None:
+        self.name = name
+        self.level = level
+
+ze_grid: list[list[int]] = [[0, 1], [2, 3]]
+ze_book: dict[str, int] = {}
+ze_cfg: ZeSlot = ZeSlot("base", 0)
+
+async def ze_slot_worker(id: int, out: Channel[int]) -> None:
+    acc: int = 0
+    j: int = 0
+    while j < 30:
+        ze_grid.append([j, id])
+        row: list[int] = ze_grid[0]
+        acc = acc + len(row) % 3
+        if j % 10 == 9:
+            ze_book = {}
+        ze_book["k" + str(j % 13)] = j
+        ze_cfg = ZeSlot("c" + str(id), j % 5)
+        c: ZeSlot = ze_cfg
+        acc = acc + c.level % 2 + len(c.name) % 2
+        j = j + 1
+    await out.send(acc)
+
+async def ze_slot_main() -> None:
+    out: Channel[int] = Channel[int](8)
+    k: int = 0
+    while k < 3:
+        t: Task[None] = spawn ze_slot_worker(k, out)
+        k = k + 1
+    s: int = 0
+    k = 0
+    while k < 3:
+        s = s + await out.recv()
+        k = k + 1
+    print(s >= 0)
+    print(len(ze_grid) > 2)
+    print(ze_cfg.level < 5)
+
+mt: Task[None] = spawn ze_slot_main()
+await mt

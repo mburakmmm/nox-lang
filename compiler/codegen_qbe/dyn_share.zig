@@ -519,9 +519,19 @@ fn isSubtypeOf(self: *const Codegen, sub: []const u8, sup: []const u8, depth: u8
 /// `$nox_publish_<Sınıf>(rt, p)`: nesneyi (ilk kez ise) `SHARED` yapar ve yığın alanlarını geçişli yayımlar. Kalıtım hiyerarşisinde çalışma-zamanı etiketine göre
 /// gerçek sınıfın gövdesine (`$nox_publish_body_<Sınıf>`) dağıtır. Her `dyn_classes` sınıfı için bir kez üretilir.
 pub fn genPublishFunctions(self: *Codegen) CodegenError!void {
-    var it = self.dyn_classes.keyIterator();
-    while (it.next()) |kp| {
-        const cn = kp.*;
+    // Belirlenimcilik (selfhost tur E): sınıflar ve kalıtım dağıtımı ada göre sıralı gezilir (HashMap sırası yerine).
+    var names: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer names.deinit(self.allocator);
+    {
+        var it = self.dyn_classes.keyIterator();
+        while (it.next()) |kp| try names.append(self.allocator, kp.*);
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lt);
+    for (names.items) |cn| {
         const cinfo = self.classes.get(cn) orelse continue;
         // 1) gövde: bu sınıfın (miras alınanlar dahil) yığın alanlarını yayımlar
         {
@@ -562,18 +572,13 @@ pub fn genPublishFunctions(self: *Codegen) CodegenError!void {
         try self.qbeJnz(first, body_l, done_l);
         try self.qbeLabel(body_l);
         var multi = false;
-        {
-            var dk = self.dyn_classes.keyIterator();
-            while (dk.next()) |k2| {
-                if (!std.mem.eql(u8, k2.*, cn) and isSubtypeOf(self, k2.*, cn, 0)) multi = true;
-            }
+        for (names.items) |k2| {
+            if (!std.mem.eql(u8, k2, cn) and isSubtypeOf(self, k2, cn, 0)) multi = true;
         }
         if (multi) {
             const tag = try self.newTemp();
             try self.qbeLoadL(tag, "%p");
-            var dk = self.dyn_classes.keyIterator();
-            while (dk.next()) |k2| {
-                const dn = k2.*;
+            for (names.items) |dn| {
                 if (!isSubtypeOf(self, dn, cn, 0)) continue;
                 const id = self.classes.get(dn).?.class_id;
                 const eq = try self.newTemp();

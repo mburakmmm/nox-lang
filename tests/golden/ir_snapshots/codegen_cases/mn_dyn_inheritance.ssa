@@ -4293,24 +4293,6 @@ export function $Canvas_gc_free(l %rt, l %p) {
     call $nox_rc_free_payload(l %rt, l %p, l 24)
     ret
 }
-export function $nox_publish_body_Square(l %rt, l %p) {
-@start
-    %t0 =l add %p, 16
-    %t1 =l loadl %t0
-    %t2 =l add %p, 32
-    %t3 =l loadl %t2
-    ret
-}
-export function $nox_publish_Square(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    call $nox_publish_body_Square(l %rt, l %p)
-    jmp @pub_done1
-@pub_done1
-    ret
-}
 export function $nox_publish_body_Canvas(l %rt, l %p) {
 @start
     %t3 =l alloc8 8
@@ -4357,40 +4339,6 @@ export function $nox_publish_Canvas(l %rt, l %p) {
 @pub_done1
     ret
 }
-export function $nox_publish_body_Shape(l %rt, l %p) {
-@start
-    %t0 =l add %p, 16
-    %t1 =l loadl %t0
-    ret
-}
-export function $nox_publish_Shape(l %rt, l %p) {
-@start
-    %t0 =w call $nox_obj_publish_begin(l %p)
-    jnz %t0, @pub_body0, @pub_done1
-@pub_body0
-    %t1 =l loadl %p
-    %t2 =w ceql %t1, 15
-    jnz %t2, @pub_case2, @pub_next3
-@pub_case2
-    call $nox_publish_body_Square(l %rt, l %p)
-    jmp @pub_done1
-@pub_next3
-    %t3 =w ceql %t1, 5
-    jnz %t3, @pub_case4, @pub_next5
-@pub_case4
-    call $nox_publish_body_Shape(l %rt, l %p)
-    jmp @pub_done1
-@pub_next5
-    %t4 =w ceql %t1, 14
-    jnz %t4, @pub_case6, @pub_next7
-@pub_case6
-    call $nox_publish_body_Circle(l %rt, l %p)
-    jmp @pub_done1
-@pub_next7
-    jmp @pub_done1
-@pub_done1
-    ret
-}
 export function $nox_publish_body_Circle(l %rt, l %p) {
 @start
     %t0 =l add %p, 16
@@ -4405,6 +4353,58 @@ export function $nox_publish_Circle(l %rt, l %p) {
     jnz %t0, @pub_body0, @pub_done1
 @pub_body0
     call $nox_publish_body_Circle(l %rt, l %p)
+    jmp @pub_done1
+@pub_done1
+    ret
+}
+export function $nox_publish_body_Shape(l %rt, l %p) {
+@start
+    %t0 =l add %p, 16
+    %t1 =l loadl %t0
+    ret
+}
+export function $nox_publish_Shape(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    %t1 =l loadl %p
+    %t2 =w ceql %t1, 14
+    jnz %t2, @pub_case2, @pub_next3
+@pub_case2
+    call $nox_publish_body_Circle(l %rt, l %p)
+    jmp @pub_done1
+@pub_next3
+    %t3 =w ceql %t1, 5
+    jnz %t3, @pub_case4, @pub_next5
+@pub_case4
+    call $nox_publish_body_Shape(l %rt, l %p)
+    jmp @pub_done1
+@pub_next5
+    %t4 =w ceql %t1, 15
+    jnz %t4, @pub_case6, @pub_next7
+@pub_case6
+    call $nox_publish_body_Square(l %rt, l %p)
+    jmp @pub_done1
+@pub_next7
+    jmp @pub_done1
+@pub_done1
+    ret
+}
+export function $nox_publish_body_Square(l %rt, l %p) {
+@start
+    %t0 =l add %p, 16
+    %t1 =l loadl %t0
+    %t2 =l add %p, 32
+    %t3 =l loadl %t2
+    ret
+}
+export function $nox_publish_Square(l %rt, l %p) {
+@start
+    %t0 =w call $nox_obj_publish_begin(l %p)
+    jnz %t0, @pub_body0, @pub_done1
+@pub_body0
+    call $nox_publish_body_Square(l %rt, l %p)
     jmp @pub_done1
 @pub_done1
     ret

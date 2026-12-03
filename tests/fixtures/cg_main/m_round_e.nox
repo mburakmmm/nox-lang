@@ -1,0 +1,87 @@
+# Tur E (v2.2.170): dinamik paylaşım bariyerleri (`dyn_share`). Modül düzeyi örneğin alanları eş zamanlı yeniden atanır -> paylaşım-yetenekli
+# sınıflar (`dyn_classes`): sahipli alan okuma (kilit altında retain), bariyerli alan yazma (yayımla -> kilitle -> değiştir -> eskiyi bırak),
+# `$nox_publish_body_<C>`/`$nox_publish_<C>` (kalıtımda etikete göre dağıtım), başlangıçta global yayımlama, sahipli alanlı yazdırma.
+
+class ZeCfg:
+    name: str
+    level: int
+    def __init__(self: ZeCfg, name: str, level: int) -> None:
+        self.name = name
+        self.level = level
+
+class ZeBase:
+    label: str
+    def __init__(self: ZeBase) -> None:
+        self.label = "base"
+    def tag(self: ZeBase) -> str:
+        return self.label
+
+class ZeLeaf(ZeBase):
+    extra: str
+    def __init__(self: ZeLeaf) -> None:
+        self.label = "leaf"
+        self.extra = "x"
+    def tag(self: ZeLeaf) -> str:
+        return self.label + self.extra
+
+class ZeServer:
+    status: str
+    cfg: ZeCfg
+    tags: dict[str, int]
+    node: ZeBase
+    hits: int
+    def __init__(self: ZeServer) -> None:
+        self.status = "idle"
+        self.cfg = ZeCfg("base", 0)
+        self.tags = {}
+        self.node = ZeLeaf()
+        self.hits = 0
+    def set_status(self: ZeServer, s: str) -> None:
+        self.status = s
+        self.hits = self.hits + 1
+    def swap_cfg(self: ZeServer, n: str, lv: int) -> None:
+        self.cfg = ZeCfg(n, lv)
+    def swap_node(self: ZeServer, leaf: bool) -> None:
+        if leaf:
+            self.node = ZeLeaf()
+        else:
+            self.node = ZeBase()
+    def info(self: ZeServer) -> str:
+        return self.status + ":" + self.cfg.name + ":" + str(self.cfg.level) + ":" + self.node.tag()
+
+ze_srv: ZeServer = ZeServer()
+
+def ze_show(s: ZeServer) -> None:
+    print(s.cfg)
+    print(len(s.status) > 0)
+
+async def ze_worker(id: int, out: Channel[int]) -> None:
+    acc: int = 0
+    j: int = 0
+    while j < 20:
+        ze_srv.set_status("w" + str(id) + "-" + str(j))
+        ze_srv.swap_cfg("c" + str(id), j % 7)
+        ze_srv.swap_node(j % 2 == 0)
+        text: str = ze_srv.info()
+        acc = acc + len(text) % 3 + ze_srv.cfg.level % 2
+        j = j + 1
+    await out.send(acc)
+
+async def ze_main() -> None:
+    out: Channel[int] = Channel[int](8)
+    k: int = 0
+    while k < 3:
+        t: Task[None] = spawn ze_worker(k, out)
+        k = k + 1
+    s: int = 0
+    k = 0
+    while k < 3:
+        s = s + await out.recv()
+        k = k + 1
+    print(s >= 0)
+    print(ze_srv.hits > 0)
+    ze_show(ze_srv)
+    print(ze_srv.status.startswith("w"))
+
+mt: Task[None] = spawn ze_main()
+await mt
