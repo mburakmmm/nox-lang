@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.175] - 2026-12-03
+
+### Eklenenler
+- **Selfhost tur J (Nox kod üreteci, `noxc-nightly`): korpusun TAMAMI Zig ile birebir — eksik işlev 0, kapsam dışı modül 0 (iki backend).**
+  - `lowlevel`: arena yığını, GG.15 yığın siteleri (`scan_stack_sites`), dönüş/yayılım/döngü atlamalarında arena boşaltma, `ptr_*` yerleşikleri, `detach`/`adopt`, `ptr[T]`.
+  - `with` (`try`/`finally` çekirdeğiyle ortak `__exit__` yolu), iç içe kapanışlar (Zig üretim sırasıyla), düz enum metodları.
+  - İş parçacığı/görev/kanal: `nox.thread.start`, `await h.join()`, `ThreadChannel`, `cancel`/`is_done`/`wait`/`wait_any`, tutamaç yerelleri.
+  - `nox.thread.pool_run` sarmalayıcıları (`pool_run_wrap_<n>`), statik `nox.http.serve`/`serve_tls` sarmalayıcıları ve `serve_multicore` M:N işçileri.
+  - Kilitli liste metodları (`insert`/`reverse`/`clear`/`copy`/arama/`pop(i)`/`del`), çağrı değerlendirme sırası, GG.16 çağrılar arası yığın yuvaları, `$main` üst düzey koruyucuları, dinamik `range` adımı, bytes değişmezi, `wasm_call`, sabit genişlikli `extern`, isteğe bağlı eşitlik, `print`/`repr`/`str(koleksiyon)`.
+  - Denetleyici (Nox): lambda gövdesindeki `xs.extend(ys)`/eleman büyütme yeniden yazımı artık sentezlenen lambda deyimine de kaydedilir (Zig ile aynı AST).
+- Zig: `enterStrLenCacheScope` adayları ada göre sıralı (belirlenimcilik). `cg-diff --list-all` her eksik işlevi `MISS <dosya> <ad>` olarak basar.
+- Korpusta eşleşen işlev 154419 → 154984 / 154984, eksik 569 → 0, `unsupported` 0, fark 0 (iki backend). Fikstürler `m_round_j`, `m_round_j_pool`, `m_round_j_http` (`zj_*`); `u_dyn_list_method` artık üretildiği için `m_dyn_list_method` oldu; `main m` kapısı `unsupported=0` da ister. Mutasyon: 8 yeni (`rj-*`).
+
 ## [2.2.174] - 2026-12-03
 
 ### Eklenenler

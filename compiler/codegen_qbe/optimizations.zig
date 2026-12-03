@@ -1530,9 +1530,17 @@ pub fn enterStrLenCacheScope(self: *Codegen, body: []const ast.Stmt, loop_var: ?
     var invariants = try self.collectLoopInvariantStrBases(body, loop_var);
     defer invariants.deinit(self.allocator);
     var added: std.ArrayListUnmanaged([]const u8) = .empty;
+    // Belirlenimci üretim (selfhost tur J): adaylar HashMap sırası yerine ada göre sıralı gezilir.
+    var names: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer names.deinit(self.allocator);
     var it = invariants.keyIterator();
-    while (it.next()) |k| {
-        const name = k.*;
+    while (it.next()) |k| try names.append(self.allocator, k.*);
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    for (names.items) |name| {
         if (self.str_len_cache.contains(name)) continue;
         const v = try self.genExpr(.{ .identifier = name });
         const len_t = try self.newTemp();

@@ -5,7 +5,8 @@
 #   CG_STRICT=1: `unsupported>0` da hata (kapanış dilimi 4.11'den sonra varsayılan olacak; o zamana dek Nox codegen'in kapsamadığı modül Zig'e düşer).
 # Kapı (her iş): çıkış 0, `diff=0 nox_err=0`; `--per-fn` işlerinde ayrıca `fn_diff=0 fn_extra=0 header_diff=0 decl_diff=0`.
 # 4.0 kapısı (`main` işleri): `tests/fixtures/cg_main/m_*.nox` HER dosyada `$main` üretilir ve eşleşir (fn_nox = fn_matched = dosya sayısı), iki backend;
-#   `u_*.nox` kapsam dışı kalır (fn_nox=0) — yanlış üretim yerine `why` vermesi mutasyon güvencesidir.
+#   `u_*.nox` (varsa) kapsam dışı kalır (fn_nox=0) — yanlış üretim yerine `why` vermesi mutasyon güvencesidir.
+#   Tur J (v2.2.175): `main m` işlerinde ayrıca `unsupported=0` (tüm korpus kapsandı; kapsam dışı yeni bir yol gerilemedir).
 cd "$(dirname "$0")/.." || exit 1
 BIN=./zig-out/bin/noxc-nightly
 # 4.2a sınıf kapısının kalıpları (`cg-diff --expect`): her dilim kendi öğelerini ekler.
@@ -69,6 +70,9 @@ check_out() {
   fi
   case "$label" in
     "main m "*|"main reflect "*|"class "*|"classeq "*)
+      case "$label" in "main m "*)
+        if [ "$(field "$out" unsupported)" != 0 ]; then rc=1; echo "  main m: unsupported=$(field "$out" unsupported)"; fi ;;
+      esac
       # `--expect`: kalıba uyan Zig işlev/verilerinin HEPSİ Nox'ta üretilmeli (4.1: m_* dosyalarında `$main`; 4.2: sınıf makinesi).
       if [ "$(field "$out" missing)" != 0 ]; then
         rc=1
@@ -106,10 +110,11 @@ for s in 1 2 3 4; do
 done
 for bk in qbe llvm; do
   # 4.6b/4.6c/4.7: `$main_body` (async), `zf_*` işlev gövdeleri (4.6c), `Zm*` metod gövdeleri (4.6d), `zc_*`/`Zc*` tüketen klonlar (4.6e), `za_*`/`Za*` tur A, `zb_*`/`closure_zb_*` tur B, `zr_*`/`Zr*`/`zs_*`/`Zs*` tur C, `zd_*`/`Zd*`/`zx_*`/`zp_*` tur D ve globals sentetikleri (`$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals`, havuz ginit/gdeinit) da zorunlu.
-  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --expect main --expect main_body --expect nox_init_globals --expect nox_deinit_globals --expect nox_globals_alloc --expect 'main_pool_g*' --expect 'zf_*' --expect 'Zm*' --expect 'zc_*' --expect 'Zc*' --expect 'za_*' --expect 'Za*' --expect 'zb_*' --expect 'closure_zb_*' --expect 'zr_*' --expect 'Zr*' --expect 'zs_*' --expect 'Zs*' --expect 'zd_*' --expect 'Zd*' --expect 'zx_*' --expect 'zp_*' --expect 'ze_*' --expect 'Ze*' --expect 'closure_ze_*' --expect 'nox_publish_*' --expect '*_eq_raw' --expect 'zg_*' --expect 'Zg*' --expect 'zh_*' --expect 'Zh*' --expect 'zi_*' --expect 'Zi*' --expect 'closure_zi_*' --expect 'spawn_wrap_*' --expect '*__cbtramp*' --expect '*__clotramp' --backend $bk tests/fixtures/cg_main/m_*.nox"
+  add_job "main m $bk" "$BIN cg-diff ir --per-fn --summary --expect main --expect main_body --expect nox_init_globals --expect nox_deinit_globals --expect nox_globals_alloc --expect 'main_pool_g*' --expect 'zf_*' --expect 'Zm*' --expect 'zc_*' --expect 'Zc*' --expect 'za_*' --expect 'Za*' --expect 'zb_*' --expect 'closure_zb_*' --expect 'zr_*' --expect 'Zr*' --expect 'zs_*' --expect 'Zs*' --expect 'zd_*' --expect 'Zd*' --expect 'zx_*' --expect 'zp_*' --expect 'ze_*' --expect 'Ze*' --expect 'closure_ze_*' --expect 'nox_publish_*' --expect '*_eq_raw' --expect 'zg_*' --expect 'Zg*' --expect 'zh_*' --expect 'Zh*' --expect 'zi_*' --expect 'Zi*' --expect 'closure_zi_*' --expect 'spawn_wrap_*' --expect '*__cbtramp*' --expect '*__clotramp' --expect 'zj_*' --expect 'Zj*' --expect 'closure_zj_*' --expect 'pool_run_wrap_*' --expect 'http_serve_*' --backend $bk tests/fixtures/cg_main/m_*.nox"
   # Tur G/H: işlev değeri trampolinleri + yansıma tabloları/erişimcileri (dekoratörlü modüller ve `nox.reflect` meta tabloları dahil).
   add_job "main reflect $bk" "$BIN cg-diff ir --per-fn --summary --expect '__nox_reflect_*' --expect '*__fnval' --expect '*__fnval_release' --expect '__nox_dec*' --expect '__nox_class_*' --backend $bk tests/fixtures/cg_main/m_*.nox"
-  add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/u_*.nox"
+  # Tur J (v2.2.175): korpusta kapsam dışı `$main` kalmadı; `u_*` kapısı yalnız böyle bir dosya varsa koşar.
+  ls tests/fixtures/cg_main/u_*.nox >/dev/null 2>&1 && add_job "main u $bk" "$BIN cg-diff ir --per-fn --summary --expect main --backend $bk tests/fixtures/cg_main/u_*.nox"
   # 4.2a: sınıf makinesi (release + vtable + sınıf adı/release dispatch + List_*_release) — sınıf fixture'ları + prelude (her dosyada).
   add_job "class $bk" "$BIN cg-diff ir --per-fn --summary $CLASS_EXPECT --backend $bk tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
   # 4.2c: `$X_eq` + `List_*_eq`/`Dict_*_eq` — async modüller hariç (paylaşımlı kilit analizi 4.7: `eq:dyn-share`).

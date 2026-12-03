@@ -1327,6 +1327,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var per_fn = false;
     var summary = false;
     var list = false;
+    var list_all = false;
     var show_why = false;
     var dump_dir: ?[]const u8 = null;
     var limit: usize = std.math.maxInt(usize);
@@ -1354,6 +1355,9 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--list")) {
             list = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--list-all")) {
+            list_all = true;
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--why")) {
             show_why = true;
@@ -1471,8 +1475,10 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             if (!st.header_ok) fs.header_ok = false;
             if (st.diff > 0 or st.extra > 0 or st.decl_diff > 0 or st.data_diff > 0 or !st.header_ok) mismatch = st.first;
             var first_missing: ?[]const u8 = null;
-            const nm = try cgd.countMissing(aa, ref, nox_text, expects.items, &first_missing);
+            var all_missing: std.ArrayListUnmanaged([]const u8) = .empty;
+            const nm = try cgd.countMissingAll(aa, ref, nox_text, expects.items, &first_missing, if (list_all) &all_missing else null);
             missing += nm;
+            for (all_missing.items) |mn| try out.print("MISS {s} {s}\n", .{ path, mn });
             if (first_missing) |fm| {
                 if (list) try out.print("MISSING {s}: {s} (+{d})\n", .{ path, fm, nm - 1 });
             }

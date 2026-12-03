@@ -225,6 +225,11 @@ pub fn patternMatches(pat: []const u8, name: []const u8) bool {
 /// Zig IR'ında bir `--expect` kalıbına uyan işlev ya da adlandırılmış `data` olup Nox'un ÜRETMEDİĞİ öğeler (4.2 kapısı: "bu dilim şu öğelerin
 /// HEPSİNİ üretir" iddiası). İlk eksik ad `first`e yazılır.
 pub fn countMissing(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8, patterns: []const []const u8, first: *?[]const u8) !usize {
+    return countMissingAll(a, zig_ir, nox_ir, patterns, first, null);
+}
+
+/// `countMissing`; `all` verilirse eksik her işlev adı (veri tanımları hariç) eklenir (`cg-diff --list-all`).
+pub fn countMissingAll(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8, patterns: []const []const u8, first: *?[]const u8, all: ?*std.ArrayListUnmanaged([]const u8)) !usize {
     if (patterns.len == 0) return 0;
     const z = try parse(a, zig_ir);
     const n = try parse(a, nox_ir);
@@ -235,6 +240,7 @@ pub fn countMissing(a: std.mem.Allocator, zig_ir: []const u8, nox_ir: []const u8
             if (!n.funcs.contains(e.key_ptr.*)) {
                 missing += 1;
                 if (first.* == null) first.* = e.key_ptr.*;
+                if (all) |l| try l.append(a, e.key_ptr.*);
             }
             break;
         };

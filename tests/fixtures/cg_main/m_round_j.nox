@@ -1,0 +1,109 @@
+# Tur J (v2.2.175): iç içe kapanış, düz enum metodu, `lowlevel` (arena/ptr/detach), `with`, kilitli liste metodları (`list_locks`),
+# dinamik `range` adımı, bytes değişmezi, isteğe bağlı eşitlik, repr/str(koleksiyon), çağrı değerlendirme sırası, lambda `extend` yeniden yazımı.
+
+enum ZjColor:
+    Red
+    Green
+
+    def code(self) -> int:
+        if self == ZjColor.Red:
+            return 1
+        return 2
+
+class ZjRes:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __enter__(self) -> ZjRes:
+        print("enter " + self.name)
+        return self
+
+    def __exit__(self) -> None:
+        if self.name == "":
+            raise ValueError("boş")
+        print("exit " + self.name)
+
+def zj_outer(n: int) -> int:
+    def mid(k: int) -> int:
+        def inner(j: int) -> int:
+            return j + n
+        return inner(k) * 2
+    return mid(n)
+
+def zj_low() -> int:
+    total: int = 0
+    lowlevel:
+        xs: list[int] = [1, 2, 3]
+        p: ptr = detach(xs)
+        a2: ptr = ptr_add(p, 16)
+        v: int = ptr_read_int(a2)
+        total = v + len([4, 5])
+    return total
+
+def zj_arena(n: int) -> int:
+    total: int = 0
+    for q in range(n):
+        lowlevel:
+            tmp: list[int] = [q, q + 1]
+            total = total + tmp[0]
+            if q == 3:
+                break
+            if q == 1:
+                continue
+            total = total + 1
+    return total
+
+def zj_kw(a: int, b: int) -> int:
+    return a * 10 + b
+
+def zj_kw_order(xs: list[int]) -> int:
+    return zj_kw(b=zj_side(xs, 1), a=zj_side(xs, 2))
+
+def zj_with(name: str) -> int:
+    with ZjRes(name) as r:
+        print(r.name)
+        return len(r.name)
+
+async def zj_tags(xs: list[str]) -> int:
+    return len(xs)
+
+def zj_step(n: int, s: int) -> int:
+    t: int = 0
+    for i in range(0, n, s):
+        t = t + i
+    return t
+
+def zj_opt(a: int | None, b: int | None) -> bool:
+    return a == b
+
+def zj_side(xs: list[int], v: int) -> int:
+    xs.append(v)
+    return v
+
+def zj_order(xs: list[int]) -> int:
+    return zj_side(xs, 1) - zj_side(xs, 2)
+
+def zj_lam(xs: list[int], ys: list[int]) -> int:
+    fn: () -> None = lambda: xs.extend(ys)
+    fn()
+    return len(xs)
+
+print(zj_outer(3))
+print(ZjColor.Green.code())
+print(zj_low())
+print(zj_arena(3))
+print(zj_arena(9))
+print(zj_kw_order([0]))
+print(zj_with("w"))
+print(await spawn zj_tags(["a", "b"]))
+zs: list[str] = ["x", "y"]
+zs.insert(0, "q")
+zs.reverse()
+print(len(zs))
+print(zj_step(10, 3))
+print(zj_opt(1, None))
+print(len(b"abc"))
+print(repr("q"))
+print(str([1, 2]))
+print(zj_order([0]))
+print(zj_lam([1], [2, 3]))

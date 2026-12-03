@@ -902,4 +902,13 @@ MUTANTS = [
     ('ri-storage', CG, '                n0 = storage_size(sti.qt, sti.fixed)', '                n0 = qt_size(sti.qt)'),
     ('ri-refl-argq', CG, '        v: Val = gen_expr(cg, stmt_at(a, args, i))\n        qs.append(QT_L)', '        v: Val = gen_expr(cg, stmt_at(a, args, i))\n        qs.append(QT_W)'),
     ('ri-ffibox', CG, '        call(cg, fbr, QT_L, "$nox_cb_box_new", [QT_L, QT_L], ["%rt", fbv.text])', '        call(cg, fbr, QT_L, "$nox_cb_box_neww", [QT_L, QT_L], ["%rt", fbv.text])'),
+    # Tur J (v2.2.175): yığın yuvası bayrağı, `pool_run` sarmalayıcısı, arena yıkımı, `with` çıkışı, http istek alanı, lambda `extend` yeniden yazımı.
+    ('rj-ss', CG, '    r.ss = (pslot != "" or si >= 0) and cur_arena(cg) == ""', '    r.ss = pslot != "" or si >= 0'),
+    ('rj-pool-tgt', CG, '        call(cg, "", QT_NONE, "$" + tgt, nq, nt)', '        call(cg, "", QT_NONE, "$" + tgt + "x", nq, nt)'),
+    ('rj-pool-run', CG, '"$nox_pool_run"', '"$nox_pool_runx"'),
+    ('rj-arena-destroy', CG, '"$nox_arena_destroy", [QT_L, QT_L], ["%rt", cg.ar_hs[i]]', '"$nox_arena_destroyx", [QT_L, QT_L], ["%rt", cg.ar_hs[i]]'),
+    ('rj-with-exit', CG, '    cg.raise_line = cg.wx_line[k]\n    r: Val = hidden_method_call(cg, cg.wx_name[k], "__exit__")', '    cg.raise_line = 0\n    r: Val = hidden_method_call(cg, cg.wx_name[k], "__exit__")'),
+    ('rj-http-req', CG, '                call(cg, rt_, QT_L, "$nox_http_request_" + fnm, [QT_L, QT_L], ["%rt", "%req"])', '                call(cg, rt_, QT_L, "$nox_http_req_" + fnm, [QT_L, QT_L], ["%rt", "%req"])'),
+    ('rj-eval-order', CG, '    if len(eo) == n:\n        return eo', '    if False:\n        return eo'),
+    ('rj-lam-rw', TC, '            lam_rw = ck.last_synth_kind', '            lam_rw = -1'),
 ]
