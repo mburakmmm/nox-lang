@@ -30862,3 +30862,6 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 
 ### 3.612 v2.2.180 — selfhost Aşama 4.10b: çapraz hedefler (masaüstü + mobil) (2026-12-04)
 - **Dil davranışı değişmedi.** `--codegen nox --target <masaüstü|mobil>` LLVM üçlüsünü ve modülü Zig ile birebir üretir; wasm ve freestanding hâlâ açık notla Zig kod üretecine düşer.
+
+### 3.613 v2.2.181 — selfhost Aşama 4.10c: wasm + freestanding Nox kod üretecinde (2026-12-04)
+- **Dil davranışı değişmedi.** `--codegen nox` wasm32 hedeflerinde (WASI/freestanding, threads/asyncify) ve freestanding profilinde modülü Zig ile birebir üretir. wasm çağrı ABI tablosu Zig tablosundan üretilir (tek kaynak). Aşama 4.10 tamamlandı: Nox kod üreteci artık hiçbir hedef ya da derleme seçeneği nedeniyle Zig'e düşmez.

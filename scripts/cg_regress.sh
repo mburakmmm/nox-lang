@@ -144,6 +144,10 @@ add_job "ck lines derive" "$BIN ck-diff ir -g --summary tests/fixtures/ck_close/
 # 4.4a-1: çağrı analizi (`must_not_raise`/`heap_readonly`/özyineleme/satır içi) — dal fixture'ı + tüm depo korpusu (yalnız kurulum; ucuz).
 add_job "analysis" "$BIN cg-diff analysis --summary tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
 add_job "analysis repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff analysis --summary"
+# 4.10c (v2.2.181): wasm (WASI + freestanding, i32 çağrı ABI'si) ve freestanding profili.
+add_job "target wasi" "$BIN cg-diff ir --summary --target wasm32-wasi --backend llvm tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
+add_job "target wasm-fs-threads" "$BIN cg-diff ir --summary --target wasm32-freestanding-threads --backend llvm tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
+add_job "freestanding" "$BIN cg-diff ir --summary --freestanding --backend qbe tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox runtime/freestanding/x86_64/kernel_demo.nox"
 add_job "target android" "$BIN cg-diff ir --summary --target android-arm64 --backend llvm tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
 # Üretilmiş programlar (`ck_gen.py` kipleri; tohumlar `ck_regress.sh`ten ayrı).
 seed=400

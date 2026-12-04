@@ -10,6 +10,7 @@ Tek kaynaktan türetilenler (elle çoğaltılmaz; ast.zig/token.zig değişince 
   {{FROM_AST}}      şablonda kullanılan `mk_*`/`Ast`/yazıcı adlarının `from ast_schema import ...` satırı
   {{NONE}}          `opt(str)`/`opt(slice)` "yok" işareti
   {{RESERVED_SYMBOLS}} `compiler/codegen_qbe/reserved_symbols.zig` ad listesi (`list[str]` değişmezi)
+  {{WASM_ABI_NAMES}}/{{WASM_ABI_SIGS}} `wasm_abi_table.zig` + libc imzaları (ada göre sıralı `list[str]` değişmezleri)
 
 Kullanım: scripts/gen_selfhost_parser.py          (selfhost/parser.nox'u yazar)
           scripts/gen_selfhost_parser.py --check  (güncel değilse çıkış 1; precheck/CI)
@@ -72,6 +73,20 @@ def reserved_symbols_literal():
     return "[" + ", ".join('"' + n + '"' for n in names) + "]"
 
 
+def wasm_abi_literals():
+    """`{{WASM_ABI_NAMES}}` / `{{WASM_ABI_SIGS}}`: `compiler/codegen_qbe/wasm_abi_table.zig` (üretici `gen_wasm_abi.py`) + `llvm_emit.zig` `libc_abi`
+    (printf/strcmp), ada göre sıralı iki `list[str]` değişmezi; imza = parametre sınıfları + ":" + dönüş sınıfı (Nox ikili arama)."""
+    src = open(os.path.join(ROOT, "compiler/codegen_qbe/wasm_abi_table.zig"), encoding="utf-8").read()
+    ents = re.findall(r'\.\{ "([A-Za-z0-9_]+)", Entry\{ \.params = "([A-Za-z]*)", \.ret = \'(.)\' \} \}', src)
+    if len(ents) < 100:
+        raise SystemExit("gen_selfhost_parser: wasm_abi_table.zig girdileri bulunamadı")
+    tab = {n: p + ":" + r for n, p, r in ents}
+    tab.setdefault("printf", "P:W")
+    tab.setdefault("strcmp", "PP:W")
+    ks = sorted(tab, key=lambda k: k.encode())
+    return ("[" + ", ".join('"' + k + '"' for k in ks) + "]", "[" + ", ".join('"' + tab[k] + '"' for k in ks) + "]")
+
+
 def generate(template):
     types = ga.load_schema()
     tags, offs, enums, sizes = build_tables(types)
@@ -94,6 +109,9 @@ def generate(template):
     out = out.replace("{{NONE}}", str(ga.NONE))
     if "{{RESERVED_SYMBOLS}}" in out:
         out = out.replace("{{RESERVED_SYMBOLS}}", reserved_symbols_literal())
+    if "{{WASM_ABI_NAMES}}" in out:
+        wn, ws = wasm_abi_literals()
+        out = out.replace("{{WASM_ABI_NAMES}}", wn).replace("{{WASM_ABI_SIGS}}", ws)
     names = sorted(set(re.findall(r"\b(mk_[A-Za-z_]+)\b", out)))
     names += ["Ast", "dump_module", "put", "at"]
     out = out.replace("{{FROM_AST}}", "from ast_schema import " + ", ".join(sorted(set(names))))

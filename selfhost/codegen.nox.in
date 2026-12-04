@@ -970,8 +970,93 @@ def ll_global(text: str) -> str:
         return text[1:]
     return text
 
+# `Codegen.isWasmTarget` (4.10c): LLVM backend'i ve `wasm32` üçlüsü (`--target wasm32-*`).
 def is_wasm(cg: Cg) -> bool:
-    return cg.ck.cfg_wasm
+    return cg.backend == BK_LLVM and str_starts(cg.triple, "wasm32")
+
+# `llvm_emit.isWasmThreads` (ADR-015): paylaşımlı bellek + atomikler.
+def is_wasm_threads(cg: Cg) -> bool:
+    return is_wasm(cg) and str_ends(cg.triple, "-threads")
+
+# 4.10c: `wasm_abi_table.zig` + `libc_abi` (üretici şablonu; ada göre sıralı): imza = parametre sınıfları + ":" + dönüş sınıfı.
+WASM_ABI_NAMES: list[str] = {{WASM_ABI_NAMES}}
+WASM_ABI_SIGS: list[str] = {{WASM_ABI_SIGS}}
+
+# `llvm_emit.wasmEntry`: wasm32'de `name`in gerçek (32-bit işaretçili) imzası; yoksa "".
+def wasm_entry(cg: Cg, name: str) -> str:
+    if not is_wasm(cg):
+        return ""
+    lo: int = 0
+    hi: int = len(WASM_ABI_NAMES)
+    while lo < hi:
+        mid: int = (lo + hi) // 2
+        if str_lt(WASM_ABI_NAMES[mid], name):
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo < len(WASM_ABI_NAMES) and WASM_ABI_NAMES[lo] == name:
+        return WASM_ABI_SIGS[lo]
+    return ""
+
+def wasm_params(sig: str) -> str:
+    return sig[0:len(sig) - 2]
+
+def wasm_ret(sig: str) -> str:
+    return sig[len(sig) - 1:]
+
+# `wasmClassType`
+def wasm_class_type(c: str) -> str:
+    if c == "P" or c == "U" or c == "W":
+        return "i32"
+    if c == "L":
+        return "i64"
+    if c == "D":
+        return "double"
+    if c == "F":
+        return "float"
+    return "void"
+
+# `wasmArgText`: argümanı wasm32 sınıfına uyarlar (`i64 -> i32` kırpma, `i32 -> i64` işaretli genişletme); komutlar çağrıdan ÖNCE yazılır.
+def wasm_arg_text(cg: Cg, c: str, qt: int, rendered: str) -> str:
+    want: str = wasm_class_type(c)
+    have: str = lname(qt)
+    if want == have:
+        return want + " " + rendered
+    if want == "i32" and have == "i64":
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = trunc i64 " + rendered + " to i32\n")
+        return "i32 " + t
+    if want == "i64" and have == "i32":
+        t2: str = new_temp(cg)
+        w(cg, "    " + t2 + " = sext i32 " + rendered + " to i64\n")
+        return "i64 " + t2
+    return have + " " + rendered
+
+# `wasmCallLine`: sonuç gerçek wasm32 tipinden Nox'un `dst` tipine geri genişletilir/kırpılır.
+def wasm_call_line(cg: Cg, dst: str, dst_qt: int, sig: str, callee: str, args: str, fixed_types: str, has_fixed: bool) -> None:
+    real_ret: str = wasm_class_type(wasm_ret(sig))
+    sg: str = real_ret + " "
+    if has_fixed:
+        sg = real_ret + " (" + fixed_types + ", ...) "
+    if dst == "" or real_ret == "void":
+        if real_ret == "void":
+            w(cg, "    call " + sg + callee + "(" + args + ")\n")
+        else:
+            t: str = new_temp(cg)
+            w(cg, "    " + t + " = call " + sg + callee + "(" + args + ")\n")
+        return
+    want: str = lname(dst_qt)
+    if want == real_ret:
+        w(cg, "    " + dst + " = call " + sg + callee + "(" + args + ")\n")
+        return
+    raw: str = new_temp(cg)
+    w(cg, "    " + raw + " = call " + sg + callee + "(" + args + ")\n")
+    if real_ret == "i32" and want == "i64":
+        w(cg, "    " + dst + " = zext i32 " + raw + " to i64\n")
+    elif real_ret == "i64" and want == "i32":
+        w(cg, "    " + dst + " = trunc i64 " + raw + " to i32\n")
+    else:
+        raise unsup(cg, "wasm:ret")
 
 # `Codegen.mn`: M:N çalışma zamanı paylaşımı (LLVM'de her zaman, QBE'de `mn_qbe` iken).
 def mn(cg: Cg) -> bool:
@@ -993,7 +1078,30 @@ def ll_operand(cg: Cg, t: str) -> str:
         w(cg, "    " + iv + " = ptrtoint ptr " + p + " to i64\n")
         return iv
     if len(t) > 0 and t[0] == "$":
-        return "ptrtoint (ptr @" + t[1:] + " to i64)"
+        # wasm32: yalnız ADRESİ alınan çalışma zamanı sembolü (ör. `TaskLocal` bırakma geri çağrısı) tablodaki imzasıyla bir kez bildirilir.
+        sym: str = t[1:]
+        osig: str = wasm_entry(cg, sym)
+        if osig != "" and str_in(cg.decl_names, sym):
+            # Zig'de en erken kayıt sırası: anahtar minimuma çekilir (bkz. `ll_ensure_declared`).
+            di: int = len(cg.decl_names)
+            while di > 0:
+                di = di - 1
+                if cg.decl_names[di] == sym:
+                    dk: int = reg_key(cg)
+                    if dk < cg.decl_key[di]:
+                        cg.decl_key[di] = dk
+                    break
+        elif osig != "" and rc_get(cg.fn_fd, str_sym(cg, sym)) < 0:
+            ops: str = ""
+            opp: str = wasm_params(osig)
+            for i in range(len(opp)):
+                if i != 0:
+                    ops = ops + ", "
+                ops = ops + wasm_class_type(opp[i])
+            cg.decl_names.append(sym)
+            cg.decl_lines.append("declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
+            cg.decl_key.append(reg_key(cg))
+        return "ptrtoint (ptr @" + sym + " to i64)"
     if len(t) > 2 and t[0] == "d" and t[1] == "_":
         num: str = t[2:]
         for i in range(len(num)):
@@ -1351,8 +1459,9 @@ def load_atomic_l(cg: Cg, dst: str, addr: str) -> None:
     if cg.backend == BK_QBE:
         load_l(cg, dst, addr)
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        load_l(cg, dst, addr)
+        return
     p: str = ll_addr(cg, addr)
     w(cg, "    " + dst + " = load atomic i64, ptr " + p + " monotonic, align 8\n")
 
@@ -1360,8 +1469,9 @@ def store_atomic_l(cg: Cg, value: str, addr: str) -> None:
     if cg.backend == BK_QBE:
         store_l(cg, value, addr)
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        store_l(cg, value, addr)
+        return
     v: str = ll_operand(cg, value)
     p: str = ll_addr(cg, addr)
     w(cg, "    store atomic i64 " + v + ", ptr " + p + " monotonic, align 8\n")
@@ -1379,8 +1489,15 @@ def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
         op2imm(cg, nw2, QT_L, op, old, imm)
         store_l(cg, nw2, addr)
         return nw2
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        # wasm32-wasi tek iş parçacıklı: düz yükle-işle-sakla (dönüş işlem-sonrası değer).
+        p0: str = ll_addr(cg, addr)
+        o0: str = new_temp(cg)
+        w(cg, "    " + o0 + " = load i64, ptr " + p0 + ", align 8\n")
+        s0: str = new_temp(cg)
+        w(cg, "    " + s0 + " = " + op + " i64 " + o0 + ", " + str(imm) + "\n")
+        w(cg, "    store i64 " + s0 + ", ptr " + p0 + ", align 8\n")
+        return s0
     p: str = ll_addr(cg, addr)
     o: str = new_temp(cg)
     w(cg, "    " + o + " = atomicrmw " + op + " ptr " + p + ", i64 " + str(imm) + " acq_rel\n")
@@ -1513,17 +1630,26 @@ def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic
                 return
         return
     variadic: bool = variadic_site or name == "printf"
+    # wasm32: tablodaki sembolün gerçek parametre/dönüş tipleri (`ensureDeclared`).
+    dsig: str = wasm_entry(cg, name)
+    use_e: bool = dsig != "" and len(wasm_params(dsig)) == len(qts)
+    rs: str = ret_str
+    if use_e:
+        rs = wasm_class_type(wasm_ret(dsig))
     ps: str = ""
     for i in range(len(qts)):
         if i != 0:
             ps = ps + ", "
-        ps = ps + lname(qts[i])
+        if use_e:
+            ps = ps + wasm_class_type(wasm_params(dsig)[i])
+        else:
+            ps = ps + lname(qts[i])
     if variadic:
         if len(qts) != 0:
             ps = ps + ", "
         ps = ps + "..."
     cg.decl_names.append(name)
-    cg.decl_lines.append("declare " + ret_str + " @" + name + "(" + ps + ") nounwind\n")
+    cg.decl_lines.append("declare " + rs + " @" + name + "(" + ps + ") nounwind\n")
     cg.decl_key.append(reg_key(cg))
 
 # `qbeCall`: `dst` boşsa değersiz çağrı. Dolaylı çağrı (işaretçi) ve wasm uyarlaması sonraki dilimlerde.
@@ -1547,8 +1673,12 @@ def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]
             w(cg, qname(qts[i]) + " " + txts[i])
         w(cg, ")\n")
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-call")
+    # wasm32'de değişken argümanlı `printf` imzası `(i32, i32)`: argümansız çağrılar da değişken imzayla yazılır.
+    if is_wasm(cg) and fn == "$printf":
+        ev: list[int] = []
+        et: list[str] = []
+        call_variadic(cg, dst, dst_qt, fn, qts, txts, ev, et)
+        return
     # `resolveCallee`: `$sym` -> `@sym`; dolaylı çağrı (yazmaçtaki işlev işaretçisi: vtable yuvası, kapanış release işaretçisi) -> argümanlardan ÖNCE
     # `inttoptr` (Zig sırası: geçici sayaç argüman `ptrtoint`lerinden önce ilerler).
     callee: str = ""
@@ -1561,12 +1691,23 @@ def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]
     else:
         callee = new_temp(cg)
         w(cg, "    " + callee + " = inttoptr i64 " + fn + " to ptr\n")
+    # wasm32: çalışma zamanı sembollerinin gerçek 32-bit işaretçili imzasına uyarla.
+    sig: str = ""
+    if len(fn) > 0 and fn[0] == "$":
+        sig = wasm_entry(cg, fn[1:])
+    adapt: bool = sig != "" and len(wasm_params(sig)) == len(qts)
     args: str = ""
     for i in range(len(qts)):
         if i != 0:
             args = args + ", "
         ra: str = ll_operand(cg, txts[i])
-        args = args + lname(qts[i]) + " " + ra
+        if adapt:
+            args = args + wasm_arg_text(cg, wasm_params(sig)[i], qts[i], ra)
+        else:
+            args = args + lname(qts[i]) + " " + ra
+    if adapt:
+        wasm_call_line(cg, dst, dst_qt, sig, callee, args, "", False)
+        return
     if dst != "":
         w(cg, "    " + dst + " = call " + lname(dst_qt) + " " + callee + "(" + args + ")\n")
     else:
@@ -1589,19 +1730,22 @@ def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts
             w(cg, ", " + qname(vqts[j]) + " " + vtxts[j])
         w(cg, ")\n")
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-call")
     if len(fn) == 0 or fn[0] != "$":
         raise unsup(cg, "seam:indirect-call")
     ret_str: str = "void"
     if dst != "":
         ret_str = lname(dst_qt)
     ll_ensure_declared(cg, fn[1:], ret_str, fqts, True)
+    vsig: str = wasm_entry(cg, fn[1:])
+    vad: bool = vsig != "" and len(wasm_params(vsig)) == len(fqts)
     ftys: str = ""
     for i in range(len(fqts)):
         if i != 0:
             ftys = ftys + ", "
-        ftys = ftys + lname(fqts[i])
+        if vad:
+            ftys = ftys + wasm_class_type(wasm_params(vsig)[i])
+        else:
+            ftys = ftys + lname(fqts[i])
     args: str = ""
     first: bool = True
     for i2 in range(len(fqts)):
@@ -1609,13 +1753,19 @@ def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts
             args = args + ", "
         first = False
         rf: str = ll_operand(cg, ftxts[i2])
-        args = args + lname(fqts[i2]) + " " + rf
+        if vad:
+            args = args + wasm_arg_text(cg, wasm_params(vsig)[i2], fqts[i2], rf)
+        else:
+            args = args + lname(fqts[i2]) + " " + rf
     for j2 in range(len(vqts)):
         if not first:
             args = args + ", "
         first = False
         rv: str = ll_operand(cg, vtxts[j2])
         args = args + lname(vqts[j2]) + " " + rv
+    if vad:
+        wasm_call_line(cg, dst, dst_qt, vsig, "@" + fn[1:], args, ftys, True)
+        return
     if dst != "":
         w(cg, "    " + dst + " = call " + ret_str + " (" + ftys + ", ...) @" + fn[1:] + "(" + args + ")\n")
     else:
@@ -1807,7 +1957,12 @@ def emit_data_section(cg: Cg) -> None:
         if cg.backend == BK_QBE:
             w(cg, "data $" + fv + "__fnval_static = { l " + str(FNVAL_STATIC_REFCOUNT) + ", l $" + fv + "__fnval, l $" + fv + "__fnval_release }\n")
         else:
-            w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
+            if is_wasm(cg):
+                # Sayaç atomik değişir: `constant` değil yazılabilir `global`.
+                fl: str = wasm_word_line(fv + "__fnval_static", [str(FNVAL_STATIC_REFCOUNT), "$" + fv + "__fnval", "$" + fv + "__fnval_release"])
+                w(cg, fl.replace(" constant ", " global "))
+            else:
+                w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
 
 def ll_is_defined(cg: Cg, name: str) -> bool:
     for i in range(len(cg.defined)):
@@ -2849,7 +3004,7 @@ def gen_nox_hash(cg: Cg, c: int) -> Val:
             ex: str = new_temp(cg)
             op1(cg, ex, QT_L, "extuw", v.text)
             lt = ex
-        if cg.ck.cfg_profile == 0:
+        if cg.ck.cfg_profile == 0 and not is_wasm(cg):
             emit_inline_int_hash(cg, r, lt)
         else:
             call(cg, r, QT_L, "$nox_hash_int", [QT_L, QT_L], ["%rt", lt])
@@ -5801,7 +5956,8 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
 def emit_class_alloc(cg: Cg, size: int) -> str:
     idx: int = inline_pool_idx(size)
     st: str = str(size)
-    if idx < 0:
+    # `inlineAllocAllowed`: yalnız barındırılan 64 bit (wasm/freestanding çağrı).
+    if idx < 0 or cg.ck.cfg_profile != 0 or is_wasm(cg):
         t0: str = new_temp(cg)
         call(cg, t0, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", st])
         return t0
@@ -7433,6 +7589,11 @@ RT_HOT_PENDING_BACK: int = 64
 RT_HOT_FIBER_FLAG_BACK: int = 48
 
 def emit_pending_query(cg: Cg) -> str:
+    # wasm ve freestanding: fiber-farkındalıklı çağrı (sıcak blok satır içi okunmaz).
+    if cg.ck.cfg_profile != 0 or is_wasm(cg):
+        pq: str = new_temp(cg)
+        call(cg, pq, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+        return pq
     fa: str = new_temp(cg)
     op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)
     flag: str = new_temp(cg)
@@ -13350,7 +13511,8 @@ def inline_pool_idx(size: int) -> int:
 def emit_class_free_payload(cg: Cg, ptr: str, size: int) -> None:
     idx: int = inline_pool_idx(size)
     st: str = str(size)
-    if idx < 0:
+    # `inlineAllocAllowed`: yalnız barındırılan 64 bit (wasm/freestanding çağrı).
+    if idx < 0 or cg.ck.cfg_profile != 0 or is_wasm(cg):
         call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, st])
         return
     off_addr: str = new_temp(cg)
@@ -13450,7 +13612,7 @@ def release_value_if_set(cg: Cg, ptr: str, t: TI) -> None:
         ci: int = ci_find(cg, t.cls)
         if ci >= 0 and cg.cis[ci].has_vtable:
             call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ptr])
-        elif ci >= 0 and not cg.in_class_release:
+        elif ci >= 0 and not cg.in_class_release and cg.ck.cfg_profile == 0 and not is_wasm(cg):
             call(cg, "", QT_NONE, sym, [QT_L, QT_L], ["%rt", ptr])
         else:
             call(cg, "", QT_NONE, "$nox_rc_release_enqueue_fixed", [QT_L, QT_L, QT_L], ["%rt", ptr, sym])
@@ -13769,7 +13931,17 @@ def gen_class_vtable(cg: Cg, ci: int) -> None:
         w(cg, " }\n")
         return
     if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-vtable")
+        # `llvmPtrArrayConstant` (wasm32): `ptrtoint ... to i64` statik ilklendiricide yok; her kelime `{ i32 adres, i32 0 }`.
+        wi: str = ""
+        for i in range(len(syms)):
+            if i != 0:
+                wi = wi + ", "
+            if syms[i] == "":
+                wi = wi + "i32 0, i32 0"
+            else:
+                wi = wi + "i32 ptrtoint (ptr @" + syms[i] + " to i32), i32 0"
+        w(cg, wasm_word_struct(info.name + "_vtable", len(syms) * 2, wi))
+        return
     items: str = ""
     for i in range(len(syms)):
         if i != 0:
@@ -15273,10 +15445,15 @@ def gen_task_local_new(cg: Cg, g: int) -> Val:
         raise unsup(cg, "gc:arity")
     el: TI = resolve_type(cg, stmt_at(a, tas, 0))
     rel: str = "0"
+    # wasm32: çalışma zamanı bırakıcıları (i32, i32) imzalı; geri çağrı (i64, i64) bekler -> i64 imzalı sarmalayıcılar.
     if el.heap == HK_STR:
         rel = "$nox_str_release"
+        if is_wasm(cg):
+            rel = "$nox_tasklocal_release_str_cb"
     elif el.heap == HK_CLASS:
         rel = "$nox_rc_release_enqueue_dynamic"
+        if is_wasm(cg):
+            rel = "$nox_tasklocal_release_class_cb"
     elif el.heap == HK_LIST:
         cg.ehs.append(EH(HK_LIST, "", el.elem_qt, el.eh, el.elem_is_str, -1, -1))
         rel = "$" + release_fn_name_for(cg, len(cg.ehs) - 1) + "_release"
@@ -16377,7 +16554,7 @@ def classify_shared(cg: Cg, body: int) -> None:
         return
     cg.sg_done = True
     k: int = shared_globals_kind(cg, body)
-    if k != 2:
+    if k != 2 and cg.ck.cfg_profile == 0 and not is_wasm(cg):
         if not crossing_safe(cg, body):
             k = 2
     if cg.sg_closures and k != 2:
@@ -16616,7 +16793,7 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     func_param(cg, QT_W, "%argc", True)
     func_param(cg, QT_L, "%argv", False)
     func_header_end(cg)
-    pool: bool = mn(cg)
+    pool: bool = mn(cg) and (not is_wasm(cg) or is_wasm_threads(cg))
     if pool:
         wt: str = "0"
         if wmp:
@@ -16627,7 +16804,11 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
             wt = "3"
         call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
     else:
-        call(cg, "%rt", QT_L, "$nox_runtime_init", [], [])
+        # `runtimeInitSymbol`: freestanding profilinde `nox_runtime_init_freestanding`.
+        ris: str = "$nox_runtime_init"
+        if cg.ck.cfg_profile == 1:
+            ris = "$nox_runtime_init_freestanding"
+        call(cg, "%rt", QT_L, ris, [], [])
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
     call(cg, "", QT_NONE, "$nox_async_init", [QT_L], ["%rt"])
@@ -19325,6 +19506,11 @@ def dyn_is_subtype(cg: Cg, sub: str, sup: str, depth: int) -> bool:
     return False
 
 # Bayt sırasıyla `a < b` (`std.mem.lessThan`; UTF-8'de kod noktası sırası bayt sırasıdır).
+def str_ends(s: str, p: str) -> bool:
+    if len(p) > len(s):
+        return False
+    return s[len(s) - len(p):] == p
+
 def str_lt(a: str, b: str) -> bool:
     n: int = len(a)
     if len(b) < n:
@@ -20688,10 +20874,6 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.habi = (flags & 8) != 0
     cg.dbg = (flags & 1) != 0
     parse_cg_input(cg, body)
-    if cg.ck.cfg_profile != 0:
-        raise unsup(cg, "cfg:freestanding")
-    if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
-        raise unsup(cg, "cfg:wasm")
     # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
     if (flags & 16) != 0 and cg.triple == "":
         raise unsup(cg, "opt:triple")
@@ -20792,7 +20974,53 @@ def intern_pinned_const(cg: Cg, text: str) -> str:
     return sym + "+" + str(STR_PAYLOAD_OFF)
 
 # `emitDataWords` (`[N x i64]` / `data`; boş liste tek `0`).
+# `wasmWordStruct`: `n` adet `i32` alanlı paketli yapı sabiti (8 hizalı).
+def wasm_word_struct(name: str, n: int, items: str) -> str:
+    tys: str = ""
+    for i in range(n):
+        if i != 0:
+            tys = tys + ", "
+        tys = tys + "i32"
+    return "@" + name + " = private unnamed_addr constant <{ " + tys + " }> <{ " + items + " }>, align 8\n"
+
+def i32_signed(u: int) -> int:
+    if u >= 2147483648:
+        return u - 4294967296
+    return u
+
+# `llvmWordArrayConstant` (wasm32): sembol kelimesi `{ i32 adres, i32 0 }`, 64-bit sabit düşük/yüksek 32-bit (little-endian).
+def wasm_word_line(name: str, words: list[str]) -> str:
+    items: str = ""
+    if len(words) == 0:
+        items = "i32 0, i32 0"
+    for i in range(len(words)):
+        if i != 0:
+            items = items + ", "
+        wd: str = words[i]
+        if str_starts(wd, "$"):
+            body: str = wd[1:]
+            plus: int = -1
+            for ci in range(len(body)):
+                if plus < 0 and body[ci] == "+":
+                    plus = ci
+            if plus >= 0:
+                items = items + "i32 ptrtoint (ptr getelementptr (i8, ptr @" + body[0:plus] + ", i32 " + body[plus + 1:] + ") to i32), i32 0"
+            else:
+                items = items + "i32 ptrtoint (ptr @" + body + " to i32), i32 0"
+        else:
+            v: int = int(wd)
+            lo: int = v & 4294967295
+            hi: int = (v >> 32) & 4294967295
+            items = items + "i32 " + str(i32_signed(lo)) + ", i32 " + str(i32_signed(hi))
+    n: int = len(words)
+    if n == 0:
+        n = 1
+    return wasm_word_struct(name, n * 2, items)
+
 def emit_data_words(cg: Cg, sym: str, words: list[str]) -> None:
+    if is_wasm(cg):
+        w(cg, wasm_word_line(sym, words))
+        return
     if cg.backend == BK_QBE:
         line: str = "data $" + sym + " = { "
         if len(words) == 0:
@@ -21361,8 +21589,6 @@ def gen_reflect_meta(cg: Cg) -> None:
     gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_type", "$__nox_class_table", "$__nox_class_params", 8)
 
 def gen_reflect_templates(cg: Cg, body: int) -> None:
-    if is_wasm(cg):
-        return
     s: Snap = snap(cg)
     try:
         emit_decorator_tables(cg)

@@ -1342,6 +1342,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var cg_debug = false;
     // 4.10b: `--target <ad>` (barındırılan hedef; LLVM'de `target triple` satırı, denetleyici yapılandırması).
     var cg_target: ?qbe_target.HostedTargetInfo = null;
+    // 4.10c: `--freestanding` (profil; QBE, `nox_runtime_init_freestanding`).
+    var cg_free = false;
     var cg_module_name: ?[]const u8 = null;
     var fi: usize = 1;
     while (fi < rest.len) {
@@ -1360,6 +1362,9 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             fi += 1;
         } else if (std.mem.eql(u8, arg, "-g")) {
             cg_debug = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--freestanding")) {
+            cg_free = true;
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--target") and fi + 1 < rest.len) {
             cg_target = qbe_target.hostedTargetInfo(rest[fi + 1]) orelse {
@@ -1455,7 +1460,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             continue;
         };
         const flat = try flat_mod.encodeModule(aa, zmod, source);
-        const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted, .hosted_info = cg_target };
+        const cfg: frontend.Config = .{ .backend = backend, .profile = if (cg_free) .freestanding else .hosted, .hosted_info = cg_target };
         var emit_opts: frontend.EmitOptions = .{ .debug_source_path = if (cg_debug) path else null, .llvm_triple = if (cg_target != null and backend == .llvm) cg_target.?.llvmTriple() else "" };
         // Referans metin.
         const ref: []const u8 = switch (kind) {

@@ -972,8 +972,93 @@ def ll_global(text: str) -> str:
         return text[1:]
     return text
 
+# `Codegen.isWasmTarget` (4.10c): LLVM backend'i ve `wasm32` üçlüsü (`--target wasm32-*`).
 def is_wasm(cg: Cg) -> bool:
-    return cg.ck.cfg_wasm
+    return cg.backend == BK_LLVM and str_starts(cg.triple, "wasm32")
+
+# `llvm_emit.isWasmThreads` (ADR-015): paylaşımlı bellek + atomikler.
+def is_wasm_threads(cg: Cg) -> bool:
+    return is_wasm(cg) and str_ends(cg.triple, "-threads")
+
+# 4.10c: `wasm_abi_table.zig` + `libc_abi` (üretici şablonu; ada göre sıralı): imza = parametre sınıfları + ":" + dönüş sınıfı.
+WASM_ABI_NAMES: list[str] = ["nox_alloc", "nox_app_create", "nox_app_destroy", "nox_app_post_event", "nox_app_pump", "nox_app_request_stop", "nox_app_runtime", "nox_app_set_entry", "nox_app_set_event_fn", "nox_app_start", "nox_arena_alloc", "nox_arena_create", "nox_arena_destroy", "nox_arena_list_grow", "nox_arena_pool_drain", "nox_async_await", "nox_async_await_cancellable", "nox_async_deadlock_abort", "nox_async_deinit", "nox_async_destroy_task", "nox_async_init", "nox_async_run_to_completion", "nox_async_spawn", "nox_async_spawn_pinned", "nox_atomic_add", "nox_atomic_cas", "nox_atomic_free", "nox_atomic_load", "nox_atomic_new", "nox_atomic_rc_add", "nox_atomic_rc_sub", "nox_atomic_ref_free", "nox_atomic_ref_get", "nox_atomic_ref_new", "nox_atomic_ref_set", "nox_atomic_ref_version", "nox_atomic_store", "nox_base64_check_raw", "nox_base64_decode_raw", "nox_base64_empty_raw", "nox_base64_encode_raw", "nox_bigint_abs", "nox_bigint_add", "nox_bigint_and", "nox_bigint_bit_length", "nox_bigint_cmp", "nox_bigint_cmp_i64", "nox_bigint_fact", "nox_bigint_fits_i64", "nox_bigint_floordiv", "nox_bigint_from_i64", "nox_bigint_gcd", "nox_bigint_hash", "nox_bigint_is_error", "nox_bigint_is_odd", "nox_bigint_is_probable_prime", "nox_bigint_isqrt", "nox_bigint_mod", "nox_bigint_mul", "nox_bigint_neg", "nox_bigint_or", "nox_bigint_parse_raw", "nox_bigint_pow", "nox_bigint_powmod", "nox_bigint_shl", "nox_bigint_shr", "nox_bigint_sign", "nox_bigint_sub", "nox_bigint_to_i64", "nox_bigint_to_string", "nox_bigint_xor", "nox_bt_from_ints", "nox_bt_get", "nox_bt_hex", "nox_bt_is_utf8", "nox_bt_len", "nox_bt_repr", "nox_bt_sub", "nox_bt_to_ints", "nox_bt_to_str", "nox_bytes_last_ok_raw", "nox_bytes_str_from_list_raw", "nox_cb_box_free", "nox_cb_box_new", "nox_cb_closed_abort", "nox_channel_destroy", "nox_channel_new", "nox_channel_ready", "nox_channel_recv", "nox_channel_recv_cancellable", "nox_channel_retain", "nox_channel_send", "nox_channel_wait", "nox_channel_wait_any", "nox_char_from_byte", "nox_chr_raw", "nox_crypto_aead_raw", "nox_crypto_aead_status_raw", "nox_crypto_argon2_hash_raw", "nox_crypto_argon2_verify_raw", "nox_crypto_bcrypt_hash_raw", "nox_crypto_bcrypt_verify_raw", "nox_crypto_blake3_hex_raw", "nox_crypto_constant_time_eq_raw", "nox_crypto_hmac_sha256_hex_raw", "nox_crypto_md5_hex_raw", "nox_crypto_scrypt_hash_raw", "nox_crypto_scrypt_verify_raw", "nox_crypto_secure_random_hex_raw", "nox_crypto_sha1_hex_raw", "nox_crypto_sha256_hex_raw", "nox_crypto_sha384_hex_raw", "nox_crypto_sha3_256_hex_raw", "nox_crypto_sha3_512_hex_raw", "nox_crypto_sha512_hex_raw", "nox_csv_fields_raw", "nox_csv_last_ok_raw", "nox_csv_row_lens_raw", "nox_cycle_collect", "nox_cycle_deinit", "nox_cycle_forget", "nox_cycle_possible_root", "nox_debug_distinct_count", "nox_debug_note_slot", "nox_debug_worker_slot", "nox_defer_stack_new", "nox_defer_stack_push", "nox_defer_stack_run_all", "nox_dict_clear", "nox_dict_contains", "nox_dict_entry_key", "nox_dict_entry_owned", "nox_dict_entry_value", "nox_dict_eq", "nox_dict_get", "nox_dict_get_owned", "nox_dict_keys", "nox_dict_len", "nox_dict_make_shared", "nox_dict_new", "nox_dict_pop", "nox_dict_publish_begin", "nox_dict_release", "nox_dict_release_thunk", "nox_dict_remove", "nox_dict_set", "nox_dict_set_value_release", "nox_dict_set_value_release_dict", "nox_dict_shallow_gc_free_class_values", "nox_dict_trace_fill", "nox_dict_update", "nox_dict_values", "nox_dns_at_raw", "nox_dns_count_raw", "nox_dns_free_raw", "nox_dns_resolve_raw", "nox_dns_status_raw", "nox_ed25519_fingerprint_raw", "nox_ed25519_verify_raw", "nox_embed_abi_version", "nox_evq_close", "nox_evq_dropped", "nox_evq_float32_arg", "nox_evq_float_arg", "nox_evq_fn", "nox_evq_int_arg", "nox_evq_new", "nox_evq_pending", "nox_evq_pop", "nox_evq_set_return", "nox_evq_supported", "nox_exception_pending", "nox_exception_release", "nox_exception_take", "nox_ffi_alloc_raw", "nox_ffi_cstr_n_raw", "nox_ffi_cstr_raw", "nox_ffi_errno_raw", "nox_ffi_errno_text_raw", "nox_ffi_release_raw", "nox_float32_bits_raw", "nox_float32_from_bits_raw", "nox_float_bits_raw", "nox_float_from_bits_raw", "nox_float_round_digits_raw", "nox_float_to_str", "nox_format_float_raw", "nox_format_int_raw", "nox_format_spec_check", "nox_format_str_raw", "nox_free", "nox_fs_append_string_raw", "nox_fs_close_raw", "nox_fs_copy_raw", "nox_fs_create_dir_raw", "nox_fs_exists_raw", "nox_fs_fd_size_raw", "nox_fs_is_dir_raw", "nox_fs_is_file_raw", "nox_fs_last_op_ok", "nox_fs_open_raw", "nox_fs_read_chunk_raw", "nox_fs_read_dir_raw", "nox_fs_read_to_string_raw", "nox_fs_remove_dir_raw", "nox_fs_remove_file_raw", "nox_fs_rename_raw", "nox_fs_seek_raw", "nox_fs_stat_mtime_ms_raw", "nox_fs_stat_raw", "nox_fs_stat_size_raw", "nox_fs_write_fd_raw", "nox_fs_write_string_raw", "nox_globals_get", "nox_globals_set", "nox_grpc_call_raw", "nox_grpc_close_raw", "nox_grpc_errmsg_raw", "nox_grpc_is_null_raw", "nox_grpc_open_raw", "nox_grpc_open_tls_raw", "nox_grpc_result_at_raw", "nox_grpc_result_count_raw", "nox_grpc_result_free_raw", "nox_grpc_result_header_raw", "nox_grpc_result_message_raw", "nox_grpc_result_status_raw", "nox_grpc_set_compress_raw", "nox_grpc_status_raw", "nox_grpc_stream_close_send_raw", "nox_grpc_stream_free_raw", "nox_grpc_stream_header_raw", "nox_grpc_stream_message_raw", "nox_grpc_stream_open_raw", "nox_grpc_stream_send_raw", "nox_grpc_stream_status_raw", "nox_grpc_stream_take_raw", "nox_grpc_stream_wait_raw", "nox_gzip_compress_bytes_raw", "nox_gzip_compress_str_raw", "nox_gzip_decompress_bytes_raw", "nox_gzip_decompress_to_str_raw", "nox_gzip_last_op_ok", "nox_hash_float", "nox_hash_int", "nox_hash_str", "nox_host_abi_version", "nox_host_alloc", "nox_host_buffer_release", "nox_host_caps_set", "nox_host_capture", "nox_host_context_create", "nox_host_context_destroy", "nox_host_enter", "nox_host_error_class_name", "nox_host_error_line", "nox_host_error_message", "nox_host_error_release", "nox_host_fetch_complete", "nox_host_fetch_pending", "nox_host_free", "nox_host_handle_is_valid", "nox_host_handle_new", "nox_host_handle_obj", "nox_host_handle_release", "nox_host_handle_retain", "nox_host_http_dispatch", "nox_host_http_stop", "nox_host_http_take_responses", "nox_host_leave", "nox_host_resume", "nox_host_signal", "nox_host_status", "nox_host_str_new", "nox_host_str_out", "nox_host_utf8_ok", "nox_http_build_tls_ctx", "nox_http_client_pool_idle_raw", "nox_http_client_pool_idle_timeout_raw", "nox_http_client_pool_set_raw", "nox_http_config_set_bind_raw", "nox_http_config_set_raw", "nox_http_free_bounded_payload", "nox_http_free_shared_budget", "nox_http_get_raw", "nox_http_handler_ctx_new", "nox_http_handler_ctx_release", "nox_http_is_null_ptr", "nox_http_listen_fd", "nox_http_listen_fd_tls", "nox_http_listen_fd_v6", "nox_http_make_bounded_payload", "nox_http_make_port_tls_payload", "nox_http_make_shared_budget", "nox_http_pool_close_raw", "nox_http_pool_idle_raw", "nox_http_pool_new_raw", "nox_http_post_raw", "nox_http_request_body", "nox_http_request_ex_raw", "nox_http_request_headers", "nox_http_request_method", "nox_http_request_peer_addr", "nox_http_request_pool_raw", "nox_http_request_raw", "nox_http_request_read_raw", "nox_http_request_target", "nox_http_request_trailer_raw", "nox_http_response_body", "nox_http_response_error_kind", "nox_http_response_free", "nox_http_response_headers", "nox_http_response_new", "nox_http_response_ok", "nox_http_response_status", "nox_http_respstream_end_raw", "nox_http_respstream_open_raw", "nox_http_respstream_send_raw", "nox_http_respstream_sleep_raw", "nox_http_respstream_start_raw", "nox_http_respstream_trailers_raw", "nox_http_serve_raw", "nox_http_serve_ws_raw", "nox_http_server_close", "nox_http_server_from_fd", "nox_http_server_from_fd_tls", "nox_http_server_from_fd_tls_owned", "nox_http_server_listen", "nox_http_server_listen_multicore_worker", "nox_http_server_listen_multicore_worker_tls", "nox_http_server_listen_tls", "nox_http_server_port", "nox_http_shutdown_raw", "nox_http_stream_close_raw", "nox_http_stream_error_kind", "nox_http_stream_finish_raw", "nox_http_stream_headers", "nox_http_stream_ok", "nox_http_stream_open_raw", "nox_http_stream_read_raw", "nox_http_stream_status", "nox_http_stream_write_raw", "nox_int_list_from_c", "nox_int_overflow_trap", "nox_int_pow", "nox_int_pow_mod_raw", "nox_int_to_base_raw", "nox_int_to_str", "nox_json_decode_raw", "nox_json_dump_raw", "nox_json_escape_string_raw", "nox_json_last_op_ok", "nox_json_object_find", "nox_json_tape_array_get", "nox_json_tape_dump", "nox_json_tape_find", "nox_json_tape_len", "nox_json_tape_object_key", "nox_json_tape_object_value", "nox_json_tape_pos_at", "nox_json_tape_pos_bool", "nox_json_tape_pos_dump", "nox_json_tape_pos_find", "nox_json_tape_pos_has_text", "nox_json_tape_pos_int_fast", "nox_json_tape_pos_key_is", "nox_json_tape_pos_kind", "nox_json_tape_pos_len", "nox_json_tape_pos_node", "nox_json_tape_pos_num", "nox_json_tape_pos_str", "nox_list_append5", "nox_list_concat", "nox_list_copy", "nox_list_empty", "nox_list_find_ptr", "nox_list_free_payload", "nox_list_grow", "nox_list_move_last", "nox_list_nested_count", "nox_list_nested_fill", "nox_list_nested_shallow_gc_free", "nox_list_new", "nox_list_push", "nox_list_realloc", "nox_list_remove_at", "nox_list_repeat", "nox_list_reserve", "nox_list_reverse", "nox_list_shallow_gc_free", "nox_list_slice", "nox_list_sort_float", "nox_list_sort_int", "nox_list_sort_str", "nox_list_take_all", "nox_log_debug_raw", "nox_math_atan2_raw", "nox_math_ceil_raw", "nox_math_cos_raw", "nox_math_exp_raw", "nox_math_floor_raw", "nox_math_log_raw", "nox_math_pow_raw", "nox_math_sin_raw", "nox_math_sqrt_raw", "nox_math_tan_raw", "nox_mem_stat", "nox_memory_fence", "nox_mysql_affected_rows_raw", "nox_mysql_close_raw", "nox_mysql_connect_raw", "nox_mysql_errmsg_raw", "nox_mysql_escape_raw", "nox_mysql_fetch_row_raw", "nox_mysql_field_count_raw", "nox_mysql_fname_raw", "nox_mysql_free_result_raw", "nox_mysql_insert_id_raw", "nox_mysql_is_null_ptr", "nox_mysql_num_fields_raw", "nox_mysql_query_raw", "nox_mysql_row_getvalue_raw", "nox_mysql_row_isnull_raw", "nox_mysql_status_ok_raw", "nox_mysql_store_result_raw", "nox_native_arg_bool_raw", "nox_native_arg_float_raw", "nox_native_arg_int_raw", "nox_native_arg_str_raw", "nox_native_args_clear_raw", "nox_native_call_raw", "nox_native_close_raw", "nox_native_error_raw", "nox_native_event_float_raw", "nox_native_event_int_raw", "nox_native_event_poll_raw", "nox_native_event_str_raw", "nox_native_event_value_kind_raw", "nox_native_func_count_raw", "nox_native_func_name_raw", "nox_native_is_ready_raw", "nox_native_open_raw", "nox_native_platform_raw", "nox_native_result_dict_at_raw", "nox_native_result_dict_key_raw", "nox_native_result_dict_len_raw", "nox_native_result_float_raw", "nox_native_result_int_raw", "nox_native_result_kind_raw", "nox_native_result_list_at_raw", "nox_native_result_list_len_raw", "nox_native_result_str_raw", "nox_obj_is_shared", "nox_obj_lock", "nox_obj_lock_pair", "nox_obj_publish_begin", "nox_obj_unlock", "nox_obj_unlock_pair", "nox_ord_raw", "nox_os_arg_count_raw", "nox_os_arg_raw", "nox_os_current_dir_raw", "nox_os_environ_raw", "nox_os_exit_raw", "nox_os_getenv_raw", "nox_os_has_env", "nox_os_init", "nox_os_set_var_raw", "nox_out_of_memory", "nox_path_basename_raw", "nox_path_canonicalize_raw", "nox_path_components_raw", "nox_path_dirname_raw", "nox_path_extension_raw", "nox_path_is_absolute_raw", "nox_path_join_raw", "nox_path_last_op_ok", "nox_path_strip_prefix_raw", "nox_pg_cancel_raw", "nox_pg_changes_raw", "nox_pg_clear_raw", "nox_pg_connect_raw", "nox_pg_errmsg_raw", "nox_pg_exec_params_raw", "nox_pg_exec_raw", "nox_pg_finish_raw", "nox_pg_fname_raw", "nox_pg_getisnull_raw", "nox_pg_getvalue_raw", "nox_pg_is_null_ptr", "nox_pg_nfields_raw", "nox_pg_ntuples_raw", "nox_pg_result_errmsg_raw", "nox_pg_result_field_raw", "nox_pg_result_ok_raw", "nox_pg_set_timeout_raw", "nox_pg_status_ok_raw", "nox_pool_main_init", "nox_pool_main_join_and_destroy", "nox_pool_main_spawn_workers", "nox_pool_run", "nox_pool_serve", "nox_print_str", "nox_println_str", "nox_process_output_free_raw", "nox_process_output_ok_raw", "nox_process_output_status_raw", "nox_process_output_stderr_raw", "nox_process_output_stdout_raw", "nox_process_run_raw", "nox_raise", "nox_random_randint_raw", "nox_random_random_raw", "nox_random_seed_raw", "nox_raw_memcpy", "nox_rc_alloc", "nox_rc_free_payload", "nox_rc_pool_drain", "nox_rc_predecrement", "nox_rc_release", "nox_rc_release_enqueue_dynamic", "nox_rc_release_enqueue_fixed", "nox_rc_retain", "nox_rcstat", "nox_redis_close_raw", "nox_redis_command_raw", "nox_redis_errmsg_raw", "nox_redis_flush_raw", "nox_redis_is_null_raw", "nox_redis_open_raw", "nox_redis_open_tls_ca_raw", "nox_redis_queue_raw", "nox_redis_recv_raw", "nox_redis_reply_at_raw", "nox_redis_reply_free_raw", "nox_redis_reply_int_raw", "nox_redis_reply_kind_raw", "nox_redis_reply_len_raw", "nox_redis_reply_str_raw", "nox_redis_set_read_timeout_raw", "nox_redis_status_raw", "nox_redis_timed_out_raw", "nox_regex_error_raw", "nox_regex_exec_all_raw", "nox_regex_find_raw", "nox_regex_group_count_raw", "nox_regex_group_names_raw", "nox_regex_is_match_raw", "nox_regex_slice_raw", "nox_register_dispatch_table", "nox_runtime_deinit", "nox_runtime_init", "nox_scan_str_end", "nox_server_handler_exception", "nox_shm_close_raw", "nox_shm_is_null_ptr", "nox_shm_lock_raw", "nox_shm_open_raw", "nox_shm_read_bytes_raw", "nox_shm_read_i64_raw", "nox_shm_unlink_raw", "nox_shm_unlock_raw", "nox_shm_write_bytes_raw", "nox_shm_write_i64_raw", "nox_signal_host_sleep_raw", "nox_signal_install_raw", "nox_signal_number_raw", "nox_signal_pending_raw", "nox_signal_raise_raw", "nox_signal_service_run_raw", "nox_signal_service_stopped_raw", "nox_signal_take_raw", "nox_slist_append", "nox_slist_clear", "nox_slist_free", "nox_slist_get", "nox_slist_len", "nox_slist_new", "nox_slist_new_one", "nox_slist_pop", "nox_slist_set", "nox_slist_snapshot", "nox_slist_sort", "nox_smtp_base64_auth_plain_raw", "nox_smtp_base64_encode_raw", "nox_smtp_close_raw", "nox_smtp_connect_raw", "nox_smtp_errmsg_raw", "nox_smtp_is_null_ptr", "nox_smtp_ok_raw", "nox_smtp_read_line_raw", "nox_smtp_starttls_raw", "nox_smtp_write_raw", "nox_sqlite_bind_double_raw", "nox_sqlite_bind_int_raw", "nox_sqlite_bind_null_raw", "nox_sqlite_bind_text_raw", "nox_sqlite_changes_raw", "nox_sqlite_close_raw", "nox_sqlite_column_count_raw", "nox_sqlite_column_name_raw", "nox_sqlite_column_text_raw", "nox_sqlite_column_type_raw", "nox_sqlite_errmsg_raw", "nox_sqlite_finalize_raw", "nox_sqlite_is_null_ptr", "nox_sqlite_last_insert_rowid_raw", "nox_sqlite_open_raw", "nox_sqlite_prepare_raw", "nox_sqlite_rt_now_ms", "nox_sqlite_rt_random", "nox_sqlite_script_raw", "nox_sqlite_step_raw", "nox_stdin_read_line_raw", "nox_str_append", "nox_str_byte_at", "nox_str_byte_len", "nox_str_char_at", "nox_str_char_class", "nox_str_char_count", "nox_str_chars", "nox_str_cmp", "nox_str_concat", "nox_str_concat_n", "nox_str_contains", "nox_str_count", "nox_str_eq", "nox_str_find", "nox_str_free_now", "nox_str_from_bytes_c", "nox_str_from_cstr", "nox_str_is_ascii", "nox_str_is_valid_float", "nox_str_is_valid_int", "nox_str_just", "nox_str_release", "nox_str_repeat", "nox_str_slice_op", "nox_str_to_bytes", "nox_str_to_float", "nox_str_to_int", "nox_strings_casefold_raw", "nox_strings_ends_with_raw", "nox_strings_eq_ignore_case_raw", "nox_strings_index_of_raw", "nox_strings_join_raw", "nox_strings_leading_tab_raw", "nox_strings_lower_raw", "nox_strings_repeat_raw", "nox_strings_replace_raw", "nox_strings_rsplit_raw", "nox_strings_split_raw", "nox_strings_split_ws_raw", "nox_strings_splitn_raw", "nox_strings_starts_with_raw", "nox_strings_trim_end_raw", "nox_strings_trim_raw", "nox_strings_trim_start_raw", "nox_strings_upper_raw", "nox_tar_last_ok", "nox_tar_pack_raw", "nox_tar_unpack_raw", "nox_task_cancel", "nox_task_check_cancelled", "nox_task_is_done", "nox_task_retain", "nox_task_take_cancel_woken", "nox_task_wait", "nox_task_wait_any", "nox_tasklocal_clear", "nox_tasklocal_destroy", "nox_tasklocal_get", "nox_tasklocal_new", "nox_tasklocal_release_class_cb", "nox_tasklocal_release_str_cb", "nox_tasklocal_set", "nox_terminal_disable_raw_raw", "nox_terminal_enable_raw_raw", "nox_terminal_flush_raw", "nox_terminal_is_raw_raw", "nox_terminal_is_tty_raw", "nox_terminal_poll_raw", "nox_terminal_restore_raw", "nox_terminal_set_echo_raw", "nox_terminal_size_raw", "nox_terminal_stdin_read_raw", "nox_terminal_stdout_write_raw", "nox_thread_cancel", "nox_thread_destroy", "nox_thread_join", "nox_thread_spawn", "nox_threadchannel_destroy", "nox_threadchannel_new", "nox_threadchannel_recv_str", "nox_threadchannel_recv_val", "nox_threadchannel_send_str", "nox_threadchannel_send_val", "nox_time_boot_ms_raw", "nox_time_day_raw", "nox_time_hour_raw", "nox_time_minute_raw", "nox_time_monotonic_ms_raw", "nox_time_monotonic_ns_raw", "nox_time_month_raw", "nox_time_now_ms_raw", "nox_time_now_ns_raw", "nox_time_second_raw", "nox_time_sleep_ms_raw", "nox_time_to_epoch_ms_raw", "nox_time_year_raw", "nox_tls_close_raw", "nox_tls_connect_ip_raw", "nox_tls_connect_raw", "nox_tls_ctx_free", "nox_tls_errmsg_raw", "nox_tls_is_null_ptr", "nox_tls_ok_raw", "nox_tls_read_raw", "nox_tls_write_raw", "nox_trace_buf_alloc", "nox_tz_abbr_raw", "nox_tz_isdst_raw", "nox_tz_offset_raw", "nox_tz_supported_raw", "nox_u8list_extend_from_bytes", "nox_u8list_extend_from_str", "nox_udp_close_raw", "nox_udp_errmsg_raw", "nox_udp_local_port_raw", "nox_udp_ok_raw", "nox_udp_open_raw", "nox_udp_peer_host_raw", "nox_udp_peer_port_raw", "nox_udp_recv_raw", "nox_udp_recv_status_raw", "nox_udp_send_raw", "nox_udp_supported_raw", "nox_uint_to_str", "nox_unhandled_exception", "nox_unicode_normalize_raw", "nox_vfs_close", "nox_vfs_exists", "nox_vfs_host_alloc", "nox_vfs_host_free", "nox_vfs_host_mkdir", "nox_vfs_host_put", "nox_vfs_host_snapshot", "nox_vfs_open", "nox_vfs_pread", "nox_vfs_pwrite", "nox_vfs_remove", "nox_vfs_size", "nox_vfs_truncate", "nox_wasm_call", "nox_wasm_call_f_raw", "nox_wasm_call_raw", "nox_wasm_close_raw", "nox_wasm_error_raw", "nox_wasm_exit_code_raw", "nox_wasm_exports_raw", "nox_wasm_f32_from_bits_raw", "nox_wasm_f32_to_bits_raw", "nox_wasm_f64_from_bits_raw", "nox_wasm_f64_to_bits_raw", "nox_wasm_host_fail_raw", "nox_wasm_is_null_raw", "nox_wasm_mem_load_raw", "nox_wasm_mem_read_raw", "nox_wasm_mem_read_str_raw", "nox_wasm_mem_size_raw", "nox_wasm_mem_store_raw", "nox_wasm_mem_write_raw", "nox_wasm_mem_write_str_raw", "nox_wasm_null_raw", "nox_wasm_open_bytes_raw", "nox_wasm_open_raw", "nox_wasm_result_count_raw", "nox_wasm_result_raw", "nox_wasm_signature_raw", "nox_wasm_take_stderr_raw", "nox_wasm_take_stdout_raw", "nox_ws_close_raw", "nox_ws_connect_raw", "nox_ws_errmsg_raw", "nox_ws_is_null_ptr", "nox_ws_ok_raw", "nox_ws_recv_raw", "nox_ws_send_text_raw", "nox_ws_server_close_raw", "nox_ws_server_errmsg_raw", "nox_ws_server_is_null_ptr", "nox_ws_server_ok_raw", "nox_ws_server_recv_raw", "nox_ws_server_send_text_raw", "nox_zip_last_ok", "nox_zip_pack_raw", "nox_zip_unpack_raw", "nox_zlib_adler32_raw", "nox_zlib_adler32_str_raw", "nox_zlib_compress_raw", "nox_zlib_crc32_raw", "nox_zlib_crc32_str_raw", "nox_zlib_decompress_raw", "nox_zlib_last_op_ok", "nox_zstd_decompress_raw", "nox_zstd_last_ok", "printf", "strcmp"]
+WASM_ABI_SIGS: list[str] = ["PU:P", "PP:W", "P:W", "PWPW:W", "PL:W", "P:W", "P:P", "PP:v", "PP:v", "P:W", "PU:P", "P:P", "PP:v", "PPU:P", "P:v", "PP:L", "PP:L", "P:v", "P:v", "PP:v", "P:v", "P:W", "PPP:P", "PPP:P", "LL:L", "LLL:L", "L:v", "L:L", "L:L", "PL:L", "PL:L", "L:v", "PL:P", "P:L", "LP:L", "L:L", "LL:v", "P:L", "PP:P", "P:L", "PPL:P", "PP:P", "PPP:P", "PPP:P", "P:L", "PP:L", "PL:L", "PL:P", "P:L", "PPP:P", "PL:P", "PPP:P", "P:L", "P:L", "P:L", "PL:L", "PP:P", "PPP:P", "PPP:P", "PP:P", "PPP:P", "PPL:P", "PPL:P", "PPPP:P", "PPL:P", "PPL:P", "P:L", "PPP:P", "P:L", "PPL:P", "PPP:P", "PP:P", "PL:L", "PP:P", "P:L", "P:L", "PP:P", "PPLL:P", "PP:P", "PP:P", ":L", "PP:P", "PP:v", "PP:P", ":v", "PP:v", "PL:P", "P:W", "PP:L", "PP:L", "P:v", "PPL:v", "PPL:W", "PPPPPL:W", "PL:P", "PL:P", "PLLPPPP:P", ":L", "PP:P", "PP:W", "PP:P", "PP:W", "PP:P", "PP:W", "PPP:P", "PP:P", "PP:P", "PP:W", "PL:P", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "P:P", "P:v", "P:v", "PP:v", "PP:v", ":L", ":v", ":L", "P:P", "PPP:v", "PP:v", "PPWWW:v", "PPWL:W", "PL:L", "PLWW:L", "PL:L", "PPPWP:W", "PPWL:L", "PPWLW:L", "PPWL:P", "P:L", "PP:v", "PW:P", "PPWL:L", "PP:W", "PPWWW:v", "W:P", "PPWWWL:W", "PPWWWLL:v", "PP:v", "PW:v", "PPW:v", "PPL:L", "PPPWWW:v", "PPWWL:P", "PPL:P", "P:L", "P:v", "PLP:P", "P:L", "PP:P", "PPP:W", ":W", "P:v", "P:L", "PL:D", "PL:D", "L:P", "PL:L", "L:P", "P:L", "P:L", "PL:v", ":L", "P:W", "PP:v", "P:P", "L:P", "PPL:P", "PP:P", ":L", "P:P", "P:v", "D:L", "L:D", "D:L", "L:D", "DL:D", "PD:P", "PDP:P", "PLP:P", "LP:L", "PPP:P", "PPU:v", "PPP:v", "L:v", "PPP:v", "PP:v", "PP:W", "L:L", "PP:W", "PP:W", ":W", "PPL:L", "PLL:P", "PP:P", "PP:P", "PP:v", "PP:v", "PPP:v", "LL:L", ":L", "PP:v", ":L", "LP:v", "PPP:v", "P:P", "PP:v", "PPPPL:P", "P:v", "PP:P", "P:L", "PL:P", "PLPPP:P", "PPL:P", "P:L", "P:v", "PPP:P", "PP:P", "P:L", "PL:v", "P:L", "P:L", "P:v", "PPP:P", "PP:P", "PPPL:P", "PP:L", "P:L", "PP:P", "P:L", "PP:P", "PP:P", "PP:P", "PP:P", ":W", "PD:L", "PL:L", "PP:L", ":W", "U:P", "P:v", "W:v", "PP:W", "PP:W", "P:v", "P:P", "PP:W", "P:L", "PP:W", "P:v", "WWWPUPU:W", "P:P", "PU:v", "PL:W", "PP:L", "PL:P", "PL:W", "PLP:W", "WPUPUPUPUPU:W", ":v", "P:P", "P:v", ":v", "W:W", ":W", "PPU:P", "PP:W", "PU:W", "PP:P", ":L", "L:v", "L:v", "P:L", "LL:v", "PP:v", "PP:v", "PPP:P", "PP:P", "P:v", "P:L", "PL:L", "PLPP:P", "PLL:L", "PLPP:P", "PLP:P", "PLL:P", "P:v", "P:L", "LL:P", "PPPP:P", "PP:P", "PPPPWPPPL:P", "PP:P", "PP:P", "PP:P", "PPPPWPPL:P", "PPPPWPL:P", "PLL:P", "PP:P", "PLP:P", "PP:P", "P:L", "P:v", "PP:P", "PLPP:P", "P:W", "P:L", "L:L", "L:L", "LP:L", "L:v", "PLLP:L", "PLP:L", "PPPPLWP:v", "PPPPPLWP:v", "PP:v", "PL:P", "PLP:P", "PLPP:P", "PL:P", "PL:P", "PLP:P", "PLPP:P", "P:L", ":v", "P:v", "P:L", "P:W", "PP:P", "P:W", "PPPPPWLL:P", "PPL:P", "P:L", "PP:W", "PPU:P", "PP:v", "LL:L", "LLL:L", "PLL:P", "PL:P", "PP:P", "PP:P", "PP:P", ":W", "PP:L", "PPLLPP:P", "PPL:P", "PLP:L", "PL:L", "PPLL:P", "PPLLPP:P", "PLL:L", "PL:L", "PPL:P", "PLP:L", "PL:L", "PL:D", "PLLP:L", "PL:L", "PL:L", "PPLPP:P", "PL:D", "PPL:P", "PPLLLLL:v", "PPPLW:P", "PPLW:P", "P:P", "PLL:L", "PPU:v", "PPU:P", "PLL:v", "PL:L", "PLPL:L", "PPL:v", "PUU:P", "PPLL:P", "PPUU:P", "PLL:v", "PPLLW:P", "PPLL:P", "PL:v", "PP:v", "PPLWLWLWLW:P", "PL:v", "PL:v", "PL:v", "PPL:P", "PP:v", "DD:D", "D:D", "D:D", "D:D", "D:D", "D:D", "DD:D", "D:D", "D:D", "D:D", "PL:L", ":v", "P:L", "P:v", "PPPPL:P", "PP:P", "PPP:P", "P:P", "P:L", "PPL:P", "P:v", "P:L", "P:L", "P:L", "PP:L", "PPL:P", "PL:L", "P:L", "P:P", "LL:v", "LD:v", "LL:v", "LP:v", "L:v", "LP:L", "L:v", "PL:P", "L:D", "L:L", "L:L", "PL:P", "L:L", "L:L", "PLL:P", "L:L", "PP:L", "P:P", "LL:L", "PLL:P", "L:L", "L:D", "L:L", "L:L", "LL:L", "L:L", "PL:P", "P:W", "P:v", "PP:v", "P:W", "P:v", "PP:v", "P:L", ":L", "PL:P", "P:P", "P:P", "L:v", "PP:P", "P:W", "WP:v", "PP:v", ":v", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", "P:W", "PPP:P", ":W", "PPP:P", "P:L", "P:L", "P:v", "P:P", "PP:P", "PPPP:P", "PP:P", "P:v", "PPL:P", "PLL:L", "PPLL:P", "P:L", "P:L", "P:L", "PP:P", "PPL:P", "P:L", "PL:v", "P:L", "W:P", "P:v", "PPP:v", "PLPPP:W", "PLPP:W", "P:v", "P:v", "P:v", "P:L", "P:L", "PP:P", "PP:P", "PPPPL:P", "PPL:v", "LL:L", ":D", "L:v", "PPU:v", "PU:P", "PPU:v", "P:v", "P:W", "PPU:v", "PP:v", "PPP:v", "P:v", "PL:v", "P:v", "PP:P", "PP:P", "P:L", "P:L", "PLLPPL:P", "PLPPPPPL:P", "PP:L", "P:P", "PL:P", "P:v", "P:L", "P:L", "P:L", "PP:P", "PL:v", "P:L", "P:L", "PP:P", "PPPLLL:P", "PP:L", "P:L", "PP:P", "PP:W", "PPLL:P", "PPPPP:v", "P:v", ":P", "LLLL:L", "P:v", "P:v", "P:L", "P:v", "PL:P", "PPLL:P", "PL:L", "P:v", "P:v", "PLPL:v", "PLL:v", "L:L", "L:W", "L:L", "L:W", "L:W", "P:L", "L:v", "L:W", "PPLWL:L", "PPLW:v", "PPWL:v", "PLLWP:L", "P:L", "PP:P", "PL:P", "PLP:L", "PPLLWL:L", "PPLW:P", "PW:v", "PPP:P", "PP:P", "P:v", "PLL:P", "PP:P", "P:L", "P:L", "PP:P", "P:L", "PPL:L", "PLD:L", "PLL:L", "PL:L", "PLP:L", "P:L", "P:L", "P:L", "PPL:P", "PPL:P", "PL:L", "PP:P", "P:L", "P:L", "P:L", "PP:P", "PP:P", ":L", "PW:W", "PP:L", "P:L", "P:P", "PPP:P", "PL:L", "P:L", "PPL:P", "PW:L", "P:L", "PP:P", "PP:W", "PPP:P", "PPL:P", "PP:L", "PP:L", "PP:W", "PP:L", "PP:v", "PPU:P", "PP:P", "P:L", "P:W", "P:W", "PPLPW:P", "PP:v", "PPL:P", "PPLWLWLW:P", "PP:P", "P:D", "P:L", "PP:P", "PP:L", "PP:W", "PP:L", "PPP:P", "P:L", "PP:P", "PPL:P", "PPPP:P", "PPP:P", "PPP:P", "PP:P", "PPPL:P", "PP:L", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "PPP:P", "PP:P", "P:v", "P:W", "P:W", "P:v", "P:W", "PPL:W", "PPPL:W", "PP:P", "PP:v", "PP:P", "PP:P", "LL:v", "LL:v", "PPP:P", ":W", ":W", ":v", ":W", "L:W", "L:W", ":W", "W:W", "L:L", "PL:P", "P:W", "P:v", "PP:v", "PP:L", "PPLWW:P", "PP:v", "PL:P", "PP:L", "PP:L", "PPL:v", "PPL:v", ":L", "L:L", "L:L", "L:L", ":L", ":L", "L:L", ":L", ":L", "L:L", "L:v", "LLLLLL:L", "L:L", "P:v", "PLP:P", "PL:P", "P:v", "PP:P", "P:L", "P:L", "PPL:P", "PPL:L", "PU:P", "PPL:P", "PL:L", "PL:L", ":L", "PPLL:v", "PPP:v", "P:v", "PP:P", "P:L", "P:L", "PLL:P", "PP:P", "P:L", "PPLL:P", "P:L", "PPLP:L", ":L", "PL:P", "P:v", "PPL:P", "W:v", "P:W", "U:P", "PU:v", "PU:W", "PUPU:W", "P:P", "PW:W", "WPWL:W", "WPWL:W", "P:W", "W:L", "WL:W", "PPPL:L", "PPPP:D", "PPPP:L", "P:v", "PP:P", "P:L", "PP:P", "L:D", "D:L", "L:D", "D:L", "P:v", "P:L", "PLL:L", "PPLL:P", "PPLL:P", "P:L", "PLLL:L", "PLP:L", "PLP:L", ":P", "PPLL:P", "PPLL:P", "P:L", "PL:L", "PPP:P", "PP:P", "PP:P", "P:v", "PLPL:P", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", "P:v", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", ":L", "PPPL:P", "PP:P", "PL:L", "PL:L", "PPL:P", "PL:L", "PL:L", "PPL:P", ":L", "PP:P", ":L", "P:W", "PP:W"]
+
+# `llvm_emit.wasmEntry`: wasm32'de `name`in gerçek (32-bit işaretçili) imzası; yoksa "".
+def wasm_entry(cg: Cg, name: str) -> str:
+    if not is_wasm(cg):
+        return ""
+    lo: int = 0
+    hi: int = len(WASM_ABI_NAMES)
+    while lo < hi:
+        mid: int = (lo + hi) // 2
+        if str_lt(WASM_ABI_NAMES[mid], name):
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo < len(WASM_ABI_NAMES) and WASM_ABI_NAMES[lo] == name:
+        return WASM_ABI_SIGS[lo]
+    return ""
+
+def wasm_params(sig: str) -> str:
+    return sig[0:len(sig) - 2]
+
+def wasm_ret(sig: str) -> str:
+    return sig[len(sig) - 1:]
+
+# `wasmClassType`
+def wasm_class_type(c: str) -> str:
+    if c == "P" or c == "U" or c == "W":
+        return "i32"
+    if c == "L":
+        return "i64"
+    if c == "D":
+        return "double"
+    if c == "F":
+        return "float"
+    return "void"
+
+# `wasmArgText`: argümanı wasm32 sınıfına uyarlar (`i64 -> i32` kırpma, `i32 -> i64` işaretli genişletme); komutlar çağrıdan ÖNCE yazılır.
+def wasm_arg_text(cg: Cg, c: str, qt: int, rendered: str) -> str:
+    want: str = wasm_class_type(c)
+    have: str = lname(qt)
+    if want == have:
+        return want + " " + rendered
+    if want == "i32" and have == "i64":
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = trunc i64 " + rendered + " to i32\n")
+        return "i32 " + t
+    if want == "i64" and have == "i32":
+        t2: str = new_temp(cg)
+        w(cg, "    " + t2 + " = sext i32 " + rendered + " to i64\n")
+        return "i64 " + t2
+    return have + " " + rendered
+
+# `wasmCallLine`: sonuç gerçek wasm32 tipinden Nox'un `dst` tipine geri genişletilir/kırpılır.
+def wasm_call_line(cg: Cg, dst: str, dst_qt: int, sig: str, callee: str, args: str, fixed_types: str, has_fixed: bool) -> None:
+    real_ret: str = wasm_class_type(wasm_ret(sig))
+    sg: str = real_ret + " "
+    if has_fixed:
+        sg = real_ret + " (" + fixed_types + ", ...) "
+    if dst == "" or real_ret == "void":
+        if real_ret == "void":
+            w(cg, "    call " + sg + callee + "(" + args + ")\n")
+        else:
+            t: str = new_temp(cg)
+            w(cg, "    " + t + " = call " + sg + callee + "(" + args + ")\n")
+        return
+    want: str = lname(dst_qt)
+    if want == real_ret:
+        w(cg, "    " + dst + " = call " + sg + callee + "(" + args + ")\n")
+        return
+    raw: str = new_temp(cg)
+    w(cg, "    " + raw + " = call " + sg + callee + "(" + args + ")\n")
+    if real_ret == "i32" and want == "i64":
+        w(cg, "    " + dst + " = zext i32 " + raw + " to i64\n")
+    elif real_ret == "i64" and want == "i32":
+        w(cg, "    " + dst + " = trunc i64 " + raw + " to i32\n")
+    else:
+        raise unsup(cg, "wasm:ret")
 
 # `Codegen.mn`: M:N çalışma zamanı paylaşımı (LLVM'de her zaman, QBE'de `mn_qbe` iken).
 def mn(cg: Cg) -> bool:
@@ -995,7 +1080,30 @@ def ll_operand(cg: Cg, t: str) -> str:
         w(cg, "    " + iv + " = ptrtoint ptr " + p + " to i64\n")
         return iv
     if len(t) > 0 and t[0] == "$":
-        return "ptrtoint (ptr @" + t[1:] + " to i64)"
+        # wasm32: yalnız ADRESİ alınan çalışma zamanı sembolü (ör. `TaskLocal` bırakma geri çağrısı) tablodaki imzasıyla bir kez bildirilir.
+        sym: str = t[1:]
+        osig: str = wasm_entry(cg, sym)
+        if osig != "" and str_in(cg.decl_names, sym):
+            # Zig'de en erken kayıt sırası: anahtar minimuma çekilir (bkz. `ll_ensure_declared`).
+            di: int = len(cg.decl_names)
+            while di > 0:
+                di = di - 1
+                if cg.decl_names[di] == sym:
+                    dk: int = reg_key(cg)
+                    if dk < cg.decl_key[di]:
+                        cg.decl_key[di] = dk
+                    break
+        elif osig != "" and rc_get(cg.fn_fd, str_sym(cg, sym)) < 0:
+            ops: str = ""
+            opp: str = wasm_params(osig)
+            for i in range(len(opp)):
+                if i != 0:
+                    ops = ops + ", "
+                ops = ops + wasm_class_type(opp[i])
+            cg.decl_names.append(sym)
+            cg.decl_lines.append("declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
+            cg.decl_key.append(reg_key(cg))
+        return "ptrtoint (ptr @" + sym + " to i64)"
     if len(t) > 2 and t[0] == "d" and t[1] == "_":
         num: str = t[2:]
         for i in range(len(num)):
@@ -1353,8 +1461,9 @@ def load_atomic_l(cg: Cg, dst: str, addr: str) -> None:
     if cg.backend == BK_QBE:
         load_l(cg, dst, addr)
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        load_l(cg, dst, addr)
+        return
     p: str = ll_addr(cg, addr)
     w(cg, "    " + dst + " = load atomic i64, ptr " + p + " monotonic, align 8\n")
 
@@ -1362,8 +1471,9 @@ def store_atomic_l(cg: Cg, value: str, addr: str) -> None:
     if cg.backend == BK_QBE:
         store_l(cg, value, addr)
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        store_l(cg, value, addr)
+        return
     v: str = ll_operand(cg, value)
     p: str = ll_addr(cg, addr)
     w(cg, "    store atomic i64 " + v + ", ptr " + p + " monotonic, align 8\n")
@@ -1381,8 +1491,15 @@ def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
         op2imm(cg, nw2, QT_L, op, old, imm)
         store_l(cg, nw2, addr)
         return nw2
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-atomic")
+    if is_wasm(cg) and not is_wasm_threads(cg):
+        # wasm32-wasi tek iş parçacıklı: düz yükle-işle-sakla (dönüş işlem-sonrası değer).
+        p0: str = ll_addr(cg, addr)
+        o0: str = new_temp(cg)
+        w(cg, "    " + o0 + " = load i64, ptr " + p0 + ", align 8\n")
+        s0: str = new_temp(cg)
+        w(cg, "    " + s0 + " = " + op + " i64 " + o0 + ", " + str(imm) + "\n")
+        w(cg, "    store i64 " + s0 + ", ptr " + p0 + ", align 8\n")
+        return s0
     p: str = ll_addr(cg, addr)
     o: str = new_temp(cg)
     w(cg, "    " + o + " = atomicrmw " + op + " ptr " + p + ", i64 " + str(imm) + " acq_rel\n")
@@ -1515,17 +1632,26 @@ def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic
                 return
         return
     variadic: bool = variadic_site or name == "printf"
+    # wasm32: tablodaki sembolün gerçek parametre/dönüş tipleri (`ensureDeclared`).
+    dsig: str = wasm_entry(cg, name)
+    use_e: bool = dsig != "" and len(wasm_params(dsig)) == len(qts)
+    rs: str = ret_str
+    if use_e:
+        rs = wasm_class_type(wasm_ret(dsig))
     ps: str = ""
     for i in range(len(qts)):
         if i != 0:
             ps = ps + ", "
-        ps = ps + lname(qts[i])
+        if use_e:
+            ps = ps + wasm_class_type(wasm_params(dsig)[i])
+        else:
+            ps = ps + lname(qts[i])
     if variadic:
         if len(qts) != 0:
             ps = ps + ", "
         ps = ps + "..."
     cg.decl_names.append(name)
-    cg.decl_lines.append("declare " + ret_str + " @" + name + "(" + ps + ") nounwind\n")
+    cg.decl_lines.append("declare " + rs + " @" + name + "(" + ps + ") nounwind\n")
     cg.decl_key.append(reg_key(cg))
 
 # `qbeCall`: `dst` boşsa değersiz çağrı. Dolaylı çağrı (işaretçi) ve wasm uyarlaması sonraki dilimlerde.
@@ -1549,8 +1675,12 @@ def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]
             w(cg, qname(qts[i]) + " " + txts[i])
         w(cg, ")\n")
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-call")
+    # wasm32'de değişken argümanlı `printf` imzası `(i32, i32)`: argümansız çağrılar da değişken imzayla yazılır.
+    if is_wasm(cg) and fn == "$printf":
+        ev: list[int] = []
+        et: list[str] = []
+        call_variadic(cg, dst, dst_qt, fn, qts, txts, ev, et)
+        return
     # `resolveCallee`: `$sym` -> `@sym`; dolaylı çağrı (yazmaçtaki işlev işaretçisi: vtable yuvası, kapanış release işaretçisi) -> argümanlardan ÖNCE
     # `inttoptr` (Zig sırası: geçici sayaç argüman `ptrtoint`lerinden önce ilerler).
     callee: str = ""
@@ -1563,12 +1693,23 @@ def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]
     else:
         callee = new_temp(cg)
         w(cg, "    " + callee + " = inttoptr i64 " + fn + " to ptr\n")
+    # wasm32: çalışma zamanı sembollerinin gerçek 32-bit işaretçili imzasına uyarla.
+    sig: str = ""
+    if len(fn) > 0 and fn[0] == "$":
+        sig = wasm_entry(cg, fn[1:])
+    adapt: bool = sig != "" and len(wasm_params(sig)) == len(qts)
     args: str = ""
     for i in range(len(qts)):
         if i != 0:
             args = args + ", "
         ra: str = ll_operand(cg, txts[i])
-        args = args + lname(qts[i]) + " " + ra
+        if adapt:
+            args = args + wasm_arg_text(cg, wasm_params(sig)[i], qts[i], ra)
+        else:
+            args = args + lname(qts[i]) + " " + ra
+    if adapt:
+        wasm_call_line(cg, dst, dst_qt, sig, callee, args, "", False)
+        return
     if dst != "":
         w(cg, "    " + dst + " = call " + lname(dst_qt) + " " + callee + "(" + args + ")\n")
     else:
@@ -1591,19 +1732,22 @@ def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts
             w(cg, ", " + qname(vqts[j]) + " " + vtxts[j])
         w(cg, ")\n")
         return
-    if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-call")
     if len(fn) == 0 or fn[0] != "$":
         raise unsup(cg, "seam:indirect-call")
     ret_str: str = "void"
     if dst != "":
         ret_str = lname(dst_qt)
     ll_ensure_declared(cg, fn[1:], ret_str, fqts, True)
+    vsig: str = wasm_entry(cg, fn[1:])
+    vad: bool = vsig != "" and len(wasm_params(vsig)) == len(fqts)
     ftys: str = ""
     for i in range(len(fqts)):
         if i != 0:
             ftys = ftys + ", "
-        ftys = ftys + lname(fqts[i])
+        if vad:
+            ftys = ftys + wasm_class_type(wasm_params(vsig)[i])
+        else:
+            ftys = ftys + lname(fqts[i])
     args: str = ""
     first: bool = True
     for i2 in range(len(fqts)):
@@ -1611,13 +1755,19 @@ def call_variadic(cg: Cg, dst: str, dst_qt: int, fn: str, fqts: list[int], ftxts
             args = args + ", "
         first = False
         rf: str = ll_operand(cg, ftxts[i2])
-        args = args + lname(fqts[i2]) + " " + rf
+        if vad:
+            args = args + wasm_arg_text(cg, wasm_params(vsig)[i2], fqts[i2], rf)
+        else:
+            args = args + lname(fqts[i2]) + " " + rf
     for j2 in range(len(vqts)):
         if not first:
             args = args + ", "
         first = False
         rv: str = ll_operand(cg, vtxts[j2])
         args = args + lname(vqts[j2]) + " " + rv
+    if vad:
+        wasm_call_line(cg, dst, dst_qt, vsig, "@" + fn[1:], args, ftys, True)
+        return
     if dst != "":
         w(cg, "    " + dst + " = call " + ret_str + " (" + ftys + ", ...) @" + fn[1:] + "(" + args + ")\n")
     else:
@@ -1809,7 +1959,12 @@ def emit_data_section(cg: Cg) -> None:
         if cg.backend == BK_QBE:
             w(cg, "data $" + fv + "__fnval_static = { l " + str(FNVAL_STATIC_REFCOUNT) + ", l $" + fv + "__fnval, l $" + fv + "__fnval_release }\n")
         else:
-            w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
+            if is_wasm(cg):
+                # Sayaç atomik değişir: `constant` değil yazılabilir `global`.
+                fl: str = wasm_word_line(fv + "__fnval_static", [str(FNVAL_STATIC_REFCOUNT), "$" + fv + "__fnval", "$" + fv + "__fnval_release"])
+                w(cg, fl.replace(" constant ", " global "))
+            else:
+                w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
 
 def ll_is_defined(cg: Cg, name: str) -> bool:
     for i in range(len(cg.defined)):
@@ -2851,7 +3006,7 @@ def gen_nox_hash(cg: Cg, c: int) -> Val:
             ex: str = new_temp(cg)
             op1(cg, ex, QT_L, "extuw", v.text)
             lt = ex
-        if cg.ck.cfg_profile == 0:
+        if cg.ck.cfg_profile == 0 and not is_wasm(cg):
             emit_inline_int_hash(cg, r, lt)
         else:
             call(cg, r, QT_L, "$nox_hash_int", [QT_L, QT_L], ["%rt", lt])
@@ -5803,7 +5958,8 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
 def emit_class_alloc(cg: Cg, size: int) -> str:
     idx: int = inline_pool_idx(size)
     st: str = str(size)
-    if idx < 0:
+    # `inlineAllocAllowed`: yalnız barındırılan 64 bit (wasm/freestanding çağrı).
+    if idx < 0 or cg.ck.cfg_profile != 0 or is_wasm(cg):
         t0: str = new_temp(cg)
         call(cg, t0, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", st])
         return t0
@@ -7435,6 +7591,11 @@ RT_HOT_PENDING_BACK: int = 64
 RT_HOT_FIBER_FLAG_BACK: int = 48
 
 def emit_pending_query(cg: Cg) -> str:
+    # wasm ve freestanding: fiber-farkındalıklı çağrı (sıcak blok satır içi okunmaz).
+    if cg.ck.cfg_profile != 0 or is_wasm(cg):
+        pq: str = new_temp(cg)
+        call(cg, pq, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+        return pq
     fa: str = new_temp(cg)
     op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)
     flag: str = new_temp(cg)
@@ -13352,7 +13513,8 @@ def inline_pool_idx(size: int) -> int:
 def emit_class_free_payload(cg: Cg, ptr: str, size: int) -> None:
     idx: int = inline_pool_idx(size)
     st: str = str(size)
-    if idx < 0:
+    # `inlineAllocAllowed`: yalnız barındırılan 64 bit (wasm/freestanding çağrı).
+    if idx < 0 or cg.ck.cfg_profile != 0 or is_wasm(cg):
         call(cg, "", QT_NONE, "$nox_rc_free_payload", [QT_L, QT_L, QT_L], ["%rt", ptr, st])
         return
     off_addr: str = new_temp(cg)
@@ -13452,7 +13614,7 @@ def release_value_if_set(cg: Cg, ptr: str, t: TI) -> None:
         ci: int = ci_find(cg, t.cls)
         if ci >= 0 and cg.cis[ci].has_vtable:
             call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ptr])
-        elif ci >= 0 and not cg.in_class_release:
+        elif ci >= 0 and not cg.in_class_release and cg.ck.cfg_profile == 0 and not is_wasm(cg):
             call(cg, "", QT_NONE, sym, [QT_L, QT_L], ["%rt", ptr])
         else:
             call(cg, "", QT_NONE, "$nox_rc_release_enqueue_fixed", [QT_L, QT_L, QT_L], ["%rt", ptr, sym])
@@ -13771,7 +13933,17 @@ def gen_class_vtable(cg: Cg, ci: int) -> None:
         w(cg, " }\n")
         return
     if is_wasm(cg):
-        raise unsup(cg, "seam:wasm-vtable")
+        # `llvmPtrArrayConstant` (wasm32): `ptrtoint ... to i64` statik ilklendiricide yok; her kelime `{ i32 adres, i32 0 }`.
+        wi: str = ""
+        for i in range(len(syms)):
+            if i != 0:
+                wi = wi + ", "
+            if syms[i] == "":
+                wi = wi + "i32 0, i32 0"
+            else:
+                wi = wi + "i32 ptrtoint (ptr @" + syms[i] + " to i32), i32 0"
+        w(cg, wasm_word_struct(info.name + "_vtable", len(syms) * 2, wi))
+        return
     items: str = ""
     for i in range(len(syms)):
         if i != 0:
@@ -15275,10 +15447,15 @@ def gen_task_local_new(cg: Cg, g: int) -> Val:
         raise unsup(cg, "gc:arity")
     el: TI = resolve_type(cg, stmt_at(a, tas, 0))
     rel: str = "0"
+    # wasm32: çalışma zamanı bırakıcıları (i32, i32) imzalı; geri çağrı (i64, i64) bekler -> i64 imzalı sarmalayıcılar.
     if el.heap == HK_STR:
         rel = "$nox_str_release"
+        if is_wasm(cg):
+            rel = "$nox_tasklocal_release_str_cb"
     elif el.heap == HK_CLASS:
         rel = "$nox_rc_release_enqueue_dynamic"
+        if is_wasm(cg):
+            rel = "$nox_tasklocal_release_class_cb"
     elif el.heap == HK_LIST:
         cg.ehs.append(EH(HK_LIST, "", el.elem_qt, el.eh, el.elem_is_str, -1, -1))
         rel = "$" + release_fn_name_for(cg, len(cg.ehs) - 1) + "_release"
@@ -16379,7 +16556,7 @@ def classify_shared(cg: Cg, body: int) -> None:
         return
     cg.sg_done = True
     k: int = shared_globals_kind(cg, body)
-    if k != 2:
+    if k != 2 and cg.ck.cfg_profile == 0 and not is_wasm(cg):
         if not crossing_safe(cg, body):
             k = 2
     if cg.sg_closures and k != 2:
@@ -16618,7 +16795,7 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     func_param(cg, QT_W, "%argc", True)
     func_param(cg, QT_L, "%argv", False)
     func_header_end(cg)
-    pool: bool = mn(cg)
+    pool: bool = mn(cg) and (not is_wasm(cg) or is_wasm_threads(cg))
     if pool:
         wt: str = "0"
         if wmp:
@@ -16629,7 +16806,11 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
             wt = "3"
         call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
     else:
-        call(cg, "%rt", QT_L, "$nox_runtime_init", [], [])
+        # `runtimeInitSymbol`: freestanding profilinde `nox_runtime_init_freestanding`.
+        ris: str = "$nox_runtime_init"
+        if cg.ck.cfg_profile == 1:
+            ris = "$nox_runtime_init_freestanding"
+        call(cg, "%rt", QT_L, ris, [], [])
     call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
     call(cg, "", QT_NONE, "$nox_async_init", [QT_L], ["%rt"])
@@ -19327,6 +19508,11 @@ def dyn_is_subtype(cg: Cg, sub: str, sup: str, depth: int) -> bool:
     return False
 
 # Bayt sırasıyla `a < b` (`std.mem.lessThan`; UTF-8'de kod noktası sırası bayt sırasıdır).
+def str_ends(s: str, p: str) -> bool:
+    if len(p) > len(s):
+        return False
+    return s[len(s) - len(p):] == p
+
 def str_lt(a: str, b: str) -> bool:
     n: int = len(a)
     if len(b) < n:
@@ -20690,10 +20876,6 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.habi = (flags & 8) != 0
     cg.dbg = (flags & 1) != 0
     parse_cg_input(cg, body)
-    if cg.ck.cfg_profile != 0:
-        raise unsup(cg, "cfg:freestanding")
-    if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
-        raise unsup(cg, "cfg:wasm")
     # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
     if (flags & 16) != 0 and cg.triple == "":
         raise unsup(cg, "opt:triple")
@@ -20794,7 +20976,53 @@ def intern_pinned_const(cg: Cg, text: str) -> str:
     return sym + "+" + str(STR_PAYLOAD_OFF)
 
 # `emitDataWords` (`[N x i64]` / `data`; boş liste tek `0`).
+# `wasmWordStruct`: `n` adet `i32` alanlı paketli yapı sabiti (8 hizalı).
+def wasm_word_struct(name: str, n: int, items: str) -> str:
+    tys: str = ""
+    for i in range(n):
+        if i != 0:
+            tys = tys + ", "
+        tys = tys + "i32"
+    return "@" + name + " = private unnamed_addr constant <{ " + tys + " }> <{ " + items + " }>, align 8\n"
+
+def i32_signed(u: int) -> int:
+    if u >= 2147483648:
+        return u - 4294967296
+    return u
+
+# `llvmWordArrayConstant` (wasm32): sembol kelimesi `{ i32 adres, i32 0 }`, 64-bit sabit düşük/yüksek 32-bit (little-endian).
+def wasm_word_line(name: str, words: list[str]) -> str:
+    items: str = ""
+    if len(words) == 0:
+        items = "i32 0, i32 0"
+    for i in range(len(words)):
+        if i != 0:
+            items = items + ", "
+        wd: str = words[i]
+        if str_starts(wd, "$"):
+            body: str = wd[1:]
+            plus: int = -1
+            for ci in range(len(body)):
+                if plus < 0 and body[ci] == "+":
+                    plus = ci
+            if plus >= 0:
+                items = items + "i32 ptrtoint (ptr getelementptr (i8, ptr @" + body[0:plus] + ", i32 " + body[plus + 1:] + ") to i32), i32 0"
+            else:
+                items = items + "i32 ptrtoint (ptr @" + body + " to i32), i32 0"
+        else:
+            v: int = int(wd)
+            lo: int = v & 4294967295
+            hi: int = (v >> 32) & 4294967295
+            items = items + "i32 " + str(i32_signed(lo)) + ", i32 " + str(i32_signed(hi))
+    n: int = len(words)
+    if n == 0:
+        n = 1
+    return wasm_word_struct(name, n * 2, items)
+
 def emit_data_words(cg: Cg, sym: str, words: list[str]) -> None:
+    if is_wasm(cg):
+        w(cg, wasm_word_line(sym, words))
+        return
     if cg.backend == BK_QBE:
         line: str = "data $" + sym + " = { "
         if len(words) == 0:
@@ -21363,8 +21591,6 @@ def gen_reflect_meta(cg: Cg) -> None:
     gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_type", "$__nox_class_table", "$__nox_class_params", 8)
 
 def gen_reflect_templates(cg: Cg, body: int) -> None:
-    if is_wasm(cg):
-        return
     s: Snap = snap(cg)
     try:
         emit_decorator_tables(cg)

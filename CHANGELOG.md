@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.181] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4.10c: wasm ve freestanding hedefleri Nox kod üretecinde — Aşama 4.10 tamam; `cg_module`'de hiçbir hedef/seçenek kapısı kalmadı.**
+  - wasm32 çağrı ABI'si: `wasm_abi_table.zig` (+ libc `printf`/`strcmp`) şablon üretecinden Nox tablosu olarak alınır (`{{WASM_ABI_NAMES}}`/`{{WASM_ABI_SIGS}}`, tek kaynak); çağrı/declare/değişken argümanlı çağrılarda argüman kırpma/genişletme ve dönüş uyarlaması (`wasm_arg_text`/`wasm_call_line`); yalnız adresi alınan çalışma zamanı sembolleri için `declare`.
+  - wasm i32 kelime/işaretçi dizileri (vtable, veri kelimeleri, `__fnval_static`), tek iş parçacıklı atomik geri dönüşler, görev-yereli bırakma geri çağrıları, bekleyen istisna sorgusu / satır içi karma / satır içi ayırma / sınıf bırakma / globals sınır geçişi / `$main` havuzu kapıları (Zig `isWasmTarget`/`isWasmThreads` anlamı: LLVM + `wasm32` üçlüsü).
+  - Freestanding profili: `nox_runtime_init_freestanding` (eşzamansız `$main` dahil) ve barındırılan-yalnız satır içi yolların kapatılması.
+  - `cg-diff ir --freestanding`.
+- cg_main + golden: 6 wasm hedefi (`wasm32-wasi`, `-threads`, `-asyncify`, `wasm32-freestanding`, `-threads`, `-asyncify`) 740/740, freestanding QBE 637/637 + LLVM 648/648, `kernel_demo.nox` tam modül bayt-birebir; tam korpus normal kipte 1270/1270, kendi kendini derleme sabit noktası korunur. `cg_regress` `target wasi`/`target wasm-fs-threads`/`freestanding` işleri, mutasyon kapıları, 10 yeni `rp-*` mutant.
+
 ## [2.2.180] - 2026-12-04
 
 ### Eklenenler
