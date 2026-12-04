@@ -1,0 +1,243 @@
+# noxc-nox (selfhost Aşama 5.1a-2): ortak ön yüz hattı (Zig `parseUserSource`, `resolveImportsForBuild`, `cmdCheck`, `applyDeniedCapabilities`). ELLE yazılmıştır.
+# Köprüsüz (K2): Nox parser → Nox modül yükleyici → Nox tip denetleyicisi; Zig'e düşüş yoktur. Denetleyici bir yapıyı kapsamıyorsa (durum 2) açık hata verilir.
+# Paket getirme (önbellekte olmayan bağımlılık, `git`) Aşama 5.1a-3'tedir; o zamana kadar açık hata.
+import nox.os
+import nox.fs
+import nox.bytes
+import clio
+import parser
+import project
+import loader
+import syntax_report
+import types
+import typecheck
+import buildopts
+import qbe_target
+from ast_schema import Ast
+from loader import Ld, LoadError, Resolved
+from project import Manifest, ManifestError, Lockfile
+from buildopts import BuildOpts
+from qbe_target import TargetLookup
+from nox.os import OsError
+
+
+def env_get(name: str) -> str:
+    try:
+        return nox.os.getenv(name)
+    except OsError as e:
+        return ""
+
+
+def env_has(name: str) -> bool:
+    try:
+        nox.os.getenv(name)
+        return True
+    except OsError as e:
+        return False
+
+
+# Zig `main`deki `nox_home` (NOX_HOME, yoksa `$HOME/.nox`) ve `resource_dirs.stdlib_dir`.
+class Env:
+    nox_home: str
+    stdlib_dir: str
+    deny_capabilities: str
+
+    def __init__(self) -> None:
+        self.nox_home = env_get("NOX_HOME")
+        if not env_has("NOX_HOME"):
+            self.nox_home = env_get("HOME") + "/.nox"
+        root: str = project.resolve_install_root(env_get("NOX_RESOURCE_DIR"), env_has("NOX_RESOURCE_DIR"), nox.os.executable_path())
+        self.stdlib_dir = project.stdlib_dir(root)
+        self.deny_capabilities = ""
+
+
+# Ayrıştırılmış kullanıcı modülü (kaynak tamponu ömrü boyunca tutulur).
+class UserModule:
+    src: list[u8]
+    ast: Ast
+    body_start: int
+    body_len: int
+
+    def __init__(self, src: list[u8], a: Ast, bs: int, bl: int) -> None:
+        self.src = src
+        self.ast = a
+        self.body_start = bs
+        self.body_len = bl
+
+
+# `readFileAlloc(path, .limited(1 MiB))`; hata Zig `main`den dönen hata gibi basılır (`error: FileNotFound`).
+def read_user_file(path: str) -> list[u8]:
+    try:
+        return loader.read_source(path)
+    except LoadError as e:
+        clio.die_error(e.message)
+    return []
+
+
+# Zig `parseUserSource`: sözdizimi hatasında tanılama stderr'e, çıkış 1.
+def parse_user(src: list[u8], label: str) -> UserModule:
+    code: int = parser.nox_parse_run(loader.buf_addr(src), len(src))
+    if code != 0:
+        clio.eprint_bytes(syntax_report.format_parse_error(src, label, code))
+        nox.os.exit(1)
+    body: int = parser.parse_body()
+    return UserModule(src, parser.parse_ast(), parser.pkx(body), parser.pky(body))
+
+
+# İçe aktarılan dosyada sözdizimi hatası (Zig `parseSourceTo` etiketi dosya yolu).
+def report_import_syntax(L: Ld) -> None:
+    src: list[u8] = L.srcs[len(L.srcs) - 1]
+    code: int = parser.nox_parse_run(loader.buf_addr(src), len(src))
+    clio.eprint_bytes(syntax_report.format_parse_error(src, L.err_path, code))
+    nox.os.exit(1)
+
+
+# Zig `resolveImportsForBuild`. `build`/`check`/`run`/... aynı birleştirmeyi kullanır.
+def resolve_imports_for_build(env: Env, um: UserModule, path_arg: str) -> Resolved:
+    L: Ld = Ld(um.ast, env.stdlib_dir)
+    cwd_abs: str = nox.os.current_dir()
+    path_dir: str = project.dirname(path_arg)
+    if path_dir == "":
+        path_dir = "."
+    start_dir: str = path_dir
+    if not path_dir.startswith("/"):
+        start_dir = project.resolve_path(cwd_abs, path_dir)
+    root: str = project.find_project_root(start_dir)
+    if root == "":
+        try:
+            return loader.resolve(L, um.body_start, um.body_len)
+        except LoadError as e:
+            if e.message == "ModuleNotFound":
+                clio.fail("import: stdlib module not found (searched under " + env.stdlib_dir + ")\n")
+            if e.message == "SyntaxError":
+                report_import_syntax(L)
+            clio.die_error(e.message)
+    man: Manifest = Manifest()
+    try:
+        man = project.load_manifest(root)
+    except ManifestError as e1:
+        clio.fail("nox.json could not be read or is invalid (" + root + "): " + e1.message + "\n")
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(root)
+    except ManifestError as e2:
+        clio.fail("nox.lock could not be read or is invalid (" + root + "): " + e2.message + "\n")
+    roots: dict[str, str] = {}
+    for req in man.requires:
+        cached: bool = False
+        li: int = project.find_locked(lock, req.alias)
+        if li >= 0:
+            cache_dir: str = ""
+            try:
+                cache_dir = project.cached_dir_for(env.nox_home, lock.packages[li].repo, lock.packages[li].resolved)
+            except ManifestError as e3:
+                clio.die_error(e3.message)
+            if nox.fs.exists(cache_dir):
+                roots[req.alias] = cache_dir
+                cached = True
+        if not cached:
+            clio.fail("noxc-nox: fetching dependency '" + req.alias + "' (" + req.repo + ") is not implemented yet (selfhost stage 5.1a-3); run 'noxc fetch' first\n")
+    L.has_roots = True
+    L.roots = roots
+    L.project_root = root
+    try:
+        return loader.resolve(L, um.body_start, um.body_len)
+    except LoadError as e4:
+        if e4.message == "ModuleNotFound":
+            clio.fail("import: module not found (neither under 'stdlib/' nor in a dependency directory)\n")
+        if e4.message == "UnknownImportAlias":
+            clio.fail("import: unknown alias, or project file not found (check the 'requires' list in " + root + "/nox.json, or make sure the .nox file exists under '" + root + "')\n")
+        if e4.message == "SyntaxError":
+            report_import_syntax(L)
+        clio.die_error(e4.message)
+    return Resolved(0, 0, 0, 0)
+
+
+CAP_NAMES: list[str] = ["filesystem", "network", "clock", "entropy", "threads", "process", "shared_memory", "libc_math", "arch_x86_64", "dynamic_code"]
+
+
+# Zig `Checker.denyCapabilities` (+ `capabilityFromAlias`): virgülle ayrılmış liste → bit maskesi; bilinmeyen ad için -1.
+def deny_mask(list_text: str) -> int:
+    mask: int = 0
+    for raw in list_text.split(","):
+        name: str = raw.strip(" \t")
+        if len(name) == 0:
+            continue
+        if name == "fs":
+            name = "filesystem"
+        elif name == "net":
+            name = "network"
+        elif name == "shm":
+            name = "shared_memory"
+        elif name == "dynamic":
+            name = "dynamic_code"
+        elif name == "random":
+            name = "entropy"
+        bit: int = -1
+        for i in range(len(CAP_NAMES)):
+            if CAP_NAMES[i] == name:
+                bit = i
+        if bit < 0:
+            return -1
+        mask = mask | (1 << bit)
+    return mask
+
+
+# Zig `applyDeniedCapabilities`.
+def denied_mask_or_exit(deny: str) -> int:
+    m: int = deny_mask(deny)
+    if m < 0:
+        clio.fail("unknown capability in --deny-capability / NOX_DENY_CAPABILITY: '" + deny + "' (valid: filesystem|fs, network|net, clock, entropy|random, threads, process, shared_memory|shm, libc_math, dynamic_code|dynamic)\n")
+    return m
+
+
+def bytes_text(bs: list[int]) -> str:
+    return nox.bytes.str_from_list(bs)
+
+
+# Tip denetimi (köprüsüz): hatada Zig `cmdCheck` ile aynı biçimde basıp çıkış 1.
+def type_check_or_exit(env: Env, um: UserModule, rs: Resolved, o: BuildOpts) -> None:
+    deny: int = denied_mask_or_exit(env.deny_capabilities)
+    lk: TargetLookup = TargetLookup(False, qbe_target.HostedTargetInfo("", "", "", False, ""))
+    if o.profile == 0 and o.has_target:  # PROFILE_HOSTED
+        lk = qbe_target.hosted_target_info(o.target)
+    mobile: int = qbe_target.mobile_mask_of(lk)
+    wasm: int = 0
+    wasm_fs: int = 0
+    if lk.found and lk.info.wasm:
+        wasm = 1
+    if lk.found and lk.info.wasm_freestanding:
+        wasm_fs = 1
+    backend: int = 0
+    if buildopts.resolve_release(o.backend, o.profile, o.has_target, o.target, o.emit_asm, o.debug_info):
+        backend = 1
+    types.nox_ty_reset()
+    typecheck.nox_ck_set_config(backend, o.profile, mobile, wasm, wasm_fs, deny)
+    typecheck.ck_set_strict_spawn_shared(o.strict_spawn_shared)
+    st: int = typecheck.ck_run_ast(um.ast, rs.body_start, rs.body_len, rs.exp_start, rs.exp_len)
+    if st == 0:
+        return
+    if st == 2:
+        clio.fail("noxc-nox: the Nox type checker does not cover this program yet (" + typecheck.ck_unsupported_why() + ")\n")
+    if st < 0:
+        clio.fail("noxc-nox: internal error in the Nox type checker\n")
+    n: int = typecheck.ck_diag_count()
+    if typecheck.ck_result_thrown():
+        clio.print_err("type error (" + typecheck.ck_result_code() + "): " + bytes_text(typecheck.ck_result_msg()) + "\n")
+        nox.os.exit(1)
+    for i in range(n):
+        clio.print_err("type error (" + typecheck.ck_diag_code(i) + "): " + bytes_text(typecheck.ck_diag_msg(i)) + "\n")
+    nox.os.exit(1)
+
+
+# Zig `cmdCheck`.
+def cmd_check(env: Env, args: list[str]) -> None:
+    o: BuildOpts = buildopts.parse_build_opts(args)
+    if not o.has_path:
+        clio.eprint("usage: noxc check [--profile <hosted|freestanding>] <file.nox>\n")
+        nox.os.exit(1)
+    src: list[u8] = read_user_file(o.path)
+    um: UserModule = parse_user(src, o.path)
+    rs: Resolved = resolve_imports_for_build(env, um, o.path)
+    type_check_or_exit(env, um, rs, o)
+    clio.print_ok("no type errors: " + o.path + "\n")

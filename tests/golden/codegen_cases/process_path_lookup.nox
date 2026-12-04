@@ -1,0 +1,28 @@
+import nox.os
+import nox.path
+from nox.os import OsError
+from nox.process import Command, Output, ProcessError
+
+# Selfhost 5.1a-2: `Command("<çıplak ad>")` programı ebeveynin GÜNCEL PATH'inde arar (önceden boş ortamlı Io örneği varsayılan `/usr/bin:/bin`e düşüyordu).
+# Program kendi dizinini PATH'in başına ekler ve kendini çıplak adıyla `child` argümanıyla yeniden çalıştırır.
+if nox.os.arg_count() > 1 and nox.os.arg(1) == "child":
+    print("child-ok")
+else:
+    exe: str = nox.os.executable_path()
+    sep: str = ":"
+    try:
+        if nox.os.getenv("OS") == "Windows_NT":
+            sep = ";"
+    except OsError as e:
+        sep = ":"
+    old: str = ""
+    try:
+        old = nox.os.getenv("PATH")
+    except OsError as e2:
+        old = ""
+    nox.os.set_var("PATH", nox.path.dirname(exe) + sep + old)
+    try:
+        out: Output = Command(nox.path.basename(exe)).arg("child").run()
+        print(out.status, out.stdout.strip())
+    except ProcessError as e3:
+        print("not found")

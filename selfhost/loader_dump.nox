@@ -7,102 +7,27 @@ import nox.bytes
 import parser
 import project
 import loader
+import compile
+from compile import Env, UserModule
 from ast_schema import Ast, dump_module
 from loader import Ld, LoadError, Resolved, Parsed
 from project import Manifest, ManifestError, Lockfile
 from nox.os import OsError
 
 
-def env(name: str) -> str:
-    try:
-        return nox.os.getenv(name)
-    except OsError as e:
-        return ""
-
-
-def env_set(name: str) -> bool:
-    try:
-        nox.os.getenv(name)
-        return True
-    except OsError as e:
-        return False
-
-
-def fail(msg: str) -> None:
-    nox.os.write_stderr(msg)
-    nox.os.exit(1)
-
-
 def run_dump() -> None:
     if nox.os.arg_count() < 2:
-        fail("usage: loader_dump <file.nox>\n")
+        nox.os.write_stderr("usage: loader_dump <file.nox>\n")
+        nox.os.exit(1)
     path: str = nox.os.arg(1)
-    install_root: str = project.resolve_install_root(env("NOX_RESOURCE_DIR"), env_set("NOX_RESOURCE_DIR"), nox.os.executable_path())
-    stdlib: str = project.stdlib_dir(install_root)
-    nox_home: str = env("NOX_HOME")
-    if not env_set("NOX_HOME"):
-        nox_home = env("HOME") + "/.nox"
-    if not nox.fs.exists(path):
-        fail("ast: cannot read " + path + "\n")
-    text: str = nox.fs.read_to_string(path)
-    ubs: list[u8] = text.encode().to_list()
-    q: int = loader.buf_addr(ubs)
-    if parser.nox_parse_run(q, len(ubs)) != 0:
-        nox.os.write_stderr("loader_dump: syntax error (5.1a-2: syntax_report)\n")
-        nox.os.exit(2)
-    d: Ast = parser.parse_ast()
-    body: int = parser.parse_body()
-    L: Ld = Ld(d, stdlib)
-    cwd: str = nox.os.current_dir()
-    pdir: str = project.dirname(path)
-    if pdir == "":
-        pdir = "."
-    start: str = pdir
-    if not pdir.startswith("/"):
-        start = project.resolve_path(cwd, pdir)
-    root: str = project.find_project_root(start)
-    rs: Resolved = Resolved(0, 0, 0, 0)
-    if root == "":
-        try:
-            rs = loader.resolve(L, parser.pkx(body), parser.pky(body))
-        except LoadError as e:
-            if e.message == "ModuleNotFound":
-                fail("import: stdlib module not found (searched under " + stdlib + ")\n")
-            fail("loader_dump: error: " + e.message + "\n")
-    else:
-        man: Manifest = Manifest()
-        try:
-            man = project.load_manifest(root)
-        except ManifestError as e1:
-            fail("nox.json could not be read or is invalid (" + root + "): " + e1.message + "\n")
-        lf: Lockfile = Lockfile()
-        try:
-            lf = project.load_lockfile(root)
-        except ManifestError as e2:
-            fail("nox.lock could not be read or is invalid (" + root + "): " + e2.message + "\n")
-        roots: dict[str, str] = {}
-        for req in man.requires:
-            i: int = project.find_locked(lf, req.alias)
-            ok: bool = False
-            if i >= 0:
-                cache: str = project.cached_dir_for(nox_home, lf.packages[i].repo, lf.packages[i].resolved)
-                if nox.fs.exists(cache):
-                    roots[req.alias] = cache
-                    ok = True
-            if not ok:
-                nox.os.write_stderr("loader_dump: fetch required for " + req.alias + "\n")
-                nox.os.exit(3)
-        L.has_roots = True
-        L.roots = roots
-        L.project_root = root
-        try:
-            rs = loader.resolve(L, parser.pkx(body), parser.pky(body))
-        except LoadError as e3:
-            if e3.message == "ModuleNotFound":
-                fail("import: module not found (neither under 'stdlib/' nor in a dependency directory)\n")
-            if e3.message == "UnknownImportAlias":
-                fail("import: unknown alias, or project file not found (check the 'requires' list in " + root + "/nox.json, or make sure the .nox file exists under '" + root + "')\n")
-            fail("loader_dump: error: " + e3.message + "\n")
+    env: Env = Env()
+    if not nox.fs.exists(path) or nox.fs.is_dir(path):
+        nox.os.write_stderr("ast: cannot read " + path + "\n")
+        nox.os.exit(1)
+    src: list[u8] = compile.read_user_file(path)
+    um: UserModule = compile.parse_user(src, path)
+    rs: Resolved = compile.resolve_imports_for_build(env, um, path)
+    d: Ast = um.ast
     dump_module(d, rs.body_start, rs.body_len, rs.exp_start, rs.exp_len)
     xs: list[int] = []
     for b in d.o:

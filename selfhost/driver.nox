@@ -5,6 +5,9 @@
 import nox.os
 import nox.terminal
 import build_info
+import clio
+import compile
+from compile import Env
 from nox.os import OsError
 
 
@@ -23,10 +26,7 @@ class Cli:
 
 # `printErr`: renk açıksa kırmızı ANSI ile sarılır; her zaman stderr.
 def print_err(cli: Cli, msg: str) -> None:
-    if cli.use_color:
-        nox.os.write_stderr("\x1b[31m" + msg + "\x1b[0m")
-    else:
-        nox.os.write_stderr(msg)
+    clio.print_err(msg)
 
 
 def env_or_empty(name: str) -> str:
@@ -284,6 +284,7 @@ def is_helpable(sub: str) -> bool:
 def run_cli() -> None:
     cli: Cli = Cli()
     cli.use_color = detect_use_color()
+    clio.set_use_color(cli.use_color)
     raw: list[str] = []
     i: int = 1
     n: int = nox.os.arg_count()
@@ -308,6 +309,11 @@ def run_cli() -> None:
         return
     if sub == "version":
         cmd_version(rest)
+        return
+    if sub == "check":
+        env: Env = Env()
+        env.deny_capabilities = cli.deny_capabilities
+        compile.cmd_check(env, rest)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")

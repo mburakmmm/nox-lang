@@ -1,0 +1,287 @@
+# noxc-nox (selfhost Aşama 5.1a-2): `compiler/main.zig` `BuildOpts` / `parseBuildOpts` / `resolveRelease` / `ccDriver` karşılığı (ELLE yazılmıştır).
+# `build`/`run`/`test`/`check`/`explain` aynı ayrıştırıcıyı paylaşır. Zig'in süreç-geneli `g_host_abi`/`g_export_*`/`g_specialize_*` durumları burada `BuildOpts` alanlarıdır.
+import nox.os
+import clio
+import qbe_target
+from nox.process import Command, Output, ProcessError
+from qbe_target import TargetLookup
+
+BACKEND_AUTO: int = 0
+BACKEND_QBE: int = 1
+BACKEND_LLVM: int = 2
+
+EMIT_EXE: int = 0
+EMIT_OBJ: int = 1
+EMIT_STATIC: int = 2
+EMIT_SHARED: int = 3
+EMIT_HOST_OBJ: int = 4
+
+PROFILE_HOSTED: int = 0
+PROFILE_FREESTANDING: int = 1
+
+SPECIALIZE_MAX: int = 64
+
+
+class BuildOpts:
+    path: str
+    has_path: bool
+    verbose: bool
+    output: str
+    has_output: bool
+    debug_info: bool
+    backend: int
+    strict_spawn_shared: bool
+    profile: int
+    target: str
+    has_target: bool
+    emit_asm: bool
+    emit: int
+    host_abi: bool
+    module_name: str
+    has_module_name: bool
+    export_public: bool
+    strict_export: bool
+    export_modules: str
+    has_export_modules: bool
+    export_select: str
+    has_export_select: bool
+    specialize: list[str]
+
+    def __init__(self) -> None:
+        self.path = ""
+        self.has_path = False
+        self.verbose = False
+        self.output = ""
+        self.has_output = False
+        self.debug_info = False
+        self.backend = BACKEND_AUTO
+        self.strict_spawn_shared = False
+        self.profile = PROFILE_HOSTED
+        self.target = ""
+        self.has_target = False
+        self.emit_asm = False
+        self.emit = EMIT_EXE
+        self.host_abi = False
+        self.module_name = ""
+        self.has_module_name = False
+        self.export_public = False
+        self.strict_export = False
+        self.export_modules = ""
+        self.has_export_modules = False
+        self.export_select = ""
+        self.has_export_select = False
+        self.specialize = []
+
+
+def set_emit(o: BuildOpts, kind: int) -> None:
+    if o.emit != EMIT_EXE:
+        clio.fail("only one of --emit-obj, --emit-static-lib, --emit-shared-lib may be set\n")
+    o.emit = kind
+
+
+def parse_build_opts(args: list[str]) -> BuildOpts:
+    o: BuildOpts = BuildOpts()
+    asyncify: bool = False
+    threads: bool = False
+    i: int = 0
+    n: int = len(args)
+    while i < n:
+        arg: str = args[i]
+        if arg == "--dump" or arg == "-v":
+            o.verbose = True
+        elif arg == "-g":
+            o.debug_info = True
+        elif arg == "--strict-spawn-shared":
+            o.strict_spawn_shared = True
+        elif arg == "--release":
+            o.backend = BACKEND_LLVM
+        elif arg == "--backend":
+            i = i + 1
+            if i < n:
+                if args[i] == "qbe":
+                    o.backend = BACKEND_QBE
+                elif args[i] == "llvm":
+                    o.backend = BACKEND_LLVM
+                else:
+                    clio.fail("unknown backend: '" + args[i] + "' (valid values: qbe, llvm)\n")
+        elif arg == "-o":
+            i = i + 1
+            if i < n:
+                o.output = args[i]
+                o.has_output = True
+        elif arg == "--profile":
+            i = i + 1
+            if i < n:
+                if args[i] == "hosted":
+                    o.profile = PROFILE_HOSTED
+                elif args[i] == "freestanding":
+                    o.profile = PROFILE_FREESTANDING
+                else:
+                    clio.fail("unknown profile: '" + args[i] + "' (valid values: hosted, freestanding)\n")
+        elif arg == "--target":
+            i = i + 1
+            if i < n:
+                o.target = args[i]
+                o.has_target = True
+        elif arg == "--asyncify":
+            asyncify = True
+        elif arg == "--threads":
+            threads = True
+        elif arg == "--emit-asm":
+            o.emit_asm = True
+        elif arg == "--emit-obj":
+            set_emit(o, EMIT_OBJ)
+        elif arg == "--emit-static-lib":
+            set_emit(o, EMIT_STATIC)
+        elif arg == "--emit-shared-lib":
+            set_emit(o, EMIT_SHARED)
+        elif arg == "--selfhost-obj":
+            set_emit(o, EMIT_HOST_OBJ)
+        elif arg == "--host-abi":
+            o.host_abi = True
+        elif arg == "--module-name":
+            i = i + 1
+            if i < n:
+                o.module_name = args[i]
+                o.has_module_name = True
+        elif arg == "--export-public":
+            o.export_public = True
+        elif arg == "--strict-export":
+            o.strict_export = True
+        elif arg == "--export-modules":
+            i = i + 1
+            if i < n:
+                o.export_modules = args[i]
+                o.has_export_modules = True
+        elif arg == "--export-select":
+            i = i + 1
+            if i < n:
+                o.export_select = args[i]
+                o.has_export_select = True
+        elif arg == "--specialize":
+            i = i + 1
+            if i < n:
+                if len(o.specialize) == SPECIALIZE_MAX:
+                    clio.fail("--specialize: at most " + str(SPECIALIZE_MAX) + " specializations\n")
+                o.specialize.append(args[i])
+        elif not o.has_path:
+            o.path = arg
+            o.has_path = True
+        i = i + 1
+    if threads:
+        t: str = o.target
+        if t == "wasm32-wasi":
+            o.target = "wasm32-wasi-threads"
+            o.has_target = True
+            asyncify = False
+        elif t == "wasm32-freestanding":
+            o.target = "wasm32-freestanding-threads"
+            o.has_target = True
+            asyncify = False
+        else:
+            clio.fail("--threads only applies to --target wasm32-wasi or wasm32-freestanding\n")
+    if asyncify:
+        t2: str = o.target
+        if t2 == "wasm32-wasi":
+            o.target = "wasm32-wasi-asyncify"
+        elif t2 == "wasm32-freestanding":
+            o.target = "wasm32-freestanding-asyncify"
+        elif t2 == "wasm32-wasi-threads":
+            pass
+        else:
+            clio.fail("--asyncify only applies to --target wasm32-wasi or wasm32-freestanding\n")
+    return o
+
+
+# Zig `probeOk`: süreç başlatılamazsa ya da sıfır dışı çıkarsa `False`.
+def probe_ok(argv: list[str]) -> bool:
+    try:
+        out: Output = Command(argv[0]).arg_list(argv[1:len(argv)]).run()
+        return out.status == 0
+    except ProcessError as e:
+        return False
+
+
+CC_UNKNOWN: int = -1
+CC_CLANG: int = 0
+CC_ZIG: int = 1
+CC_NONE: int = 2
+BUILDOPTS_CC: int = -1
+
+
+# Zig `ccDriver` (süreç başına bir kez): Windows'ta önce zig; diğerlerinde önce clang.
+def cc_driver() -> int:
+    global BUILDOPTS_CC
+    if BUILDOPTS_CC != CC_UNKNOWN:
+        return BUILDOPTS_CC
+    found: int = CC_NONE
+    if qbe_target.host_os() == "windows":
+        if probe_ok(["zig", "version"]):
+            found = CC_ZIG
+        elif probe_ok(["clang", "--version"]):
+            found = CC_CLANG
+    else:
+        if probe_ok(["clang", "--version"]):
+            found = CC_CLANG
+        elif probe_ok(["zig", "version"]):
+            found = CC_ZIG
+    BUILDOPTS_CC = found
+    return found
+
+
+def clang_available() -> bool:
+    return cc_driver() != CC_NONE
+
+
+# Zig `resolveRelease`: `True` = LLVM. Hatalarda iletiyi basıp çıkış 1.
+def resolve_release(choice: int, profile: int, has_target: bool, target: str, emit_asm: bool, debug_info: bool) -> bool:
+    if has_target:
+        lk: TargetLookup = qbe_target.hosted_target_info(target)
+        if lk.found:
+            info: qbe_target.HostedTargetInfo = lk.info
+            if info.wasm:
+                if choice == BACKEND_QBE:
+                    clio.fail("--backend qbe does not support target '" + target + "' (WASM is only compiled through the LLVM backend; AGENTS invariant #5)\n")
+                if emit_asm or debug_info:
+                    clio.fail("target '" + target + "' uses the LLVM backend; --emit-asm and -g are not supported\n")
+                if cc_driver() != CC_ZIG and not probe_ok(["zig", "version"]):
+                    clio.fail("target '" + target + "' needs zig on PATH (zig cc links wasi-libc)\n")
+                return True
+            if info.is_mobile():
+                if choice == BACKEND_QBE:
+                    clio.fail("--backend qbe does not support mobile target '" + target + "' (this ABI is LLVM-only until the same fixtures pass on QBE)\n")
+                if emit_asm or debug_info:
+                    clio.fail("mobile target '" + target + "' uses the LLVM backend; --emit-asm and -g are not supported\n")
+                if not clang_available():
+                    clio.fail("mobile target '" + target + "' needs clang or zig on PATH\n")
+                return True
+            if profile == PROFILE_HOSTED and info.is_desktop():
+                if choice == BACKEND_QBE:
+                    return False
+                if choice == BACKEND_LLVM:
+                    if debug_info or emit_asm:
+                        clio.fail("--backend llvm does not support -g or --emit-asm for target '" + target + "' (use --backend qbe)\n")
+                    if not probe_ok(["zig", "version"]):
+                        clio.fail("--backend llvm --target " + target + " needs zig on PATH (zig cc cross-links the .ll file)\n")
+                    return True
+                return (not (debug_info or emit_asm)) and probe_ok(["zig", "version"])
+    if choice == BACKEND_QBE:
+        return False
+    if choice == BACKEND_LLVM:
+        if debug_info:
+            clio.fail("-g (debug info) is only supported by the QBE backend: use --backend qbe -g\n")
+        if has_target:
+            clio.fail("--backend llvm: unknown or unsupported target '" + target + "' (valid desktop targets: macos-arm64, macos-x64, linux-x64, linux-arm64, linux-riscv64, windows-x64)\n")
+        return True
+    if debug_info:
+        return False
+    if profile == PROFILE_FREESTANDING:
+        return False
+    if has_target or emit_asm:
+        return False
+    if qbe_target.host_os() == "windows":
+        return cc_driver() == CC_ZIG
+    if not clang_available():
+        clio.print_err("note: neither clang nor zig found, using the QBE backend (the default LLVM backend needs clang or zig on PATH; pass --backend qbe to silence this)\n")
+        return False
+    return True

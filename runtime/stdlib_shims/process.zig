@@ -131,7 +131,17 @@ fn workerThreadFn(ctx: *RunCtx) void {
         http_client.closeFd(write_fd);
     }
 
-    const io = http_client.sharedClientIo();
+    // Program adı (`/` içermeyen) PATH'te aranır: Zig `Threaded` bunu KENDİ `environ`undan okur. Ortak `global_single_threaded` örneğinin ortamı boştur
+    // (varsayılan `/usr/bin:/bin`e düşülürdü: `zig`/Homebrew araçları "bulunamadı" — selfhost 5.1a-2'de bulundu). POSIX'te her çalıştırma, ebeveynin
+    // GÜNCEL ortamıyla (set_var dahil) kurulmuş yerel bir `Threaded` kullanır; wasm/Windows'ta eski yol.
+    var local_threaded: std.Io.Threaded = std.Io.Threaded.init_single_threaded;
+    const use_local = comptime !(builtin.cpu.arch.isWasm() or builtin.os.tag == .freestanding or builtin.os.tag == .wasi or builtin.os.tag == .windows);
+    if (use_local) {
+        local_threaded.environ = .{ .process_environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } } };
+        local_threaded.environ_initialized = false;
+        local_threaded.allocator = ctx.allocator;
+    }
+    const io = if (use_local) local_threaded.io() else http_client.sharedClientIo();
 
     var argv_view = ctx.allocator.alloc([]const u8, ctx.argv.len) catch {
         ctx.ok = false;

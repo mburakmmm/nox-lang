@@ -1,0 +1,172 @@
+# noxc-nox (selfhost Aşama 5.1a-2): `compiler/qbe_target.zig`nin Nox karşılığı (ELLE yazılmıştır). Barındırılan `--target` tablosu ve QBE hedef adları.
+# Ana makine mimarisi/işletim sistemi `build_info.target()`den (`<arch>-<os>`, Zig `builtin` ile aynı) okunur.
+import build_info
+
+MOBILE_NONE: int = 0
+MOBILE_IOS_DEVICE: int = 1
+MOBILE_IOS_SIMULATOR: int = 2
+MOBILE_ANDROID: int = 3
+
+LIB_EXE: int = 0
+LIB_STATIC: int = 1
+LIB_SHARED: int = 2
+
+
+class HostedTargetInfo:
+    qbe_target: str
+    runtime_object_name: str
+    zig_triple: str
+    is_windows: bool
+    llvm_triple: str
+    mobile: int
+    min_page: int
+    library: int
+    wasm: bool
+    wasm_freestanding: bool
+    wasm_asyncify: bool
+    wasm_threads: bool
+    apple_sdk: str
+    deployment_target: str
+
+    def __init__(self, qbe: str, rt: str, zig: str, is_windows: bool, llvm: str) -> None:
+        self.qbe_target = qbe
+        self.runtime_object_name = rt
+        self.zig_triple = zig
+        self.is_windows = is_windows
+        self.llvm_triple = llvm
+        self.mobile = MOBILE_NONE
+        self.min_page = 4096
+        self.library = LIB_EXE
+        self.wasm = False
+        self.wasm_freestanding = False
+        self.wasm_asyncify = False
+        self.wasm_threads = False
+        self.apple_sdk = ""
+        self.deployment_target = ""
+
+    def llvm_triple_or_zig(self) -> str:
+        if len(self.llvm_triple) > 0:
+            return self.llvm_triple
+        return self.zig_triple
+
+    def llvm_only(self) -> bool:
+        return self.mobile != MOBILE_NONE or self.wasm
+
+    def is_mobile(self) -> bool:
+        return self.mobile != MOBILE_NONE
+
+    def is_desktop(self) -> bool:
+        return (not self.wasm) and self.mobile == MOBILE_NONE
+
+
+def wasm_info(rt: str, zig: str, llvm: str, fs: bool, asyncify: bool, threads: bool) -> HostedTargetInfo:
+    h: HostedTargetInfo = HostedTargetInfo("", rt, zig, False, llvm)
+    h.wasm = True
+    h.wasm_freestanding = fs
+    h.wasm_asyncify = asyncify
+    h.wasm_threads = threads
+    return h
+
+
+def mobile_info(rt: str, zig: str, llvm: str, mobile: int, library: int, sdk: str, deploy: str) -> HostedTargetInfo:
+    h: HostedTargetInfo = HostedTargetInfo("", rt, zig, False, llvm)
+    h.mobile = mobile
+    h.min_page = 16384
+    h.library = library
+    h.apple_sdk = sdk
+    h.deployment_target = deploy
+    return h
+
+
+# Zig `hostedTargetInfo`: bilinmeyen ad için `found == False` olan boş bilgi.
+class TargetLookup:
+    found: bool
+    info: HostedTargetInfo
+
+    def __init__(self, found: bool, info: HostedTargetInfo) -> None:
+        self.found = found
+        self.info = info
+
+
+def hosted_target_info(name: str) -> TargetLookup:
+    if name == "macos-arm64":
+        return TargetLookup(True, HostedTargetInfo("arm64_apple", "noxrt-macos-arm64", "aarch64-macos", False, "arm64-apple-macosx"))
+    if name == "macos-x64":
+        return TargetLookup(True, HostedTargetInfo("amd64_apple", "noxrt-macos-x64", "x86_64-macos", False, "x86_64-apple-macosx"))
+    if name == "linux-x64":
+        return TargetLookup(True, HostedTargetInfo("amd64_sysv", "noxrt-linux-x64", "x86_64-linux-gnu", False, "x86_64-unknown-linux-gnu"))
+    if name == "linux-arm64":
+        return TargetLookup(True, HostedTargetInfo("arm64", "noxrt-linux-arm64", "aarch64-linux-gnu", False, "aarch64-unknown-linux-gnu"))
+    if name == "windows-x64":
+        return TargetLookup(True, HostedTargetInfo("amd64_win", "noxrt-windows-x64", "x86_64-windows-gnu", True, "x86_64-w64-windows-gnu"))
+    if name == "linux-riscv64":
+        return TargetLookup(True, HostedTargetInfo("rv64", "noxrt-linux-riscv64", "riscv64-linux-musl", False, "riscv64-unknown-linux-musl"))
+    if name == "wasm32-wasi":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-wasi", "wasm32-wasi", "wasm32-unknown-wasi", False, False, False))
+    if name == "wasm32-freestanding":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-freestanding", "wasm32-freestanding", "wasm32-unknown-unknown", True, False, False))
+    if name == "wasm32-wasi-asyncify":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-wasi-asyncify", "wasm32-wasi", "wasm32-unknown-wasi", False, True, False))
+    if name == "wasm32-freestanding-asyncify":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-freestanding-asyncify", "wasm32-freestanding", "wasm32-unknown-unknown", True, True, False))
+    if name == "wasm32-wasi-threads":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-wasi-threads", "wasm32-wasi", "wasm32-unknown-wasi-threads", False, True, True))
+    if name == "wasm32-freestanding-threads":
+        return TargetLookup(True, wasm_info("noxrt-wasm32-freestanding-threads", "wasm32-freestanding", "wasm32-unknown-unknown-threads", True, True, True))
+    if name == "ios-arm64":
+        return TargetLookup(True, mobile_info("noxrt-ios-arm64", "aarch64-ios", "arm64-apple-ios17.0", MOBILE_IOS_DEVICE, LIB_STATIC, "iphoneos", "17.0"))
+    if name == "ios-simulator-arm64":
+        return TargetLookup(True, mobile_info("noxrt-ios-simulator-arm64", "aarch64-ios-simulator", "arm64-apple-ios17.0-simulator", MOBILE_IOS_SIMULATOR, LIB_STATIC, "iphonesimulator", "17.0"))
+    if name == "android-arm64":
+        return TargetLookup(True, mobile_info("noxrt-android-arm64", "aarch64-linux-android", "aarch64-linux-android29", MOBILE_ANDROID, LIB_SHARED, "", ""))
+    if name == "android-x64":
+        return TargetLookup(True, mobile_info("noxrt-android-x64", "x86_64-linux-android", "x86_64-linux-android29", MOBILE_ANDROID, LIB_SHARED, "", ""))
+    return TargetLookup(False, HostedTargetInfo("", "", "", False, ""))
+
+
+# Zig `nameForArch`: bilinmeyen için "".
+def name_for_arch(arch: str) -> str:
+    if arch == "x86_64":
+        return "amd64_sysv"
+    if arch == "aarch64":
+        return "arm64"
+    if arch == "riscv64":
+        return "rv64"
+    return ""
+
+
+def host_arch() -> str:
+    t: str = build_info.target()
+    return t[0:t.find("-")]
+
+
+def host_os() -> str:
+    t: str = build_info.target()
+    return t[t.find("-") + 1:len(t)]
+
+
+# Zig `name(is_freestanding)`: ana makine için `qbe -t` hedefi.
+def name(is_freestanding: bool) -> str:
+    arch: str = host_arch()
+    if is_freestanding:
+        return name_for_arch(arch)
+    os: str = host_os()
+    if os == "macos":
+        if arch == "aarch64":
+            return "arm64_apple"
+        return "amd64_apple"
+    if os == "windows":
+        return "amd64_win"
+    return name_for_arch(arch)
+
+
+# `frontend.mobileMaskOf`: 0 none, 1 ios, 2 android (checker `MobileMask`).
+def mobile_mask_of(lk: TargetLookup) -> int:
+    if not lk.found:
+        return 0
+    m: int = lk.info.mobile
+    if m == MOBILE_IOS_DEVICE or m == MOBILE_IOS_SIMULATOR:
+        return 1
+    if m == MOBILE_ANDROID:
+        return 2
+    return 0

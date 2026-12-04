@@ -2,8 +2,7 @@
 """Selfhost Aşama 5.1a: Zig modül yükleyicisi (`noxc ast --full --resolved`) ↔ Nox modül yükleyicisi (`selfhost/loader.nox`, `zig-out/nightly/loader_dump`).
 
 Her girdi dosyası iki yoldan birleştirilir (core.nox + içe aktarılan modüller + yeniden adlandırma + `__all__` + takma değişkenler); çıkış kodu, stdout (birleşik
-modülün tam dökümü) ve stderr bayt-birebir karşılaştırılır. Kapsam dışı (sonraki dilim): kullanıcı dosyasında sözdizimi hatası (`syntax_report`, 5.1a-2) ve
-paket getirme (`fetch`, Nox çıkış 3) — bunlar ATLANIR ve sayılır.
+modülün tam dökümü) ve stderr bayt-birebir karşılaştırılır. Kapsam dışı (sonraki dilim): paket getirme (`fetch`, 5.1a-3) — bunlar ATLANIR ve sayılır.
 
 Korpus: varsayılan `tests/golden/**/*.nox`, `tests/fixtures/**/*.nox`, `stdlib/**/*.nox`, `examples/**/*.nox`, `selfhost/*.nox` + `tests/loader/` proje fikstürleri.
 Kullanım: scripts/loader_diff.py [--build] [-j N] [--limit N] [-v] [yol ...]      Son satır `VERDICT: …`; çıkış 0 = fark yok.
@@ -29,6 +28,17 @@ def build():
         raise SystemExit("VERDICT: FAIL (loader_dump derlenemedi)")
 
 
+def default_files():
+    files = []
+    seen = set()
+    for g in DEFAULT_GLOBS:
+        for f in sorted(glob.glob(os.path.join(ROOT, g), recursive=True)):
+            if f not in seen:
+                seen.add(f)
+                files.append(f)
+    return files
+
+
 def run(argv, env, cwd):
     p = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, timeout=300)
     return p.returncode, p.stdout, p.stderr
@@ -38,9 +48,7 @@ def one(path, env):
     cwd = ROOT
     z = run([ZIG, "ast", "--full", "--resolved", path], env, cwd)
     n = run([NOX, path], env, cwd)
-    if n[0] == 2 and b"syntax error" in z[2]:
-        return path, "skip-syntax", z, n
-    if n[0] == 3:
+    if b"is not implemented yet (selfhost stage 5.1a-3)" in n[2]:
         return path, "skip-fetch", z, n
     if z == n:
         return path, "ok", z, n
@@ -70,20 +78,13 @@ def main():
         NOX = a.nox
     if not a.nox and (a.build or not os.path.exists(NOX)):
         build()
-    files = a.paths
-    if not files:
-        seen = set()
-        for g in DEFAULT_GLOBS:
-            for f in sorted(glob.glob(os.path.join(ROOT, g), recursive=True)):
-                if f not in seen:
-                    seen.add(f)
-                    files.append(f)
+    files = a.paths or default_files()
     if a.limit:
         files = files[: a.limit]
     home = tempfile.mkdtemp(prefix="nox-loaderdiff-")
     env = {k: os.environ[k] for k in ("PATH", "TMPDIR") if k in os.environ}
     env.update({"HOME": home, "NOX_HOME": os.environ.get("LOADER_DIFF_NOX_HOME", os.path.join(ROOT, "tests/loader/home")), "NOX_RESOURCE_DIR": os.path.join(ROOT, "zig-out"), "LANG": "C"})
-    counts = {"ok": 0, "diff": 0, "skip-syntax": 0, "skip-fetch": 0}
+    counts = {"ok": 0, "diff": 0, "skip-fetch": 0}
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
         for path, st, z, n in ex.map(lambda f: one(f, env), files):
             counts[st] += 1
@@ -97,7 +98,7 @@ def main():
             elif a.verbose:
                 print(f"{st:11} {rel}")
     total = len(files)
-    print(f"ok={counts['ok']} fark={counts['diff']} atlanan(sözdizimi)={counts['skip-syntax']} atlanan(getirme)={counts['skip-fetch']} / {total}")
+    print(f"ok={counts['ok']} fark={counts['diff']} atlanan(getirme)={counts['skip-fetch']} / {total}")
     print(f"VERDICT: {'PASS' if counts['diff'] == 0 and counts['ok'] > 0 else 'FAIL'} (loader_diff)")
     return 0 if counts["diff"] == 0 and counts["ok"] > 0 else 1
 

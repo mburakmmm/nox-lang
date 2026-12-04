@@ -1,0 +1,231 @@
+# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
+# Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
+# noxc-nox (selfhost Aşama 5.1a-2): `compiler/syntax_report.zig`nin Nox karşılığı. Nox lexer/parser'ının son tanılamasından (`parser.nox_parse_dg`) Zig ile
+# bayt-birebir sözdizimi hatası metni üretir:
+#     dosya.nox:2:9: syntax error: unexpected '2' (expected ')')
+#         print(1 2)
+#                 ^
+# Zig `report_sink.Sink.print` her çağrıyı 2048 baytlık tamponla biçimlendirir (taşan metin 2048 baytta kesilir); her satır ayrı bir `print` olduğu için kesme satır başına uygulanır.
+import nox.strings
+import parser
+
+TOKEN_NAMES: list[str] = ["int_lit", "float_lit", "string_lit", "fstring_lit", "identifier", "kw_def", "kw_class", "kw_if", "kw_elif", "kw_else", "kw_while", "kw_for", "kw_in", "kw_return", "kw_pass", "kw_break", "kw_continue", "kw_del", "kw_and", "kw_or", "kw_not", "kw_true", "kw_false", "kw_none", "kw_raise", "kw_try", "kw_except", "kw_finally", "kw_as", "kw_lowlevel", "kw_protocol", "kw_extern", "kw_from", "kw_async", "kw_await", "kw_spawn", "kw_import", "kw_with_rt", "kw_retains", "kw_with", "kw_defer", "kw_lambda", "kw_is", "colon", "colon_assign", "semicolon", "ellipsis", "comma", "dot", "l_paren", "r_paren", "l_bracket", "r_bracket", "l_brace", "r_brace", "arrow", "pipe", "amp", "caret", "tilde", "lt_lt", "gt_gt", "at_sign", "plus", "minus", "star", "slash", "slash_slash", "percent", "star_star", "eq_eq", "not_eq", "lt", "lt_eq", "gt", "gt_eq", "assign", "plus_eq", "minus_eq", "star_eq", "slash_eq", "slash_slash_eq", "percent_eq", "star_star_eq", "amp_eq", "pipe_eq", "caret_eq", "lt_lt_eq", "gt_gt_eq", "newline", "indent", "dedent", "eof"]
+SINK_BUF: int = 2048
+
+
+def kind_name(k: int) -> str:
+    if k == 0:
+        return "integer"
+    if k == 1:
+        return "float"
+    if k == 2:
+        return "string"
+    if k == 3:
+        return "f-string"
+    if k == 4:
+        return "identifier"
+    if k == 43:
+        return "':'"
+    if k == 47:
+        return "','"
+    if k == 48:
+        return "'.'"
+    if k == 49:
+        return "'('"
+    if k == 50:
+        return "')'"
+    if k == 51:
+        return "'['"
+    if k == 52:
+        return "']'"
+    if k == 53:
+        return "'{'"
+    if k == 54:
+        return "'}'"
+    if k == 55:
+        return "'->'"
+    if k == 76:
+        return "'='"
+    if k == 89:
+        return "end of line"
+    if k == 90:
+        return "indent"
+    if k == 91:
+        return "dedent"
+    if k == 92:
+        return "end of file"
+    if k == 12:
+        return "'in'"
+    if k == 9:
+        return "'else'"
+    if k == 36:
+        return "'import'"
+    if k == 5:
+        return "'def'"
+    if k == 6:
+        return "'class'"
+    if k == 26:
+        return "'except'"
+    if k == 28:
+        return "'as'"
+    if k >= 0 and k < len(TOKEN_NAMES):
+        return TOKEN_NAMES[k]
+    return "?"
+
+
+def is_layout(k: int) -> bool:
+    return k == 89 or k == 90 or k == 91 or k == 92
+
+
+def app_str(out: list[int], s: str) -> None:
+    for i in range(nox.strings.byte_len(s)):
+        out.append(nox.strings.byte_at(s, i))
+
+
+def app_bytes(out: list[int], bs: list[int]) -> None:
+    for b in bs:
+        out.append(b)
+
+
+# Tek bir `Sink.print` çağrısı: en çok 2048 bayt.
+def sink_print(out: list[int], piece: list[int]) -> None:
+    n: int = len(piece)
+    if n > SINK_BUF:
+        n = SINK_BUF
+    for i in range(n):
+        out.append(piece[i])
+
+
+# Zig `lineText`: 1 tabanlı `line`ın metni (sondaki `\r` atılır).
+def line_text(src: list[u8], line: int) -> list[int]:
+    cur: int = 1
+    start: int = 0
+    i: int = 0
+    n: int = len(src)
+    while i < n and cur < line:
+        if int(src[i]) == 10:
+            cur = cur + 1
+            start = i + 1
+        i = i + 1
+    end: int = start
+    while end < n and int(src[end]) != 10:
+        end = end + 1
+    if end > start and int(src[end - 1]) == 13:
+        end = end - 1
+    out: list[int] = []
+    for j in range(start, end):
+        out.append(int(src[j]))
+    return out
+
+
+# Zig `report`: başlık satırı; `line == 0` değilse kaynak satırı ve imleç.
+def report(out: list[int], src: list[u8], label: str, line: int, col: int, msg: list[int]) -> None:
+    head: list[int] = []
+    app_str(head, label + ":" + str(line) + ":" + str(col) + ": syntax error: ")
+    app_bytes(head, msg)
+    head.append(10)
+    sink_print(out, head)
+    if line == 0:
+        return
+    body: list[int] = []
+    app_str(body, "    ")
+    app_bytes(body, line_text(src, line))
+    body.append(10)
+    sink_print(out, body)
+    pad: int = 0
+    if col > 0:
+        pad = col - 1
+    if pad > 256:
+        pad = 256
+    caret: list[int] = []
+    app_str(caret, "    ")
+    for k in range(pad):
+        caret.append(32)
+    caret.append(94)
+    caret.append(10)
+    sink_print(out, caret)
+
+
+def str_bytes(s: str) -> list[int]:
+    out: list[int] = []
+    app_str(out, s)
+    return out
+
+
+# `code` (`parser.nox_parse_run` dönüşü): 1..4 sözcük hatası, 10 UnexpectedToken, 11 InvalidNumberLiteral, 12 RecursionLimitExceeded. Dönüş: stderr baytları.
+def format_parse_error(src: list[u8], label: str, code: int) -> list[int]:
+    out: list[int] = []
+    if code >= 1 and code <= 4:
+        msg: str = "tab used in indentation — use spaces"
+        if code == 1:
+            msg = "unexpected character"
+        elif code == 2:
+            msg = "unterminated string"
+        elif code == 3:
+            msg = "inconsistent indentation"
+        report(out, src, label, parser.nox_parse_dg(5), parser.nox_parse_dg(6), str_bytes(msg))
+        return out
+    has_diag: bool = parser.nox_parse_dg(0) != 0
+    expected: int = -1
+    found: int = 0
+    sb: int = 0
+    eb: int = 0
+    sl: int = 0
+    sc: int = 0
+    note: list[int] = []
+    has_note: bool = False
+    if has_diag:
+        expected = parser.nox_parse_dg(1)
+        found = parser.nox_parse_dg(2)
+        sb = parser.nox_parse_dg(3)
+        eb = parser.nox_parse_dg(4)
+        sl = parser.nox_parse_dg(5)
+        sc = parser.nox_parse_dg(6)
+        nl: int = parser.nox_parse_dg_note_len()
+        for i in range(nl):
+            note.append(parser.nox_parse_dg_note_byte(i))
+        has_note = nl > 0
+    cur_kind: int = parser.nox_parse_dg(9)
+    cur_line: int = parser.nox_parse_dg(10)
+    cur_col: int = parser.nox_parse_dg(11)
+    cur_lo: int = parser.nox_parse_dg(12)
+    cur_hi: int = parser.nox_parse_dg(13)
+    if code == 10:
+        if (not has_diag) or sb != cur_lo:
+            # Bayat (geri-izleme) tanılama: konum ve bulunan simge hata anındaki geçerli simgedir; not korunur, beklenen düşer.
+            has_diag = True
+            expected = -1
+            found = cur_kind
+            sb = cur_lo
+            eb = cur_hi
+            sl = cur_line
+            sc = cur_col
+    if has_diag:
+        ftext: list[int] = []
+        if is_layout(found):
+            ftext = str_bytes(kind_name(found))
+        elif eb <= len(src) and sb < eb:
+            for j in range(sb, eb):
+                ftext.append(int(src[j]))
+        else:
+            ftext = str_bytes(kind_name(found))
+        q: str = "'"
+        if is_layout(found):
+            q = ""
+        if has_note:
+            report(out, src, label, sl, sc, note)
+        else:
+            m: list[int] = str_bytes("unexpected " + q)
+            app_bytes(m, ftext)
+            app_str(m, q)
+            if expected >= 0:
+                app_str(m, " (expected " + kind_name(expected) + ")")
+            report(out, src, label, sl, sc, m)
+        return out
+    if code == 11:
+        report(out, src, label, 0, 0, str_bytes("invalid number literal"))
+    elif code == 12:
+        report(out, src, label, 0, 0, str_bytes("expression nested too deeply"))
+    else:
+        report(out, src, label, 0, 0, str_bytes("parse error (UnexpectedToken)"))
+    return out

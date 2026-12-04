@@ -9,6 +9,7 @@ Kullanım: scripts/cli_mutants.py [--only <ad>] [-j N]      Çıkış 0: hepsi �
 """
 import argparse
 import concurrent.futures
+import glob
 import os
 import shutil
 import subprocess
@@ -45,35 +46,72 @@ MUTANTS = [
     ("selector-zig-rc", 'print_err(cli, flag + " zig: noxc-nox has no " + what + " (use the stable noxc)\\n")\n        nox.os.exit(1)', 'print_err(cli, flag + " zig: noxc-nox has no " + what + " (use the stable noxc)\\n")\n        nox.os.exit(2)'),
     ("vfs-missing-msg", '"--vfs-dir expects a directory\\n"', '"--vfs-dir expects a path\\n"'),
     ("vfs-eq-strip", 'if arg.startswith("--vfs-dir="):', 'if arg.startswith("--vfs-dir=x"):'),
-    ("color-red", '"\\x1b[31m" + msg + "\\x1b[0m"', '"\\x1b[32m" + msg + "\\x1b[0m"'),
+    ("color-red", "clio.nox", 'nox.os.write_stderr("\\x1b[31m" + msg + "\\x1b[0m")', 'nox.os.write_stderr("\\x1b[32m" + msg + "\\x1b[0m")'),
     ("no-color-ignored", 'if env_or_empty("NO_COLOR") != "":\n        return False', 'if False:\n        return False'),
     ("not-part-rc", 'print_err(cli, "noxc-nox: \'" + sub + "\' is not part of noxc-nox (use the stable noxc)\\n")\n        nox.os.exit(1)', 'print_err(cli, "noxc-nox: \'" + sub + "\' is not part of noxc-nox (use the stable noxc)\\n")\n        nox.os.exit(0)'),
+    # 5.1a-2: sözdizimi tanısı, bayrak ayrıştırma, check hattı
+    ("sr-caret-pad", "syntax_report.nox", "        pad = col - 1\n", "        pad = col\n"),
+    ("sr-crlf", "syntax_report.nox", "    if end > start and int(src[end - 1]) == 13:", "    if False:"),
+    ("sr-stale-diag", "syntax_report.nox", "if (not has_diag) or sb != cur_lo:", "if not has_diag:"),
+    ("sr-sink-trunc", "syntax_report.nox", "SINK_BUF: int = 2048", "SINK_BUF: int = 4096"),
+    ("sr-note-first", "syntax_report.nox", "        if has_note:\n            report(out, src, label, sl, sc, note)", "        if False:\n            report(out, src, label, sl, sc, note)"),
+    ("sr-layout-quote", "syntax_report.nox", "        if is_layout(found):\n            q = \"\"", "        if False:\n            q = \"\""),
+    ("sr-lex-msg", "syntax_report.nox", 'msg = "unterminated string"', 'msg = "unterminated str"'),
+    ("bo-release", "buildopts.nox", '        elif arg == "--release":\n            o.backend = BACKEND_LLVM', '        elif arg == "--release":\n            o.backend = BACKEND_QBE'),
+    ("bo-specialize-max", "buildopts.nox", "SPECIALIZE_MAX: int = 64", "SPECIALIZE_MAX: int = 65"),
+    ("bo-threads-asyncify", "buildopts.nox", '            o.target = "wasm32-freestanding-threads"\n            o.has_target = True\n            asyncify = False', '            o.target = "wasm32-freestanding-threads"\n            o.has_target = True'),
+    ("bo-llvm-g", "buildopts.nox", '        if debug_info:\n            clio.fail("-g (debug info)', '        if False:\n            clio.fail("-g (debug info)'),
+    ("bo-wasm-zig-probe", "buildopts.nox", 'if cc_driver() != CC_ZIG and not probe_ok(["zig", "version"]):', "if cc_driver() != CC_ZIG:"),
+    ("ck-thrown", "compile.nox", "    if typecheck.ck_result_thrown():", "    if n == 0:"),
+    ("ck-deny-random", "compile.nox", 'elif name == "random":', 'elif name == "rand":'),
+    ("ck-usage-color", "compile.nox", 'clio.eprint("usage: noxc check', 'clio.print_err("usage: noxc check'),
+    ("ck-strict-spawn", "compile.nox", "typecheck.ck_set_strict_spawn_shared(o.strict_spawn_shared)", "typecheck.ck_set_strict_spawn_shared(False)"),
+    ("ck-manifest-msg", "compile.nox", '"nox.json could not be read or is invalid ("', '"nox.json could not be read ("'),
+    ("qt-android-mask", "qbe_target.nox", "    if m == MOBILE_ANDROID:\n        return 2", "    if m == MOBILE_ANDROID:\n        return 1"),
+    ("pj-lock-required", "project.nox", "                if not (has[0] and has[1] and has[2] and has[3]):", "                if False:"),
 ]
 
 
-def run_mutant(m, work):
-    name, old, new = m
-    src = open(DRIVER, encoding="utf-8").read()
+# Aşama 5.1a-2 kapısı: CLI korpusu + `check_diff` alt kümesi (tip/sözdizimi/yükleyici fikstürleri; varsayılan, sıkı-spawn ve Android hedefi).
+CHECK_SUBSET = ["tests/golden/typecheck_cases/*.nox", "tests/fixtures/parser_edge/*.nox", "tests/fixtures/ck_edge/**/*.nox", "tests/loader/**/*.nox"]
+CHECK_FLAGS = ["", "--strict-spawn-shared", "--target android-arm64"]
+
+
+def check_files():
+    out = []
+    for g in CHECK_SUBSET:
+        for f in sorted(glob.glob(os.path.join(ROOT, g), recursive=True)):
+            if f not in out:
+                out.append(f)
+    return out
+
+
+def run_mutant(m, work, files):
+    if len(m) == 3:
+        name, old, new = m
+        fname = "driver.nox"
+    else:
+        name, fname, old, new = m
+    src = open(os.path.join(ROOT, "selfhost", fname), encoding="utf-8").read()
     n = src.count(old)
     if n != 1:
-        return name, "HATA", f"eski metin {n} kez geçiyor (tam 1 olmalı)"
+        return name, "HATA", f"eski metin {fname} içinde {n} kez geçiyor (tam 1 olmalı)"
     d = os.path.join(work, name)
-    os.makedirs(d)
-    with open(os.path.join(d, "driver.nox"), "w", encoding="utf-8") as f:
+    shutil.copytree(os.path.join(ROOT, "selfhost"), d, ignore=shutil.ignore_patterns("spike", "tests", "*.in"))
+    with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
         f.write(src.replace(old, new))
-    shutil.copy(BUILD_INFO, os.path.join(d, "build_info.nox"))
-    # Yerel `import build_info` bir proje kökü (`nox.json`) ister.
-    with open(os.path.join(d, "nox.json"), "w", encoding="utf-8") as f:
-        f.write('{"name":"noxc-nox-mutant","version":"0.0.1","entry":"driver.nox"}\n')
     exe = os.path.join(d, "noxc-nox")
-    b = subprocess.run([STAGE0, "build", "-o", exe, os.path.join(d, "driver.nox")], cwd=ROOT, capture_output=True, text=True)
+    b = subprocess.run([STAGE0, "build", "-o", exe, "driver.nox"], cwd=d, capture_output=True, text=True)
     if b.returncode != 0:
-        return name, "HATA", "derlenemedi: " + (b.stderr.strip().splitlines() or ["?"])[0]
+        return name, "HATA", "derlenemedi: " + ((b.stdout + b.stderr).strip().splitlines() or ["?"])[-1]
     r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--new", exe], capture_output=True, text=True)
-    last = (r.stdout.strip().splitlines() or [""])[-1]
-    if r.returncode == 0:
-        return name, "HAYATTA", last
-    return name, "öldü", last
+    if r.returncode != 0:
+        return name, "öldü", "cli_diff: " + (r.stdout.strip().splitlines() or [""])[-1]
+    for fl in CHECK_FLAGS:
+        c = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/check_diff.py"), "--nox", exe, "-j", "4", "--flags=" + fl] + files, capture_output=True, text=True)
+        if c.returncode != 0:
+            return name, "öldü", f"check_diff {fl!r}: " + (c.stdout.strip().splitlines() or [""])[-2]
+    return name, "HAYATTA", "cli_diff + check_diff geçti"
 
 
 def main():
@@ -89,7 +127,8 @@ def main():
     bad = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
-            for name, status, info in ex.map(lambda m: run_mutant(m, work), sel):
+            files = check_files()
+            for name, status, info in ex.map(lambda m: run_mutant(m, work, files), sel):
                 print(f"{status:8} {name}: {info}")
                 if status != "öldü":
                     bad += 1

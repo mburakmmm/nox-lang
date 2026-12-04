@@ -70,3 +70,46 @@ version --vfs-dir /x --build-info
 @pty NO_COLOR= --checker
 @pty --help
 @pty version
+
+# --- 5.1a-2: check (parseBuildOpts + resolveImportsForBuild + tip denetimi) ---
+check
+check nope.nox
+check {tmp}
+check {repo}/tests/golden/typecheck_cases/err_adopt_no_expected_type.nox
+check {repo}/tests/golden/typecheck_cases/err_annotated_field_mismatch.nox
+check {repo}/tests/fixtures/parser_edge/err_fstr_syntax.nox
+check {repo}/tests/loader/nostd/ok.nox
+check --backend foo {repo}/tests/loader/nostd/ok.nox
+check --backend
+check --profile bad {repo}/tests/loader/nostd/ok.nox
+check --profile freestanding {repo}/tests/loader/nostd/ok.nox
+check --target wasm32-wasi --backend qbe {repo}/tests/loader/nostd/ok.nox
+check --target ios-arm64 --backend qbe {repo}/tests/loader/nostd/ok.nox
+check --target ios-arm64 -g {repo}/tests/loader/nostd/ok.nox
+check --backend llvm -g {repo}/tests/loader/nostd/ok.nox
+check --backend llvm --target nowhere {repo}/tests/loader/nostd/ok.nox
+check --threads {repo}/tests/loader/nostd/ok.nox
+check --asyncify {repo}/tests/loader/nostd/ok.nox
+check --threads --target wasm32-wasi {repo}/tests/loader/nostd/ok.nox
+check --emit-obj --emit-shared-lib {repo}/tests/loader/nostd/ok.nox
+check --deny-capability bogus {repo}/tests/loader/nostd/ok.nox
+check --deny-capability fs,net {repo}/tests/loader/nostd/ok.nox
+NOX_DENY_CAPABILITY=nope check {repo}/tests/loader/nostd/ok.nox
+check {repo}/tests/loader/missing/main.nox
+NOX_HOME={repo}/tests/loader/home check {repo}/tests/loader/app/main.nox
+NOX_HOME={repo}/tests/loader/home check {repo}/tests/loader/app/second.nox
+@pty check {repo}/tests/loader/nostd/ok.nox
+@pty check {repo}/tests/golden/typecheck_cases/err_adopt_no_expected_type.nox
+@pty NO_COLOR=1 check {repo}/tests/golden/typecheck_cases/err_adopt_no_expected_type.nox
+@pty check {repo}/tests/fixtures/parser_edge/err_fstr_syntax.nox
+
+@pty check {repo}/tests/loader/nostd/long_syntax.nox
+check {repo}/tests/loader/nostd/long_syntax.nox
+check {repo}/tests/loader/nostd/crlf_syntax.nox
+check --release -g {repo}/tests/loader/nostd/ok.nox
+check --specialize f[int]=g0 --specialize f[int]=g1 --specialize f[int]=g2 --specialize f[int]=g3 --specialize f[int]=g4 --specialize f[int]=g5 --specialize f[int]=g6 --specialize f[int]=g7 --specialize f[int]=g8 --specialize f[int]=g9 --specialize f[int]=g10 --specialize f[int]=g11 --specialize f[int]=g12 --specialize f[int]=g13 --specialize f[int]=g14 --specialize f[int]=g15 --specialize f[int]=g16 --specialize f[int]=g17 --specialize f[int]=g18 --specialize f[int]=g19 --specialize f[int]=g20 --specialize f[int]=g21 --specialize f[int]=g22 --specialize f[int]=g23 --specialize f[int]=g24 --specialize f[int]=g25 --specialize f[int]=g26 --specialize f[int]=g27 --specialize f[int]=g28 --specialize f[int]=g29 --specialize f[int]=g30 --specialize f[int]=g31 --specialize f[int]=g32 --specialize f[int]=g33 --specialize f[int]=g34 --specialize f[int]=g35 --specialize f[int]=g36 --specialize f[int]=g37 --specialize f[int]=g38 --specialize f[int]=g39 --specialize f[int]=g40 --specialize f[int]=g41 --specialize f[int]=g42 --specialize f[int]=g43 --specialize f[int]=g44 --specialize f[int]=g45 --specialize f[int]=g46 --specialize f[int]=g47 --specialize f[int]=g48 --specialize f[int]=g49 --specialize f[int]=g50 --specialize f[int]=g51 --specialize f[int]=g52 --specialize f[int]=g53 --specialize f[int]=g54 --specialize f[int]=g55 --specialize f[int]=g56 --specialize f[int]=g57 --specialize f[int]=g58 --specialize f[int]=g59 --specialize f[int]=g60 --specialize f[int]=g61 --specialize f[int]=g62 --specialize f[int]=g63 --specialize f[int]=g64 {repo}/tests/loader/nostd/ok.nox
+check --target ios-arm64 --deny-capability random,dynamic,shm {repo}/tests/loader/nostd/ok.nox
+check {repo}/tests/loader/badjson/main.nox
+check {repo}/tests/loader/badlock/main.nox
+@pty check
+check --threads --asyncify --target wasm32-freestanding {repo}/tests/loader/nostd/ok.nox

@@ -137,6 +137,7 @@ class Ck:
     depth: int
     out: list[int]
     o_code: str
+    o_thrown: bool
     o_msg: list[int]
     why: str
     cv: int
@@ -355,6 +356,7 @@ class Ck:
         self.depth = 0
         self.out = []
         self.o_code = ""
+        self.o_thrown = False
         self.o_msg = []
         self.why = ""
         self.cv = 0
@@ -17677,6 +17679,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
     ck.cur_span = -1
     ck.o_code = ""
     ck.o_msg = []
+    ck.o_thrown = False
     try:
         ck.sig_empty = new_sig(ck, [], [], 4)
         load_module_exports(ck, a)
@@ -17723,6 +17726,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
     except CkErr:
         ck.o_code = ck.err_code
         ck.o_msg = ck.diag_msg
+        ck.o_thrown = True
         return 1
     ck.top_scope = sc_new(ck, -1, False)
     top: Fx = Fx(ck.top_scope, -1, True)
@@ -17941,6 +17945,49 @@ def nox_ck_check() -> int:
     except Exception:
         return -1
 
+# ---- Aşama 5.1a-2 (noxc-nox `check`, köprüsüz K2): Nox modül yükleyicisinin birleştirdiği `Ast` doğrudan denetlenir ----
+# Dönüş: 0 kabul, 1 hata/tanılama, 2 kapsam dışı, -1 iç hata. Ön geçişte fırlatılan hata (Zig `checkModule` hatası) `dcode`'u boş bırakır; gövde tanıları `dcode`dadır.
+def ck_run_ast(a: Ast, body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
+    global CG
+    CG = ck_renew(CG)
+    CG.exp_sl = pk(exp_start, exp_len)
+    try:
+        return check_module(CG, a, pk(body_start, body_len))
+    except Exception:
+        return -1
+
+# `--strict-spawn-shared` (Zig `strict_spawn_shared_mutation`); `ck_renew` korur.
+def ck_set_strict_spawn_shared(v: bool) -> None:
+    CG.strict_spawn_shared = v
+
+def ck_result_code() -> str:
+    return CG.o_code
+
+def ck_result_msg() -> list[int]:
+    out: list[int] = []
+    for b in CG.o_msg:
+        out.append(b)
+    return out
+
+# Sonuç ön geçişte fırlatılan bir hata mı (Zig `checkModule` hatası: `check` yalnız onu basar) yoksa gövde tanılamaları mı.
+def ck_result_thrown() -> bool:
+    return CG.o_thrown
+
+def ck_diag_count() -> int:
+    return len(CG.dcode)
+
+def ck_diag_code(i: int) -> str:
+    return CG.dcode[i]
+
+def ck_diag_msg(i: int) -> list[int]:
+    out: list[int] = []
+    for k in range(CG.dlen[i]):
+        out.append(CG.dbytes[CG.doff[i] + k])
+    return out
+
+def ck_unsupported_why() -> str:
+    return CG.why
+
 # Metin alma: which 0 = sonuç kodu adı, 1 = sonuç iletisi, 2 = i. tanılamanın kodu, 3 = i. tanılamanın iletisi. Dönüş: bayt sayısı (veri `nox_ck_out_buffer`).
 def nox_ck_text(which: int, i: int) -> int:
     ck: Ck = CG
@@ -18127,6 +18174,7 @@ def ck_renew(old: Ck) -> Ck:
     c.cfg_wasm = old.cfg_wasm
     c.cfg_wasm_fs = old.cfg_wasm_fs
     c.cfg_deny_caps = old.cfg_deny_caps
+    c.strict_spawn_shared = old.strict_spawn_shared
     return c
 
 def nox_ck_check_loaded_bridge(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:

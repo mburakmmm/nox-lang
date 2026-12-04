@@ -58,6 +58,8 @@ could not run
 
 ## Notes
 
+- A bare program name is looked up on the **current** `PATH` of the running program (including changes made with `nox.os.set_var`). Before v2.2.187 only the default system directories (`/usr/bin`, `/bin`) were searched on macOS/Linux, so tools installed elsewhere (e.g. Homebrew) were reported as not found.
+
 - `run()` blocks until the program ends and buffers all output in memory.
 - Standard input of the child is empty.
 - To run a command in parallel with other work, `spawn` a task that calls it ([Concurrency](../language/concurrency.md)).

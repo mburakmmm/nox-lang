@@ -32,6 +32,8 @@ TEMPLATES = [
     (os.path.join(ROOT, "selfhost/codegen.nox.in"), os.path.join(ROOT, "selfhost/codegen.nox")),
     # Aşama 5.1a: Nox modül yükleyici (compiler/module_loader.zig portu, noxc-nox).
     (os.path.join(ROOT, "selfhost/loader.nox.in"), os.path.join(ROOT, "selfhost/loader.nox")),
+    # Aşama 5.1a-2: sözdizimi tanısı (compiler/syntax_report.zig portu).
+    (os.path.join(ROOT, "selfhost/syntax_report.nox.in"), os.path.join(ROOT, "selfhost/syntax_report.nox")),
 ]
 
 HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
@@ -109,6 +111,9 @@ def generate(template):
     out = re.sub(r"\{\{SZ:([A-Za-z_.]+)\}\}", sub(sizes, "yapı boyutu"), out)
     out = re.sub(r"\{\{E:([A-Za-z_.]+)\}\}", sub(enums, "enum değeri"), out)
     out = out.replace("{{NONE}}", str(ga.NONE))
+    if "{{TOKEN_NAMES}}" in out:
+        # Aşama 5.1a-2: `TokenKind` adları bildirim sırasıyla (`@tagName` karşılığı; `syntax_report.kindName` varsayılanı).
+        out = out.replace("{{TOKEN_NAMES}}", "[" + ", ".join('"' + n + '"' for n in sorted(kinds, key=lambda k: kinds[k])) + "]")
     if "{{RESERVED_SYMBOLS}}" in out:
         out = out.replace("{{RESERVED_SYMBOLS}}", reserved_symbols_literal())
     if "{{WASM_ABI_NAMES}}" in out:

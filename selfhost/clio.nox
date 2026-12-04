@@ -1,0 +1,50 @@
+# noxc-nox (selfhost Aşama 5): Zig `printErr`/`printOk` karşılığı. Renk kararı süreç başında bir kez verilir (`set_use_color`, Zig `g_use_color`);
+# hata iletileri kırmızı, başarı iletileri yeşil ANSI ile sarılır. Her şey stderr'e gider (Zig `std.debug.print`).
+import nox.os
+import nox.bytes
+
+CLIO_USE_COLOR: bool = False
+
+
+def set_use_color(v: bool) -> None:
+    global CLIO_USE_COLOR
+    CLIO_USE_COLOR = v
+
+
+def use_color() -> bool:
+    return CLIO_USE_COLOR
+
+
+def print_err(msg: str) -> None:
+    if CLIO_USE_COLOR:
+        nox.os.write_stderr("\x1b[31m" + msg + "\x1b[0m")
+    else:
+        nox.os.write_stderr(msg)
+
+
+def print_ok(msg: str) -> None:
+    if CLIO_USE_COLOR:
+        nox.os.write_stderr("\x1b[32m" + msg + "\x1b[0m")
+    else:
+        nox.os.write_stderr(msg)
+
+
+# Renksiz stderr (Zig `std.debug.print`).
+def eprint(msg: str) -> None:
+    nox.os.write_stderr(msg)
+
+
+def eprint_bytes(bs: list[int]) -> None:
+    if len(bs) > 0:
+        nox.os.write_stderr(nox.bytes.str_from_list(bs))
+
+
+# Zig `main`den dönen hata (`error: <Ad>`; ReleaseFast'ta yığın izi yok), çıkış 1.
+def die_error(name: str) -> None:
+    nox.os.write_stderr("error: " + name + "\n")
+    nox.os.exit(1)
+
+
+def fail(msg: str) -> None:
+    print_err(msg)
+    nox.os.exit(1)
