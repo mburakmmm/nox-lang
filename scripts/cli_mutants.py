@@ -10,6 +10,7 @@ Kullanım: scripts/cli_mutants.py [--only <ad>] [-j N]      Çıkış 0: hepsi �
 import argparse
 import concurrent.futures
 import glob
+import time
 import os
 import shutil
 import subprocess
@@ -67,7 +68,20 @@ MUTANTS = [
     ("ck-usage-color", "compile.nox", 'clio.eprint("usage: noxc check', 'clio.print_err("usage: noxc check'),
     ("ck-strict-spawn", "compile.nox", "typecheck.ck_set_strict_spawn_shared(o.strict_spawn_shared)", "typecheck.ck_set_strict_spawn_shared(False)"),
     ("ck-manifest-msg", "compile.nox", '"nox.json could not be read or is invalid ("', '"nox.json could not be read ("'),
-    ("qt-android-mask", "qbe_target.nox", "    if m == MOBILE_ANDROID:\n        return 2", "    if m == MOBILE_ANDROID:\n        return 1"),
+    # `qt-android-mask` (Android maskesi → iOS): `check`te EŞDEĞER (denetleyici yalnız `mobile_mask != none`a bakar); 5.1c'de (mobil kod üretimi) geri eklenecek.
+    # 5.1a-3: paket getirme dalı
+    ("fe-insecure", "fetch.nox", 'raise FetchError("InsecureRepoSchemeRejected")', 'raise FetchError("UnsupportedRepoScheme")'),
+    ("fe-unsupported", "fetch.nox", '        raise FetchError("UnsupportedRepoScheme")\n', '        raise FetchError("GitCommandFailed")\n'),
+    ("fe-sha-len", "fetch.nox", "looks_like_sha: bool = len(ref) >= 7", "looks_like_sha: bool = len(ref) >= 8"),
+    ("fe-sig-required", "fetch.nox", "    if require_signed_commit:\n        verify_commit_signature", "    if False:\n        verify_commit_signature"),
+    ("fe-sig-fallback", "fetch.nox", "git verify-commit failed (the commit may be unsigned", "git verify-commit failed (the commit is unsigned"),
+    ("cmp-locked-sha", "compile.nox", "            if locked.repo == req.repo:\n                fetch_ref = locked.resolved", "            if False:\n                fetch_ref = locked.resolved"),
+    ("cmp-lock-keep", "compile.nox", "    for lp in lock.packages:\n        new_packages.append(lp)", "    for lp in lock.packages:\n        pass"),
+    ("cmp-lock-changed", "compile.nox", "        lock_changed = True", "        lock_changed = False"),
+    ("cmp-fetch-msg", "compile.nox", '"Fetching " + req.alias + " (" + req.repo + "@" + fetch_ref + ")"', '"Fetching " + req.alias + " (" + req.repo + ")"'),
+    ("pg-fail", "progress.nox", 'eprint(" failed\\n")', 'eprint(" fail\\n")'),
+    ("pj-lock-indent", "project.nox", 'out = out + "      \\"alias\\": "', 'out = out + "     \\"alias\\": "'),
+    # `pj-lock-empty` (boş kilit biçimi): `check` yolunda ERİŞİLEMEZ (kilit yalnız getirme sonrası yazılır); 5.2'de (`delete`) geri eklenecek.
     ("pj-lock-required", "project.nox", "                if not (has[0] and has[1] and has[2] and has[3]):", "                if False:"),
 ]
 
@@ -86,7 +100,26 @@ def check_files():
     return out
 
 
-def run_mutant(m, work, files):
+def gate_env():
+    # Mutant ikilisi geçici dizinde: stdlib/runtime'ı kendi konumundan değil depodan bulsun (referans `noxc` da `zig-out` kökünü kullanır).
+    # Bu verilmezse her `check` satırı mutasyondan bağımsız farklanır ve kapı anlamsızlaşır (`null-baseline` bunu yakalar).
+    menv = dict(os.environ)
+    menv["NOX_RESOURCE_DIR"] = os.path.join(ROOT, "zig-out")
+    return menv
+
+
+def prepare_refs(work, files, inner_jobs):
+    """Referans (`noxc`) sonuçları turda değişmez: bir kez hesaplanıp önbelleğe yazılır (her mutant yalnız kendi ikilisini koşar)."""
+    env = gate_env()
+    refs = {"cli": os.path.join(work, "ref-cli.pkl")}
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--ref-cache", refs["cli"], "-j", str(os.cpu_count() or 4)], capture_output=True, env=env)
+    for i, fl in enumerate(CHECK_FLAGS):
+        refs[fl] = os.path.join(work, f"ref-check-{i}.pkl")
+        subprocess.run([sys.executable, os.path.join(ROOT, "scripts/check_diff.py"), "--ref-cache", refs[fl], "--flags=" + fl, "-j", str(os.cpu_count() or 4)] + files, capture_output=True, env=env)
+    return refs
+
+
+def run_mutant(m, work, files, refs, inner_jobs):
     if len(m) == 3:
         name, old, new = m
         fname = "driver.nox"
@@ -94,43 +127,64 @@ def run_mutant(m, work, files):
         name, fname, old, new = m
     src = open(os.path.join(ROOT, "selfhost", fname), encoding="utf-8").read()
     n = src.count(old)
+    if name == "null-baseline":
+        n = 1
     if n != 1:
         return name, "HATA", f"eski metin {fname} içinde {n} kez geçiyor (tam 1 olmalı)"
     d = os.path.join(work, name)
     shutil.copytree(os.path.join(ROOT, "selfhost"), d, ignore=shutil.ignore_patterns("spike", "tests", "*.in"))
-    with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
-        f.write(src.replace(old, new))
-    exe = os.path.join(d, "noxc-nox")
-    b = subprocess.run([STAGE0, "build", "-o", exe, "driver.nox"], cwd=d, capture_output=True, text=True)
-    if b.returncode != 0:
-        return name, "HATA", "derlenemedi: " + ((b.stdout + b.stderr).strip().splitlines() or ["?"])[-1]
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--new", exe], capture_output=True, text=True)
-    if r.returncode != 0:
-        return name, "öldü", "cli_diff: " + (r.stdout.strip().splitlines() or [""])[-1]
-    for fl in CHECK_FLAGS:
-        c = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/check_diff.py"), "--nox", exe, "-j", "4", "--flags=" + fl] + files, capture_output=True, text=True)
-        if c.returncode != 0:
-            return name, "öldü", f"check_diff {fl!r}: " + (c.stdout.strip().splitlines() or [""])[-2]
-    return name, "HAYATTA", "cli_diff + check_diff geçti"
+    try:
+        with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
+            f.write(src.replace(old, new))
+        exe = os.path.join(d, "noxc-nox")
+        # Kapı yalnız davranışa bakar: `-O0` (`clang -O2` derleme süresinin ~%70'i; `cg_mutate` ile aynı ilke).
+        benv = dict(os.environ)
+        benv["NOX_CLANG_EXTRA"] = "-O0"
+        b = subprocess.run([STAGE0, "build", "-o", exe, "driver.nox"], cwd=d, capture_output=True, text=True, env=benv)
+        if b.returncode != 0:
+            return name, "HATA", "derlenemedi: " + ((b.stdout + b.stderr).strip().splitlines() or ["?"])[-1]
+        env = gate_env()
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--new", exe, "--fail-fast", "--ref-cache", refs["cli"], "-j", str(inner_jobs)], capture_output=True, text=True, env=env)
+        if r.returncode != 0:
+            return name, "öldü", "cli_diff: " + (r.stdout.strip().splitlines() or [""])[0]
+        for fl in CHECK_FLAGS:
+            c = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/check_diff.py"), "--nox", exe, "--fail-fast", "--ref-cache", refs[fl], "-j", str(inner_jobs), "--flags=" + fl] + files, capture_output=True, text=True, env=env)
+            if c.returncode != 0:
+                return name, "öldü", f"check_diff {fl!r}: " + (c.stdout.strip().splitlines() or [""])[0]
+        return name, "HAYATTA", "cli_diff + check_diff geçti"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--null", action="store_true", help="yalnız etkisiz mutant (taban) denetimi de koşsun")
+    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="aynı anda derlenen/denetlenen mutant sayısı")
+    ap.add_argument("--inner-jobs", type=int, default=2, help="mutant başına kapı paralelliği")
     a = ap.parse_args()
     if not os.path.exists(BUILD_INFO):
         print("VERDICT: FAIL (selfhost/build_info.nox yok; önce `zig build nightly`)")
         return 1
     sel = [m for m in MUTANTS if not a.only or m[0] == a.only]
+    if a.null or not a.only:
+        # Etkisiz mutant: kapı ancak değişmemiş kopya 0 farkla geçiyorsa anlamlıdır.
+        sel = [("null-baseline", "driver.nox", "import clio\n", "import clio\n")] + sel
     work = tempfile.mkdtemp(prefix="nox-climut-")
     bad = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
             files = check_files()
-            for name, status, info in ex.map(lambda m: run_mutant(m, work, files), sel):
-                print(f"{status:8} {name}: {info}")
-                if status != "öldü":
+            t0 = time.time()
+            refs = prepare_refs(work, files, a.inner_jobs)
+            print(f"referans önbellekleri hazır ({time.time() - t0:.1f} sn)", flush=True)
+            for name, status, info in ex.map(lambda m: run_mutant(m, work, files, refs, a.inner_jobs), sel):
+                print(f"{status:8} {name}: {info}", flush=True)
+                if name == "null-baseline":
+                    if status != "HAYATTA":
+                        bad += 1
+                        print("    TABAN HATASI: değişmemiş kopya kapıdan geçmiyor; sonuçlar anlamsız")
+                elif status != "öldü":
                     bad += 1
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -51,6 +51,13 @@ def detect_use_color() -> bool:
     return nox.terminal.is_tty(2)
 
 
+# `detectLiveProgress`: `TERM=dumb` ise kapalı; aksi halde stderr bir terminalse açık (canlı ilerleme çubuğu).
+def detect_live_progress() -> bool:
+    if env_or_empty("TERM") == "dumb":
+        return False
+    return nox.terminal.is_tty(2)
+
+
 # `detectTurkishLocale`: `LC_ALL`, `LC_MESSAGES`, `LANG` sırasıyla ilk BOŞ OLMAYAN değer "tr" ile (büyük/küçük harf duyarsız) başlıyor mu.
 def detect_turkish_locale() -> bool:
     keys: list[str] = ["LC_ALL", "LC_MESSAGES", "LANG"]
@@ -313,6 +320,7 @@ def run_cli() -> None:
     if sub == "check":
         env: Env = Env()
         env.deny_capabilities = cli.deny_capabilities
+        env.progress_live = detect_live_progress()
         compile.cmd_check(env, rest)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":

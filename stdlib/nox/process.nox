@@ -12,15 +12,15 @@
 #
 # **Bilinçli v1 kapsamı**: `Command.run()` TEK, bloklayan (ama fiber-
 # uyumlu) bir çağrıdır — canlı bir `Process` tutamacı/`kill()`/stdin
-# STREAMING YOK (`set_timeout` DIŞINDA). Ortam değişkenleri İçin AYRI
-# bir `.env()` metodu YOK — çocuk süreç ebeveynin ortamını zaten MİRAS
-# ALIR, bu yüzden `nox.os.set_var(...)` `run()`DAN ÖNCE çağrılması
-# YETERLİDİR. Alt sürecin stdout/stderr'i GÖMÜLÜ bir NUL bayt İçerirse
+# STREAMING YOK (`set_timeout` DIŞINDA). Çocuk süreç ebeveynin ortamını
+# MİRAS ALIR; `.env(ad, değer)` (v2.2.188) yalnız o çocuğa özel değişken
+# ekler/ezer, ebeveyni değiştirmez. Alt sürecin stdout/stderr'i GÖMÜLÜ bir NUL bayt İçerirse
 # (Nox string'leri NUL-sonlandırmalı OLDUĞUNDAN temsil EDİLEMEZ)
 # `ProcessError` fırlatılır — TAMAMEN ikili çıktı üreten süreçler v1
 # kapsamı DIŞI.
 
 extern def nox_process_run_raw(program: str, args: list[str], cwd: str, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_process_run_env_raw(program: str, args: list[str], cwd: str, timeout_ms: int, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_output_ok_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_process_output_status_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_process_output_stdout_raw(h: ptr) -> str from "zig-out/lib/noxrt.o" with_rt
@@ -44,12 +44,14 @@ class Command:
     args: list[str]
     cwd_path: str
     timeout_ms: int
+    env_pairs: list[str]
 
     def __init__(self: Command, program: str) -> None:
         self.program = program
         self.args = []
         self.cwd_path = ""
         self.timeout_ms = 0
+        self.env_pairs = []
 
     def arg(self: Command, v: str) -> Command:
         args: list[str] = self.args
@@ -71,13 +73,26 @@ class Command:
         self.cwd_path = path
         return self
 
+    # Yalnız bu çocuğun ortamında `name=value` (ebeveynin ortamı değişmez; diğer değişkenler miras alınır). Ad boşsa ya da `=`/NUL içeriyorsa, değer NUL içeriyorsa
+    # `ProcessError`. wasm32-freestanding'de host sağlayıcısına iletilir (Node varsayılanı uygular).
+    def env(self: Command, name: str, value: str) -> Command:
+        if len(name) == 0 or name.find("=") >= 0 or name.find("\x00") >= 0:
+            raise ProcessError("invalid environment variable name: " + name)
+        if value.find("\x00") >= 0:
+            raise ProcessError("environment variable value contains a NUL byte: " + name)
+        pairs: list[str] = self.env_pairs
+        pairs.append(name)
+        pairs.append(value)
+        self.env_pairs = pairs
+        return self
+
     # `0` (varsayılan) = zaman aşımı YOK.
     def set_timeout(self: Command, ms: int) -> Command:
         self.timeout_ms = ms
         return self
 
     def run(self: Command) -> Output:
-        h: ptr = nox_process_run_raw(self.program, self.args, self.cwd_path, self.timeout_ms)
+        h: ptr = nox_process_run_env_raw(self.program, self.args, self.cwd_path, self.timeout_ms, self.env_pairs)
         if nox_process_output_ok_raw(h) == 0:
             nox_process_output_free_raw(h)
             raise ProcessError("could not run the process (not found / contains a NUL byte / timed out): " + self.program)

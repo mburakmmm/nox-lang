@@ -1088,6 +1088,32 @@ test "wasm32-freestanding --asyncify: gerçek alt süreç (Node child_process, -
     }
 }
 
+// v2.2.188: `Command.env` wasm32-freestanding'de host sağlayıcısına (`proc.run`un 5. argümanı) iletilir; Node varsayılanı çocuğun ortamına ekler, ebeveyn değişmez.
+test "wasm32-freestanding --asyncify: Command.env çocuğun ortamına host üzerinden geçer" {
+    const allocator = std.testing.allocator;
+    const src =
+        \\import nox.process
+        \\from nox.process import Command, Output
+        \\
+        \\o: Output = Command("node").arg("-e").arg("console.log(process.env.NOX_WASM_ENV + '/' + (process.env.PATH ? 'path' : 'nopath'))").env("NOX_WASM_ENV", "child").run()
+        \\print(o.status, o.stdout)
+        \\
+    ;
+    const outcome = try wasm_helpers.buildAndRunRepeated(allocator, build_options.noxc_path, build_options.runner_path, .freestanding_asyncify, src, &.{"--allow-process"}, 1);
+    switch (outcome) {
+        .tool_missing => return error.SkipZigTest,
+        .rejected, .build_failed => |msg| {
+            defer allocator.free(msg);
+            return error.BuildFailed;
+        },
+        .ran => |r| {
+            defer allocator.free(r.stdout);
+            defer allocator.free(r.stderr);
+            try std.testing.expectEqualStrings("0 child/path\n\n", r.stdout);
+        },
+    }
+}
+
 // v2.0.158 (spec §3.360): `nox.http.serve` WASM\'da bir HOST yeteneğidir: host (Node `node:http`) dinler, istekleri modüle iletir, modül her istek için bir fiber\'da handler\'ı çalıştırır.
 // Sürücü gerçek HTTP istemci istekleri yollar (POST gövdesi/başlıklar, 404, çoklu Set-Cookie, handler\'ın `nox.http.get` ile upstream\'e gitmesi, paralel istekler) ve zarifçe kapatır.
 test "wasm32-freestanding --asyncify: nox.http.serve host sunucusuyla (istek/yanıt, handler içinde fetch, paralel, zarif kapanış)" {

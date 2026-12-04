@@ -15,7 +15,11 @@ import buildopts
 import qbe_target
 from ast_schema import Ast
 from loader import Ld, LoadError, Resolved
-from project import Manifest, ManifestError, Lockfile
+from project import Manifest, ManifestError, Lockfile, LockedPackage
+import fetch
+import progress
+from fetch import FetchError, FetchResult, SigDiag
+from progress import Reporter, Step
 from buildopts import BuildOpts
 from qbe_target import TargetLookup
 from nox.os import OsError
@@ -41,6 +45,8 @@ class Env:
     nox_home: str
     stdlib_dir: str
     deny_capabilities: str
+    allow_insecure_transport: bool
+    progress_live: bool
 
     def __init__(self) -> None:
         self.nox_home = env_get("NOX_HOME")
@@ -49,6 +55,12 @@ class Env:
         root: str = project.resolve_install_root(env_get("NOX_RESOURCE_DIR"), env_has("NOX_RESOURCE_DIR"), nox.os.executable_path())
         self.stdlib_dir = project.stdlib_dir(root)
         self.deny_capabilities = ""
+        # Zig `main`: `NOX_ALLOW_INSECURE_TRANSPORT` boş olmayan bir değerle verilmişse düz-metin depo şemalarına izin; `progress_live` sürücü ayarlar.
+        self.allow_insecure_transport = env_get("NOX_ALLOW_INSECURE_TRANSPORT") != ""
+        self.progress_live = False
+
+    def reporter(self) -> Reporter:
+        return Reporter(self.progress_live)
 
 
 # Ayrıştırılmış kullanıcı modülü (kaynak tamponu ömrü boyunca tutulur).
@@ -123,20 +135,55 @@ def resolve_imports_for_build(env: Env, um: UserModule, path_arg: str) -> Resolv
     except ManifestError as e2:
         clio.fail("nox.lock could not be read or is invalid (" + root + "): " + e2.message + "\n")
     roots: dict[str, str] = {}
+    new_packages: list[LockedPackage] = []
+    for lp in lock.packages:
+        new_packages.append(lp)
+    lock_changed: bool = False
     for req in man.requires:
-        cached: bool = False
+        fetch_ref: str = req.ref
         li: int = project.find_locked(lock, req.alias)
         if li >= 0:
+            locked: LockedPackage = lock.packages[li]
             cache_dir: str = ""
             try:
-                cache_dir = project.cached_dir_for(env.nox_home, lock.packages[li].repo, lock.packages[li].resolved)
+                cache_dir = project.cached_dir_for(env.nox_home, locked.repo, locked.resolved)
             except ManifestError as e3:
                 clio.die_error(e3.message)
             if nox.fs.exists(cache_dir):
                 roots[req.alias] = cache_dir
-                cached = True
-        if not cached:
-            clio.fail("noxc-nox: fetching dependency '" + req.alias + "' (" + req.repo + ") is not implemented yet (selfhost stage 5.1a-3); run 'noxc fetch' first\n")
+                continue
+            # Önbellek kaybolmuş ama kilitli SHA var: hareketli `ref` değil kilitli SHA getirilir (depo değişmediyse).
+            if locked.repo == req.repo:
+                fetch_ref = locked.resolved
+        diag: SigDiag = SigDiag()
+        step: Step = env.reporter().begin("Fetching " + req.alias + " (" + req.repo + "@" + fetch_ref + ")")
+        res: FetchResult = FetchResult("", "")
+        try:
+            res = fetch.fetch_to_cache(env.nox_home, req.repo, fetch_ref, req.require_signed_commit, diag, env.allow_insecure_transport)
+        except FetchError as fe:
+            step.fail()
+            if fe.message == "CommitSignatureRejected":
+                clio.fail("could not fetch the package (alias=" + req.alias + ", repo=" + req.repo + "): commit signature verification failed:\n" + diag.text + "\n")
+            clio.fail("could not fetch the package (alias=" + req.alias + ", repo=" + req.repo + "): " + fe.message + "\n")
+        step.done()
+        roots[req.alias] = res.cache_dir
+        entry: LockedPackage = LockedPackage(req.alias, req.repo, req.ref, res.resolved_sha)
+        found: int = -1
+        for k in range(len(new_packages)):
+            if found < 0 and new_packages[k].alias == req.alias:
+                found = k
+        if found >= 0:
+            new_packages[found] = entry
+        else:
+            new_packages.append(entry)
+        lock_changed = True
+    if lock_changed:
+        nl: Lockfile = Lockfile()
+        nl.packages = new_packages
+        try:
+            project.save_lockfile(root, nl)
+        except ManifestError as e5:
+            clio.die_error(e5.message)
     L.has_roots = True
     L.roots = roots
     L.project_root = root

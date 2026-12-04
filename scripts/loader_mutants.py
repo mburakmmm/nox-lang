@@ -42,6 +42,8 @@ MUTANTS = [
     ("var-decl-class-attr-excluded", 'if sm.n[p2 + 4] < 0 and vnm != "__all__":', 'if vnm != "__all__":'),
 ]
 
+REF_CACHE = [""]
+
 CORPUS = ["tests/loader/**/*.nox", "tests/golden/codegen_cases/*import*.nox", "tests/golden/codegen_cases/*module*.nox", "tests/golden/codegen_cases/from_*.nox",
           "tests/golden/codegen_cases/*class*.nox", "stdlib/nox/*.nox", "examples/**/*.nox"]
 
@@ -59,6 +61,8 @@ def run_mutant(m, work, files):
     name, old, new = m
     src = open(os.path.join(ROOT, "selfhost/loader.nox"), encoding="utf-8").read()
     n = src.count(old)
+    if name == "null-baseline":
+        n = 1
     if n != 1:
         return name, "HATA", f"eski metin {n} kez geçiyor"
     d = os.path.join(work, name)
@@ -66,12 +70,18 @@ def run_mutant(m, work, files):
     with open(os.path.join(d, "loader.nox"), "w", encoding="utf-8") as f:
         f.write(src.replace(old, new))
     exe = os.path.join(d, "loader_dump")
-    b = subprocess.run([STAGE0, "build", "-o", exe, "loader_dump.nox"], cwd=d, capture_output=True, text=True)
-    if b.returncode != 0:
-        return name, "HATA", "derlenemedi: " + (b.stdout + b.stderr).strip().splitlines()[-1]
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/loader_diff.py"), "--nox", exe, "-j", "4"] + files, capture_output=True, text=True)
-    last = (r.stdout.strip().splitlines() or [""])[-2:]
-    return name, ("HAYATTA" if r.returncode == 0 else "öldü"), " | ".join(last)
+    try:
+        # Kapı yalnız davranışa bakar: `-O0` (`cg_mutate`/`cli_mutants` ile aynı ilke).
+        benv = dict(os.environ)
+        benv["NOX_CLANG_EXTRA"] = "-O0"
+        b = subprocess.run([STAGE0, "build", "-o", exe, "loader_dump.nox"], cwd=d, capture_output=True, text=True, env=benv)
+        if b.returncode != 0:
+            return name, "HATA", "derlenemedi: " + (b.stdout + b.stderr).strip().splitlines()[-1]
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/loader_diff.py"), "--nox", exe, "-j", "2", "--fail-fast", "--ref-cache", REF_CACHE[0]] + files, capture_output=True, text=True)
+        last = (r.stdout.strip().splitlines() or [""])[-2:]
+        return name, ("HAYATTA" if r.returncode == 0 else "öldü"), " | ".join(last)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def main():
@@ -80,14 +90,24 @@ def main():
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 4))
     a = ap.parse_args()
     sel = [m for m in MUTANTS if not a.only or m[0] == a.only]
+    if not a.only:
+        # Etkisiz mutant: kapı ancak değişmemiş kopya 0 farkla geçiyorsa anlamlıdır.
+        sel = [("null-baseline", "import nox.fs\n", "import nox.fs\n")] + sel
     files = corpus()
     work = tempfile.mkdtemp(prefix="nox-ldmut-")
+    # Zig dökümleri turda değişmez: bir kez hesaplanır (her mutant yalnız kendi ikilisini koşar).
+    REF_CACHE[0] = os.path.join(work, "ref-loader.pkl")
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts/loader_diff.py"), "--ref-cache", REF_CACHE[0]] + files, capture_output=True)
     bad = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
             for name, status, info in ex.map(lambda m: run_mutant(m, work, files), sel):
-                print(f"{status:8} {name}: {info}")
-                if status != "öldü":
+                print(f"{status:8} {name}: {info}", flush=True)
+                if name == "null-baseline":
+                    if status != "HAYATTA":
+                        bad += 1
+                        print("    TABAN HATASI: değişmemiş kopya kapıdan geçmiyor; sonuçlar anlamsız")
+                elif status != "öldü":
                     bad += 1
     finally:
         shutil.rmtree(work, ignore_errors=True)

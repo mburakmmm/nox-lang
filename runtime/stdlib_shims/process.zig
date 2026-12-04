@@ -189,6 +189,30 @@ export fn nox_process_run_raw(
     cwd: ?[*:0]const u8,
     timeout_ms: i64,
 ) callconv(.c) ?*anyopaque {
+    return runImpl(rt, program, args, cwd, timeout_ms, null);
+}
+
+/// Selfhost Aşama 5.1a-3: `Command.env(k, v)` — `env_pairs` (`list[str]`, `[k0, v0, k1, v1, ...]`) çocuğun ortamında ebeveyn ortamının (anlık görüntü) ÜZERİNE
+/// yazılır; ebeveynin kendi ortamı DEĞİŞMEZ (`noxc`nin `git` çağrılarındaki `GIT_TERMINAL_PROMPT=0` gibi). Program adı yine ebeveynin PATH'inde aranır (Zig `std.process.run` ile aynı).
+export fn nox_process_run_env_raw(
+    rt: ?*anyopaque,
+    program: ?[*:0]const u8,
+    args: ?*anyopaque,
+    cwd: ?[*:0]const u8,
+    timeout_ms: i64,
+    env_pairs: ?*anyopaque,
+) callconv(.c) ?*anyopaque {
+    return runImpl(rt, program, args, cwd, timeout_ms, env_pairs);
+}
+
+fn runImpl(
+    rt: ?*anyopaque,
+    program: ?[*:0]const u8,
+    args: ?*anyopaque,
+    cwd: ?[*:0]const u8,
+    timeout_ms: i64,
+    env_pairs: ?*anyopaque,
+) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const gpa = state.allocator();
     const prog = program orelse return null;
@@ -241,6 +265,22 @@ export fn nox_process_run_raw(
         .write_fd = fds[1],
         .env = snapshotEnv(gpa),
     };
+    if (env_pairs != null) {
+        const pairs = copyStrList(gpa, env_pairs) catch &.{};
+        defer {
+            for (pairs) |s| gpa.free(s);
+            if (pairs.len > 0) gpa.free(pairs);
+        }
+        if (ctx.env) |*m| {
+            var k: usize = 0;
+            while (k + 1 < pairs.len) : (k += 2) {
+                // `Environ.Map.put` geçersiz anahtarı `assert` ile reddeder: boş ya da `=`/NUL içeren ad atlanır (Nox tarafı `ProcessError` verir).
+                const key: []const u8 = pairs[k];
+                if (key.len == 0 or std.mem.indexOfAny(u8, key, "=\x00") != null) continue;
+                m.put(key, pairs[k + 1]) catch {};
+            }
+        }
+    }
 
     const thread = std.Thread.spawn(.{}, workerThreadFn, .{ctx}) catch {
         ctx.destroyOwned();

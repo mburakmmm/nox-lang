@@ -10,6 +10,8 @@ Korpus (`tests/cli/cli_corpus.txt`), satır başına bir çağrı:
   - Satır `@nox-only rc=N [err~METİN] [out~METİN] ::` ile başlarsa çağrı yalnız `noxc-nox` ile çalışır ve bu beklentilere göre denetlenir
     (bilinçli farklar, matris §1: ör. `--frontend zig`). `METİN` tek kelime ya da tırnaklı olabilir.
   - Satır `@pty` ile başlarsa stderr bir sözde terminale bağlanır (renkli `printErr` yolu); ardından `@nox-only` gelebilir.
+  - Satır başında `@tree=<depo-göreli-dizin>` dizini geçici çalışma dizinine kopyalar; `@gitrepo=<ad>:<dizin>[:<etiket>]` oradan sabit yazar/tarihli
+    (deterministik SHA) bir git deposu kurar. Kopyalanan metinlerde `{tmp}` geçici dizinle değişir. İlerleme süreleri (`done (0.4s)`) ` done`a normalleşir.
   - Argümanlarda `{tmp}` geçici çalışma dizini, `{repo}` depo kökü ile değiştirilir.
 
 Kullanım:
@@ -20,6 +22,10 @@ Kullanım:
 import argparse
 import hashlib
 import os
+import pickle
+import threading
+import concurrent.futures
+import re
 import shlex
 import shutil
 import subprocess
@@ -36,7 +42,8 @@ INHERIT = ("PATH", "TMPDIR", "ZIG_GLOBAL_CACHE_DIR", "NOX_RESOURCE_DIR")
 
 
 class Case:
-    def __init__(self, lineno, env, argv, nox_only=None, pty=False):
+    def __init__(self, lineno, env, argv, nox_only=None, pty=False, setup=None):
+        self.setup = setup or []  # [("tree", src) | ("gitrepo", name, src, tag)]
         self.pty = pty  # stderr bir sözde terminale bağlı (renk/ilerleme yolu)
         self.lineno = lineno
         self.env = env
@@ -63,9 +70,19 @@ def parse_corpus(path):
                 continue
             nox_only = None
             use_pty = False
+            setup = []
             if line.startswith("@pty"):
                 use_pty = True
                 line = line[len("@pty"):].strip()
+            while line.startswith("@tree=") or line.startswith("@gitrepo="):
+                tok, _, rest = line.partition(" ")
+                if tok.startswith("@tree="):
+                    setup.append(("tree", tok[len("@tree="):]))
+                else:
+                    parts = tok[len("@gitrepo="):].split(":")
+                    setup.append(("gitrepo", parts[0], parts[1], parts[2] if len(parts) > 2 else ""))
+                line = rest.strip()
+
             if line.startswith("@nox-only"):
                 head, sep, tail = line.partition("::")
                 if not sep:
@@ -88,54 +105,98 @@ def parse_corpus(path):
             while toks and "=" in toks[0] and not toks[0].startswith("-") and toks[0].split("=", 1)[0].isupper():
                 k, v = toks.pop(0).split("=", 1)
                 env[k] = v
-            cases.append(Case(i, env, toks, nox_only, use_pty))
+            cases.append(Case(i, env, toks, nox_only, use_pty, setup))
     return cases
 
 
-def snapshot(d):
+def snapshot(d, tmp=None):
     out = {}
     for base, dirs, files in os.walk(d):
-        dirs[:] = [x for x in dirs if x not in (".home",)]
+        dirs[:] = [x for x in dirs if x not in (".home", ".git")]
         for fn in files:
             p = os.path.join(base, fn)
             rel = os.path.relpath(p, d)
             try:
                 with open(p, "rb") as fh:
-                    out[rel] = hashlib.sha256(fh.read()).hexdigest()
+                    data = fh.read()
+                if tmp:
+                    data = data.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
+                out[rel] = hashlib.sha256(data).hexdigest()
             except OSError:
                 out[rel] = "?"
     return out
 
 
 def run_with_pty_stderr(argv, cwd, env):
-    """stdout boru, stderr sözde terminal (`isatty(2)` doğru): `printErr` renk yolu. Terminalin satır sonu çevirisi (`\\n`→`\\r\\n`) geri alınır."""
+    """stdout boru, stderr sözde terminal (`isatty(2)` doğru): `printErr` renk yolu. Terminalin satır sonu çevirisi (`\\n`→`\\r\\n`) geri alınır.
+    macOS'ta yan uç kapanınca okunmamış veri düşebildiğinden (paralel koşuda gözlendi) yan uç süreç bitene dek ebeveynde açık tutulur; ana uç çocuk
+    çalışırken `select` ile okunur ve sonunda boşaltılır."""
     import pty
+    import select
     master, slave = pty.openpty()
+    chunks = []
     try:
         p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=slave)
-        os.close(slave)
-        slave = -1
-        chunks = []
+        out_box = []
+        th = threading.Thread(target=lambda: out_box.append(p.stdout.read()))
+        th.start()
         while True:
-            try:
-                b = os.read(master, 65536)
-            except OSError:
+            r, _, _ = select.select([master], [], [], 0.02)
+            if r:
+                chunks.append(os.read(master, 65536))
+                continue
+            if p.poll() is not None:
+                while select.select([master], [], [], 0.05)[0]:
+                    chunks.append(os.read(master, 65536))
                 break
-            if not b:
-                break
-            chunks.append(b)
-        so = p.stdout.read()
+        th.join()
         rc = p.wait(timeout=TIMEOUT_S)
-        return rc, so, b"".join(chunks).replace(b"\r\n", b"\n")
+        return rc, (out_box[0] if out_box else b""), b"".join(chunks).replace(b"\r\n", b"\n")
     finally:
-        if slave >= 0:
-            os.close(slave)
+        os.close(slave)
         os.close(master)
+
+
+GIT_FIXED = {"GIT_AUTHOR_NAME": "nox", "GIT_AUTHOR_EMAIL": "nox@example.invalid", "GIT_COMMITTER_NAME": "nox", "GIT_COMMITTER_EMAIL": "nox@example.invalid",
+             "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+0000", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+0000", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+
+def copy_tree(src, dst, tmp):
+    """`src` içeriğini `dst`ye kopyalar; metin dosyalarında `{tmp}` geçici dizinle değiştirilir."""
+    for base, dirs, files in os.walk(src):
+        rel = os.path.relpath(base, src)
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        for fn in files:
+            with open(os.path.join(base, fn), "rb") as fh:
+                data = fh.read()
+            with open(os.path.join(dst, rel, fn), "wb") as fh:
+                fh.write(data.replace(b"{tmp}", tmp.encode()))
+
+
+def apply_setup(case, tmp):
+    for st in case.setup:
+        if st[0] == "tree":
+            copy_tree(os.path.join(ROOT, st[1]), tmp, tmp)
+        else:
+            _, name, src, tag = st
+            d = os.path.join(tmp, name)
+            copy_tree(os.path.join(ROOT, src), d, tmp)
+            genv = dict(os.environ)
+            genv.update(GIT_FIXED)
+            for argv in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "fixture"]):
+                subprocess.run(argv, cwd=d, env=genv, check=True, capture_output=True)
+            if tag:
+                subprocess.run(["git", "tag", tag], cwd=d, env=genv, check=True, capture_output=True)
+
+
+# İlerleme satırlarının süresi (`done (0.4s)`) zamanlamaya bağlıdır: karşılaştırmadan önce ` done` olarak normalleştirilir (100 ms eşiği dahil).
+DURATION_RE = re.compile(rb" done \((?:\d+\.\d+s|\d+m \d\ds)\)")
 
 
 def run_one(binary, case):
     tmp = tempfile.mkdtemp(prefix="nox-clidiff-")
     try:
+        apply_setup(case, tmp)
         home = os.path.join(tmp, ".home")
         os.makedirs(home)
         env = {k: os.environ[k] for k in INHERIT if k in os.environ}
@@ -151,9 +212,10 @@ def run_one(binary, case):
                 rc, so, se = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
             rc, so, se = "timeout", b"", b""
-        files = snapshot(tmp)
+        files = snapshot(tmp, tmp)
 
         def norm(b):
+            b = DURATION_RE.sub(b" done", b)
             return b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}
@@ -198,33 +260,73 @@ def check_nox_only(new, exp, verbose):
     return bad
 
 
-def run_corpus(cases, ref_bin, new_bin, only, verbose, quiet=False):
+def load_ref_cache(path, cases, ref_bin, jobs):
+    """Referans (`noxc`) sonuçları mutantlar arasında değişmez: bir kez hesaplanıp `path`e yazılır, sonraki çağrılar dosyadan okur."""
+    if path and os.path.exists(path):
+        with open(path, "rb") as fh:
+            return pickle.load(fh)
+    plain = [c for c in cases if c.nox_only is None]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+        res = dict(zip([c.lineno for c in plain], ex.map(lambda c: run_one(ref_bin, c), plain)))
+    if path:
+        with open(path, "wb") as fh:
+            pickle.dump(res, fh)
+    return res
+
+
+def eval_case(c, ref_bin, new_bin, ref_cache, verbose):
+    """Bir satırı değerlendirir: (fark var mı, basılacak satırlar)."""
+    out = []
+    new = run_one(new_bin, c)
+    if c.nox_only is not None:
+        bad = check_nox_only(new, c.nox_only, False)
+        if bad:
+            return True, [f"FARK  L{c.lineno} [{c.label()}] (@nox-only): {'; '.join(bad)}"]
+        return False, ([f"ok    L{c.lineno} [{c.label()}] (@nox-only)"] if verbose else [])
+    ref = ref_cache[c.lineno] if ref_cache is not None and c.lineno in ref_cache else run_one(ref_bin, c)
+    if ref["rc"] == "timeout" or new["rc"] == "timeout":
+        return True, [f"FARK  L{c.lineno} [{c.label()}]: zaman aşımı"]
+    d = [k for k in ("rc", "stdout", "stderr", "files") if ref[k] != new[k]]
+    if d:
+        out.append(f"FARK  L{c.lineno} [{c.label()}]: {','.join(d)}")
+        if verbose:
+            for key in d:
+                r, n = ref[key], new[key]
+                if isinstance(r, bytes):
+                    out.append(f"    {key}: ref={show(r)!r}\n    {' ' * len(key)}  new={show(n)!r}")
+                else:
+                    out.append(f"    {key}: ref={r!r} new={n!r}")
+        return True, out
+    return False, ([f"ok    L{c.lineno} [{c.label()}]"] if verbose else [])
+
+
+# Paralel (`jobs`); `fail_fast`: ilk farkta kalan satırlar başlatılmaz (mutant turu). Çıktı satır sırasıyla basılır.
+def run_corpus(cases, ref_bin, new_bin, only, verbose, quiet=False, jobs=1, fail_fast=False, ref_cache=None):
     sel = [c for c in cases if not only or c.command() in only]
+    results = {}
+    stop = threading.Event()
+
+    def task(c):
+        if stop.is_set():
+            return None
+        r = eval_case(c, ref_bin, new_bin, ref_cache, verbose)
+        if r[0] and fail_fast:
+            stop.set()
+        return r
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        for c, r in zip(sel, ex.map(task, sel)):
+            results[c.lineno] = r
     fails = 0
     for c in sel:
-        new = run_one(new_bin, c)
-        if c.nox_only is not None:
-            bad = check_nox_only(new, c.nox_only, verbose)
-            if bad:
-                fails += 1
-                if not quiet:
-                    print(f"FARK  L{c.lineno} [{c.label()}] (@nox-only): {'; '.join(bad)}")
-            elif verbose:
-                print(f"ok    L{c.lineno} [{c.label()}] (@nox-only)")
+        r = results.get(c.lineno)
+        if r is None:
             continue
-        ref = run_one(ref_bin, c)
-        if ref["rc"] == "timeout" or new["rc"] == "timeout":
+        if r[0]:
             fails += 1
-            if not quiet:
-                print(f"FARK  L{c.lineno} [{c.label()}]: zaman aşımı")
-            continue
-        d = compare(ref, new, c, verbose)
-        if d:
-            fails += 1
-            if not quiet:
-                print(f"FARK  L{c.lineno} [{c.label()}]: {','.join(d)}")
-        elif verbose:
-            print(f"ok    L{c.lineno} [{c.label()}]")
+        if not quiet:
+            for line in r[1]:
+                print(line)
     return len(sel), fails
 
 
@@ -260,6 +362,9 @@ def main():
     ap.add_argument("--corpus", default=DEFAULT_CORPUS)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("-j", type=int, default=os.cpu_count() or 4, help="paralel çağrı sayısı")
+    ap.add_argument("--fail-fast", action="store_true", help="ilk farkta dur (mutant turu)")
+    ap.add_argument("--ref-cache", default="", help="referans sonuçları önbelleği (yoksa yazılır, varsa okunur)")
     a = ap.parse_args()
     cases = parse_corpus(a.corpus)
     for b in ([a.ref] if a.selftest else [a.ref, a.new]):
@@ -271,7 +376,8 @@ def main():
         print("VERDICT: " + ("PASS" if ok else "FAIL") + " (cli_diff selftest)")
         return 0 if ok else 1
     only = set(x for x in a.only.split(",") if x)
-    n, f = run_corpus(cases, a.ref, a.new, only, a.verbose)
+    ref_cache = load_ref_cache(a.ref_cache, cases, a.ref, a.j) if a.ref_cache else None
+    n, f = run_corpus(cases, a.ref, a.new, only, a.verbose, jobs=a.j, fail_fast=a.fail_fast, ref_cache=ref_cache)
     if n == 0:
         print("VERDICT: FAIL (seçilen satır yok)")
         return 1

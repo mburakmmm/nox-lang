@@ -1,0 +1,148 @@
+# noxc-nox (selfhost Aşama 5.1a-3): `compiler/pkg/fetch.zig`nin Nox karşılığı (ELLE yazılmıştır): `git` alt sürecine dayanan paket getirme + SHA ile
+# anahtarlanmış önbellek (`$NOX_HOME/pkg/mod/<temiz repo>/<sha>`). `nox.lock`a dokunmaz (çağıranın işi). Hata adları Zig hata adlarıdır
+# (`GitCommandFailed`, `InsecureRepoSchemeRejected`, `UnsupportedRepoScheme`, `CommitSignatureRejected`, `InvalidResolvedSha`, `FileNotFound`).
+# Her `git` çağrısı ebeveynin ortamı + `GIT_TERMINAL_PROMPT=0` ile çalışır (Zig `buildGitChildEnv`; etkileşimli kimlik istemi asla beklenmez).
+import nox.fs
+import nox.crypto
+import nox.strings
+import project
+from nox.fs import FsError
+from nox.process import Command, Output, ProcessError
+from project import ManifestError
+
+
+class FetchError(Exception):
+    pass
+
+
+class FetchResult:
+    resolved_sha: str
+    cache_dir: str
+
+    def __init__(self, sha: str, cache_dir: str) -> None:
+        self.resolved_sha = sha
+        self.cache_dir = cache_dir
+
+
+# `verifyCommitSignature`ın git tanılaması (`signature_diagnostic`).
+class SigDiag:
+    text: str
+
+    def __init__(self) -> None:
+        self.text = ""
+
+
+def is_all_hex(s: str) -> bool:
+    return project.is_all_hex(s)
+
+
+SECURE_SCHEMES: list[str] = ["https://", "ssh://", "file://"]
+INSECURE_SCHEMES: list[str] = ["http://", "git://"]
+
+
+# Zig `resolveCloneUrl`: bilinen şifreli şemalar aynen; düz-metin şemalar yalnız açık izinle; başka şema reddedilir; mutlak yol aynen; aksi halde `https://` öneki.
+def resolve_clone_url(repo: str, allow_insecure: bool) -> str:
+    if repo.find("://") >= 0:
+        for sch in SECURE_SCHEMES:
+            if repo.startswith(sch):
+                return repo
+        for sch2 in INSECURE_SCHEMES:
+            if repo.startswith(sch2):
+                if allow_insecure:
+                    return repo
+                raise FetchError("InsecureRepoSchemeRejected")
+        raise FetchError("UnsupportedRepoScheme")
+    if repo.startswith("/"):
+        return repo
+    return "https://" + repo
+
+
+# Zig `runGit`: başarısızsa `GitCommandFailed`; program başlatılamazsa (`git` yok) `FileNotFound`. Dönüş stdout.
+def run_git(args: list[str], cwd: str) -> str:
+    out: Output = Output(0, "", "")
+    try:
+        c: Command = Command("git").arg_list(args).env("GIT_TERMINAL_PROMPT", "0")
+        if cwd != "":
+            c = c.set_cwd(cwd)
+        out = c.run()
+    except ProcessError as e:
+        raise FetchError("FileNotFound")
+    if out.status != 0:
+        raise FetchError("GitCommandFailed")
+    return out.stdout
+
+
+# Zig `verifyCommitSignature`.
+def verify_commit_signature(staging_dir: str, sha: str, diag: SigDiag) -> None:
+    out: Output = Output(0, "", "")
+    try:
+        out = Command("git").arg("-C").arg(staging_dir).arg("verify-commit").arg(sha).env("GIT_TERMINAL_PROMPT", "0").run()
+    except ProcessError as e:
+        raise FetchError("FileNotFound")
+    if out.status != 0:
+        if len(out.stderr) > 0:
+            diag.text = out.stderr
+        else:
+            diag.text = "git verify-commit failed (the commit may be unsigned, the signer may not be among the trusted keys, or 'gpg' may not be installed)"
+        raise FetchError("CommitSignatureRejected")
+
+
+def cached_dir_for(nox_home: str, repo: str, sha: str) -> str:
+    try:
+        return project.cached_dir_for(nox_home, repo, sha)
+    except ManifestError as e:
+        raise FetchError(e.message)
+    return ""
+
+
+# `{x}` biçiminde (öndeki sıfırlar yok) rastgele 64 bitlik ek.
+def random_suffix() -> str:
+    h: str = nox.crypto.secure_random_hex(8)
+    i: int = 0
+    while i < len(h) - 1 and h[i] == "0":
+        i = i + 1
+    return h[i:len(h)]
+
+
+def trim_ws(s: str) -> str:
+    return s.strip(" \t\r\n")
+
+
+def parent_dir(p: str) -> str:
+    return project.dirname(p)
+
+
+# Zig `fetchToCache`.
+def fetch_to_cache(nox_home: str, repo: str, ref: str, require_signed_commit: bool, diag: SigDiag, allow_insecure: bool) -> FetchResult:
+    if len(ref) == 40 and is_all_hex(ref):
+        cd0: str = cached_dir_for(nox_home, repo, ref)
+        if nox.fs.exists(cd0):
+            return FetchResult(ref, cd0)
+    clone_url: str = resolve_clone_url(repo, allow_insecure)
+    staging_dir: str = nox_home + "/pkg/tmp/stage-" + random_suffix()
+    try:
+        nox.fs.create_dir_all(parent_dir(staging_dir))
+    except FsError as e:
+        raise FetchError("AccessDenied")
+    looks_like_sha: bool = len(ref) >= 7 and is_all_hex(ref)
+    if looks_like_sha:
+        run_git(["clone", clone_url, staging_dir], "")
+        run_git(["checkout", ref], staging_dir)
+    else:
+        run_git(["clone", "--depth", "1", "--branch", ref, clone_url, staging_dir], "")
+    resolved: str = trim_ws(run_git(["rev-parse", "HEAD"], staging_dir))
+    if require_signed_commit:
+        verify_commit_signature(staging_dir, resolved, diag)
+    cache_dir: str = cached_dir_for(nox_home, repo, resolved)
+    if nox.fs.exists(cache_dir):
+        try:
+            nox.fs.remove_dir_all(staging_dir)
+        except FsError as e2:
+            pass
+    else:
+        try:
+            nox.fs.create_dir_all(parent_dir(cache_dir))
+            nox.fs.rename(staging_dir, cache_dir)
+        except FsError as e3:
+            raise FetchError("RenameAcrossMountPoints")
+    return FetchResult(resolved, cache_dir)

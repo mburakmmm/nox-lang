@@ -6502,6 +6502,12 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 if (builtin.os.tag == .windows) try clang_argv.appendSlice(a, &.{ "-target", "x86_64-w64-windows-gnu" });
             },
         }
+        // v2.2.188: `NOX_CLANG_EXTRA` (yalnız ölçüm/geliştirme; `--selfhost-obj` yoluyla aynı) masaüstü LLVM yolunda da uygulanır — ör. mutant turları `-O0` ile
+        // derler (`noxc-nox` derlemesinin ~%70'i `clang -O2`). Ortam değişkeni yoksa davranış değişmez.
+        if (std.c.getenv("NOX_CLANG_EXTRA")) |extra| {
+            var it = std.mem.tokenizeScalar(u8, std.mem.span(extra), ' ');
+            while (it.next()) |tok| try clang_argv.append(a, tok);
+        }
         // Bağlayıcı görünürlük bayrağı HEDEFİN biçimine göre seçilir (ana makineninki değil): PE/ELF `--gc-sections`, Mach-O `-dead_strip`.
         if (cross) |ht| {
             try clang_argv.append(a, if (ht.is_windows) "-Wl,--gc-sections" else if (std.mem.endsWith(u8, ht.zig_triple, "macos")) "-Wl,-dead_strip" else "-Wl,--gc-sections");

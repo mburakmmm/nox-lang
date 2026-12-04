@@ -51,3 +51,5 @@ Plan ve takip listesi: `project/noxc-nightly-selfhost-plani-2026-11.md`. Bu dizi
 Modül yükleyici (5.1a-1): `loader.nox` ÜRETİLMİŞTİR (`loader.nox.in` + `scripts/gen_selfhost_parser.py`); `project.nox` elle yazılmıştır. `ast_schema.nox` artık `cp_<Tür>` derin kopyalayıcılarını da içerir. `loader_dump.nox` yalnız parite aracıdır (K5, `noxc-nox`a girmez). Doğrulama: `python3 scripts/loader_diff.py --build`, `python3 scripts/loader_mutants.py`; paket fikstürleri `tests/loader/` (`home/` = önbellekli `NOX_HOME`).
 
 `check` (5.1a-2): `compile.nox` (ortak ön yüz hattı), `syntax_report.nox` (ÜRETİLMİŞ; `syntax_report.nox.in`), `buildopts.nox`, `qbe_target.nox`, `clio.nox` elle yazılmıştır. Doğrulama: `python3 scripts/check_diff.py [--flags "..."]`, `python3 scripts/cli_mutants.py`.
+
+Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

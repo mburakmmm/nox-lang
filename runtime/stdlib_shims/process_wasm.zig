@@ -22,6 +22,30 @@ const Out = struct {
 };
 
 export fn nox_process_run_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64) callconv(.c) ?*anyopaque {
+    return runImpl(rt, program, args, cwd, timeout_ms, null);
+}
+
+/// v2.2.188 `Command.env`: çiftler (`[k0, v0, ...]`) isteğin `headers` alanında NUL ayraçlı (`k0\0v0\0k1\0v1`) taşınır; host sağlayıcısı (`proc.run`un 5. argümanı) bunları
+/// çocuğun ortamına ebeveynin ortamının üzerine ekler (Node `nodeProcess`: `spawn(..., { env: { ...process.env, ...env } })`).
+export fn nox_process_run_env_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    return runImpl(rt, program, args, cwd, timeout_ms, env_pairs);
+}
+
+fn joinNul(out: *std.ArrayListUnmanaged(u8), list: ?*anyopaque) bool {
+    const a = list orelse return true;
+    const bytes: [*]u8 = @ptrCast(a);
+    const count: usize = @intCast(@as(*align(1) i64, @ptrCast(bytes)).*);
+    var i: usize = 0;
+    while (i < count) : (i += 1) {
+        const addr: usize = @intCast(@as(u64, @bitCast(@as(*align(1) i64, @ptrCast(abi_layout.listData(bytes) + FIELD_SLOT_SIZE * i)).*)));
+        const p: [*:0]const u8 = @ptrFromInt(addr);
+        if (i > 0) out.append(gpa, 0) catch return false;
+        out.appendSlice(gpa, str_mod.nox_str_slice(p)) catch return false;
+    }
+    return true;
+}
+
+fn runImpl(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) ?*anyopaque {
     _ = rt;
     const out = gpa.create(Out) catch return null;
     out.* = .{};
@@ -31,19 +55,12 @@ export fn nox_process_run_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*
     // Argümanlar NUL ile ayrılır (Nox `str` değerleri NUL içeremez).
     var joined: std.ArrayListUnmanaged(u8) = .empty;
     defer joined.deinit(gpa);
-    if (args) |a| {
-        const bytes: [*]u8 = @ptrCast(a);
-        const count: usize = @intCast(@as(*align(1) i64, @ptrCast(bytes)).*);
-        var i: usize = 0;
-        while (i < count) : (i += 1) {
-            const addr: usize = @intCast(@as(u64, @bitCast(@as(*align(1) i64, @ptrCast(abi_layout.listData(bytes) + FIELD_SLOT_SIZE * i)).*)));
-            const p: [*:0]const u8 = @ptrFromInt(addr);
-            if (i > 0) joined.append(gpa, 0) catch return out;
-            joined.appendSlice(gpa, str_mod.nox_str_slice(p)) catch return out;
-        }
-    }
+    if (!joinNul(&joined, args)) return out;
+    var env_text: std.ArrayListUnmanaged(u8) = .empty;
+    defer env_text.deinit(gpa);
+    if (!joinNul(&env_text, env_pairs)) return out;
     const cwd_s: []const u8 = if (cwd) |c| str_mod.nox_str_slice(c) else "";
-    const req = fetch.submit(.{ .kind = .proc_run, .method = prog, .url = cwd_s, .body = joined.items, .timeout_ms = timeout_ms }, false) orelse return out;
+    const req = fetch.submit(.{ .kind = .proc_run, .method = prog, .url = cwd_s, .body = joined.items, .headers_text = env_text.items, .timeout_ms = timeout_ms }, false) orelse return out;
     const resp = fetch.waitFor(req) orelse return out;
     defer fetch.responseFree(resp);
     if (!resp.ok) return out;

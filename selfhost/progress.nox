@@ -1,0 +1,182 @@
+# noxc-nox (selfhost Aşama 5.1a-3): `compiler/pkg/progress.zig`nin Nox karşılığı (ELLE yazılmıştır). Kullanıcıya dönük ilerleme çıktısı (stderr):
+#   * `Step`: `==> Building foo ...` yazar, iş bitince AYNI satırın sonuna ` done (4.5s)` ekler (100 ms altı süre yazılmaz).
+#   * `Download`: `[=====>    ] 52%  10.3 MB / 19.8 MB  4.1 MB/s  eta 2s` çubuğu; `live` (stderr TTY, TERM != dumb) değilse çizilmez.
+# Zaman `nox.time.monotonic_ns` (Zig `Io.Timestamp.now(.awake)`).
+import nox.os
+import nox.time
+
+KB: int = 1024
+MB: int = 1048576
+GB: int = 1073741824
+REDRAW_INTERVAL_NS: int = 100000000
+SHOW_DURATION_NS: int = 100000000
+NS_PER_S: int = 1000000000
+NS_PER_MS: int = 1000000
+
+
+def now_ns() -> int:
+    return nox.time.monotonic_ns()
+
+
+def eprint(s: str) -> None:
+    nox.os.write_stderr(s)
+
+
+def fmt1(x: float) -> str:
+    return f"{x:.1f}"
+
+
+# Zig `formatBytes`: "1.5 KB" / "1023 B".
+def format_bytes(n: int) -> str:
+    f: float = float(n)
+    if n >= GB:
+        return fmt1(f / float(GB)) + " GB"
+    if n >= MB:
+        return fmt1(f / float(MB)) + " MB"
+    if n >= KB:
+        return fmt1(f / float(KB)) + " KB"
+    return str(n) + " B"
+
+
+# Zig `formatDuration`: "4.8s" ya da "1m 05s".
+def format_duration(ns: int) -> str:
+    clamped: int = ns
+    if clamped < 0:
+        clamped = 0
+    secs: float = float(clamped) / float(NS_PER_S)
+    if secs < 60.0:
+        return fmt1(secs) + "s"
+    total: int = int(secs)
+    sec: int = total % 60
+    pad: str = str(sec)
+    if sec < 10:
+        pad = "0" + pad
+    return str(total // 60) + "m " + pad + "s"
+
+
+# Zig `formatRate`: "4.1 MB/s"; süre sıfırsa "-".
+def format_rate(nbytes: int, elapsed_ns: int) -> str:
+    if elapsed_ns <= 0:
+        return "-"
+    per_s: float = float(nbytes) / (float(elapsed_ns) / float(NS_PER_S))
+    return format_bytes(int(per_s)) + "/s"
+
+
+def pad_left(s: str, width: int) -> str:
+    out: str = s
+    while len(out) < width:
+        out = " " + out
+    return out
+
+
+# Zig `renderBar`.
+def render_bar(received: int, total: int, has_total: bool, elapsed_ns: int, width: int) -> str:
+    rate: str = "-"
+    if elapsed_ns >= 250 * NS_PER_MS:
+        rate = format_rate(received, elapsed_ns)
+    if has_total and total > 0:
+        frac: float = float(received) / float(total)
+        if frac > 1.0:
+            frac = 1.0
+        filled: int = int(frac * float(width))
+        out: str = "["
+        for i in range(width):
+            if i < filled:
+                out = out + "="
+            elif i == filled and received < total:
+                out = out + ">"
+            else:
+                out = out + " "
+        out = out + "] " + pad_left(str(int(frac * 100.0)), 3) + "%  " + format_bytes(received) + " / " + format_bytes(total) + "  " + rate
+        if elapsed_ns >= 500 * NS_PER_MS and received > 0 and received < total:
+            remaining: float = float(total - received)
+            per_s: float = float(received) / (float(elapsed_ns) / float(NS_PER_S))
+            if per_s > 0.0:
+                eta_ns: int = int(remaining / per_s * float(NS_PER_S))
+                out = out + "  eta " + format_duration(eta_ns)
+        return out
+    return format_bytes(received) + "  " + rate
+
+
+class Reporter:
+    live: bool
+
+    def __init__(self, live: bool) -> None:
+        self.live = live
+
+    # `==> <mesaj> ...` (satır açık kalır).
+    def begin(self, msg: str) -> Step:
+        eprint("==> " + msg + " ...")
+        return Step(self, now_ns())
+
+    def info(self, msg: str) -> None:
+        eprint("==> " + msg + "\n")
+
+
+class Step:
+    r: Reporter
+    start_ns: int
+
+    def __init__(self, r: Reporter, start_ns: int) -> None:
+        self.r = r
+        self.start_ns = start_ns
+
+    def done(self) -> None:
+        elapsed: int = now_ns() - self.start_ns
+        if elapsed >= SHOW_DURATION_NS:
+            eprint(" done (" + format_duration(elapsed) + ")\n")
+        else:
+            eprint(" done\n")
+
+    def done_as(self, text: str) -> None:
+        eprint(" " + text + "\n")
+
+    def fail(self) -> None:
+        eprint(" failed\n")
+
+
+class Download:
+    r: Reporter
+    total: int
+    has_total: bool
+    received: int
+    start_ns: int
+    last_draw_ns: int
+    drew: bool
+
+    def __init__(self, r: Reporter, label: str, total: int, has_total: bool) -> None:
+        if has_total:
+            eprint("==> Downloading " + label + " (" + format_bytes(total) + ")\n")
+        else:
+            eprint("==> Downloading " + label + "\n")
+        self.r = r
+        self.total = total
+        self.has_total = has_total
+        self.received = 0
+        self.start_ns = now_ns()
+        self.last_draw_ns = 0
+        self.drew = False
+
+    def advance(self, n: int) -> None:
+        self.received = self.received + n
+        if not self.r.live:
+            return
+        now: int = now_ns()
+        if self.drew and now - self.last_draw_ns < REDRAW_INTERVAL_NS:
+            return
+        self.last_draw_ns = now
+        self.drew = True
+        eprint("\r\x1b[2K    " + render_bar(self.received, self.total, self.has_total, now - self.start_ns, 24))
+
+    def abort(self) -> None:
+        self.clear_live()
+
+    def finish(self) -> None:
+        self.clear_live()
+        elapsed: int = now_ns() - self.start_ns
+        eprint("    " + format_bytes(self.received) + " in " + format_duration(elapsed) + " (" + format_rate(self.received, elapsed) + ")\n")
+
+    def clear_live(self) -> None:
+        if self.drew:
+            eprint("\r\x1b[2K")
+            self.drew = False

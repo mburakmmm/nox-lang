@@ -11,6 +11,8 @@ import argparse
 import concurrent.futures
 import glob
 import os
+import pickle
+import threading
 import subprocess
 import sys
 import tempfile
@@ -44,12 +46,14 @@ def run(argv, env, cwd):
     return p.returncode, p.stdout, p.stderr
 
 
-def one(path, env):
+def one(path, env, ref_cache=None, stop=None):
     cwd = ROOT
-    z = run([ZIG, "ast", "--full", "--resolved", path], env, cwd)
+    if stop is not None and stop.is_set():
+        return path, "skip", None, None
+    z = ref_cache[path] if ref_cache is not None and path in ref_cache else run([ZIG, "ast", "--full", "--resolved", path], env, cwd)
     n = run([NOX, path], env, cwd)
-    if b"is not implemented yet (selfhost stage 5.1a-3)" in n[2]:
-        return path, "skip-fetch", z, n
+    if z != n and stop is not None:
+        stop.set()
     if z == n:
         return path, "ok", z, n
     return path, "diff", z, n
@@ -72,6 +76,8 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--nox", default=None, help="karşılaştırılacak Nox ikilisi (varsayılan zig-out/nightly/loader_dump; mutant turu)")
+    ap.add_argument("--fail-fast", action="store_true", help="ilk farkta dur (mutant turu)")
+    ap.add_argument("--ref-cache", default="", help="Zig dökümleri önbelleği (yoksa yazılır, varsa okunur)")
     a = ap.parse_args()
     global NOX
     if a.nox:
@@ -84,9 +90,20 @@ def main():
     home = tempfile.mkdtemp(prefix="nox-loaderdiff-")
     env = {k: os.environ[k] for k in ("PATH", "TMPDIR") if k in os.environ}
     env.update({"HOME": home, "NOX_HOME": os.environ.get("LOADER_DIFF_NOX_HOME", os.path.join(ROOT, "tests/loader/home")), "NOX_RESOURCE_DIR": os.path.join(ROOT, "zig-out"), "LANG": "C"})
-    counts = {"ok": 0, "diff": 0, "skip-fetch": 0}
+    ref_cache = None
+    if a.ref_cache:
+        if os.path.exists(a.ref_cache):
+            with open(a.ref_cache, "rb") as fh:
+                ref_cache = pickle.load(fh)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
+                ref_cache = dict(zip(files, ex.map(lambda f: run([ZIG, "ast", "--full", "--resolved", f], env, ROOT), files)))
+            with open(a.ref_cache, "wb") as fh:
+                pickle.dump(ref_cache, fh)
+    stop = threading.Event() if a.fail_fast else None
+    counts = {"ok": 0, "diff": 0, "skip": 0}
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
-        for path, st, z, n in ex.map(lambda f: one(f, env), files):
+        for path, st, z, n in ex.map(lambda f: one(f, env, ref_cache, stop), files):
             counts[st] += 1
             rel = os.path.relpath(path, ROOT)
             if st == "diff":
@@ -98,7 +115,7 @@ def main():
             elif a.verbose:
                 print(f"{st:11} {rel}")
     total = len(files)
-    print(f"ok={counts['ok']} fark={counts['diff']} atlanan(getirme)={counts['skip-fetch']} / {total}")
+    print(f"ok={counts['ok']} fark={counts['diff']} / {total}")
     print(f"VERDICT: {'PASS' if counts['diff'] == 0 and counts['ok'] > 0 else 'FAIL'} (loader_diff)")
     return 0 if counts["diff"] == 0 and counts["ok"] > 0 else 1
 

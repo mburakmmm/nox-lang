@@ -52,19 +52,19 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
   - Tanı çıktısı birebir: korpus 355+ tanı, `ck_deny_diff` matrisi `noxc-nox` ile.
   - **Ölçüm (2026-12-04) ve alt dilimler.** Zig hattı: dosya → Zig parser → `module_loader` birleştirmesi (core.nox koşulsuz + içe aktarılan modüllerin üst düzey adları `seg_..._ad` ile yeniden adlandırılıp kullanıcı gövdesinden ÖNCE eklenir; paket takma adı kanonikleştirme, paket-göreli içe aktarma `__nox_pkg_P__m`, `__all__` → exports, `from M import VAR` takma değişkenleri, kapsam-farkındalı gölgeleme `shadowedMap`) → `ast_flat.encodeModule` → Nox denetleyici. Nox `Ast` tek kaynak tamponuna bağlı (`src`), bu yüzden köprüsüz hatta her içe aktarılan dosya ayrı ayrıştırılır, yerinde yeniden adlandırılır ve kullanıcı `Ast`ine **şemadan üretilmiş derin kopya** ile taşınır (dizeler `sb`ye; Zig gibi yalnız kullanıcı modülünün ifade span'leri tutulur).
     - **5.1a-1:** [x] v2.2.186 (loader_diff 1900+ dosya 0 fark + paket fikstürleri `tests/loader`; mutant turu). `gen_selfhost_ast.py` → `c_<Tür>` derin kopyalayıcı (Ast → Ast); `selfhost/loader.nox` (çözümleme sırası, rename, `__all__`, takma değişkenler, paket kuralları; `module_loader.zig` tam yüzeyi). Kapı: `noxc ast --full --resolved <dosya>` (Zig birleşik modül dökümü) ↔ Nox birleşik `Ast` dökümü bayt-birebir (`scripts/loader_diff.py`: golden korpus + stdlib + proje/paket fikstürleri) + mutantlar.
-    - **5.1a-2:** [x] v2.2.187 `noxc-nox check` (check_diff 1990 dosya × 11 bayrak kümesi 0 fark; `nox.process` PATH düzeltmesi). Kalan: getirme dalı → 5.1a-3. (`project.nox` 5.1a-1'de geldi: manifest/kilit/kök/önbellek yolu) `syntax_report` Nox'a (içe aktarılan ve kullanıcı dosyasında sözdizimi tanısı), `resolveImportsForBuild`in getirme dalı (fetch/git, nox.lock yazımı) ve (`nox.json`, kaynak dizinleri, kilit/alias kökleri) Nox'a; `noxc-nox check` tüm bayraklarıyla (denetleyici `2 = kapsam dışı` dönerse açık hata, Zig'e düşüş yok). Kapı: `cli_diff --only check`, tanı korpusu, `ck_deny_diff` matrisi `noxc-nox` ile.
+    - **5.1a-2:** [x] v2.2.187 `noxc-nox check` (check_diff 1990 dosya × 11 bayrak kümesi 0 fark; `nox.process` PATH düzeltmesi). **5.1a-3** [x] v2.2.188: getirme dalı (fetch/progress/nox.lock), `Command.env`; `check` tamam. (`project.nox` 5.1a-1'de geldi: manifest/kilit/kök/önbellek yolu) `syntax_report` Nox'a (içe aktarılan ve kullanıcı dosyasında sözdizimi tanısı), `resolveImportsForBuild`in getirme dalı (fetch/git, nox.lock yazımı) ve (`nox.json`, kaynak dizinleri, kilit/alias kökleri) Nox'a; `noxc-nox check` tüm bayraklarıyla (denetleyici `2 = kapsam dışı` dönerse açık hata, Zig'e düşüş yok). Kapı: `cli_diff --only check`, tanı korpusu, `ck_deny_diff` matrisi `noxc-nox` ile.
     - Risk: yığın derinliği (noxc-nightly 256 MiB yığında koşuyor); düğüm numarası sırası Zig kodlamasından farklı olabilir (5.1b IR paritesinde ölçülür).
 - **5.1b build/run (hosted):**
   - `.ssa`/`.ll` yazma, `qbe`/`clang`/`cc` çağrısı, `noxrt.o` bağlama.
   - `--backend`, `-o`, `--emit-*`, `--release`, run önbelleği (`pkg/run_cache`), `run` + `runAndWait` (çıkış kodu/sinyal aktarımı).
   - Kapı: `cg_e2e.py` 675 golden program iki backend'de `noxc-nox` ile.
-- **5.1c Hedefler:**
+- **5.1c Hedefler:** (mutant notu: `cli_mutants` `qt-android-mask` burada geri eklenir — `check`te eşdeğerdi)
   - `--target` (masaüstü/mobil/wasm/freestanding), `--lib`/`--lib-split`/`--host-abi`, `-g`, sandbox (`sandbox.zig`), `wasm_link`/`wasm_compiler`, `host_adapt`, `qbe_target`.
   - Kapı: `mobile_target_test`, `freestanding_build_test`, `host_abi_test`, `desktop_lib_emit_test`, `wasm*` testleri `NOXC_BIN=noxc-nox` ile.
 - **5.1d Araç komutları:**
   - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
   - Kapı: ilgili `tests/cli/*_test.zig`.
-- **5.2 Paket sistemi:**
+- **5.2 Paket sistemi:** (mutant notu: `pj-lock-empty` (`delete` sonrası boş `nox.lock`) burada geri eklenir — `check`te erişilemezdi)
   - `fetch/update/add/delete/install/uninstall/list/refresh/cache/search/publish/login/logout/whoami`, kilit dosyası, kimlik bilgileri, ilerleme göstergesi.
   - Kapı: `install_test`, `noxpkg_auth_smoke.py`, yerel kayıt sunucusuna karşı uçtan uca.
 - **5.3 Yükseltme/imza/SBOM:**

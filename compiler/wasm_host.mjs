@@ -598,7 +598,7 @@ export function browserTcp({ url, token = null, WebSocket: WS = globalThis.WebSo
 }
 
 /**
- * Alt süreç (kind 13, `process_wasm.zig`): `proc.run(program, args, cwd, timeoutMs) -> Promise<{ status, stdout, stderr }>` sağlayıcısı. Node için varsayılan: `nodeProcess()`
+ * Alt süreç (kind 13, `process_wasm.zig`): `proc.run(program, args, cwd, timeoutMs, env) -> Promise<{ status, stdout, stderr }>` sağlayıcısı (`env`: yalnız bu çocuğa eklenecek değişkenler, v2.2.188). Node için varsayılan: `nodeProcess()`
  * (`child_process.spawn`, KABUKSUZ: argümanlar kabuk yorumundan geçmez). Yetenek açıkça verilmedikçe kapalıdır.
  */
 async function doProc(req, proc) {
@@ -607,7 +607,12 @@ async function doProc(req, proc) {
   if (!proc) return err('process capability is not available in this host');
   try {
     const args = req.body.length === 0 ? [] : new TextDecoder().decode(req.body).split('\0');
-    const r = await proc.run(req.method, args, req.url, req.arg);
+    // v2.2.188 `Command.env`: `headers` NUL ayraçlı ad/değer çiftleri (boşsa ek ortam yok); sağlayıcının 5. argümanı.
+    const envText = typeof req.headers === 'string' ? req.headers : new TextDecoder().decode(req.headers);
+    const parts = envText.length === 0 ? [] : envText.split('\0');
+    const env = {};
+    for (let i = 0; i + 1 < parts.length; i += 2) env[parts[i]] = parts[i + 1];
+    const r = await proc.run(req.method, args, req.url, req.arg, env);
     return { id: req.id, status: r.status, errorKind: -1, headers: r.stderr, body: r.stdout };
   } catch (e) {
     return err(e);
@@ -618,9 +623,11 @@ async function doProc(req, proc) {
 export async function nodeProcess({ maxOutputBytes = 16 * 1024 * 1024 } = {}) {
   const cp = await import('node:child_process');
   return {
-    run: (program, args, cwd, timeoutMs) =>
+    run: (program, args, cwd, timeoutMs, env) =>
       new Promise((resolve, reject) => {
-        const child = cp.spawn(program, args, { cwd: cwd || undefined, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+        const opts = { cwd: cwd || undefined, stdio: ['ignore', 'pipe', 'pipe'], shell: false };
+        if (env && Object.keys(env).length > 0) opts.env = { ...process.env, ...env };
+        const child = cp.spawn(program, args, opts);
         const out = [];
         const errc = [];
         let timedOut = false;

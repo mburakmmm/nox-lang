@@ -1,0 +1,29 @@
+import nox.os
+from nox.os import OsError
+from nox.process import Command, Output, ProcessError
+
+# v2.2.188: `Command.env(ad, değer)` yalnız çocuğun ortamını değiştirir; ebeveyn değişmez, diğer değişkenler miras alınır, var olan değişken ezilir.
+nox.os.set_var("NOX_ENV_KEEP", "parent")
+nox.os.set_var("NOX_ENV_OVER", "parent")
+windows: bool = False
+try:
+    windows = nox.os.getenv("OS") == "Windows_NT"
+except OsError as e:
+    windows = False
+if windows:
+    o: Output = Command("cmd").arg("/c").arg("echo %NOX_ENV_NEW% %NOX_ENV_KEEP% %NOX_ENV_OVER%").env("NOX_ENV_NEW", "child").env("NOX_ENV_OVER", "child2").run()
+    print(o.status, o.stdout.strip())
+else:
+    o2: Output = Command("sh").arg("-c").arg("echo $NOX_ENV_NEW $NOX_ENV_KEEP $NOX_ENV_OVER").env("NOX_ENV_NEW", "child").env("NOX_ENV_OVER", "child2").run()
+    print(o2.status, o2.stdout.strip())
+try:
+    nox.os.getenv("NOX_ENV_NEW")
+    print("leaked")
+except OsError as e2:
+    print("parent unchanged")
+print(nox.os.getenv("NOX_ENV_OVER"))
+try:
+    Command("sh").env("A=B", "x")
+    print("accepted")
+except ProcessError as e3:
+    print("rejected")

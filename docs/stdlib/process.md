@@ -21,6 +21,7 @@ A builder: every setter returns the same `Command`, so calls chain.
 | `arg(v)` | appends one argument |
 | `arg_list(xs)` | appends several arguments from a `list[str]` |
 | `set_cwd(path)` | runs the program in a different working directory |
+| `env(name, value)` | sets an environment variable for this child only (the parent's environment is unchanged; other variables are inherited). An empty name or one containing `=` raises `ProcessError` |
 | `set_timeout(ms)` | kills the program if it runs longer than `ms` milliseconds (`0` means no limit) |
 | `run()` | runs it **synchronously** and returns an `Output` |
 

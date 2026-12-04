@@ -113,3 +113,16 @@ check {repo}/tests/loader/badjson/main.nox
 check {repo}/tests/loader/badlock/main.nox
 @pty check
 check --threads --asyncify --target wasm32-freestanding {repo}/tests/loader/nostd/ok.nox
+
+# --- 5.1a-3: check'in paket getirme dalı (git; yerel, deterministik fikstür deposu; ilerleme süreleri normalleşir) ---
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_branch check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1:v1 @tree=tests/cli/fetch/proj_tag check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_locked check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_shortsha check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_keep check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_signed check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_badref check {tmp}/main.nox
+@tree=tests/cli/fetch/proj_insecure check {tmp}/main.nox
+@tree=tests/cli/fetch/proj_unsupported check {tmp}/main.nox
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_branch TERM=dumb check {tmp}/main.nox
+@pty @gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_badref check {tmp}/main.nox

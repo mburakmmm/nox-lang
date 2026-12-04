@@ -378,3 +378,67 @@ def resolve_install_root(override: str, has_override: bool, exe_path: str) -> st
 
 def stdlib_dir(install_root: str) -> str:
     return install_root + "/lib/nox/stdlib"
+
+
+# Zig `std.json` dize kodlaması (`escape_unicode = false`): `\\`, `"` ve 0x00-0x1F kaçışlanır (`\b \f \n \r \t`, diğerleri `\u00xx`); UTF-8 aynen.
+def json_string(s: str) -> str:
+    out: list[int] = [34]
+    hexd: str = "0123456789abcdef"
+    for i in range(nox.strings.byte_len(s)):
+        c: int = nox.strings.byte_at(s, i)
+        if c == 92:
+            out.append(92)
+            out.append(92)
+        elif c == 34:
+            out.append(92)
+            out.append(34)
+        elif c == 8:
+            out.append(92)
+            out.append(98)
+        elif c == 12:
+            out.append(92)
+            out.append(102)
+        elif c == 10:
+            out.append(92)
+            out.append(110)
+        elif c == 13:
+            out.append(92)
+            out.append(114)
+        elif c == 9:
+            out.append(92)
+            out.append(116)
+        elif c < 32:
+            for b in [92, 117, 48, 48]:
+                out.append(b)
+            out.append(nox.strings.byte_at(hexd, c >> 4))
+            out.append(nox.strings.byte_at(hexd, c & 15))
+        else:
+            out.append(c)
+    out.append(34)
+    return nox.bytes.str_from_list(out)
+
+
+# Zig `saveLockfile`: `std.json.Stringify.valueAlloc(lock, .{ .whitespace = .indent_2 })` biçimi (sonda satır sonu yok).
+def lockfile_json(lf: Lockfile) -> str:
+    if len(lf.packages) == 0:
+        return "{\n  \"packages\": []\n}"
+    out: str = "{\n  \"packages\": [\n"
+    for i in range(len(lf.packages)):
+        p: LockedPackage = lf.packages[i]
+        out = out + "    {\n"
+        out = out + "      \"alias\": " + json_string(p.alias) + ",\n"
+        out = out + "      \"repo\": " + json_string(p.repo) + ",\n"
+        out = out + "      \"ref\": " + json_string(p.ref) + ",\n"
+        out = out + "      \"resolved\": " + json_string(p.resolved) + "\n"
+        out = out + "    }"
+        if i + 1 < len(lf.packages):
+            out = out + ","
+        out = out + "\n"
+    return out + "  ]\n}"
+
+
+def save_lockfile(dir_path: str, lf: Lockfile) -> None:
+    try:
+        nox.fs.write_string(dir_path + "/nox.lock", lockfile_json(lf))
+    except FsError as e:
+        raise ManifestError("AccessDenied")
