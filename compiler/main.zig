@@ -1344,6 +1344,10 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var cg_target: ?qbe_target.HostedTargetInfo = null;
     // 4.10c: `--freestanding` (profil; QBE, `nox_runtime_init_freestanding`).
     var cg_free = false;
+    // 4.12: `--time` — yalnız kod üretimi süreleri (Zig `frontend.emit` / Nox `cg_bridge.emit`; denetim hariç), toplam ms.
+    var cg_time = false;
+    var t_zig_ns: i96 = 0;
+    var t_nox_ns: i96 = 0;
     var cg_module_name: ?[]const u8 = null;
     var fi: usize = 1;
     while (fi < rest.len) {
@@ -1362,6 +1366,9 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             fi += 1;
         } else if (std.mem.eql(u8, arg, "-g")) {
             cg_debug = true;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--time")) {
+            cg_time = true;
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--freestanding")) {
             cg_free = true;
@@ -1480,6 +1487,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
                     emit_opts.lib_split = lib_kind >= 2;
                     emit_opts.host_abi = ho;
                 }
+                const tz0 = std.Io.Timestamp.now(io, .awake).nanoseconds;
+                defer t_zig_ns += std.Io.Timestamp.now(io, .awake).nanoseconds - tz0;
                 break :blk frontend.emit(aa, zmod, &z_an, cfg, emit_opts, .{}) catch {
                     zig_err += 1;
                     if (list) try out.print("ZIG_ERR {s}\n", .{path});
@@ -1519,11 +1528,13 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             nox_opts.host_user_stmts = user_mod.body.len;
         }
         // 4.4c-2: `explain` Nox kip 3 (yol `<file>` etiketiyle; kullanıcı deyim sayısı prelude sınırını verir).
+        const tn0 = std.Io.Timestamp.now(io, .awake).nanoseconds;
         const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, nox_opts)) catch |err| {
             nox_err += 1;
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
             continue;
         };
+        t_nox_ns += std.Io.Timestamp.now(io, .awake).nanoseconds - tn0;
         const nox_text: []const u8 = switch (res) {
             .unsupported => |why| {
                 unsupported += 1;
@@ -1576,6 +1587,12 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     try out.print("cg-diff: {s} backend={t} total={d} matched={d} diff={d} unsupported={d} nox_err={d} zig_err={d} skipped={d}", .{ sub, backend, total, matched, diff, unsupported, nox_err, zig_err, skipped });
     if (per_fn) try out.print(" fn_zig={d} fn_nox={d} fn_matched={d} fn_diff={d} fn_extra={d} header_diff={d} decl_diff={d} data_diff={d}", .{ fs.zig_fns, fs.nox_fns, fs.matched, fs.diff, fs.extra, @intFromBool(!fs.header_ok), fs.decl_diff, fs.data_diff });
     if (expects.items.len > 0) try out.print(" missing={d}", .{missing});
+    if (cg_time) {
+        const zms = @divTrunc(t_zig_ns, 1_000_000);
+        const nms = @divTrunc(t_nox_ns, 1_000_000);
+        const ratio_x100: i96 = if (t_zig_ns > 0) @divTrunc(t_nox_ns * 100, t_zig_ns) else 0;
+        try out.print(" zig_emit_ms={d} nox_emit_ms={d} ratio_x100={d}", .{ zms, nms, ratio_x100 });
+    }
     try out.writeAll("\n");
     if (show_why) {
         var it = why_hist.iterator();

@@ -30868,3 +30868,6 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 
 ### 3.614 v2.2.182 — selfhost Aşama 4: ekosistem korpusu (2026-12-04)
 - **Dil davranışı değişmedi.** `nox-packages` 1020 dosya iki backend'de Nox/Zig kod üreteci tam modül özdeş. İstisna yayılımında boşaltılan `finally` gövdelerinin bırakma kümesi ve tüketen klonların üretim sırası Zig ile hizalandı.
+
+### 3.615 v2.2.183 — selfhost Aşama 4.12: kod üretici performansı (2026-12-04)
+- **Dil davranışı değişmedi.** Nox kod üreteci öğeleri Zig üretim sırasıyla üretir ve doğrusal aramalar önbellek/kümelerle değiştirildi; kod üretimi süresi Zig'in 1.67–1.90 katı (hedef ≤ 2×), tepe bellek eşit. Üretilen IR değişmedi (bayt-birebir parite).

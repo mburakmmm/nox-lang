@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.183] - 2026-12-04
+
+### Değişenler
+- **Selfhost Aşama 4.12: Nox kod üretecinin derleme performansı Zig'in ≤ 2 katında (önce 4.5–8.3×).** Ölçüm `cg-diff ir --time` (yalnız kod üretimi; denetim hariç): cg_main + golden QBE 1.74×, LLVM 1.90×; `selfhost.nox` (`--lib-split`, LLVM) 1.67×. Tepe RSS iki kod üreteciyle aynı (küçük programlar 51–77 MB, `selfhost.nox` ~3.7 GB; bellek denetleyici/çalışma zamanınca belirleniyor).
+  - Nox öğeleri artık doğrudan Zig `generateModule` sırasıyla üretir (trampolinler → sınıf başına metodlar + sınıf makinesi → dispatch → globals → işlevler → `$main` → liste yardımcıları → kuyruklar → klonlar); 4.11b'nin parça yeniden dizme / sabit yeniden numaralandırma geçişi olağan durumda hiç çalışmaz. Ölü `$main` declare aralığı mantığı (`mdl_*`) kaldırıldı.
+  - Doğrusal aramalar yerine önbellek/küme: `sym_str`/`str_sym` önbellekleri, declare dizini (`Map2`), tanımlı semboller kümesi (`def_has`), LLVM alloca dizini (geçici numarasına göre), ayrılmış sembol kümesi, `module_uses` sonucu; soğuk bloklar baştan ayrı arabelleğe yazılır (bayt bayt taşıma yok); `mangle_non_ascii` sembol tablosu ASCII ise çıktıyı taramaz.
+- Parite değişmedi: tam korpus, ekosistem, kütüphane/host-ABI/-g/hedef kipleri birebir; sabit nokta korunur. `cg-diff ir --time`.
+
 ## [2.2.182] - 2026-12-04
 
 ### Eklenenler

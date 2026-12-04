@@ -11,7 +11,7 @@
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list
-from typecheck import Ck, Map2, ck_current, m2_get, m2_put, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
+from typecheck import Ck, Map2, ck_current, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
 
@@ -252,9 +252,17 @@ class Cg:
     hoist_active: bool
     hoisted: list[u8]
     cold: list[u8]
+    cold_stack: list[list[u8]]
     fn_saved: list[u8]
     # LLVM `llvm_alloca_ptrs` (dst -> alloca ptr kaydı; işlev başına sıfırlanır).
     alloca_k: list[str]
+    alloca_m: Map2
+    alloca_nt: int
+    def_set: Map2
+    def_n: int
+    rsv: dict[str, bool]
+    mu_body: int
+    mu: list[int]
     alloca_v: list[str]
     # `Codegen.mem_tag` (LLVM TBAA eki): 0 yok, 1 list_len, 2 list_elem, 3 list_data.
     mem_tag: int
@@ -281,11 +289,10 @@ class Cg:
     decl_lines: list[str]
     # 4.11b: declare kayıt anahtarı (en erken Zig parçası; `reg_key`).
     decl_key: list[int]
-    # Tur C: `$main`in declare'leri `[mdl_lo, mdl_hi)` aralığında. Zig işlevleri `$main`den ÖNCE üretir (ilk çağrı sitesinin imzası kazanır):
-    # işlevler üretilirken (`mdl_skip`) bu aralık görünmez; yazımda işlevlerce yeniden bildirilen ad aralıktan düşer.
-    mdl_lo: int
-    mdl_hi: int
-    mdl_skip: bool
+    decl_m: Map2
+    sym_of: dict[str, int]
+    sym_txt: list[str]
+    sym_txt_ok: list[bool]
     defined: list[str]
     # 4.2 tip düzeni: tip havuzları (`ElemHeapInfo`/`DictInfo`/`FuncSigInfo`/paylaşılan `TypeInfo`), sınıf tablosu (`Codegen.classes`; ad -> `cis` indeksi
     # `ci_map`te, anahtar (0, SymbolId)), düz enum / kalıtım / döngüsel sınıf kümeleri, `list_release_queue` (+ görülenler) ve `in_class_release`.
@@ -355,6 +362,8 @@ class Cg:
     ch_sn: list[int]
     ch_fn: list[int]
     cpos_name: list[str]
+    cls_order: list[int]
+    cls_ok: bool
     # 4.9: kütüphane kipleri (`EmitOptions.library_mode`/`lib_split`/`host_abi`; köprü bayrakları 2/4/8).
     lib_mode: bool
     lib_split: bool
@@ -606,6 +615,14 @@ class Cg:
         self.cold = []
         self.fn_saved = []
         self.alloca_k = []
+        self.alloca_m = Map2()
+        self.alloca_nt = 0
+        self.def_set = Map2()
+        self.def_n = 0
+        self.rsv = {}
+        self.mu_body = -1
+        self.mu = [-1, -1]
+        self.cold_stack = []
         self.alloca_v = []
         self.mem_tag = 0
         self.cur_label = ""
@@ -624,9 +641,10 @@ class Cg:
         self.decl_names = []
         self.decl_lines = []
         self.decl_key = []
-        self.mdl_lo = 0
-        self.mdl_hi = 0
-        self.mdl_skip = False
+        self.decl_m = Map2()
+        self.sym_of = {}
+        self.sym_txt = []
+        self.sym_txt_ok = []
         self.defined = []
         self.tis = []
         self.ehs = []
@@ -685,6 +703,8 @@ class Cg:
         self.ch_sn = []
         self.ch_fn = []
         self.cpos_name = []
+        self.cls_order = []
+        self.cls_ok = False
         self.lib_mode = False
         self.lib_split = False
         self.habi = False
@@ -1062,7 +1082,27 @@ def wasm_call_line(cg: Cg, dst: str, dst_qt: int, sig: str, callee: str, args: s
 def mn(cg: Cg) -> bool:
     return cg.backend == BK_LLVM or cg.mn_qbe
 
+def tmp_num(name: str) -> int:
+    if len(name) < 3 or name[0] != "%" or name[1] != "t":
+        return -1
+    v: int = 0
+    for i in range(2, len(name)):
+        c: int = ord(name[i])
+        if c < 48 or c > 57:
+            return -1
+        v = v * 10 + c - 48
+    return v
+
 def alloca_ptr(cg: Cg, name: str) -> str:
+    tn: int = tmp_num(name)
+    if tn >= 0:
+        e: int = m2_get(cg.alloca_m, 0, tn)
+        if e < 0:
+            return ""
+        return cg.alloca_v[cg.alloca_m.vv[e]]
+    # Geçici olmayan adla kayıtlı alloca yoksa (olağan durum) aramaya gerek yok.
+    if cg.alloca_nt == 0:
+        return ""
     i: int = len(cg.alloca_k) - 1
     while i >= 0:
         if cg.alloca_k[i] == name:
@@ -1081,16 +1121,11 @@ def ll_operand(cg: Cg, t: str) -> str:
         # wasm32: yalnız ADRESİ alınan çalışma zamanı sembolü (ör. `TaskLocal` bırakma geri çağrısı) tablodaki imzasıyla bir kez bildirilir.
         sym: str = t[1:]
         osig: str = wasm_entry(cg, sym)
-        if osig != "" and str_in(cg.decl_names, sym):
-            # Zig'de en erken kayıt sırası: anahtar minimuma çekilir (bkz. `ll_ensure_declared`).
-            di: int = len(cg.decl_names)
-            while di > 0:
-                di = di - 1
-                if cg.decl_names[di] == sym:
-                    dk: int = reg_key(cg)
-                    if dk < cg.decl_key[di]:
-                        cg.decl_key[di] = dk
-                    break
+        odi: int = -1
+        if osig != "":
+            odi = decl_index(cg, sym)
+        if odi >= 0:
+            decl_touch(cg, odi)
         elif osig != "" and rc_get(cg.fn_fd, str_sym(cg, sym)) < 0:
             ops: str = ""
             opp: str = wasm_params(osig)
@@ -1098,9 +1133,7 @@ def ll_operand(cg: Cg, t: str) -> str:
                 if i != 0:
                     ops = ops + ", "
                 ops = ops + wasm_class_type(opp[i])
-            cg.decl_names.append(sym)
-            cg.decl_lines.append("declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
-            cg.decl_key.append(reg_key(cg))
+            decl_add(cg, sym, "declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
         return "ptrtoint (ptr @" + sym + " to i64)"
     if len(t) > 2 and t[0] == "d" and t[1] == "_":
         num: str = t[2:]
@@ -1127,6 +1160,8 @@ def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
     alv: list[str] = []
     cg.alloca_k = alk
     cg.alloca_v = alv
+    cg.alloca_m = Map2()
+    cg.alloca_nt = 0
     cg.ret_qt = ret_qt
     name: str = ll_global(name_text)
     cg.defined.append(name)
@@ -1154,12 +1189,19 @@ def func_header_end(cg: Cg) -> None:
     cg.out = body
     cg.hoisted = hz
     cg.cold = cd
+    cst: list[list[u8]] = []
+    cg.cold_stack = cst
     cg.hoist_active = True
 
 # `Codegen.flushHoistedAllocs`: soğuk bloklar kapanış `}`ten önce, taşınan alloc satırları gövdenin başına.
 def flush_hoisted(cg: Cg) -> None:
     if not cg.hoist_active:
         return
+    # Kapatılmamış soğuk blok (`stash_cold` çağrılmadı): metni Zig'deki gibi yerinde kalır.
+    while len(cg.cold_stack) > 0:
+        rest: list[u8] = cg.out
+        cg.out = cg.cold_stack.pop()
+        u8_extend(cg.out, rest)
     if len(cg.cold) > 0:
         cg.out.pop()
         cg.out.pop()
@@ -1185,10 +1227,23 @@ def u8_extend(dst: list[u8], src: list[u8]) -> None:
     nox_u8list_extend_from_bytes(dst, q, n)
 
 # `beginCold`/`stashCold`: `begin`den şimdiki konuma kadarki metin (hata bloğu) soğuk bloklara taşınır (işlev dışında yerinde kalır).
+# 4.12: gövde arabelleği etkinken soğuk blok baştan ayrı bir arabelleğe yazılır (sonradan bayt bayt taşıma yok); işaret `COLD_SWAP + derinlik`.
+COLD_SWAP: int = 1152921504606846976
+
 def begin_cold(cg: Cg) -> int:
-    return len(cg.out)
+    if not cg.hoist_active:
+        return len(cg.out)
+    cg.cold_stack.append(cg.out)
+    nb: list[u8] = []
+    cg.out = nb
+    return COLD_SWAP + len(cg.cold_stack)
 
 def stash_cold(cg: Cg, begin: int) -> None:
+    if begin >= COLD_SWAP:
+        buf: list[u8] = cg.out
+        cg.out = cg.cold_stack.pop()
+        u8_extend(cg.cold, buf)
+        return
     if not cg.hoist_active:
         return
     n: int = len(cg.out)
@@ -1268,6 +1323,9 @@ CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge", "eq", "ne", "eq
 CMP_TY: list[str] = ["double", "double", "double", "double", "double", "double", "i32", "i32", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i64", "i64", "i64", "i64"]
 
 def ll_cmp_index(mnemonic: str) -> int:
+    # Karşılaştırma mnemonikleri `c` ile başlar ve tümü en az 4 karakterdir: diğerlerini taramadan ele.
+    if len(mnemonic) < 4 or mnemonic[0] != "c":
+        return -1
     for i in range(len(CMP_MN)):
         if CMP_MN[i] == mnemonic:
             return i
@@ -1596,38 +1654,38 @@ def alloc(cg: Cg, dst: str, size: int, n: int) -> None:
         w(cg, l2)
     cg.alloca_k.append(dst)
     cg.alloca_v.append(p)
+    tn: int = tmp_num(dst)
+    if tn >= 0:
+        m2_put(cg.alloca_m, 0, tn, len(cg.alloca_v) - 1)
+    else:
+        cg.alloca_nt = cg.alloca_nt + 1
+
+# 4.12: declare dizini (`(0, sembol)` -> `decl_names` indeksi); öğeler Zig sırasıyla üretildiğinden ad başına tek kayıt.
+def decl_index(cg: Cg, name: str) -> int:
+    e: int = m2_get(cg.decl_m, 0, str_sym(cg, name))
+    if e < 0:
+        return -1
+    return cg.decl_m.vv[e]
 
 def ll_declared(cg: Cg, name: str) -> bool:
-    for i in range(len(cg.decl_names)):
-        if cg.mdl_skip and i >= cg.mdl_lo and i < cg.mdl_hi:
-            continue
-        if cg.decl_names[i] == name:
-            return True
-    return False
+    return decl_index(cg, name) >= 0
 
-# `$main` aralığındaki declare, aynı ad aralıktan sonra (işlevlerce) yeniden bildirildiyse yazılmaz.
-def decl_shadowed(cg: Cg, i: int) -> bool:
-    if i < cg.mdl_lo or i >= cg.mdl_hi:
-        return False
-    for j in range(cg.mdl_hi, len(cg.decl_names)):
-        if cg.decl_names[j] == cg.decl_names[i]:
-            return True
-    return False
+def decl_add(cg: Cg, name: str, line: str) -> None:
+    cg.decl_names.append(name)
+    cg.decl_lines.append(line)
+    cg.decl_key.append(reg_key(cg))
+    m2_put(cg.decl_m, 0, str_sym(cg, name), len(cg.decl_names) - 1)
+
+def decl_touch(cg: Cg, i: int) -> None:
+    k: int = reg_key(cg)
+    if k < cg.decl_key[i]:
+        cg.decl_key[i] = k
 
 # `llvm_emit.ensureDeclared` (wasm imza tablosu yolu 4.10'da): ilk çağrı sitesinin tipleriyle bir kez `declare`; `printf` her zaman değişken argümanlı.
 def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic_site: bool) -> None:
-    if ll_declared(cg, name):
-        # Yazılacak olan (gölgelenmeyen) kayıt sondaki eşleşmedir.
-        i: int = len(cg.decl_names)
-        while i > 0:
-            i = i - 1
-            if cg.mdl_skip and i >= cg.mdl_lo and i < cg.mdl_hi:
-                continue
-            if cg.decl_names[i] == name:
-                k: int = reg_key(cg)
-                if k < cg.decl_key[i]:
-                    cg.decl_key[i] = k
-                return
+    di0: int = decl_index(cg, name)
+    if di0 >= 0:
+        decl_touch(cg, di0)
         return
     variadic: bool = variadic_site or name == "printf"
     # wasm32: tablodaki sembolün gerçek parametre/dönüş tipleri (`ensureDeclared`).
@@ -1648,9 +1706,7 @@ def ll_ensure_declared(cg: Cg, name: str, ret_str: str, qts: list[int], variadic
         if len(qts) != 0:
             ps = ps + ", "
         ps = ps + "..."
-    cg.decl_names.append(name)
-    cg.decl_lines.append("declare " + rs + " @" + name + "(" + ps + ") nounwind\n")
-    cg.decl_key.append(reg_key(cg))
+    decl_add(cg, name, "declare " + rs + " @" + name + "(" + ps + ") nounwind\n")
 
 # `qbeCall`: `dst` boşsa değersiz çağrı. Dolaylı çağrı (işaretçi) ve wasm uyarlaması sonraki dilimlerde.
 def call(cg: Cg, dst: str, dst_qt: int, fn: str, qts: list[int], txts: list[str]) -> None:
@@ -1972,9 +2028,13 @@ def ll_is_defined(cg: Cg, name: str) -> bool:
 
 def emit_llvm_tail(cg: Cg) -> None:
     dp: list[int] = stable_perm(cg.decl_key)
+    # 4.12: tanımlı semboller kümesi (doğrusal arama yerine).
+    dset: Map2 = Map2()
+    for k in range(len(cg.defined)):
+        m2_put(dset, 0, str_sym(cg, cg.defined[k]), 1)
     for di in range(len(dp)):
         i: int = dp[di]
-        if not ll_is_defined(cg, cg.decl_names[i]) and not decl_shadowed(cg, i):
+        if m2_get(dset, 0, str_sym(cg, cg.decl_names[i])) < 0:
             w(cg, cg.decl_lines[i])
     w(cg, "!0 = !{!\"branch_weights\", i32 1, i32 4000}\n")
     w(cg, "!1 = !{!3, !3, i64 0}\n!2 = !{!4, !4, i64 0}\n!3 = !{!\"nox.list.len\", !5}\n!4 = !{!\"nox.list.elem\", !5}\n!5 = !{!\"nox.root\"}\n!6 = !{!7, !7, i64 0}\n!7 = !{!\"nox.list.data\", !5}\n")
@@ -3055,7 +3115,7 @@ def gen_bind_method(cg: Cg, c: int) -> Val:
     if ci_method(info, attr) < 0:
         raise unsup(cg, "bind:method")
     base: str = cn + "_" + attr + "__bound"
-    if not str_in(cg.defined, base):
+    if not def_has(cg, base):
         cg.defined.append(base)
         cg.defined.append(base + "_release")
     seen: bool = False
@@ -3125,9 +3185,16 @@ def user_fn_name(cg: Cg, name: str) -> str:
     fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
     if fd >= 0 and cg.a.n[fd + {{O:FuncDef.link_name}}] != {{NONE}}:
         return ast_name(cg, fd, {{O:FuncDef.link_name}})
-    if str_in(RESERVED_SYMBOLS, name):
+    if reserved_has(cg, name):
         return "nox_user_" + name
     return name
+
+# 4.12: ayrılmış sembol kümesi (doğrusal liste taraması yerine; ilk sorguda kurulur).
+def reserved_has(cg: Cg, name: str) -> bool:
+    if len(cg.rsv) == 0:
+        for i in range(len(RESERVED_SYMBOLS)):
+            cg.rsv[RESERVED_SYMBOLS[i]] = True
+    return name in cg.rsv
 
 # `int(x)`/`float(x)` (`calls.genCall` yerleşik dalı): sayısal kaynak dönüştürülür (`int(float)` sıfıra doğru, `int(bool)` `extuw`); `str` kaynak
 # `genParseOrRaise` ile ayrıştırılır (geçersizse `ValueError`). Sabit genişlikli kaynak (`genNarrowingCast`) kapsam dışı.
@@ -12319,6 +12386,18 @@ def stmt_uses(cg: Cg, st: int, k: int) -> bool:
 
 # Modül gövdesi + denetleyicinin örneklediği generic işlevler (`extra_functions` = `ck.inst_fds`).
 def module_uses(cg: Cg, body: int, k: int) -> bool:
+    # 4.12: k = 0/1 (async / çok çekirdekli havuz) sonucu modül başına bir kez hesaplanır (tüm AST yürüyüşü; yan etkisiz).
+    if (k == 0 or k == 1) and cg.mu_body == body and cg.mu[k] >= 0:
+        return cg.mu[k] == 1
+    r: bool = module_uses_raw(cg, body, k)
+    if k == 0 or k == 1:
+        if cg.mu_body != body:
+            cg.mu_body = body
+            cg.mu = [-1, -1]
+        cg.mu[k] = 1 if r else 0
+    return r
+
+def module_uses_raw(cg: Cg, body: int, k: int) -> bool:
     if stmts_use(cg, body, k):
         return True
     for i in range(len(cg.ck.inst_fds)):
@@ -12355,6 +12434,18 @@ def str_starts(s: str, p: str) -> bool:
 # Sembol <-> `str`: sembol tablosu UTF-8 bayt tutar, Nox `str`i kod noktasıdır (`typecheck.sym_to_str`/`sym_lit` bayt = karakter varsayar; ASCII
 # dışı adlar — `Öğrenci` — çift kodlanırdı).
 def sym_str(cg: Cg, sym: int) -> str:
+    # 4.12: sembol -> dize önbelleği (`sym_txt_ok[sym]`).
+    if sym < len(cg.sym_txt_ok) and cg.sym_txt_ok[sym]:
+        return cg.sym_txt[sym]
+    r: str = sym_str_raw(cg, sym)
+    while len(cg.sym_txt_ok) <= sym:
+        cg.sym_txt_ok.append(False)
+        cg.sym_txt.append("")
+    cg.sym_txt_ok[sym] = True
+    cg.sym_txt[sym] = r
+    return r
+
+def sym_str_raw(cg: Cg, sym: int) -> str:
     o: int = cg.ck.tt.so[sym]
     n: int = cg.ck.tt.sl[sym]
     out: str = ""
@@ -12382,8 +12473,13 @@ def sym_str(cg: Cg, sym: int) -> str:
     return out
 
 def str_sym(cg: Cg, s: str) -> int:
+    # 4.12: dize -> sembol önbelleği (semboller kalıcıdır).
+    if s in cg.sym_of:
+        return cg.sym_of[s]
     xs: list[int] = utf8_bytes(s)
-    return sym_intern_list(cg.ck.tt, xs, 0, len(xs))
+    r: int = sym_intern_list(cg.ck.tt, xs, 0, len(xs))
+    cg.sym_of[s] = r
+    return r
 
 # Düğümdeki (node + off, node + off + 1) sref'in metni.
 def ast_name(cg: Cg, node: int, off: int) -> str:
@@ -14885,6 +14981,8 @@ def restore(cg: Cg, s: Snap) -> None:
     if cg.hoist_active:
         cg.out = cg.fn_saved
         cg.hoist_active = False
+    cst0: list[list[u8]] = []
+    cg.cold_stack = cst0
     while len(cg.out) > s.out_n:
         cg.out.pop()
     while len(cg.ch_off) > 0 and cg.ch_off[len(cg.ch_off) - 1] >= s.out_n:
@@ -14902,9 +15000,13 @@ def restore(cg: Cg, s: Snap) -> None:
         cg.fd_len.pop()
         cg.fd_txt.pop()
     while len(cg.decl_names) > s.decl:
+        m2_remove(cg.decl_m, 0, str_sym(cg, cg.decl_names[len(cg.decl_names) - 1]))
         cg.decl_names.pop()
         cg.decl_lines.pop()
         cg.decl_key.pop()
+    if len(cg.defined) > s.dfn:
+        # `def_has` kümesi geçersizleşir (kısaltılan ad bir sonraki sorguda yeniden kurulur).
+        cg.def_n = len(cg.defined) + 1
     while len(cg.defined) > s.dfn:
         cg.defined.pop()
     while len(cg.spw_n) > s.spw:
@@ -15027,14 +15129,32 @@ def gen_classes(cg: Cg, body: int) -> None:
             cg.defined.append(info.del_owner + "___del__")
         if info.user_eq and not info.has_vtable:
             cg.defined.append(info.m_owner[ci_method(info, "__eq__")] + "___eq__")
-    # Zig sırası: sınıf başına release, eq, trace, gc_free, vtable; sonra trace, gc_free, release, ad dispatch'leri.
+    cg.cls_order = order
+    cg.cls_ok = True
+
+# 4.12: Zig `generateModule` sırası — sınıf başına metodlar, sonra release, eq, trace, gc_free, vtable; ardından trace, gc_free, release, ad
+# dispatch'leri. (Metodlar çağrı analizinden ve `plan_main`den SONRA üretilir.)
+def gen_class_items(cg: Cg, body: int) -> None:
+    if not cg.cls_ok:
+        return
+    order: list[int] = cg.cls_order
+    meth_ok: bool = not (module_uses(cg, body, 0) and not module_uses(cg, body, 1) and not cg.agk_ok)
+    done: list[int] = []
     for k in range(len(order)):
+        if meth_ok:
+            gen_class_methods(cg, order[k])
+        done.append(order[k])
         set_sec(cg, SEC_CLASS + class_pos(cg, cg.cis[order[k]].name) * 2 + 1)
         run_item(cg, 1, order[k], order, "", -1)
         run_item(cg, 10, order[k], order, "", -1)
         run_item(cg, 6, order[k], order, "", -1)
         run_item(cg, 7, order[k], order, "", -1)
         run_item(cg, 2, order[k], order, "", -1)
+    # Kayıtlı ama sınıf makinesi sırasında olmayan sınıfların metodları (anahtar sırası Zig konumunu verir).
+    if meth_ok:
+        for ci in range(len(cg.cis)):
+            if not int_in(done, ci):
+                gen_class_methods(cg, ci)
     set_sec(cg, SEC_DISPATCH)
     if cg.sg_ok and len(cg.sg_dyncls) > 0:
         run_item(cg, 13, -1, order, "", -1)
@@ -15129,6 +15249,8 @@ def drain_list_releases(cg: Cg) -> None:
 
 # ---- `$main` (`registration.genMain`, eşzamanlı yol) ----
 def gen_main(cg: Cg, loose: list[int]) -> None:
+    # 4.12: `$main` işlev gövdelerinden SONRA üretilir: son işlevin durumu (işlev arenası, yığın yuvaları, yereller) sızmasın.
+    reset_fn_state(cg)
     cg.cur_rank = 2 * len(cg.spb_node) + 3
     # `collectLocals` başlıktan ÖNCE (yerel tablosu `vars` gibi yeniden kurulur), yuvalar dispatch kaydından SONRA (`allocLocalSlots`).
     ln: list[str] = []
@@ -16729,6 +16851,8 @@ def spawn_before_main(cg: Cg, body: int) -> bool:
 
 # `registration.genMainAsync` (kitaplık kipi dışı): `$main_body` (üst düzey deyimler fiber girişi), sonra `$main` sürücüsü.
 def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
+    # 4.12: `$main` işlev gövdelerinden SONRA üretilir: son işlevin durumu (işlev arenası, yığın yuvaları, yereller) sızmasın.
+    reset_fn_state(cg)
     cg.cur_rank = 2 * len(cg.spb_node) + 3
     ln: list[str] = []
     ls: list[str] = []
@@ -18020,6 +18144,30 @@ def gen_closures(cg: Cg) -> None:
                 stk.append(k)
 
 # Modül işlevleri (`genFunction`): generic şablonlar hariç üst düzey `def`ler + denetleyici örneklemeleri; her biri kendi anlık görüntüsüyle.
+# `genMethod`: düz enum olmayan kayıtlı sınıfın kendi metodları (`genFlatEnumMethods`: düz enumda `__init__` dışındakiler, alıcı skaler).
+def gen_class_methods(cg: Cg, ci: int) -> None:
+    a: Ast = cg.a
+    info: CI = cg.cis[ci]
+    if not info.registered or info.node < 0:
+        return
+    is_flat: bool = set_has(cg, cg.flat, info.name)
+    set_sec(cg, SEC_CLASS + class_pos(cg, info.name) * 2)
+    ms: int = sl_at(a, info.node, {{O:ClassDef.methods}})
+    for m in range(pky(ms)):
+        if is_flat and fd_name(cg, stmt_at(a, ms, m)) == "__init__":
+            continue
+        sm: Snap = snap(cg)
+        try:
+            gen_fn_body(cg, stmt_at(a, ms, m), info.name, False)
+        except CgUnsupported:
+            cg.in_fn = False
+            cg.inl_on = False
+            cg.blk_ret = False
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, sm)
+            cg.why.append(cg.cur_why)
+
 def gen_functions(cg: Cg, body: int) -> None:
     a: Ast = cg.a
     if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and not cg.agk_ok:
@@ -18032,29 +18180,6 @@ def gen_functions(cg: Cg, body: int) -> None:
             fds.append(a.n[kn + 1])
     for j in range(len(cg.ck.inst_fds)):
         fds.append(cg.ck.inst_fds[j])
-    # `genMethod`: düz enum olmayan her kayıtlı sınıfın kendi metodları (Zig bunları globals/işlevlerden ÖNCE üretir; karşılaştırma ada göre).
-    for ci in range(len(cg.cis)):
-        info: CI = cg.cis[ci]
-        if not info.registered or info.node < 0:
-            continue
-        is_flat: bool = set_has(cg, cg.flat, info.name)
-        set_sec(cg, SEC_CLASS + class_pos(cg, info.name) * 2)
-        ms: int = sl_at(a, info.node, {{O:ClassDef.methods}})
-        for m in range(pky(ms)):
-            # `genFlatEnumMethods`: düz enumda `__init__` dışındaki metodlar (alıcı skaler).
-            if is_flat and fd_name(cg, stmt_at(a, ms, m)) == "__init__":
-                continue
-            sm: Snap = snap(cg)
-            try:
-                gen_fn_body(cg, stmt_at(a, ms, m), info.name, False)
-            except CgUnsupported:
-                cg.in_fn = False
-                cg.inl_on = False
-                cg.blk_ret = False
-                if cg.mode == 0:
-                    raise unsup(cg, cg.cur_why)
-                restore(cg, sm)
-                cg.why.append(cg.cur_why)
     set_sec(cg, SEC_FUNC)
     for k in range(len(fds)):
         s: Snap = snap(cg)
@@ -18068,8 +18193,11 @@ def gen_functions(cg: Cg, body: int) -> None:
                 raise unsup(cg, cg.cur_why)
             restore(cg, s)
             cg.why.append(cg.cur_why)
-    # Zig'de `$main`den SONRA üretilen öğeler (klonlar, kapanışlar) `$main` declare'lerini görür.
-    cg.mdl_skip = False
+
+# 4.12: `$main`den SONRA üretilen öğeler (Zig `generateModule` sırası).
+def gen_functions_tail(cg: Cg, body: int) -> None:
+    if module_uses(cg, body, 0) and not module_uses(cg, body, 1) and not cg.agk_ok:
+        return
     # Zig `generateModule` üretim sırası: kuyruklar (kapanış, bağlı metod, spawn, http, iş parçacığı, pool) -> tüketen klonlar -> çok çekirdekli
     # işçiler. Klon gereksinimi kapanış gövdelerindeki çağrı sitelerinden de doğar (sabit noktanın ilk turu onları görmeli).
     set_sec(cg, SEC_QUEUE)
@@ -18281,7 +18409,7 @@ def gen_clones(cg: Cg, body: int) -> None:
             if set_has(cg, cg.flat, cn):
                 continue
             cs: str = cn + "___init___c"
-            if str_in(cg.defined, cs) and not str_in(done, cs):
+            if def_has(cg, cs) and not str_in(done, cs):
                 done.append(cs)
                 ms: int = sl_at(a, cds[k], {{O:ClassDef.methods}})
                 for m in range(pky(ms)):
@@ -18296,7 +18424,7 @@ def gen_clones(cg: Cg, body: int) -> None:
             p: int = a.n[kn2 + 1]
             if a.n[kn2] == {{T:StmtKind.func_def}}:
                 fs: str = user_fn_name(cg, fd_name(cg, p)) + "_c"
-                if str_in(cg.defined, fs) and not str_in(done, fs):
+                if def_has(cg, fs) and not str_in(done, fs):
                     done.append(fs)
                     try_clone(cg, p, "")
                     progressed = True
@@ -18306,7 +18434,7 @@ def gen_clones(cg: Cg, body: int) -> None:
         for j in range(len(cg.ck.inst_fds)):
             fd: int = cg.ck.inst_fds[j]
             fs2: str = user_fn_name(cg, fd_name(cg, fd)) + "_c"
-            if str_in(cg.defined, fs2) and not str_in(done, fs2):
+            if def_has(cg, fs2) and not str_in(done, fs2):
                 done.append(fs2)
                 try_clone(cg, fd, "")
                 progressed = True
@@ -18327,7 +18455,7 @@ def gen_method_clones(cg: Cg, cd: int, done: list[str]) -> bool:
         if mn == "__init__":
             continue
         ms_: str = cn + "_" + mn + "_c"
-        if str_in(cg.defined, ms_) and not str_in(done, ms_):
+        if def_has(cg, ms_) and not str_in(done, ms_):
             done.append(ms_)
             try_clone(cg, md, cn)
             any_ = True
@@ -19490,7 +19618,7 @@ def release_snap(cg: Cg, v: Val, cs: str) -> None:
 # Zig `$nox_publish_*`i her `dyn_classes` sınıfı için TANIMLAR (LLVM `declare` yazılmaz).
 def note_publish_defined(cg: Cg) -> None:
     for di in range(len(cg.sg_dyncls)):
-        if not str_in(cg.defined, "nox_publish_" + cg.sg_dyncls[di]):
+        if not def_has(cg, "nox_publish_" + cg.sg_dyncls[di]):
             cg.defined.append("nox_publish_" + cg.sg_dyncls[di])
             cg.defined.append("nox_publish_body_" + cg.sg_dyncls[di])
 
@@ -19512,6 +19640,16 @@ def dyn_is_subtype(cg: Cg, sub: str, sup: str, depth: int) -> bool:
     return False
 
 # Bayt sırasıyla `a < b` (`std.mem.lessThan`; UTF-8'de kod noktası sırası bayt sırasıdır).
+# 4.12: `cg.defined` üyelik denetimi (artımlı `Map2` kümesi; `restore` listeyi kısaltırsa yeniden kurulur).
+def def_has(cg: Cg, name: str) -> bool:
+    if cg.def_n > len(cg.defined):
+        cg.def_set = Map2()
+        cg.def_n = 0
+    while cg.def_n < len(cg.defined):
+        m2_put(cg.def_set, 0, str_sym(cg, cg.defined[cg.def_n]), 1)
+        cg.def_n = cg.def_n + 1
+    return m2_get(cg.def_set, 0, str_sym(cg, name)) >= 0
+
 def str_ends(s: str, p: str) -> bool:
     if len(p) > len(s):
         return False
@@ -20897,42 +21035,55 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     init_class_pos(cg, body)
     gen_classes(cg, body)
     prepare_calls(cg, body)
-    s: Snap = snap(cg)
-    cg.mdl_lo = len(cg.decl_names)
-    set_sec(cg, SEC_MAIN)
+    # 4.12: Zig `generateModule` üretim sırası (globals sentetikleri -> metodlar/işlevler -> `$main` -> liste yardımcıları -> kuyruklar -> klonlar);
+    # böylece parça yeniden dizme / sabit yeniden numaralandırma çoğunlukla gereksizdir. `plan_main` işlev gövdelerinden ÖNCE (paylaşım
+    # sınıflaması, spawn tabanları).
+    loose: list[int] = []
+    plan_ok: bool = True
+    sp: Snap = snap(cg)
     try:
-        loose: list[int] = plan_main(cg, body, flags)
-        # `genMain`: `--host-abi` + `lib_split` modülünde async üst düzey kod yine senkron `nox_lib_init`; yalnız `lib_split` async desteklemez.
-        if module_uses(cg, body, 0) and not (cg.lib_split and cg.habi):
-            if cg.lib_split:
-                raise unsup(cg, "lib:async")
-            cg.defined.append("main_body")
-            gen_main_async(cg, loose, module_uses(cg, body, 1))
-        else:
-            gen_main(cg, loose)
-        cg.sp_after_main = cg.spawn_n
+        loose = plan_main(cg, body, flags)
     except CgUnsupported:
         if cg.mode == 0:
             raise unsup(cg, cg.cur_why)
-        # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
-        restore(cg, s)
+        restore(cg, sp)
         cg.why.append(cg.cur_why)
-    cg.mdl_hi = len(cg.decl_names)
-    cg.mdl_skip = True
-    # 4.6b: globals sentetikleri `$main`den bağımsız (Zig onları işlevlerden önce üretir; karşılaştırma işlev adıyla).
-    if cg.mg_done and len(cg.mg_name) > 0:
-        set_sec(cg, SEC_GLOBALS)
-        gen_globals_items(cg, body)
-    gen_functions(cg, body)
-    cg.mdl_skip = False
-    set_sec(cg, SEC_LISTS)
-    drain_list_releases(cg)
+        plan_ok = False
+    # Zig: işlev değeri / geri çağrı / host-ABI / kapanış geri çağrı trampolinleri sınıflardan ÖNCE.
     set_sec(cg, SEC_PRE)
     gen_fnval_trampolines(cg)
     gen_cb_trampolines(cg)
     if cg.habi:
         gen_host_abi(cg)
     gen_clo_trampolines(cg)
+    gen_class_items(cg, body)
+    # 4.6b: globals sentetikleri (Zig onları işlevlerden önce üretir).
+    if cg.mg_done and len(cg.mg_name) > 0:
+        set_sec(cg, SEC_GLOBALS)
+        gen_globals_items(cg, body)
+    gen_functions(cg, body)
+    s: Snap = snap(cg)
+    set_sec(cg, SEC_MAIN)
+    if plan_ok:
+        try:
+            # `genMain`: `--host-abi` + `lib_split` modülünde async üst düzey kod yine senkron `nox_lib_init`; yalnız `lib_split` async desteklemez.
+            if module_uses(cg, body, 0) and not (cg.lib_split and cg.habi):
+                if cg.lib_split:
+                    raise unsup(cg, "lib:async")
+                cg.defined.append("main_body")
+                gen_main_async(cg, loose, module_uses(cg, body, 1))
+            else:
+                gen_main(cg, loose)
+            cg.sp_after_main = cg.spawn_n
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            # İşlev düzeyi: yarım `$main` metni ve onun kayıtları (dizeler, declare'ler, tanımlı semboller) geri alınır.
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+    set_sec(cg, SEC_LISTS)
+    drain_list_releases(cg)
+    gen_functions_tail(cg, body)
     set_sec(cg, SEC_REFLECT)
     gen_reflect_templates(cg, body)
     reorder_items(cg)
@@ -21700,6 +21851,15 @@ def gen_reflect_templates(cg: Cg, body: int) -> None:
 HEX_LOWER: str = "0123456789abcdef"
 
 def mangle_non_ascii(cg: Cg) -> None:
+    # 4.12: karıştırılan yalnız tırnak dışı tanımlayıcılardır ve bunlar sembol tablosundan gelir: tabloda ASCII-dışı bayt yoksa çıktıyı taramaya gerek yok.
+    sbs: list[int] = cg.ck.tt.sb
+    sym_hi: bool = False
+    for k0 in range(len(sbs)):
+        if sbs[k0] >= 128:
+            sym_hi = True
+            break
+    if not sym_hi:
+        return
     src: list[u8] = cg.out
     n: int = len(src)
     any_hi: bool = False
@@ -21950,8 +22110,7 @@ def nox_cg_seam(backend: int, seed: int, ops: int, mn_qbe: int) -> int:
             cg.mem_tag = 0
             func_end(cg)
         for j in range(len(cg.decl_lines)):
-            if not decl_shadowed(cg, j):
-                w(cg, cg.decl_lines[j])
+            w(cg, cg.decl_lines[j])
     except Exception:
         return -1
     return 0

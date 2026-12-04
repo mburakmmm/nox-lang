@@ -984,4 +984,10 @@ MUTANTS = [
     # Ekosistem turu (v2.2.182): yayılımda `except` adı yalnız son bırakmaya; klonlar kuyruklardan SONRA.
     ('rq-propexc', CG, '        pe: str = cg.prop_exc\n        cg.prop_exc = ""\n        drain_finally(cg)', '        pe: str = cg.prop_exc\n        drain_finally(cg)'),
     ('rq-cloneorder', CG, '    set_sec(cg, SEC_QUEUE)\n    gen_closures(cg)', '    gen_clones(cg, body)\n    set_sec(cg, SEC_QUEUE)\n    gen_closures(cg)'),
+    # 4.12 (v2.2.183): performans önbellekleri / soğuk blok arabelleği (parite korunmalı).
+    ('rs-coldflush', CG, '    while len(cg.cold_stack) > 0:\n        rest: list[u8] = cg.out', '    while False:\n        rest: list[u8] = cg.out'),
+    ('rs-coldstash', CG, '        cg.out = cg.cold_stack.pop()\n        u8_extend(cg.cold, buf)', '        cg.out = cg.cold_stack.pop()\n        u8_extend(cg.out, buf)'),
+    ('rs-alloca', CG, '        return cg.alloca_v[cg.alloca_m.vv[e]]', '        return ""'),
+    ('rs-declidx', CG, '    di0: int = decl_index(cg, name)\n    if di0 >= 0:', '    di0: int = -1\n    if di0 >= 0:'),
+    ('rs-mainreset', CG, 'def gen_main(cg: Cg, loose: list[int]) -> None:\n    # 4.12: `$main` işlev gövdelerinden SONRA üretilir: son işlevin durumu (işlev arenası, yığın yuvaları, yereller) sızmasın.\n    reset_fn_state(cg)\n', 'def gen_main(cg: Cg, loose: list[int]) -> None:\n'),
 ]
