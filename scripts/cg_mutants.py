@@ -12,6 +12,9 @@ GATES = [
     # 4.11b (v2.2.176): tam modül metni (öğe sırası, `$strN`/`$fmt_litN` numaraları, LLVM declare sırası) bayt-birebir.
     ["{BIN}", "cg-diff", "ir", "--summary", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--summary", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
+    # 4.9a (v2.2.177): kütüphane kipleri.
+    ["{BIN}", "cg-diff", "ir", "--summary", "--lib", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
+    ["{BIN}", "cg-diff", "ir", "--summary", "--lib-split", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
     # 4.1: dikiş farksalı (QBE, QBE+M:N, LLVM).
     ["{BIN}", "cg-diff", "seam", "3000", "5"],
     # 4.2a: sınıf makinesi (`--expect`: kalıba uyan Zig öğelerinin hepsi Nox'ta üretilmeli; `cg_regress.sh` CLASS_EXPECT ile aynı).
@@ -923,4 +926,15 @@ MUTANTS = [
     ('rk-queues', CG, '    sort_queues(cg)', '    pass'),
     ('rk-stable', CG, '        while j > 0 and cg.ch_key[idx[j - 1]] > cg.ch_key[idx[j]]:', '        while j > 0 and cg.ch_key[idx[j - 1]] >= cg.ch_key[idx[j]]:'),
     ('rk-bound', CG, '    bp: list[int] = stable_perm(cg.bm_key)', '    bp: list[int] = stable_perm([])\n    for bq in range(len(cg.bm_key)):\n        bp.append(bq)'),
+    # 4.9a (v2.2.177): kütüphane kipleri + M:N dışı iş parçacığı / çok çekirdekli http.
+    ('rl-libinit', CG, '        func_header_start(cg, QT_NONE, "$nox_lib_init")', '        func_header_start(cg, QT_NONE, "$nox_lib_initx")'),
+    ('rl-fini-globals', CG, '    if len(cg.mg_name) > 0 and not cg.lib_split:', '    if len(cg.mg_name) > 0:'),
+    ('rl-rt-deinit', CG, '    if not cg.lib_mode:\n        call(cg, "", QT_NONE, "$nox_runtime_deinit"', '    if True:\n        call(cg, "", QT_NONE, "$nox_runtime_deinit"'),
+    ('rl-retq', CG, '        cg.ret_qt = QT_W\n    if not cg.lib_mode:', '        cg.ret_qt = QT_NONE\n    if not cg.lib_mode:'),
+    ('rl-bind', CG, '    call(cg, "", QT_NONE, "$nox_app_set_entry", [QT_L, QT_L], ["%app", "$nox_embed_user_entry"])', '    call(cg, "", QT_NONE, "$nox_app_set_entry", [QT_L, QT_L], ["%app", "$nox_embed_user_entryx"])'),
+    ('rl-th-flag', CG, '    if rt.heap == HK_STR:\n        ris = "1"', '    if rt.heap == HK_STR:\n        ris = "0"'),
+    ('rl-th-payload', CG, '            op2imm(cg, pa, QT_L, "add", "%argp", 8)\n            pv: str = new_temp(cg)', '            op2imm(cg, pa, QT_L, "add", "%argp", 16)\n            pv: str = new_temp(cg)'),
+    ('rl-th-globals', CG, '            if len(cg.mg_name) > 0:\n                call(cg, "", QT_NONE, "$nox_init_globals", [QT_L], ["%rt"])\n            pa: str', '            if False:\n                call(cg, "", QT_NONE, "$nox_init_globals", [QT_L], ["%rt"])\n            pa: str'),
+    ('rl-mc-start', CG, '    alloc(cg, isl, 8, 8)\n    store_imm_l(cg, 1, isl)', '    alloc(cg, isl, 8, 8)\n    store_imm_l(cg, 0, isl)'),
+    ('rl-mc-join', CG, '    call(cg, "", QT_NONE, "$nox_thread_destroy", [QT_L, QT_L], ["%rt", jh])', '    pass'),
 ]

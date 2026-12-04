@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.177] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4.9a: kütüphane kipleri + kendi kendini derleme sabit noktası.**
+  - Nox kod üreteci `library_mode` (`--emit-obj`/`--emit-*-lib`: `$nox_embed_user_entry`, `$nox_embed_bind`, eşzamansız kütüphane girişi) ve `lib_split` (`--selfhost-obj`: `$nox_lib_init`/`$nox_lib_fini`) kiplerini Zig ile birebir üretir; `$main` varsayılan dönüş türü Zig'in QBE/LLVM farkını izler.
+  - M:N dışı `nox.thread.start` (`nox_thread_spawn` + `thread_wrap_<n>` sarmalayıcıları, sayaç tabanları) ve M:N dışı `nox.http.serve_multicore` (OS iş parçacıkları + çağıranın payı + join).
+  - **Sabit nokta:** `noxc-nightly build --codegen nox --selfhost-obj selfhost/selfhost.nox` Nox'ta yazılmış derleyicinin tamamını Nox kod üreteciyle derler; çıkan `selfhost.o` (`.ll` 268 MB), `noxc-nightly`yi oluşturan nesneyle bayt-birebir aynıdır (stage-2 == stage-1). Kapı: `sh scripts/selfhost_fixpoint.sh`.
+  - `cg-diff ir --lib` / `--lib-split` / `--host-abi [--module-name M]`: iki üreteç aynı `EmitOptions` ile karşılaştırılır.
+- Korpus (cg_main + golden, 752 modül): normal, `--lib`, `--lib-split` kiplerinde iki backend'de tam modül bayt-birebir. `cg_regress` `lib`/`libsplit` işleri, mutasyon kapılarına kütüphane kipleri, 10 yeni `rl-*` mutant, fikstür `m_round_l`.
+
+### Değiştirilmedi
+- `--host-abi` (bayrak 8: `host_abi.zig` sarmalayıcıları) 4.9b'de; `-g` ve çapraz hedef (`--target`) 4.10'da — bu kipler açık notla Zig kod üretecine düşer.
+
 ## [2.2.176] - 2026-12-03
 
 ### Eklenenler

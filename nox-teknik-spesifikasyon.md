@@ -30849,3 +30849,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Dil davranışı değişmedi.** `noxc-nightly build --codegen nox` barındırılan (hosted) hedeflerde modülü Nox kod üreteciyle üretir; çıktı Zig kod üretecininkiyle bayt-birebir aynıdır (öğe sırası, sabit numaraları, LLVM `declare` sırası dahil). Kapsam dışı bir öğe kalırsa ya da hedef freestanding/wasm/mobil ise açık notla Zig kod üretecine düşülür (eksik IR hiçbir zaman üretim çıktısı olmaz).
 - Zig: değer olarak kullanılan işlevlerin ve `@ffi.callback` hedeflerinin trampolinleri kod üretecinde ada göre sıralı üretilir (önceden hash sırası); yalnız trampolin sırası değişir.
 - **Selfhost:** korpusta 1270 / 1270 modül iki backend'de birebir; 675 golden program `--codegen nox` ile Zig ile aynı çalışma çıktısını verir.
+
+### 3.609 v2.2.177 — selfhost Aşama 4.9a: kütüphane kipleri, kendi kendini derleme sabit noktası (2026-12-04)
+- **Dil davranışı değişmedi.** `--codegen nox` kütüphane çıktılarında (`--emit-obj`/`--emit-static-lib`/`--emit-shared-lib`) ve `--selfhost-obj`ta da Nox kod üreteciyle üretir; M:N dışı `nox.thread.start` ve `serve_multicore` Zig ile birebir.
+- **Selfhost:** Nox kod üreteci Nox derleyicisinin kendisini (`selfhost/selfhost.nox`) derler ve sonuç Zig kod üretecininkiyle bayt-birebir aynıdır (stage-2 == stage-1; `scripts/selfhost_fixpoint.sh`).

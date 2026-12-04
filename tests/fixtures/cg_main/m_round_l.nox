@@ -1,0 +1,19 @@
+# Aşama 4.9a (v2.2.177): kütüphane kipleri (`--lib` / `--lib-split`) ve M:N dışı `nox.thread.start` (`thread_wrap_<n>`, `nox_thread_spawn`;
+# QBE `--lib` yolunda), modül globali (sarmalayıcıda `nox_init_globals`/`nox_deinit_globals`).
+import nox.thread
+
+zl_base: int = 2
+
+async def zl_len(s: str) -> int:
+    return len(s) + zl_base
+
+async def zl_echo(n: int) -> str:
+    return "n=" + str(n)
+
+async def zl_run() -> int:
+    h: ThreadHandle[int] = nox.thread.start(zl_len, "abc")
+    return await h.join()
+
+g: ThreadHandle[str] = nox.thread.start(zl_echo, 7)
+print(await g.join())
+print(await spawn zl_run())

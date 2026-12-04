@@ -1335,11 +1335,27 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var expects: std.ArrayListUnmanaged([]const u8) = .empty;
     defer expects.deinit(gpa);
     var missing: usize = 0;
+    // Aşama 4.9: kütüphane kipleri (`--lib`: `library_mode`; `--lib-split`: + `lib_split` (`--selfhost-obj`); `--host-abi`: + `host_abi`
+    // (`--module-name`, yoksa dosya adı)) — iki üreteç aynı `EmitOptions` ile karşılaştırılır.
+    var lib_kind: u8 = 0;
+    var cg_module_name: ?[]const u8 = null;
     var fi: usize = 1;
     while (fi < rest.len) {
         const arg = rest[fi];
         if (std.mem.eql(u8, arg, "--backend") and fi + 1 < rest.len) {
             backend = if (std.mem.eql(u8, rest[fi + 1], "llvm")) .llvm else .qbe;
+            fi += 2;
+        } else if (std.mem.eql(u8, arg, "--lib")) {
+            lib_kind = 1;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--lib-split")) {
+            lib_kind = 2;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--host-abi")) {
+            lib_kind = 3;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "--module-name") and fi + 1 < rest.len) {
+            cg_module_name = rest[fi + 1];
             fi += 2;
         } else if (std.mem.eql(u8, arg, "--dump-dir") and fi + 1 < rest.len) {
             dump_dir = rest[fi + 1];
@@ -1406,15 +1422,24 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         };
         const flat = try flat_mod.encodeModule(aa, zmod, source);
         const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted };
+        var emit_opts: frontend.EmitOptions = .{};
         // Referans metin.
         const ref: []const u8 = switch (kind) {
             .ir => blk: {
-                const z_an = frontend.analyze(aa, zmod, cfg, .{}) catch {
+                var z_an = frontend.analyze(aa, zmod, cfg, .{}) catch {
                     zig_err += 1;
                     if (list) try out.print("ZIG_ERR {s}\n", .{path});
                     continue;
                 };
-                break :blk frontend.emit(aa, zmod, &z_an, cfg, .{}, .{}) catch {
+                if (lib_kind != 0) {
+                    var ho: ?codegen.HostAbiOpts = null;
+                    if (lib_kind == 3) ho = collectHostExports(aa, user_mod, &z_an.state, cg_module_name orelse moduleNameFromPath(path)) catch {
+                        zig_err += 1;
+                        continue;
+                    };
+                    emit_opts = .{ .library_mode = true, .lib_split = lib_kind >= 2, .host_abi = ho };
+                }
+                break :blk frontend.emit(aa, zmod, &z_an, cfg, emit_opts, .{}) catch {
                     zig_err += 1;
                     if (list) try out.print("ZIG_ERR {s}\n", .{path});
                     continue;
@@ -1447,7 +1472,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             continue;
         };
         // 4.4c-2: `explain` Nox kip 3 (yol `<file>` etiketiyle; kullanıcı deyim sayısı prelude sınırını verir).
-        const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, .{})) catch |err| {
+        const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, emit_opts)) catch |err| {
             nox_err += 1;
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
             continue;

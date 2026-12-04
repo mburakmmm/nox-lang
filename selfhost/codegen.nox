@@ -340,6 +340,10 @@ class Cg:
     ch_sn: list[int]
     ch_fn: list[int]
     cpos_name: list[str]
+    # 4.9: kütüphane kipleri (`EmitOptions.library_mode`/`lib_split`/`host_abi`; köprü bayrakları 2/4/8).
+    lib_mode: bool
+    lib_split: bool
+    habi: bool
     rn_end: int
     defer_dl: str
     # Tur C: `narrowed_unbox` — şu an daraltılmış kutulu Optional-ilkel adlar (okuma kutu yerine içindeki skaleri verir).
@@ -431,6 +435,11 @@ class Cg:
     spawn_ok: bool
     # Tur I: bekleyen `spawn_wrap_<n>` sarmalayıcıları (`spawn_wrappers`): numara, hedef `FuncDef`, hedef sembol.
     spw_n: list[int]
+    # 4.9: bekleyen `thread_wrap_<n>` (M:N dışı `nox.thread.start`): numara, hedef sembol, hedef `def`.
+    thw_n: list[int]
+    thw_tgt: list[str]
+    thw_fd: list[int]
+    th_ok: bool
     spw_fd: list[int]
     spw_tgt: list[str]
     # Tur J: bekleyen `pool_run_wrap_<n>` sarmalayıcıları (numara, hedef sembol).
@@ -534,10 +543,15 @@ class Cg:
     hsb_main: int
     hs_n: int
     mc_cnt: int
+    th_cnt: int
     mcb_base: list[int]
+    thb_base: list[int]
     mcb_init: int
+    thb_init: int
     mcb_main: int
+    thb_main: int
     mc_n: int
+    th_n: int
     # Bekleyen `http_serve_mc_worker_<n>`: numara, sarmalayıcı adı, `max_conn` metni, başlık bayrağı, sınırlı mı.
     mcw_n: list[int]
     mcw_wrap: list[str]
@@ -647,6 +661,9 @@ class Cg:
         self.ch_sn = []
         self.ch_fn = []
         self.cpos_name = []
+        self.lib_mode = False
+        self.lib_split = False
+        self.habi = False
         self.rn_end = 0
         self.defer_dl = ""
         self.nu = []
@@ -717,6 +734,10 @@ class Cg:
         self.spawn_n = 0
         self.spawn_ok = False
         self.spw_n = []
+        self.thw_n = []
+        self.thw_tgt = []
+        self.thw_fd = []
+        self.th_ok = True
         self.spw_fd = []
         self.spw_tgt = []
         self.prw_n = []
@@ -795,10 +816,15 @@ class Cg:
         self.hsb_main = 0
         self.hs_n = 0
         self.mc_cnt = 0
+        self.th_cnt = 0
         self.mcb_base = []
+        self.thb_base = []
         self.mcb_init = 0
+        self.thb_init = 0
         self.mcb_main = 0
+        self.thb_main = 0
         self.mc_n = 0
+        self.th_n = 0
         self.mcw_n = []
         self.mcw_wrap = []
         self.mcw_max = []
@@ -3242,6 +3268,8 @@ def gen_call(cg: Cg, c: int) -> Val:
             tv: Val = gen_spawn_call(cg, ten, pk(pkx(ta) + 1, 1))
             tv.heap = HK_THREAD_HANDLE
             return tv
+        if is_thread_start(cg, callee):
+            return gen_thread_start_os(cg, c)
         if is_pool_run(cg, callee):
             return gen_pool_run(cg, c)
         if is_plain_http_serve(cg, callee):
@@ -7428,7 +7456,7 @@ def emit_propagate_body(cg: Cg) -> None:
     drain_arenas(cg)
     drain_function_arena(cg)
     call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
-    ret(cg, True, "0")
+    default_ret(cg)
 
 # `ownership.emitDefaultReturn` (geçerli işlevin dönüş tipine göre).
 def default_ret(cg: Cg) -> None:
@@ -11219,8 +11247,6 @@ def is_plain_http_multicore(cg: Cg, callee: int) -> bool:
 # `genHttpServeMulticore` (M:N yolu: `nox_pool_serve`; statik handler, fabrika modu kapsam dışı).
 def gen_http_multicore(cg: Cg, c: int) -> Val:
     a: Ast = cg.a
-    if not mn(cg):
-        raise unsup(cg, "http-mc:not-mn")
     if not cg.spawn_ok or cg.in_clone:
         raise unsup(cg, "http:counter")
     args: int = call_args_plain(cg, c)
@@ -11280,8 +11306,84 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
     cg.mcw_bnd.append(bnd)
     cg.mc_n = cg.mc_n + 1
     cg.defined.append(mw)
-    rc: str = new_temp(cg)
-    call(cg, rc, QT_W, "$nox_pool_serve", [QT_L, QT_L, QT_L, QT_L], ["%rt", tv.text, "$" + mw, payload])
+    if mn(cg):
+        rc: str = new_temp(cg)
+        call(cg, rc, QT_W, "$nox_pool_serve", [QT_L, QT_L, QT_L, QT_L], ["%rt", tv.text, "$" + mw, payload])
+        if bnd:
+            call(cg, "", QT_NONE, "$nox_http_free_bounded_payload", [QT_L, QT_L], ["%rt", payload])
+            call(cg, "", QT_NONE, "$nox_http_free_shared_budget", [QT_L, QT_L], ["%rt", budget])
+        return val_s("0", QT_NONE)
+    # M:N dışı (Faz HH.8): `num_threads - 1` OS iş parçacığı (`nox_thread_spawn`), çağıranın kendi payı, sonra hepsine join.
+    hb: str = new_temp(cg)
+    op2imm(cg, hb, QT_L, "mul", tv.text, 8)
+    harr: str = new_temp(cg)
+    call(cg, harr, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", hb])
+    isl: str = new_temp(cg)
+    alloc(cg, isl, 8, 8)
+    store_imm_l(cg, 1, isl)
+    cl: str = new_label(cg, "mc_spawn_cond")
+    bl: str = new_label(cg, "mc_spawn_body")
+    el: str = new_label(cg, "mc_spawn_end")
+    jmp(cg, cl)
+    label(cg, cl)
+    cur: str = new_temp(cg)
+    load_l(cg, cur, isl)
+    cmp: str = new_temp(cg)
+    op2(cg, cmp, QT_W, "csltl", cur, tv.text)
+    jnz(cg, cmp, bl, el)
+    label(cg, bl)
+    hp: str = new_temp(cg)
+    call(cg, hp, QT_L, "$nox_thread_spawn", [QT_L, QT_L, QT_L, QT_W, QT_W], ["%rt", "$" + mw, payload, "0", "0"])
+    so: str = new_temp(cg)
+    op2imm(cg, so, QT_L, "mul", cur, 8)
+    sp_: str = new_temp(cg)
+    op2(cg, sp_, QT_L, "add", harr, so)
+    store_l(cg, hp, sp_)
+    cur2: str = new_temp(cg)
+    load_l(cg, cur2, isl)
+    nx: str = new_temp(cg)
+    op2imm(cg, nx, QT_L, "add", cur2, 1)
+    store_l(cg, nx, isl)
+    jmp(cg, cl)
+    label(cg, el)
+    # `emitListenServeTailFactory` (fabrikasız, TLS/WS yok): kendi soketi + `emitServeAndClose`.
+    srv: str = new_temp(cg)
+    call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker", [QT_L, QT_L], ["%rt", pv.text])
+    fl: str = "0"
+    if (used & 8) != 0:
+        fl = "1"
+    call(cg, "", QT_NONE, "$nox_http_serve_raw", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", srv, "$" + wn, "%rt", mct, fl, budget])
+    call(cg, "", QT_NONE, "$nox_http_server_close", [QT_L, QT_L], ["%rt", srv])
+    jsl: str = new_temp(cg)
+    alloc(cg, jsl, 8, 8)
+    store_imm_l(cg, 1, jsl)
+    jcl: str = new_label(cg, "mc_join_cond")
+    jbl: str = new_label(cg, "mc_join_body")
+    jel: str = new_label(cg, "mc_join_end")
+    jmp(cg, jcl)
+    label(cg, jcl)
+    jc: str = new_temp(cg)
+    load_l(cg, jc, jsl)
+    jcm: str = new_temp(cg)
+    op2(cg, jcm, QT_W, "csltl", jc, tv.text)
+    jnz(cg, jcm, jbl, jel)
+    label(cg, jbl)
+    jo: str = new_temp(cg)
+    op2imm(cg, jo, QT_L, "mul", jc, 8)
+    jp: str = new_temp(cg)
+    op2(cg, jp, QT_L, "add", harr, jo)
+    jh: str = new_temp(cg)
+    load_l(cg, jh, jp)
+    call(cg, "", QT_NONE, "$nox_thread_join", [QT_L, QT_L], ["%rt", jh])
+    call(cg, "", QT_NONE, "$nox_thread_destroy", [QT_L, QT_L], ["%rt", jh])
+    jc2: str = new_temp(cg)
+    load_l(cg, jc2, jsl)
+    jn: str = new_temp(cg)
+    op2imm(cg, jn, QT_L, "add", jc2, 1)
+    store_l(cg, jn, jsl)
+    jmp(cg, jcl)
+    label(cg, jel)
+    call(cg, "", QT_NONE, "$nox_free", [QT_L, QT_L, QT_L], ["%rt", harr, hb])
     if bnd:
         call(cg, "", QT_NONE, "$nox_http_free_bounded_payload", [QT_L, QT_L], ["%rt", payload])
         call(cg, "", QT_NONE, "$nox_http_free_shared_budget", [QT_L, QT_L], ["%rt", budget])
@@ -11822,6 +11924,9 @@ def call_uses(cg: Cg, c: int, k: int) -> bool:
     if k == 5 and ik == 0:
         if is_thread_start(cg, callee) and mn(cg):
             cg.sp_cnt = cg.sp_cnt + 1
+        elif is_thread_start(cg, callee):
+            # M:N dışında `thread_wrapper_counter` ilerler (spawn sayacına dokunmaz).
+            cg.th_cnt = cg.th_cnt + 1
         elif is_plain_http_serve(cg, callee):
             # Statik handler'lı `nox.http.serve` `http_serve_wrapper_counter`ı ilerletir (spawn sayacına dokunmaz).
             cg.hs_cnt = cg.hs_cnt + 1
@@ -14522,8 +14627,9 @@ class Snap:
     spw: int
     prw: int
     hsw: int
+    thw: int
 
-    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int) -> None:
+    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int, thw: int) -> None:
         self.out_n = out_n
         self.sd = sd
         self.fd = fd
@@ -14534,9 +14640,10 @@ class Snap:
         self.spw = spw
         self.prw = prw
         self.hsw = hsw
+        self.thw = thw
 
 def snap(cg: Cg) -> Snap:
-    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n))
+    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n), len(cg.thw_n))
 
 def restore(cg: Cg, s: Snap) -> None:
     if cg.hoist_active:
@@ -14573,6 +14680,10 @@ def restore(cg: Cg, s: Snap) -> None:
         cg.prw_tgt.pop()
     while len(cg.hsw_n) > s.hsw:
         cg.hsw_n.pop()
+    while len(cg.thw_n) > s.thw:
+        cg.thw_n.pop()
+        cg.thw_tgt.pop()
+        cg.thw_fd.pop()
         cg.hsw_fn.pop()
         cg.hsw_req.pop()
         cg.hsw_resp.pop()
@@ -14821,17 +14932,29 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
         collect_local_stmt(cg, loose[i])
     cg.tc = 0
     cg.lc = 0
-    func_header_start(cg, QT_W, "$main")
-    func_param(cg, QT_W, "%argc", True)
-    func_param(cg, QT_L, "%argv", False)
-    func_header_end(cg)
-    none_q: list[int] = []
-    none_t: list[str] = []
-    init_sym: str = "$nox_runtime_init"
-    if cg.ck.cfg_profile == 1:
-        init_sym = "$nox_runtime_init_freestanding"
-    call(cg, "%rt", QT_L, init_sym, none_q, none_t)
-    call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
+    if cg.lib_split:
+        func_header_start(cg, QT_NONE, "$nox_lib_init")
+        func_param(cg, QT_L, "%rt", True)
+        func_header_end(cg)
+    elif cg.lib_mode:
+        func_header_start(cg, QT_NONE, "$nox_embed_user_entry")
+        func_param(cg, QT_L, "%rt", True)
+        func_header_end(cg)
+    if cg.lib_mode and cg.backend == BK_QBE:
+        # Zig `current_ret_qtype` `$main` için `.w`: QBE başlığı onu değiştirmez (varsayılan dönüşler `ret 0`); LLVM başlığı `.none` yapar (`ret void`).
+        cg.ret_qt = QT_W
+    if not cg.lib_mode:
+        func_header_start(cg, QT_W, "$main")
+        func_param(cg, QT_W, "%argc", True)
+        func_param(cg, QT_L, "%argv", False)
+        func_header_end(cg)
+        none_q: list[int] = []
+        none_t: list[str] = []
+        init_sym: str = "$nox_runtime_init"
+        if cg.ck.cfg_profile == 1:
+            init_sym = "$nox_runtime_init_freestanding"
+        call(cg, "%rt", QT_L, init_sym, none_q, none_t)
+        call(cg, "", QT_NONE, "$nox_os_init", [QT_W, QT_L], ["%argc", "%argv"])
     call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
     if len(cg.mg_name) > 0:
         call(cg, "", QT_NONE, "$nox_globals_alloc", [QT_L], ["%rt"])
@@ -14841,12 +14964,75 @@ def gen_main(cg: Cg, loose: list[int]) -> None:
     gen_main_stmts(cg, loose)
     drain_function_arena(cg)
     release_all_locals(cg)
-    if len(cg.mg_name) > 0:
+    # `lib_split`: globaller `nox_lib_init` ile ayrılır, çağrılan işlevler boyunca yaşar; `$nox_lib_fini` bırakır.
+    if len(cg.mg_name) > 0 and not cg.lib_split:
         call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
-    call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
+    if not cg.lib_mode:
+        call(cg, "", QT_NONE, "$nox_runtime_deinit", [QT_L], ["%rt"])
     end_label: str = new_label(cg, "fn_end")
     label(cg, end_label)
-    ret(cg, True, "0")
+    if cg.lib_mode:
+        ret(cg, False, "")
+    else:
+        ret(cg, True, "0")
+    func_end(cg)
+    if cg.lib_split:
+        func_header_start(cg, QT_NONE, "$nox_lib_fini")
+        func_param(cg, QT_L, "%rt", True)
+        func_header_end(cg)
+        if len(cg.mg_name) > 0:
+            call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
+        ret(cg, False, "")
+        func_end(cg)
+    elif cg.lib_mode:
+        gen_embed_bind(cg)
+
+# `registration.genMainAsync` kitaplık kipi: `$nox_embed_user_entry(rt)` üst düzey fiberi zamanlayıcıda tamamlanana dek çalıştırır.
+def gen_lib_async_entry(cg: Cg) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    mkl: list[str] = []
+    mkt: list[str] = []
+    mkq: list[int] = []
+    cg.mc_key = mkl
+    cg.mc_text = mkt
+    cg.mc_qt = mkq
+    func_header_start(cg, QT_NONE, "$nox_embed_user_entry")
+    func_param(cg, QT_L, "%rt", True)
+    func_header_end(cg)
+    call(cg, "", QT_NONE, "$nox_register_dispatch_table", [QT_L, QT_L, QT_L, QT_L, QT_L], ["$nox_trace_dispatch", "$nox_gc_free_dispatch", "$nox_class_release_dispatch", "$nox_class_name_dispatch", "$nox_json_make_json_value"])
+    call(cg, "", QT_NONE, "$nox_async_init", [QT_L], ["%rt"])
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_globals_alloc", [QT_L], ["%rt"])
+    clo: str = new_temp(cg)
+    call(cg, clo, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", "8"])
+    store_l(cg, "%rt", clo)
+    tk: str = new_temp(cg)
+    call(cg, tk, QT_L, "$nox_async_spawn", [QT_L, QT_L, QT_L], ["%rt", "$main_body", clo])
+    rr: str = new_temp(cg)
+    call(cg, rr, QT_W, "$nox_async_run_to_completion", [QT_L], ["%rt"])
+    dl: str = new_label(cg, "deadlock")
+    ok: str = new_label(cg, "no_deadlock")
+    jnz(cg, rr, dl, ok)
+    label(cg, dl)
+    call(cg, "", QT_NONE, "$nox_async_deadlock_abort", [QT_L], ["%rt"])
+    ret(cg, False, "")
+    label(cg, ok)
+    call(cg, "", QT_NONE, "$nox_async_destroy_task", [QT_L, QT_L], ["%rt", tk])
+    if len(cg.mg_name) > 0:
+        call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
+    call(cg, "", QT_NONE, "$nox_async_deinit", [QT_L], ["%rt"])
+    ret(cg, False, "")
+    func_end(cg)
+    gen_embed_bind(cg)
+
+# `registration.genMain`/`genMainAsync` kitaplık kipi: `$nox_embed_bind(app)` girişi uygulamaya bağlar.
+def gen_embed_bind(cg: Cg) -> None:
+    func_header_start(cg, QT_NONE, "$nox_embed_bind")
+    func_param(cg, QT_L, "%app", True)
+    func_header_end(cg)
+    call(cg, "", QT_NONE, "$nox_app_set_entry", [QT_L, QT_L], ["%app", "$nox_embed_user_entry"])
+    ret(cg, False, "")
     func_end(cg)
 
 # ---- 4.7a: eşzamansız `$main` (`registration.genMainAsync`), `spawn`/`await` (`async_thread.genSpawnExpr`/`genAwaitExpr`/`genChannelOp`),
@@ -16184,6 +16370,7 @@ def sp_count_body(cg: Cg, fd: int) -> int:
     cg.pr_cnt = 0
     cg.hs_cnt = 0
     cg.mc_cnt = 0
+    cg.th_cnt = 0
     stmts_use(cg, sl_at(cg.a, fd, 8), 5)
     # Satır içi açılabilen işlev gövdesi her çağrı sitesinde yeniden üretilir.
     if cg.sp_cnt > 0:
@@ -16202,10 +16389,12 @@ def sp_add_class(cg: Cg, cd: int, n: int) -> int:
         cg.prb_base.append(cg.prb_main)
         cg.hsb_base.append(cg.hsb_main)
         cg.mcb_base.append(cg.mcb_main)
+        cg.thb_base.append(cg.thb_main)
         n = n + sp_count_body(cg, md)
         cg.prb_main = cg.prb_main + cg.pr_cnt
         cg.hsb_main = cg.hsb_main + cg.hs_cnt
         cg.mcb_main = cg.mcb_main + cg.mc_cnt
+        cg.thb_main = cg.thb_main + cg.th_cnt
     return n
 
 # Zig `generateModule` sırası: modül sınıflarının metodları (generic şablon hariç), örneklenen sınıflar, `$nox_init_globals` dilimleri,
@@ -16225,7 +16414,10 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     cg.hsb_main = 0
     mcv: list[int] = []
     cg.mcb_base = mcv
+    thv: list[int] = []
+    cg.thb_base = thv
     cg.mcb_main = 0
+    cg.thb_main = 0
     n: int = 0
     for i in range(pky(body)):
         kn: int = a.n[stmt_at(a, body, i) + 0]
@@ -16238,10 +16430,12 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     cg.prb_init = cg.prb_main
     cg.hsb_init = cg.hsb_main
     cg.mcb_init = cg.mcb_main
+    cg.thb_init = cg.thb_main
     cg.sp_cnt = 0
     cg.pr_cnt = 0
     cg.hs_cnt = 0
     cg.mc_cnt = 0
+    cg.th_cnt = 0
     if len(cg.mg_name) > 0:
         for i in range(pky(body)):
             st: int = stmt_at(a, body, i)
@@ -16251,6 +16445,7 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     cg.prb_main = cg.prb_main + cg.pr_cnt
     cg.hsb_main = cg.hsb_main + cg.hs_cnt
     cg.mcb_main = cg.mcb_main + cg.mc_cnt
+    cg.thb_main = cg.thb_main + cg.th_cnt
     for i in range(pky(body)):
         kn2: int = a.n[stmt_at(a, body, i) + 0]
         if a.n[kn2] == 7 and not is_generic_fn(cg, a.n[kn2 + 1]):
@@ -16259,20 +16454,24 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
             cg.prb_base.append(cg.prb_main)
             cg.hsb_base.append(cg.hsb_main)
             cg.mcb_base.append(cg.mcb_main)
+            cg.thb_base.append(cg.thb_main)
             n = n + sp_count_body(cg, a.n[kn2 + 1])
             cg.prb_main = cg.prb_main + cg.pr_cnt
             cg.hsb_main = cg.hsb_main + cg.hs_cnt
             cg.mcb_main = cg.mcb_main + cg.mc_cnt
+            cg.thb_main = cg.thb_main + cg.th_cnt
     for j in range(len(cg.ck.inst_fds)):
         cg.spb_node.append(cg.ck.inst_fds[j])
         cg.spb_base.append(n)
         cg.prb_base.append(cg.prb_main)
         cg.hsb_base.append(cg.hsb_main)
         cg.mcb_base.append(cg.mcb_main)
+        cg.thb_base.append(cg.thb_main)
         n = n + sp_count_body(cg, cg.ck.inst_fds[j])
         cg.prb_main = cg.prb_main + cg.pr_cnt
         cg.hsb_main = cg.hsb_main + cg.hs_cnt
         cg.mcb_main = cg.mcb_main + cg.mc_cnt
+        cg.thb_main = cg.thb_main + cg.th_cnt
     cg.spb_main = n
 
 def spawn_before_main(cg: Cg, body: int) -> bool:
@@ -16342,6 +16541,9 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     label(cg, el)
     ret(cg, True, "0")
     func_end(cg)
+    if cg.lib_mode:
+        gen_lib_async_entry(cg)
+        return
     cg.tc = 0
     cg.lc = 0
     mkl: list[str] = []
@@ -16540,7 +16742,9 @@ def gen_nox_init_globals(cg: Cg, body: int) -> None:
     main_hn: int = cg.hs_n
     cg.hs_n = cg.hsb_init
     main_mn: int = cg.mc_n
+    main_tn: int = cg.th_n
     cg.mc_n = cg.mcb_init
+    cg.th_n = cg.thb_init
     func_header_start(cg, QT_NONE, "$nox_init_globals")
     func_param(cg, QT_L, "%rt", True)
     func_header_end(cg)
@@ -16556,6 +16760,7 @@ def gen_nox_init_globals(cg: Cg, body: int) -> None:
     cg.pool_n = main_pn
     cg.hs_n = main_hn
     cg.mc_n = main_mn
+    cg.th_n = main_tn
 
 def gen_nox_globals_alloc(cg: Cg) -> None:
     reset_fn_state(cg)
@@ -16722,6 +16927,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
                 cg.pool_n = cg.prb_base[q]
                 cg.hs_n = cg.hsb_base[q]
                 cg.mc_n = cg.mcb_base[q]
+                cg.th_n = cg.thb_base[q]
     body: int = sl_at(a, fd, 8)
     ps: int = sl_at(a, fd, 4)
     name: str = fd_name(cg, fd)
@@ -17535,6 +17741,8 @@ def gen_closures(cg: Cg) -> None:
             stmts_use(cg, sl_at(cg.a, sp.fd, 8), 5)
             nsp = cg.sp_cnt
         sv_ok: bool = cg.spawn_ok
+        sv_th: bool = cg.th_ok
+        cg.th_ok = False
         if run < 0:
             cg.spawn_ok = False
         else:
@@ -17544,10 +17752,12 @@ def gen_closures(cg: Cg) -> None:
         try:
             gen_closure_func(cg, sp)
             cg.spawn_ok = sv_ok
+            cg.th_ok = sv_th
             for k in range(m0, len(cg.clo_q)):
                 stk.append(k)
         except CgUnsupported:
             cg.spawn_ok = sv_ok
+            cg.th_ok = sv_th
             cg.in_fn = False
             cg.inl_on = False
             cg.blk_ret = False
@@ -17617,10 +17827,101 @@ def gen_functions(cg: Cg, body: int) -> None:
     gen_bound_trampolines(cg)
     gen_spawn_wrappers(cg)
     gen_http_serve_wrappers(cg)
+    gen_thread_wrappers(cg)
     set_sec(cg, SEC_MC)
     gen_http_mc_workers(cg)
     set_sec(cg, SEC_QUEUE + 1)
     gen_pool_wrappers(cg)
+
+# `async_thread.genThreadStartExpr` (M:N dışı): gerçek OS iş parçacığı (`nox_thread_spawn`), `thread_wrap_<n>` sarmalayıcısı tembel kaydedilir.
+def gen_thread_start_os(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    if not cg.th_ok or cg.in_clone:
+        raise unsup(cg, "thread:counter")
+    ta: int = call_args_plain(cg, c)
+    if pky(ta) != 2 or a.n[stmt_at(a, ta, 0)] != 5:
+        raise unsup(cg, "thread:start-args")
+    ten: str = ast_name(cg, stmt_at(a, ta, 0), 1)
+    tfd: int = rc_get(cg.fn_fd, str_sym(cg, ten))
+    if tfd < 0 or pky(sl_at(a, tfd, 4)) != 1:
+        raise unsup(cg, "thread:start-sig")
+    pt: TI = resolve_type(cg, a.n[stmt_at(a, sl_at(a, tfd, 4), 0) + 6])
+    rt: TI = resolve_type(cg, a.n[tfd + 6])
+    av0: Val = gen_expr(cg, stmt_at(a, ta, 1))
+    av: Val = convert(cg, av0, pt.qt)
+    ap: Val = to_payload(cg, av)
+    ais: str = "0"
+    if pt.heap == HK_STR:
+        ais = "1"
+    ris: str = "0"
+    if rt.heap == HK_STR:
+        ris = "1"
+    wn: str = "thread_wrap_" + str(cg.th_n)
+    cg.thw_n.append(cg.th_n)
+    cg.thw_tgt.append(user_fn_name(cg, ten))
+    cg.thw_fd.append(tfd)
+    cg.th_n = cg.th_n + 1
+    cg.defined.append(wn)
+    h: str = new_temp(cg)
+    call(cg, h, QT_L, "$nox_thread_spawn", [QT_L, QT_L, QT_L, QT_W, QT_W], ["%rt", "$" + wn, ap.text, ais, ris])
+    v: Val = Val(h, QT_L, HK_THREAD_HANDLE)
+    v.elem_qt = rt.qt
+    if rt.heap == HK_CLASS or rt.heap == HK_LIST:
+        v.eh = eh_of(cg, rt)
+    v.elem_is_str = rt.heap == HK_STR
+    return v
+
+# `async_thread.genThreadStartWrapper`: `thread_wrap_<n>(argp) l` — yük `argp+8`den okunur, hedef çağrılır, sonuç yüke çevrilir; kapanışı
+# çalışma zamanı bırakır. Zig kuyruğu sondan tüketir: büyük numara önce.
+def gen_thread_wrappers(cg: Cg) -> None:
+    a: Ast = cg.a
+    while len(cg.thw_n) > 0:
+        best: int = 0
+        for j in range(len(cg.thw_n)):
+            if cg.thw_n[j] > cg.thw_n[best]:
+                best = j
+        num: int = cg.thw_n[best]
+        tgt: str = cg.thw_tgt[best]
+        fd: int = cg.thw_fd[best]
+        cg.thw_n.pop(best)
+        cg.thw_tgt.pop(best)
+        cg.thw_fd.pop(best)
+        s: Snap = snap(cg)
+        try:
+            pt: TI = resolve_type(cg, a.n[stmt_at(a, sl_at(a, fd, 4), 0) + 6])
+            rt: TI = resolve_type(cg, a.n[fd + 6])
+            cg.tc = 0
+            cg.lc = 0
+            cg.ret_qt = QT_L
+            func_header_start(cg, QT_L, "$thread_wrap_" + str(num))
+            func_param(cg, QT_L, "%argp", True)
+            func_header_end(cg)
+            load_l(cg, "%rt", "%argp")
+            if len(cg.mg_name) > 0:
+                call(cg, "", QT_NONE, "$nox_init_globals", [QT_L], ["%rt"])
+            pa: str = new_temp(cg)
+            op2imm(cg, pa, QT_L, "add", "%argp", 8)
+            pv: str = new_temp(cg)
+            load_l(cg, pv, pa)
+            av: Val = from_payload(cg, pv, pt.qt)
+            pl: str = "0"
+            if rt.qt == QT_NONE:
+                call(cg, "", QT_NONE, "$" + tgt, [QT_L, av.qt], ["%rt", av.text])
+            else:
+                res: str = new_temp(cg)
+                call(cg, res, rt.qt, "$" + tgt, [QT_L, av.qt], ["%rt", av.text])
+                pl = to_payload(cg, val_s(res, rt.qt)).text
+            if pt.heap == HK_STR:
+                release_value_if_set(cg, av.text, pt)
+            if len(cg.mg_name) > 0:
+                call(cg, "", QT_NONE, "$nox_deinit_globals", [QT_L], ["%rt"])
+            ret(cg, True, pl)
+            func_end(cg)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
 
 # `async_thread.genSpawnWrapper`: `spawn_wrap_<n>(argp) l` kapanış bloğundan argümanları okur, hedefi çağırır, sonucu yüke çevirir, sarmalayıcının
 # sahip olduğu argüman referanslarını bırakır ve bloğu serbest bırakır. Zig kuyruğu sondan tüketir: büyük numara önce.
@@ -17848,6 +18149,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     cg.pool_n = cg.prb_main
     cg.hs_n = cg.hsb_main
     cg.mc_n = cg.mcb_main
+    cg.th_n = cg.thb_main
     if len(cg.mg_name) > 0:
         # Zig `generateModule` globals varken `$nox_init_globals`/`$nox_globals_alloc`/`$nox_deinit_globals` tanımlar (LLVM `declare` yok).
         cg.defined.append("nox_init_globals")
@@ -19608,8 +19910,15 @@ def renumber_syms(cg: Cg, s_seq: list[int], f_seq: list[int]) -> None:
 
 # Kip 0: tam modül ya da kapsam dışı (durum 2). Kip 1: başlık + üretilebilen işlevler; kapsam dışı öğeler `why`a yazılır (durum 0).
 def cg_module(cg: Cg, body: int, flags: int) -> int:
-    if flags != 0:
-        raise unsup(cg, "opt:" + str(flags))
+    if (flags & 1) != 0:
+        raise unsup(cg, "opt:debug")
+    if (flags & 16) != 0:
+        raise unsup(cg, "opt:triple")
+    if (flags & 8) != 0:
+        raise unsup(cg, "opt:host-abi")
+    cg.lib_mode = (flags & 2) != 0
+    cg.lib_split = (flags & 4) != 0
+    cg.habi = (flags & 8) != 0
     if cg.ck.cfg_profile != 0:
         raise unsup(cg, "cfg:freestanding")
     if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
@@ -19629,7 +19938,10 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     set_sec(cg, SEC_MAIN)
     try:
         loose: list[int] = plan_main(cg, body, flags)
-        if module_uses(cg, body, 0):
+        # `genMain`: `--host-abi` + `lib_split` modülünde async üst düzey kod yine senkron `nox_lib_init`; yalnız `lib_split` async desteklemez.
+        if module_uses(cg, body, 0) and not (cg.lib_split and cg.habi):
+            if cg.lib_split:
+                raise unsup(cg, "lib:async")
             cg.defined.append("main_body")
             gen_main_async(cg, loose, module_uses(cg, body, 1))
         else:

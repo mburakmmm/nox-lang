@@ -121,6 +121,9 @@ for bk in qbe llvm; do
   add_job "classeq $bk" "$BIN cg-diff ir --per-fn --summary --expect '*_eq' --backend $bk tests/fixtures/cg_main/m_*.nox tests/fixtures/cg_class/k_[!a]*.nox"
   # Modül kipi (üretim yolu): kapsam dışı modül `unsupported` sayılır; fark ya da Nox iç hatası olmamalı.
   add_job "module $bk" "$BIN cg-diff ir --summary --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
+  # 4.9a (v2.2.177): kütüphane kipleri (`--lib` = `library_mode`, `--lib-split` = `--selfhost-obj`) tam modül bayt-birebir.
+  add_job "lib $bk" "$BIN cg-diff ir --summary --lib --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
+  add_job "libsplit $bk" "$BIN cg-diff ir --summary --lib-split --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "fixtures $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/golden/codegen_cases/*.nox tests/golden/typecheck_cases/*.nox tests/fixtures/ck_close/*.nox"
   add_job "multimod $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox"
   add_job "repo $bk" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff ir --per-fn --summary --backend $bk"
