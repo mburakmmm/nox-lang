@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.186] - 2026-12-04
+
+### Eklendi
+- Selfhost Aşama 5.1a-1: Nox modül yükleyici (`selfhost/loader.nox`) ve proje/manifest okuma (`selfhost/project.nox`); `noxc ast --full --resolved` (birleşik modül dökümü); `scripts/loader_diff.py` (1927 dosya bayt-birebir) ve `scripts/loader_mutants.py`.
+
 ## [2.2.185] - 2026-12-04
 
 ### Eklendi

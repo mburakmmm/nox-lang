@@ -30,6 +30,8 @@ TEMPLATES = [
     (os.path.join(ROOT, "selfhost/typecheck.nox.in"), os.path.join(ROOT, "selfhost/typecheck.nox")),
     # Aşama 4: Nox kod üreteci (compiler/codegen_qbe/* portu).
     (os.path.join(ROOT, "selfhost/codegen.nox.in"), os.path.join(ROOT, "selfhost/codegen.nox")),
+    # Aşama 5.1a: Nox modül yükleyici (compiler/module_loader.zig portu, noxc-nox).
+    (os.path.join(ROOT, "selfhost/loader.nox.in"), os.path.join(ROOT, "selfhost/loader.nox")),
 ]
 
 HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
@@ -112,7 +114,7 @@ def generate(template):
     if "{{WASM_ABI_NAMES}}" in out:
         wn, ws = wasm_abi_literals()
         out = out.replace("{{WASM_ABI_NAMES}}", wn).replace("{{WASM_ABI_SIGS}}", ws)
-    names = sorted(set(re.findall(r"\b(mk_[A-Za-z_]+)\b", out)))
+    names = sorted(set(re.findall(r"\b((?:mk|cp)_[A-Za-z_]+)\b", out)))
     names += ["Ast", "dump_module", "put", "at"]
     out = out.replace("{{FROM_AST}}", "from ast_schema import " + ", ".join(sorted(set(names))))
     left = re.search(r"\{\{(K|T|O|E|SZ|FROM_AST|NONE)\b", out)

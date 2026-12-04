@@ -1,0 +1,61 @@
+import nox.os
+from nox.path import join
+
+LIMIT: int = 3
+NAME: str = "helpers"
+__all__: list[str] = ["greet", "Box", "LIMIT"]
+
+type Pair = tuple[int, int]
+
+class Box[T]:
+    value: T
+
+    def __init__(self, value: T) -> None:
+        self.value = value
+
+    def get(self) -> T:
+        return self.value
+
+class Shape:
+    sides: int = 4
+
+    def area(self: Shape, level: int) -> int:
+        return level * self.sides
+
+def level() -> int:
+    return LIMIT
+
+def greet(level: int) -> str:
+    xs: list[int] = [level for level in range(level)]
+    f = lambda level: level + 1
+    return join(NAME, str(len(xs) + f(level)))
+
+def make() -> Box[int]:
+    return Box[int](level())
+
+def uses_pair(p: Pair) -> int:
+    def inner(LIMIT: int) -> int:
+        return LIMIT
+    return inner(p[0]) + LIMIT
+
+ALL_LEVELS: list[int] = [level for level in range(LIMIT)]
+SQUARES: dict[int, int] = {level: level * level for level in range(LIMIT)}
+SHIFT = lambda level: level + LIMIT
+
+def use_lambda(x: int) -> int:
+    f := lambda level: level * x
+    return f(x)
+
+class Limits:
+    MAX: int = 5
+    NAME: str = "lim"
+    count: int
+
+    def room(self) -> int:
+        return Limits.MAX - self.count
+
+def peek() -> int:
+    return MAX
+
+def peek_storage() -> int:
+    return __nox_cls_Limits_MAX

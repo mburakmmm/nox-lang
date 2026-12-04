@@ -675,7 +675,7 @@ fn realMain(init: std.process.Init) !void {
         .ck_diff => try cmdCkDiff(io, gpa, a, rest, nox_home, resource_dirs, fetch_policy),
         .cg_diff => try cmdCgDiff(io, gpa, rest, nox_home, resource_dirs, fetch_policy),
         .tokens_cmd => try cmdTokens(gpa, io, a, rest),
-        .ast_cmd => try cmdAst(gpa, io, a, rest),
+        .ast_cmd => try cmdAst(gpa, io, a, rest, nox_home, resource_dirs, fetch_policy),
     }
 }
 
@@ -786,12 +786,13 @@ fn writeEscaped(w: *std.Io.Writer, s: []const u8) !void {
 
 /// `noxc ast [--full] <dosya>`: yalnızca ayrıştırır (tip denetimi yok) ve AST dökümünü stdout'a yazar. Varsayılan: `build --dump`un AST bölümüyle aynı özet biçim; `--full`: AST'nin HER alanını
 /// (yüzey-koruma bayrakları, `*Origin` yapıları, span'ler, ifade span'leri) kayıpsız döken kanonik biçim (`parser/ast_dump_full.zig`; noxc-nightly Aşama 2'nin oracle'ı).
-fn cmdAst(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, rest: []const []const u8) !void {
+fn cmdAst(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, rest: []const []const u8, nox_home: []const u8, resource_dirs: project.ResourceDirs, fetch_policy: fetch.FetchPolicy) !void {
     var full = false;
     var schema = false;
+    var resolved = false;
     var path: ?[]const u8 = null;
     for (rest) |arg| {
-        if (std.mem.eql(u8, arg, "--full")) full = true else if (std.mem.eql(u8, arg, "--schema")) schema = true else path = arg;
+        if (std.mem.eql(u8, arg, "--full")) full = true else if (std.mem.eql(u8, arg, "--schema")) schema = true else if (std.mem.eql(u8, arg, "--resolved")) resolved = true else path = arg;
     }
     if (schema) {
         // `noxc ast --schema`: ast.zig'nin şeması (gen_selfhost_ast.py girdisi); dosya argümanı gerekmez.
@@ -802,7 +803,7 @@ fn cmdAst(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, rest: []cons
         return;
     }
     const p = path orelse {
-        printErr("usage: noxc ast [--full] <file.nox>\n", .{});
+        printErr("usage: noxc ast [--full] [--resolved] <file.nox>\n", .{});
         std.process.exit(1);
     };
     const source = std.Io.Dir.cwd().readFileAlloc(io, p, gpa, .limited(64 * 1024 * 1024)) catch {
@@ -810,7 +811,13 @@ fn cmdAst(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, rest: []cons
         std.process.exit(1);
     };
     defer gpa.free(source);
-    const module = try parseUserSource(a, source, p);
+    const user_module = try parseUserSource(a, source, p);
+    // Selfhost Aşama 5.1a: `--resolved` içe aktarmaları `check`/`build` ile AYNI yoldan (`resolveImportsForBuild`: core.nox + modüller + yeniden adlandırma) birleştirip
+    // birleşik modülü döker; `noxc-nox`un Nox modül yükleyicisinin parite referansıdır (`scripts/loader_diff.py`).
+    const module = if (resolved) resolveImportsForBuild(io, a, user_module, p, nox_home, resource_dirs, fetch_policy) catch |e| switch (e) {
+        error.BuildFailed => std.process.exit(1),
+        else => return e,
+    } else user_module;
     var stdout_buf: [1 << 16]u8 = undefined;
     var sw = std.Io.File.stdout().writer(io, &stdout_buf);
     if (full) try ast_dump_full.dumpModuleFull(&sw.interface, module) else try ast_dump.dumpModule(&sw.interface, module);

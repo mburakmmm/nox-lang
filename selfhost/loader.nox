@@ -1,0 +1,1094 @@
+# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
+# Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
+# noxc-nox (selfhost Aşama 5.1a): `compiler/module_loader.zig`nin Nox karşılığı. Köprüsüz hat (K2): her içe aktarılan dosya Nox parser'ıyla ayrı bir `Ast`e
+# ayrıştırılır, Zig'deki `rename*` işlevlerinin alan alan karşılığıyla kullanıcı `Ast`ine (`d`) kopyalanarak yeniden adlandırılır. Zig'in yeni yapı kurarken
+# KOPYALAMADIĞI alanlar (ör. `FuncDef.line/ret_omitted/link_name/globals/allow_await`, `Call`/`Binary` bayrakları, `ListComp.is_genexpr`) burada da
+# varsayılan değere düşer: çıktı `noxc ast --full --resolved` ile bayt-birebirdir (`scripts/loader_diff.py`). Yeniden adlandırılan deyimin span'i sıfırdır;
+# olduğu gibi dönen deyimler (extern/import/from-import/pass/break/continue, core.nox) span'lerini korur; ifade span tablosu yalnız kullanıcı modülündedir.
+from ast_schema import Ast, at, cp_Decorator, cp_Expr, cp_Span, cp_Stmt, cp_TypeExpr, cp_nodes_decorators, cp_strs_field, dump_module, mk_Assign, mk_Attribute, mk_Binary, mk_Call, mk_ClassAttrRef, mk_ClassDef, mk_CompClause_for_clause, mk_CompClause_if_clause, mk_CompForClause, mk_ConstDecl, mk_DeferStmt, mk_DictComp, mk_DictPair, mk_ElifClause, mk_EnumVariant, mk_ExceptClause, mk_Expr_attribute, mk_Expr_await_expr, mk_Expr_binary, mk_Expr_call, mk_Expr_dict_comp, mk_Expr_dict_lit, mk_Expr_generic_construct, mk_Expr_identifier, mk_Expr_index, mk_Expr_kwarg, mk_Expr_lambda, mk_Expr_list_comp, mk_Expr_list_lit, mk_Expr_slice, mk_Expr_spawn_expr, mk_Expr_ternary, mk_Expr_tuple_lit, mk_Expr_unary, mk_FieldDecl, mk_ForStmt, mk_FuncDef, mk_FuncTypeExpr, mk_Generic, mk_GenericConstruct, mk_IfStmt, mk_ImportStmt, mk_Index, mk_Kwarg, mk_Lambda, mk_ListComp, mk_LowLevelStmt, mk_ModuleExports, mk_Param, mk_ProtocolDef, mk_Slice, mk_Span, mk_Stmt, mk_StmtKind_assign, mk_StmtKind_class_def, mk_StmtKind_defer_stmt, mk_StmtKind_del_stmt, mk_StmtKind_expr_stmt, mk_StmtKind_for_stmt, mk_StmtKind_func_def, mk_StmtKind_if_stmt, mk_StmtKind_import_stmt, mk_StmtKind_lowlevel_stmt, mk_StmtKind_protocol_def, mk_StmtKind_raise_stmt, mk_StmtKind_return_stmt, mk_StmtKind_try_stmt, mk_StmtKind_type_alias, mk_StmtKind_var_decl, mk_StmtKind_while_stmt, mk_StmtKind_with_stmt, mk_Ternary, mk_TryStmt, mk_TypeAliasStmt, mk_TypeExpr_func_type, mk_TypeExpr_generic, mk_TypeExpr_optional, mk_TypeExpr_qualified, mk_TypeExpr_simple, mk_Unary, mk_VarDecl, mk_WhileStmt, mk_WithStmt, put
+import nox.fs
+import nox.strings
+import nox.bytes
+import parser
+import project
+from parser import pk, pkx, pky
+from project import Manifest, ManifestError
+from nox.fs import FsError
+
+
+class LoadError(Exception):
+    pass
+
+
+# --- dize ve dilim yardımcıları ---
+def sget(a: Ast, x: int, y: int) -> str:
+    bs: list[int] = []
+    if x >= 0:
+        for i in range(y - x):
+            bs.append(at(a.src, x + i))
+    else:
+        b: int = -x - 1
+        for i in range(y):
+            bs.append(a.sb[b + i])
+    return nox.bytes.str_from_list(bs)
+
+
+def fstr(a: Ast, id: int, off: int) -> str:
+    return sget(a, a.n[id + off], a.n[id + off + 1])
+
+
+# Yeni dize `a.sb`ye; paketli başvuru (x, uzunluk).
+def snew(a: Ast, s: str) -> int:
+    st: int = len(a.sb)
+    n: int = nox.strings.byte_len(s)
+    for i in range(n):
+        a.sb.append(nox.strings.byte_at(s, i))
+    return pk(0 - st - 1, n)
+
+
+def sl_put(a: Ast, xs: list[int]) -> int:
+    st: int = len(a.l)
+    for v in xs:
+        a.l.append(v)
+    return st
+
+
+# `slice(str)` alanı -> Nox dize listesi.
+def strs_at(a: Ast, id: int, off: int) -> list[str]:
+    st: int = a.n[id + off]
+    n: int = a.n[id + off + 1]
+    out: list[str] = []
+    for i in range(n):
+        out.append(sget(a, a.l[st + 2 * i], a.l[st + 2 * i + 1]))
+    return out
+
+
+# Dize listesini `a`ya `slice(str)` olarak yazar; başlangıcı döner (uzunluk = len(xs)).
+def strs_put(a: Ast, xs: list[str]) -> int:
+    refs: list[int] = []
+    for s in xs:
+        refs.append(snew(a, s))
+    st: int = len(a.l)
+    for r in refs:
+        a.l.append(pkx(r))
+        a.l.append(pky(r))
+    return st
+
+
+def span0(d: Ast) -> int:
+    return mk_Span(d, 0, 0, 0, 0, 0, 0)
+
+
+def join(xs: list[str], sep: str) -> str:
+    return sep.join(xs)
+
+
+def mangle_with(segs: list[str], name: str) -> str:
+    out: str = ""
+    for s in segs:
+        out = out + s + "_"
+    return out + name
+
+
+def mclone_minus(m: dict[str, str], drop: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k in m:
+        out[k] = m[k]
+    for k2 in drop:
+        if k2 in out:
+            del out[k2]
+    return out
+
+
+# --- yeniden adlandırma (Zig `renameTypeExpr` ... `renameStmt`), `s`den `d`ye kurar ---
+def rn_te(d: Ast, s: Ast, te: int, m: dict[str, str]) -> int:
+    tag: int = s.n[te]
+    if tag == 0:
+        name: str = sget(s, s.n[te + 1], s.n[te + 2])
+        if name in m:
+            r: int = snew(d, m[name])
+            return mk_TypeExpr_simple(d, pkx(r), pky(r))
+        return cp_TypeExpr(d, s, te)
+    if tag == 1:
+        g: int = s.n[te + 1]
+        ast_: int = s.n[g + 2]
+        an: int = s.n[g + 2 + 1]
+        args: list[int] = []
+        for i in range(an):
+            args.append(rn_te(d, s, s.l[ast_ + i], m))
+        gname: str = fstr(s, g, 0)
+        if gname in m:
+            gname = m[gname]
+        gr: int = snew(d, gname)
+        return mk_TypeExpr_generic(d, mk_Generic(d, pkx(gr), pky(gr), sl_put(d, args), an))
+    if tag == 2:
+        f: int = s.n[te + 1]
+        pst: int = s.n[f + 0]
+        pn: int = s.n[f + 0 + 1]
+        ps: list[int] = []
+        for i in range(pn):
+            ps.append(rn_te(d, s, s.l[pst + i], m))
+        ret: int = rn_te(d, s, s.n[f + 2], m)
+        return mk_TypeExpr_func_type(d, mk_FuncTypeExpr(d, sl_put(d, ps), pn, ret))
+    if tag == 3:
+        return mk_TypeExpr_optional(d, rn_te(d, s, s.n[te + 1], m))
+    if tag == 4:
+        qst: int = s.n[te + 1]
+        qn: int = s.n[te + 2]
+        if qn == 0:
+            return cp_TypeExpr(d, s, te)
+        seg0: str = sget(s, s.l[qst], s.l[qst + 1])
+        if not (seg0 in m):
+            return cp_TypeExpr(d, s, te)
+        mm: str = m[seg0]
+        if not mm.startswith("__nox_pkg_"):
+            return cp_TypeExpr(d, s, te)
+        segs: list[str] = [mm]
+        for i in range(1, qn):
+            segs.append(sget(s, s.l[qst + 2 * i], s.l[qst + 2 * i + 1]))
+        return mk_TypeExpr_qualified(d, strs_put(d, segs), qn)
+    return cp_TypeExpr(d, s, te)
+
+
+def rn_exprs(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
+    xs: list[int] = []
+    for i in range(n):
+        xs.append(rn_expr(d, s, s.l[st + i], m))
+    return sl_put(d, xs)
+
+
+# Zig `renameExpr(.call)`: yalnız `callee` ve `args` taşınır; diğer `Call` alanları varsayılana düşer.
+def rn_call(d: Ast, s: Ast, c: int, m: dict[str, str]) -> int:
+    callee: int = rn_expr(d, s, s.n[c + 0], m)
+    an: int = s.n[c + 1 + 1]
+    ast_: int = rn_exprs(d, s, s.n[c + 1], an, m)
+    return mk_Call(d, callee, ast_, an, 0, 0, -4611686018427387904, 0, 0, 0)
+
+
+# Comprehension yan tümceleri: `for` değişkeni haritadaysa sonraki yan tümceler ve öğe için haritadan çıkarılır (Zig `renameCompClause`).
+class CompOut:
+    st: int
+    n: int
+    cur: dict[str, str]
+
+    def __init__(self, st: int, n: int, cur: dict[str, str]) -> None:
+        self.st = st
+        self.n = n
+        self.cur = cur
+
+
+def rn_clauses(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> CompOut:
+    cur: dict[str, str] = m
+    xs: list[int] = []
+    for i in range(n):
+        cl: int = s.l[st + i]
+        if s.n[cl] == 0:
+            fc: int = s.n[cl + 1]
+            it: int = rn_expr(d, s, s.n[fc + 2], cur)
+            vn: str = fstr(s, fc, 0)
+            if vn in cur:
+                cur = mclone_minus(cur, [vn])
+            vr: int = snew(d, vn)
+            xs.append(mk_CompClause_for_clause(d, mk_CompForClause(d, pkx(vr), pky(vr), it)))
+        else:
+            xs.append(mk_CompClause_if_clause(d, rn_expr(d, s, s.n[cl + 1], cur)))
+    return CompOut(sl_put(d, xs), n, cur)
+
+
+def rn_opt_expr(d: Ast, s: Ast, e: int, m: dict[str, str]) -> int:
+    if e < 0:
+        return -1
+    return rn_expr(d, s, e, m)
+
+
+def rn_expr(d: Ast, s: Ast, e: int, m: dict[str, str]) -> int:
+    tag: int = s.n[e]
+    if tag == 5:
+        name: str = sget(s, s.n[e + 1], s.n[e + 2])
+        if name in m:
+            r: int = snew(d, m[name])
+            return mk_Expr_identifier(d, pkx(r), pky(r))
+        return cp_Expr(d, s, e)
+    if tag == 6:
+        u: int = s.n[e + 1]
+        return mk_Expr_unary(d, mk_Unary(d, s.n[u + 0], rn_expr(d, s, s.n[u + 1], m)))
+    if tag == 7:
+        b: int = s.n[e + 1]
+        bl: int = rn_expr(d, s, s.n[b + 1], m)
+        br: int = rn_expr(d, s, s.n[b + 2], m)
+        return mk_Expr_binary(d, mk_Binary(d, s.n[b + 0], bl, br, 0, 0, 0, 0))
+    if tag == 17:
+        k: int = s.n[e + 1]
+        kr: int = snew(d, fstr(s, k, 0))
+        return mk_Expr_kwarg(d, mk_Kwarg(d, pkx(kr), pky(kr), rn_expr(d, s, s.n[k + 2], m)))
+    if tag == 16:
+        t: int = s.n[e + 1]
+        tc: int = rn_expr(d, s, s.n[t + 0], m)
+        tt: int = rn_expr(d, s, s.n[t + 1], m)
+        te_: int = rn_expr(d, s, s.n[t + 2], m)
+        return mk_Expr_ternary(d, mk_Ternary(d, tc, tt, te_))
+    if tag == 8:
+        return mk_Expr_call(d, rn_call(d, s, s.n[e + 1], m))
+    if tag == 9:
+        at_: int = s.n[e + 1]
+        ob: int = rn_expr(d, s, s.n[at_ + 0], m)
+        ar: int = snew(d, fstr(s, at_, 1))
+        return mk_Expr_attribute(d, mk_Attribute(d, ob, pkx(ar), pky(ar)))
+    if tag == 21:
+        lc: int = s.n[e + 1]
+        co: CompOut = rn_clauses(d, s, s.n[lc + 1], s.n[lc + 1 + 1], m)
+        el: int = rn_expr(d, s, s.n[lc + 0], co.cur)
+        return mk_Expr_list_comp(d, mk_ListComp(d, el, co.st, co.n, -1, 0))
+    if tag == 22:
+        dc: int = s.n[e + 1]
+        co2: CompOut = rn_clauses(d, s, s.n[dc + 2], s.n[dc + 2 + 1], m)
+        dk: int = rn_expr(d, s, s.n[dc + 0], co2.cur)
+        dv: int = rn_expr(d, s, s.n[dc + 1], co2.cur)
+        return mk_Expr_dict_comp(d, mk_DictComp(d, dk, dv, co2.st, co2.n, -1))
+    if tag == 19:
+        lm: int = s.n[e + 1]
+        params: list[str] = strs_at(s, lm, 0)
+        cur: dict[str, str] = m
+        for pn in params:
+            if pn in cur:
+                cur = mclone_minus(cur, [pn])
+        lb: int = rn_expr(d, s, s.n[lm + 2], cur)
+        return mk_Expr_lambda(d, mk_Lambda(d, strs_put(d, params), len(params), lb))
+    if tag == 18:
+        sc: int = s.n[e + 1]
+        so: int = rn_expr(d, s, s.n[sc + 0], m)
+        lo: int = rn_opt_expr(d, s, s.n[sc + 1], m)
+        hi: int = rn_opt_expr(d, s, s.n[sc + 2], m)
+        sp: int = rn_opt_expr(d, s, s.n[sc + 3], m)
+        return mk_Expr_slice(d, mk_Slice(d, so, lo, hi, sp))
+    if tag == 10:
+        ix: int = s.n[e + 1]
+        io: int = rn_expr(d, s, s.n[ix + 0], m)
+        ii: int = rn_expr(d, s, s.n[ix + 1], m)
+        return mk_Expr_index(d, mk_Index(d, io, ii))
+    if tag == 11:
+        return mk_Expr_list_lit(d, rn_exprs(d, s, s.n[e + 1], s.n[e + 2], m), s.n[e + 2])
+    if tag == 20:
+        return mk_Expr_tuple_lit(d, rn_exprs(d, s, s.n[e + 1], s.n[e + 2], m), s.n[e + 2])
+    if tag == 12:
+        pst: int = s.n[e + 1]
+        pn2: int = s.n[e + 2]
+        ps: list[int] = []
+        for i in range(pn2):
+            dp: int = s.l[pst + i]
+            pk_: int = rn_expr(d, s, s.n[dp + 0], m)
+            pv: int = rn_expr(d, s, s.n[dp + 1], m)
+            ps.append(mk_DictPair(d, pk_, pv))
+        return mk_Expr_dict_lit(d, sl_put(d, ps), pn2)
+    if tag == 13:
+        return mk_Expr_await_expr(d, rn_expr(d, s, s.n[e + 1], m))
+    if tag == 14:
+        return mk_Expr_spawn_expr(d, rn_expr(d, s, s.n[e + 1], m))
+    if tag == 15:
+        gc: int = s.n[e + 1]
+        ga: int = rn_exprs(d, s, s.n[gc + 4], s.n[gc + 4 + 1], m)
+        tst: int = s.n[gc + 2]
+        tn: int = s.n[gc + 2 + 1]
+        tas: list[int] = []
+        for i in range(tn):
+            tas.append(rn_te(d, s, s.l[tst + i], m))
+        gname: str = fstr(s, gc, 0)
+        if gname in m:
+            gname = m[gname]
+        gr: int = snew(d, gname)
+        return mk_Expr_generic_construct(d, mk_GenericConstruct(d, pkx(gr), pky(gr), sl_put(d, tas), tn, ga, s.n[gc + 4 + 1], -4611686018427387904, 0))
+    return cp_Expr(d, s, e)
+
+
+# Zig `collectBoundNames`.
+def collect_bound(s: Ast, st: int, n: int, out: list[str]) -> None:
+    for i in range(n):
+        stmt: int = s.l[st + i]
+        k: int = s.n[stmt + 0]
+        tag: int = s.n[k]
+        p: int = s.n[k + 1]
+        if tag == 1:
+            out.append(fstr(s, p, 0))
+        elif tag == 6:
+            out.append(fstr(s, p, 0))
+            collect_bound(s, s.n[p + 3], s.n[p + 3 + 1], out)
+        elif tag == 4:
+            collect_bound(s, s.n[p + 1], s.n[p + 1 + 1], out)
+            est: int = s.n[p + 3]
+            for j in range(s.n[p + 3 + 1]):
+                ec: int = s.l[est + j]
+                collect_bound(s, s.n[ec + 1], s.n[ec + 1 + 1], out)
+            if s.n[p + 5] != -4611686018427387904:
+                collect_bound(s, s.n[p + 5], s.n[p + 5 + 1], out)
+        elif tag == 5:
+            collect_bound(s, s.n[p + 1], s.n[p + 1 + 1], out)
+        elif tag == 7:
+            out.append(fstr(s, p, 0))
+        elif tag == 13:
+            collect_bound(s, s.n[p + 0], s.n[p + 0 + 1], out)
+            xst: int = s.n[p + 2]
+            for j in range(s.n[p + 2 + 1]):
+                xc: int = s.l[xst + j]
+                if s.n[xc + 2] != -4611686018427387904:
+                    out.append(fstr(s, xc, 2))
+                collect_bound(s, s.n[xc + 4], s.n[xc + 4 + 1], out)
+            if s.n[p + 4] != -4611686018427387904:
+                collect_bound(s, s.n[p + 4], s.n[p + 4 + 1], out)
+        elif tag == 14:
+            collect_bound(s, s.n[p + 0], s.n[p + 0 + 1], out)
+        elif tag == 21:
+            if s.n[p + 1] != -4611686018427387904:
+                out.append(fstr(s, p, 1))
+            collect_bound(s, s.n[p + 3], s.n[p + 3 + 1], out)
+
+
+# Zig `shadowedMap`: parametreler ve gövdede bağlanan adlar haritadan çıkarılır (yoksa aynı harita).
+def shadowed(s: Ast, m: dict[str, str], fd_params_st: int, fd_params_n: int, body_st: int, body_n: int) -> dict[str, str]:
+    bound: list[str] = []
+    for i in range(fd_params_n):
+        bound.append(fstr(s, s.l[fd_params_st + i], 0))
+    collect_bound(s, body_st, body_n, bound)
+    anyb: bool = False
+    for b in bound:
+        if b in m:
+            anyb = True
+    if not anyb:
+        return m
+    return mclone_minus(m, bound)
+
+
+def rn_stmts(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
+    xs: list[int] = []
+    for i in range(n):
+        xs.append(rn_stmt(d, s, s.l[st + i], m))
+    return sl_put(d, xs)
+
+
+# Ad olarak tutulan başvuru (`except X`, sınıf tabanı): Zig `renameDottedName`.
+def rn_dotted(name: str, m: dict[str, str]) -> str:
+    if name in m:
+        return m[name]
+    dot: int = name.find(".")
+    if dot < 0:
+        return name
+    head: str = name[0:dot]
+    if not (head in m):
+        return name
+    mm: str = m[head]
+    if not mm.startswith("__nox_pkg_"):
+        return name
+    return mm + name[dot:len(name)]
+
+
+def cp_strs_field(d: Ast, s: Ast, id: int, off: int) -> int:
+    return strs_put(d, strs_at(s, id, off))
+
+
+def cp_nodes_decorators(d: Ast, s: Ast, id: int, off: int) -> int:
+    st: int = s.n[id + off]
+    n: int = s.n[id + off + 1]
+    xs: list[int] = []
+    for i in range(n):
+        xs.append(cp_Decorator(d, s, s.l[st + i]))
+    return sl_put(d, xs)
+
+
+# `opt(str)` alanını kopyalar; paketli başvuru ya da yokluk için -1 (çağıran `-4611686018427387904` yazar).
+def opt_str(s: Ast, id: int, off: int) -> str:
+    return fstr(s, id, off)
+
+
+def has_opt(s: Ast, id: int, off: int) -> bool:
+    return s.n[id + off] != -4611686018427387904
+
+
+# Zig `renameTopLevelFuncDef` / `renameNestedFuncDef` / `renameMethodDef`: `mode` 0 = üst düzey (ad haritadan), 1 = iç içe/metod (ad aynen).
+def rn_funcdef(d: Ast, s: Ast, fd: int, m: dict[str, str], mode: int) -> int:
+    pst: int = s.n[fd + 4]
+    pn: int = s.n[fd + 4 + 1]
+    ps: list[int] = []
+    for i in range(pn):
+        p: int = s.l[pst + i]
+        pr: int = snew(d, fstr(s, p, 0))
+        dflt: int = s.n[p + 8]
+        dnew: int = -1
+        if dflt >= 0:
+            dnew = cp_Expr(d, s, dflt)
+        ps.append(mk_Param(d, pkx(pr), pky(pr), s.n[p + 2], s.n[p + 3], s.n[p + 4], s.n[p + 5], rn_te(d, s, s.n[p + 6], m), s.n[p + 7], dnew))
+    bst: int = s.n[fd + 8]
+    bn: int = s.n[fd + 8 + 1]
+    body_map: dict[str, str] = shadowed(s, m, pst, pn, bst, bn)
+    name: str = fstr(s, fd, 0)
+    if mode == 0:
+        name = m[name]
+    nr: int = snew(d, name)
+    tps: int = cp_strs_field(d, s, fd, 2)
+    tpn: int = s.n[fd + 2 + 1]
+    psl: int = sl_put(d, ps)
+    ret: int = rn_te(d, s, s.n[fd + 6], m)
+    body: int = rn_stmts(d, s, bst, bn, body_map)
+    decos: int = cp_nodes_decorators(d, s, fd, 11)
+    dn: int = s.n[fd + 11 + 1]
+    nls: int = cp_strs_field(d, s, fd, 15)
+    nln: int = s.n[fd + 15 + 1]
+    return mk_FuncDef(d, pkx(nr), pky(nr), tps, tpn, psl, pn, ret, 0, body, bn, s.n[fd + 10], decos, dn, -4611686018427387904, 0, nls, nln, 0, 0, 0, 0)
+
+
+def rn_fields(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
+    xs: list[int] = []
+    for i in range(n):
+        f: int = s.l[st + i]
+        fr: int = snew(d, fstr(s, f, 0))
+        xs.append(mk_FieldDecl(d, pkx(fr), pky(fr), rn_te(d, s, s.n[f + 2], m), 0))
+    return sl_put(d, xs)
+
+
+def rn_class(d: Ast, s: Ast, cd: int, m: dict[str, str]) -> int:
+    mst: int = s.n[cd + 16]
+    mn: int = s.n[cd + 16 + 1]
+    ms: list[int] = []
+    for i in range(mn):
+        ms.append(rn_funcdef(d, s, s.l[mst + i], m, 1))
+    msl: int = sl_put(d, ms)
+    fn_: int = s.n[cd + 18 + 1]
+    fsl: int = rn_fields(d, s, s.n[cd + 18], fn_, m)
+    name: str = fstr(s, cd, 0)
+    if name in m:
+        name = m[name]
+    nr: int = snew(d, name)
+    bx: int = -4611686018427387904
+    by: int = 0
+    if has_opt(s, cd, 6):
+        br: int = snew(d, rn_dotted(fstr(s, cd, 6), m))
+        bx = pkx(br)
+        by = pky(br)
+    ebs: list[str] = []
+    for eb in strs_at(s, cd, 8):
+        ebs.append(rn_dotted(eb, m))
+    ebsl: int = strs_put(d, ebs)
+    cst: int = s.n[cd + 2]
+    cn: int = s.n[cd + 2 + 1]
+    cs: list[int] = []
+    for i in range(cn):
+        c: int = s.l[cst + i]
+        cr: int = snew(d, fstr(s, c, 0))
+        ox: int = -4611686018427387904
+        oy: int = 0
+        if has_opt(s, c, 5):
+            ow: str = fstr(s, c, 5)
+            if ow in m:
+                ow = m[ow]
+            orr: int = snew(d, ow)
+            ox = pkx(orr)
+            oy = pky(orr)
+        cte: int = rn_te(d, s, s.n[c + 2], m)
+        cv: int = rn_expr(d, s, s.n[c + 3], m)
+        cs.append(mk_ConstDecl(d, pkx(cr), pky(cr), cte, cv, s.n[c + 4], ox, oy, s.n[c + 7]))
+    csl: int = sl_put(d, cs)
+    docx: int = -4611686018427387904
+    docy: int = 0
+    if has_opt(s, cd, 4):
+        dr: int = snew(d, fstr(s, cd, 4))
+        docx = pkx(dr)
+        docy = pky(dr)
+    tps: int = cp_strs_field(d, s, cd, 14)
+    tpn: int = s.n[cd + 14 + 1]
+    decos: int = cp_nodes_decorators(d, s, cd, 20)
+    dn: int = s.n[cd + 20 + 1]
+    est: int = s.n[cd + 22]
+    en: int = s.n[cd + 22 + 1]
+    evs: list[int] = []
+    for i in range(en):
+        ev: int = s.l[est + i]
+        er: int = snew(d, fstr(s, ev, 0))
+        efl: int = rn_fields(d, s, s.n[ev + 3], s.n[ev + 3 + 1], m)
+        evs.append(mk_EnumVariant(d, pkx(er), pky(er), s.n[ev + 2], efl, s.n[ev + 3 + 1], s.n[ev + 5], s.n[ev + 6]))
+    evsl: int = sl_put(d, evs)
+    return mk_ClassDef(d, pkx(nr), pky(nr), csl, cn, docx, docy, bx, by, ebsl, len(ebs), 0, 0, 0, 0, tps, tpn, msl, mn, fsl, fn_, decos, dn, evsl, en)
+
+
+def opt_slice_stmts(d: Ast, s: Ast, id: int, off: int, m: dict[str, str]) -> int:
+    return rn_stmts(d, s, s.n[id + off], s.n[id + off + 1], m)
+
+
+def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
+    k: int = s.n[stmt + 0]
+    tag: int = s.n[k]
+    p: int = s.n[k + 1]
+    line: int = s.n[stmt + 1]
+    nk: int = -1
+    if tag == 10 or tag == 15 or tag == 16 or tag == 17 or tag == 18 or tag == 19:
+        return cp_Stmt(d, s, stmt)
+    if tag == 0:
+        nk = mk_StmtKind_expr_stmt(d, rn_expr(d, s, p, m))
+    elif tag == 1:
+        ca: int = s.n[p + 4]
+        vte: int = rn_te(d, s, s.n[p + 2], m)
+        vv: int = rn_expr(d, s, s.n[p + 3], m)
+        if ca >= 0:
+            cls: str = fstr(s, ca, 0)
+            if cls in m:
+                cls = m[cls]
+            can: str = fstr(s, ca, 2)
+            vr: int = snew(d, "__nox_cls_" + cls + "_" + can)
+            c1: int = snew(d, cls)
+            c2: int = snew(d, can)
+            nk = mk_StmtKind_var_decl(d, mk_VarDecl(d, pkx(vr), pky(vr), vte, vv, mk_ClassAttrRef(d, pkx(c1), pky(c1), pkx(c2), pky(c2)), 0, -1, 0))
+        else:
+            vn: str = fstr(s, p, 0)
+            if vn in m:
+                vn = m[vn]
+            vr2: int = snew(d, vn)
+            nk = mk_StmtKind_var_decl(d, mk_VarDecl(d, pkx(vr2), pky(vr2), vte, vv, -1, s.n[p + 5], -1, s.n[p + 7]))
+    elif tag == 2:
+        an: str = fstr(s, p, 0)
+        if an in m:
+            an = m[an]
+        ar: int = snew(d, an)
+        nk = mk_StmtKind_type_alias(d, mk_TypeAliasStmt(d, pkx(ar), pky(ar), rn_te(d, s, s.n[p + 2], m)))
+    elif tag == 3:
+        at_: int = rn_expr(d, s, s.n[p + 0], m)
+        av: int = rn_expr(d, s, s.n[p + 1], m)
+        ann: int = -1
+        if s.n[p + 2] >= 0:
+            ann = rn_te(d, s, s.n[p + 2], m)
+        nk = mk_StmtKind_assign(d, mk_Assign(d, at_, av, ann))
+    elif tag == 4:
+        est: int = s.n[p + 3]
+        en: int = s.n[p + 3 + 1]
+        els: list[int] = []
+        for i in range(en):
+            ec: int = s.l[est + i]
+            ecc: int = rn_expr(d, s, s.n[ec + 0], m)
+            ecb: int = opt_slice_stmts(d, s, ec, 1, m)
+            els.append(mk_ElifClause(d, ecc, ecb, s.n[ec + 1 + 1]))
+        elsl: int = sl_put(d, els)
+        ic: int = rn_expr(d, s, s.n[p + 0], m)
+        ith: int = opt_slice_stmts(d, s, p, 1, m)
+        ex: int = -4611686018427387904
+        ey: int = 0
+        if has_opt(s, p, 5):
+            ex = opt_slice_stmts(d, s, p, 5, m)
+            ey = s.n[p + 5 + 1]
+        nk = mk_StmtKind_if_stmt(d, mk_IfStmt(d, ic, ith, s.n[p + 1 + 1], elsl, en, ex, ey, 0, -1, 0))
+    elif tag == 5:
+        wc: int = rn_expr(d, s, s.n[p + 0], m)
+        wb: int = opt_slice_stmts(d, s, p, 1, m)
+        nk = mk_StmtKind_while_stmt(d, mk_WhileStmt(d, wc, wb, s.n[p + 1 + 1], -1))
+    elif tag == 6:
+        fr: int = snew(d, fstr(s, p, 0))
+        fi_: int = rn_expr(d, s, s.n[p + 2], m)
+        fb: int = opt_slice_stmts(d, s, p, 3, m)
+        nk = mk_StmtKind_for_stmt(d, mk_ForStmt(d, pkx(fr), pky(fr), fi_, fb, s.n[p + 3 + 1], -1, s.n[p + 6], -1))
+    elif tag == 7:
+        fname: str = fstr(s, p, 0)
+        if fname in m:
+            nk = mk_StmtKind_func_def(d, rn_funcdef(d, s, p, m, 0))
+        else:
+            nk = mk_StmtKind_func_def(d, rn_funcdef(d, s, p, m, 1))
+    elif tag == 8:
+        nk = mk_StmtKind_class_def(d, rn_class(d, s, p, m))
+    elif tag == 9:
+        pmst: int = s.n[p + 2]
+        pmn: int = s.n[p + 2 + 1]
+        pms: list[int] = []
+        for i in range(pmn):
+            pms.append(rn_funcdef(d, s, s.l[pmst + i], m, 1))
+        prn: int = snew(d, fstr(s, p, 0))
+        nk = mk_StmtKind_protocol_def(d, mk_ProtocolDef(d, pkx(prn), pky(prn), sl_put(d, pms), pmn))
+    elif tag == 11:
+        nk = mk_StmtKind_return_stmt(d, rn_opt_expr(d, s, p, m))
+    elif tag == 12:
+        nk = mk_StmtKind_raise_stmt(d, rn_expr(d, s, p, m))
+    elif tag == 20:
+        nk = mk_StmtKind_del_stmt(d, rn_expr(d, s, p, m))
+    elif tag == 13:
+        xst: int = s.n[p + 2]
+        xn: int = s.n[p + 2 + 1]
+        xs: list[int] = []
+        for i in range(xn):
+            xc: int = s.l[xst + i]
+            cnx: int = -4611686018427387904
+            cny: int = 0
+            if has_opt(s, xc, 0):
+                cnr: int = snew(d, rn_dotted(fstr(s, xc, 0), m))
+                cnx = pkx(cnr)
+                cny = pky(cnr)
+            bnx: int = -4611686018427387904
+            bny: int = 0
+            if has_opt(s, xc, 2):
+                bnr: int = snew(d, fstr(s, xc, 2))
+                bnx = pkx(bnr)
+                bny = pky(bnr)
+            xb: int = opt_slice_stmts(d, s, xc, 4, m)
+            xs.append(mk_ExceptClause(d, cnx, cny, bnx, bny, xb, s.n[xc + 4 + 1], 0, 0))
+        xsl: int = sl_put(d, xs)
+        tb: int = opt_slice_stmts(d, s, p, 0, m)
+        fx: int = -4611686018427387904
+        fy: int = 0
+        if has_opt(s, p, 4):
+            fx = opt_slice_stmts(d, s, p, 4, m)
+            fy = s.n[p + 4 + 1]
+        nk = mk_StmtKind_try_stmt(d, mk_TryStmt(d, tb, s.n[p + 0 + 1], xsl, xn, fx, fy, -1))
+    elif tag == 14:
+        lb: int = opt_slice_stmts(d, s, p, 0, m)
+        nk = mk_StmtKind_lowlevel_stmt(d, mk_LowLevelStmt(d, lb, s.n[p + 0 + 1]))
+    elif tag == 21:
+        wcx: int = rn_expr(d, s, s.n[p + 0], m)
+        wbx: int = -4611686018427387904
+        wby: int = 0
+        if has_opt(s, p, 1):
+            wbr: int = snew(d, fstr(s, p, 1))
+            wbx = pkx(wbr)
+            wby = pky(wbr)
+        wbody: int = opt_slice_stmts(d, s, p, 3, m)
+        nk = mk_StmtKind_with_stmt(d, mk_WithStmt(d, wcx, wbx, wby, wbody, s.n[p + 3 + 1], s.n[p + 5], 0))
+    elif tag == 22:
+        nk = mk_StmtKind_defer_stmt(d, mk_DeferStmt(d, rn_call(d, s, s.n[p + 0], m)))
+    else:
+        return cp_Stmt(d, s, stmt)
+    return mk_Stmt(d, nk, line, span0(d))
+
+
+# --- yükleyici durumu (Zig `resolveImportsImpl` + `loadImportsRecursive` parametreleri) ---
+class Ld:
+    d: Ast
+    stdlib_root: str
+    has_roots: bool
+    roots: dict[str, str]
+    project_root: str
+    project_name: str
+    loaded: dict[str, bool]
+    vars_reg: dict[str, int]
+    aliased: dict[str, bool]
+    pkg_canon: dict[str, str]
+    out: list[int]
+    exports: list[int]
+    srcs: list[list[u8]]
+    err_path: str
+
+    def __init__(self, d: Ast, stdlib_root: str) -> None:
+        self.d = d
+        self.stdlib_root = stdlib_root
+        self.has_roots = False
+        self.roots = {}
+        self.project_root = ""
+        self.project_name = ""
+        self.loaded = {}
+        self.vars_reg = {}
+        self.aliased = {}
+        self.pkg_canon = {}
+        self.out = []
+        self.exports = []
+        self.srcs = []
+        self.err_path = ""
+
+
+# Birleşik modül: kullanıcı `Ast`inde gövde ve dışa aktarım dilimleri.
+class Resolved:
+    body_start: int
+    body_len: int
+    exp_start: int
+    exp_len: int
+
+    def __init__(self, bs: int, bl: int, es: int, el: int) -> None:
+        self.body_start = bs
+        self.body_len = bl
+        self.exp_start = es
+        self.exp_len = el
+
+
+# Ayrıştırılmış bir içe aktarılan modül (kendi kaynak tamponuyla).
+class Parsed:
+    a: Ast
+    body_start: int
+    body_len: int
+
+    def __init__(self, a: Ast, bs: int, bl: int) -> None:
+        self.a = a
+        self.body_start = bs
+        self.body_len = bl
+
+
+def exists(path: str) -> bool:
+    return nox.fs.exists(path)
+
+
+# Zig `LoadEnv.read`: `readFileAlloc(.limited(1 MiB))`. Yoksa `FileNotFound`.
+def read_source(path: str) -> list[u8]:
+    if not nox.fs.exists(path):
+        raise LoadError("FileNotFound")
+    if nox.fs.is_dir(path):
+        raise LoadError("IsDir")
+    text: str = ""
+    try:
+        text = nox.fs.read_to_string(path)
+    except FsError as e:
+        raise LoadError("ReadFailed")
+    bs: list[u8] = text.encode().to_list()
+    if len(bs) > 1048576:
+        raise LoadError("FileTooBig")
+    return bs
+
+
+def buf_addr(bs: list[u8]) -> int:
+    q: int = 0
+    if len(bs) == 0:
+        return 0
+    lowlevel:
+        q = ptr_to_int(ptr_of(bs))
+    return q
+
+
+# Kaynağı Nox parser'ıyla ayrıştırır. Sözdizimi hatasında `SyntaxError` (tanılama `parser` modülünün son durumundadır; `err_path` dosya yolu).
+def parse_buffer(L: Ld, bs: list[u8], path: str) -> Parsed:
+    L.srcs.append(bs)
+    code: int = parser.nox_parse_run(buf_addr(bs), len(bs))
+    if code != 0:
+        L.err_path = path
+        raise LoadError("SyntaxError")
+    body: int = parser.parse_body()
+    return Parsed(parser.parse_ast(), pkx(body), pky(body))
+
+
+def import_node(s: Ast, stmt: int) -> int:
+    k: int = s.n[stmt + 0]
+    tag: int = s.n[k]
+    if tag == 15 or tag == 16:
+        return s.n[k + 1]
+    return -1
+
+
+def stmt_tag(s: Ast, stmt: int) -> int:
+    return s.n[s.n[stmt + 0]]
+
+
+# Sentetik `import <segs> as <alias>` deyimi (`d`de; satır/span içe aktaran deyimden).
+def synth_import(L: Ld, s: Ast, stmt: int, segs: list[str], alias: str) -> int:
+    d: Ast = L.d
+    ar: int = snew(d, alias)
+    imp: int = mk_ImportStmt(d, strs_put(d, segs), len(segs), pkx(ar), pky(ar))
+    return mk_Stmt(d, mk_StmtKind_import_stmt(d, imp), s.n[stmt + 1], cp_Span(d, s, s.n[stmt + 2]))
+
+
+# Zig `canonicalPackageName` (önbellekli).
+def canonical_package_name(L: Ld, alias: str) -> str:
+    if alias in L.pkg_canon:
+        return L.pkg_canon[alias]
+    n: str = ""
+    if alias in L.roots:
+        root: str = L.roots[alias]
+        try:
+            man: Manifest = project.load_manifest(root)
+            name: str = man.name
+            ok: bool = not (len(name) == 0 or name == alias or name == "nox")
+            if ok and name in L.roots:
+                if L.roots[name] != root:
+                    ok = False
+            if ok and L.project_name != "" and L.project_name == name:
+                ok = False
+            if ok:
+                n = name
+        except ManifestError as e:
+            n = ""
+    L.pkg_canon[alias] = n
+    return n
+
+
+def pkg_file(root: str, rest: list[str]) -> str:
+    r: str = "/".join(rest)
+    c1: str = root + "/" + r + ".nox"
+    if exists(c1):
+        return c1
+    c2: str = root + "/src/" + r + ".nox"
+    if exists(c2):
+        return c2
+    return c1
+
+
+def package_relative_path(root: str, segs: list[str]) -> str:
+    try:
+        man: Manifest = project.load_manifest(root)
+        for rq in man.requires:
+            if rq.alias == segs[0]:
+                return ""
+    except ManifestError as e:
+        pass
+    rel: str = "/".join(segs)
+    c1: str = root + "/" + rel + ".nox"
+    if exists(c1):
+        return c1
+    c2: str = root + "/src/" + rel + ".nox"
+    if exists(c2):
+        return c2
+    return ""
+
+
+# Zig `extractExportList`: `__all__: list[str] = ["a", ...]` (yalnız dize değişmezleri) -> `ModuleExports` düğümü (`d`de) ya da -1.
+def extract_export_list(L: Ld, s: Ast, stmt: int, segs: list[str]) -> int:
+    if stmt_tag(s, stmt) != 1:
+        return -1
+    vd: int = s.n[s.n[stmt + 0] + 1]
+    if fstr(s, vd, 0) != "__all__":
+        return -1
+    v: int = s.n[vd + 3]
+    if s.n[v] != 11:
+        return -1
+    st: int = s.n[v + 1]
+    n: int = s.n[v + 2]
+    names: list[str] = []
+    for i in range(n):
+        it: int = s.l[st + i]
+        if s.n[it] != 3:
+            return -1
+        names.append(sget(s, s.n[it + 1], s.n[it + 2]))
+    d: Ast = L.d
+    mr: int = snew(d, ".".join(segs))
+    return mk_ModuleExports(d, pkx(mr), pky(mr), strs_put(d, names), len(names))
+
+
+# Zig `emitFromImportVarAliases`.
+def emit_var_aliases(L: Ld, s: Ast, stmt: int, joined: str) -> None:
+    if stmt_tag(s, stmt) != 16:
+        return
+    fi: int = s.n[s.n[stmt + 0] + 1]
+    segs: list[str] = strs_at(s, fi, 0)
+    nst: int = s.n[fi + 2]
+    nn: int = s.n[fi + 2 + 1]
+    d: Ast = L.d
+    for i in range(nn):
+        nm: int = s.l[nst + i]
+        name: str = fstr(s, nm, 0)
+        key: str = joined + "\x00" + name
+        if not (key in L.vars_reg):
+            continue
+        ty: int = L.vars_reg[key]
+        local: str = name
+        if has_opt(s, nm, 2):
+            local = fstr(s, nm, 2)
+        if local in L.aliased:
+            continue
+        L.aliased[local] = True
+        lr: int = snew(d, local)
+        dr: int = snew(d, mangle_with(segs, name))
+        vd: int = mk_VarDecl(d, pkx(lr), pky(lr), ty, mk_Expr_identifier(d, pkx(dr), pky(dr)), -1, 0, -1, 0)
+        L.out.append(mk_Stmt(d, mk_StmtKind_var_decl(d, vd), s.n[stmt + 1], cp_Span(d, s, s.n[stmt + 2])))
+
+
+def set_segments(s: Ast, node: int, off: int, segs: list[str]) -> None:
+    s.n[node + off] = strs_put(s, segs)
+    s.n[node + off + 1] = len(segs)
+
+
+# Zig `loadImportsRecursive`. `cur_own_name`/`cur_own_root` "" = yok. `mod_alias_out`: paket-göreli kök takma adlarının çıktısı (`want_aliases`).
+def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, cur_own_root: str, mod_alias_out: dict[str, str]) -> None:
+    for bi in range(body_n):
+        stmt: int = s.l[body_st + bi]
+        node: int = import_node(s, stmt)
+        if node < 0:
+            continue
+        is_import: bool = stmt_tag(s, stmt) == 15
+        segoff: int = 0
+        if is_import:
+            segoff = 0
+        segs: list[str] = strs_at(s, node, segoff)
+        forced_root: str = ""
+        has_forced: bool = False
+        if L.has_roots:
+            if len(segs) > 1 and segs[0] != "nox" and not (cur_own_name != "" and segs[0] == cur_own_name):
+                canon: str = canonical_package_name(L, segs[0])
+                if canon != "":
+                    alias_name: str = segs[0]
+                    forced_root = L.roots[alias_name]
+                    has_forced = True
+                    ns: list[str] = [canon]
+                    for j in range(1, len(segs)):
+                        ns.append(segs[j])
+                    set_segments(s, node, segoff, ns)
+                    segs = ns
+                    key: str = "\x01pkg-alias\x00" + alias_name
+                    if not (key in L.loaded):
+                        L.loaded[key] = True
+                        L.out.append(synth_import(L, s, stmt, [canon], alias_name))
+        pkg_rel_path: str = ""
+        if L.has_roots and cur_own_name != "" and cur_own_root != "" and len(segs) > 0 and segs[0] != "nox" and segs[0] != cur_own_name and not (L.project_root != "" and cur_own_root == L.project_root):
+            path: str = package_relative_path(cur_own_root, segs)
+            if path != "":
+                own: str = cur_own_name
+                pkg_rel_path = path
+                ns2: list[str] = [own]
+                for sg in segs:
+                    ns2.append(sg)
+                had_alias: bool = True
+                set_segments(s, node, segoff, ns2)
+                if is_import:
+                    had_alias = has_opt(s, node, 2)
+                if not had_alias:
+                    alias2: str = "__nox_pkg_" + own + "__" + segs[0]
+                    mod_alias_out[segs[0]] = alias2
+                    key2: str = "\x01pkg-rel\x00" + alias2
+                    if not (key2 in L.loaded):
+                        L.loaded[key2] = True
+                        L.out.append(synth_import(L, s, stmt, [own, segs[0]], alias2))
+                segs = ns2
+        joined: str = ".".join(segs)
+        if joined in L.loaded:
+            emit_var_aliases(L, s, stmt, joined)
+            continue
+        L.loaded[joined] = True
+        is_nox_stdlib: bool = len(segs) == 0 or segs[0] == "nox"
+        pkg_root: str = ""
+        file_path: str = ""
+        if pkg_rel_path != "":
+            pkg_root = cur_own_root
+            file_path = pkg_rel_path
+        elif has_forced:
+            pkg_root = forced_root
+            file_path = pkg_file(forced_root, segs[1:len(segs)])
+        else:
+            decided: bool = False
+            if cur_own_name != "":
+                is_project_self: bool = L.project_root != "" and cur_own_root != "" and cur_own_root == L.project_root
+                legacy_exists: bool = False
+                if is_project_self:
+                    legacy_exists = exists(L.project_root + "/" + "/".join(segs) + ".nox")
+                if len(segs) > 0 and segs[0] == cur_own_name and not legacy_exists:
+                    pkg_root = cur_own_root
+                    file_path = pkg_file(cur_own_root, segs[1:len(segs)])
+                    decided = True
+            if not decided and L.has_roots and not is_nox_stdlib:
+                if segs[0] in L.roots:
+                    pkg_root = L.roots[segs[0]]
+                    file_path = pkg_file(pkg_root, segs[1:len(segs)])
+                    decided = True
+                elif L.project_root != "":
+                    rel: str = "/".join(segs)
+                    cand: str = L.project_root + "/" + rel + ".nox"
+                    cand_src: str = L.project_root + "/src/" + rel + ".nox"
+                    if exists(cand):
+                        file_path = cand
+                        decided = True
+                    elif exists(cand_src):
+                        file_path = cand_src
+                        decided = True
+                if not decided:
+                    raise LoadError("UnknownImportAlias")
+            if not decided:
+                file_path = L.stdlib_root + "/" + "/".join(segs) + ".nox"
+        bs: list[u8] = []
+        try:
+            bs = read_source(file_path)
+        except LoadError as e:
+            if e.message == "FileNotFound":
+                raise LoadError("ModuleNotFound")
+            raise e
+        pm: Parsed = parse_buffer(L, bs, file_path)
+        sm: Ast = pm.a
+        nxt_name: str = ""
+        nxt_root: str = ""
+        if pkg_root != "":
+            try:
+                man: Manifest = project.load_manifest(pkg_root)
+                if len(man.name) > 0:
+                    nxt_name = man.name
+                    nxt_root = pkg_root
+            except ManifestError as e2:
+                nxt_name = ""
+        elif not is_nox_stdlib and L.project_name != "" and L.project_root != "":
+            nxt_name = L.project_name
+            nxt_root = L.project_root
+        child_aliases: dict[str, str] = {}
+        load_recursive(L, sm, pm.body_start, pm.body_len, nxt_name, nxt_root, child_aliases)
+        rename_map: dict[str, str] = {}
+        for bj in range(pm.body_len):
+            st2: int = sm.l[pm.body_start + bj]
+            t2: int = stmt_tag(sm, st2)
+            p2: int = sm.n[sm.n[st2 + 0] + 1]
+            if t2 == 7:
+                fnm: str = fstr(sm, p2, 0)
+                rename_map[fnm] = mangle_with(segs, fnm)
+            elif t2 == 8:
+                cnm: str = fstr(sm, p2, 0)
+                rename_map[cnm] = mangle_with(segs, cnm)
+            elif t2 == 2:
+                tnm: str = fstr(sm, p2, 0)
+                rename_map[tnm] = mangle_with(segs, tnm)
+            elif t2 == 1:
+                vnm: str = fstr(sm, p2, 0)
+                if sm.n[p2 + 4] < 0 and vnm != "__all__":
+                    rename_map[vnm] = mangle_with(segs, vnm)
+        for rk in rename_map:
+            L.loaded["\x02def\x00" + rename_map[rk]] = True
+        in_dependency: bool = nxt_root != "" and not (L.project_root != "" and nxt_root == L.project_root)
+        if in_dependency:
+            for bj2 in range(pm.body_len):
+                st3: int = sm.l[pm.body_start + bj2]
+                if stmt_tag(sm, st3) != 16:
+                    continue
+                fi: int = sm.n[sm.n[st3 + 0] + 1]
+                fsegs: list[str] = strs_at(sm, fi, 0)
+                fnst: int = sm.n[fi + 2]
+                for q in range(sm.n[fi + 2 + 1]):
+                    nm: int = sm.l[fnst + q]
+                    nmn: str = fstr(sm, nm, 0)
+                    local: str = nmn
+                    if has_opt(sm, nm, 2):
+                        local = fstr(sm, nm, 2)
+                    if local in rename_map:
+                        continue
+                    mangled: str = mangle_with(fsegs, nmn)
+                    if ("\x02def\x00" + mangled) in L.loaded:
+                        rename_map[local] = mangled
+        for ck in child_aliases:
+            if not (ck in rename_map):
+                rename_map[ck] = child_aliases[ck]
+        d: Ast = L.d
+        for bj3 in range(pm.body_len):
+            st4: int = sm.l[pm.body_start + bj3]
+            ex: int = extract_export_list(L, sm, st4, segs)
+            if ex >= 0:
+                L.exports.append(ex)
+                continue
+            renamed: int = rn_stmt(d, sm, st4, rename_map)
+            if stmt_tag(sm, st4) == 1:
+                op: int = sm.n[sm.n[st4 + 0] + 1]
+                ovn: str = fstr(sm, op, 0)
+                if sm.n[op + 4] < 0 and ovn in rename_map:
+                    rp: int = d.n[d.n[renamed + 0] + 1]
+                    L.vars_reg[joined + "\x00" + ovn] = d.n[rp + 2]
+            L.out.append(renamed)
+        emit_var_aliases(L, s, stmt, joined)
+
+
+# Zig `resolveImportsImpl`: core.nox (yeniden adlandırılmadan) + içe aktarılan modüller + kullanıcı gövdesi. `has_roots` = `alias_roots != null`.
+def resolve(L: Ld, user_body_start: int, user_body_len: int) -> Resolved:
+    d: Ast = L.d
+    core_bs: list[u8] = read_source(L.stdlib_root + "/nox/core.nox")
+    core: Parsed = parse_buffer(L, core_bs, L.stdlib_root + "/nox/core.nox")
+    extra_core: list[int] = []
+    for i in range(core.body_len):
+        extra_core.append(cp_Stmt(d, core.a, core.a.l[core.body_start + i]))
+    for c in extra_core:
+        L.out.append(c)
+    own_name: str = ""
+    if L.has_roots and L.project_root != "":
+        try:
+            man: Manifest = project.load_manifest(L.project_root)
+            if len(man.name) > 0:
+                own_name = man.name
+        except ManifestError as e:
+            own_name = ""
+    L.project_name = own_name
+    own_root: str = ""
+    if own_name != "":
+        own_root = L.project_root
+    dummy: dict[str, str] = {}
+    load_recursive(L, d, user_body_start, user_body_len, own_name, own_root, dummy)
+    body: list[int] = []
+    for x in L.out:
+        body.append(x)
+    for i in range(user_body_len):
+        body.append(d.l[user_body_start + i])
+    bs: int = sl_put(d, body)
+    es: int = sl_put(d, L.exports)
+    return Resolved(bs, len(body), es, len(L.exports))

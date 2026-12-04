@@ -1,0 +1,380 @@
+# noxc-nox (selfhost Aşama 5.1a): `compiler/project.zig` (nox.json / nox.lock / proje kökü) ve `compiler/pkg/fetch.zig`nin önbellek yolu hesabının Nox karşılığı.
+# ELLE yazılmıştır (üretilmiş değil). Hata adları Zig hata kümesinin adlarıdır (`InvalidManifest`, `DuplicateAlias`, ...): çağıran `{t}` biçiminde basar.
+# JSON kabul/ret kuralı `nox.json` (Zig `std.json` ile aynı dilbilgisi) + Zig `parseFromSlice(Manifest, .{ .ignore_unknown_fields = true })` alan kuralları:
+# bilinen alanın türü yanlışsa ya da zorunlu alan eksikse geçersiz; bilinmeyen alanlar yok sayılır; bilinen bir alan iki kez geçerse geçersiz.
+import nox.fs
+import nox.json
+import nox.strings
+import nox.bytes
+from nox.json import JsonValue, JsonError
+from nox.fs import FsError
+
+
+class ManifestError(Exception):
+    pass
+
+
+class Requirement:
+    alias: str
+    repo: str
+    ref: str
+    require_signed_commit: bool
+
+    def __init__(self, alias: str, repo: str, ref: str, signed: bool) -> None:
+        self.alias = alias
+        self.repo = repo
+        self.ref = ref
+        self.require_signed_commit = signed
+
+
+class Manifest:
+    name: str
+    entry: str
+    has_bin: bool
+    bin_name: str
+    bin_path: str
+    requires: list[Requirement]
+    has_source: bool
+    source: str
+
+    def __init__(self) -> None:
+        self.name = ""
+        self.entry = "main.nox"
+        self.has_bin = False
+        self.bin_name = ""
+        self.bin_path = ""
+        self.requires = []
+        self.has_source = False
+        self.source = ""
+
+
+class LockedPackage:
+    alias: str
+    repo: str
+    ref: str
+    resolved: str
+
+    def __init__(self, alias: str, repo: str, ref: str, resolved: str) -> None:
+        self.alias = alias
+        self.repo = repo
+        self.ref = ref
+        self.resolved = resolved
+
+
+class Lockfile:
+    packages: list[LockedPackage]
+
+    def __init__(self) -> None:
+        self.packages = []
+
+
+MAX_FILE: int = 1048576
+
+
+# `readFileAlloc(.limited(1 MiB))`: yoksa `FileNotFound`, büyükse `FileTooBig`, diğer okuma hataları `ReadFailed`.
+def read_limited(path: str) -> str:
+    if not nox.fs.exists(path):
+        raise ManifestError("FileNotFound")
+    if nox.fs.is_dir(path):
+        raise ManifestError("IsDir")
+    text: str = ""
+    try:
+        text = nox.fs.read_to_string(path)
+    except FsError as e:
+        raise ManifestError("ReadFailed")
+    if nox.strings.byte_len(text) > MAX_FILE:
+        raise ManifestError("FileTooBig")
+    return text
+
+
+# Bilinen alanın yinelenmesi (Zig `duplicate_field_behavior = .error`).
+def check_dup(seen: list[str], key: str, err: str) -> None:
+    for k in seen:
+        if k == key:
+            raise ManifestError(err)
+    seen.append(key)
+
+
+def req_str(v: JsonValue, err: str) -> str:
+    if not nox.json.is_string(v):
+        raise ManifestError(err)
+    return nox.json.as_string(v)
+
+
+def parse_requirement(v: JsonValue) -> Requirement:
+    if not nox.json.is_object(v):
+        raise ManifestError("InvalidManifest")
+    seen: list[str] = []
+    alias: str = ""
+    repo: str = ""
+    ref: str = ""
+    has_alias: bool = False
+    has_repo: bool = False
+    has_ref: bool = False
+    signed: bool = False
+    for i in range(nox.json.object_len(v)):
+        k: str = nox.json.object_key(v, i)
+        val: JsonValue = nox.json.object_value(v, i)
+        if k == "alias":
+            check_dup(seen, k, "InvalidManifest")
+            alias = req_str(val, "InvalidManifest")
+            has_alias = True
+        elif k == "repo":
+            check_dup(seen, k, "InvalidManifest")
+            repo = req_str(val, "InvalidManifest")
+            has_repo = True
+        elif k == "ref":
+            check_dup(seen, k, "InvalidManifest")
+            ref = req_str(val, "InvalidManifest")
+            has_ref = True
+        elif k == "require_signed_commit":
+            check_dup(seen, k, "InvalidManifest")
+            if not nox.json.is_bool(val):
+                raise ManifestError("InvalidManifest")
+            signed = nox.json.as_bool(val)
+    if not (has_alias and has_repo and has_ref):
+        raise ManifestError("InvalidManifest")
+    return Requirement(alias, repo, ref, signed)
+
+
+def parse_json(text: str, err: str) -> JsonValue:
+    try:
+        v: JsonValue = nox.json.parse(text)
+        return v
+    except JsonError as e:
+        raise ManifestError(err)
+    raise ManifestError(err)
+
+
+# `parseFromSlice(Manifest)`: kök nesne olmalı.
+def parse_manifest(text: str) -> Manifest:
+    root: JsonValue = parse_json(text, "InvalidManifest")
+    if not nox.json.is_object(root):
+        raise ManifestError("InvalidManifest")
+    m: Manifest = Manifest()
+    seen: list[str] = []
+    for i in range(nox.json.object_len(root)):
+        k: str = nox.json.object_key(root, i)
+        v: JsonValue = nox.json.object_value(root, i)
+        if k == "name":
+            check_dup(seen, k, "InvalidManifest")
+            m.name = req_str(v, "InvalidManifest")
+        elif k == "entry":
+            check_dup(seen, k, "InvalidManifest")
+            m.entry = req_str(v, "InvalidManifest")
+        elif k == "bin":
+            check_dup(seen, k, "InvalidManifest")
+            if nox.json.is_null(v):
+                m.has_bin = False
+            else:
+                if not nox.json.is_object(v):
+                    raise ManifestError("InvalidManifest")
+                bseen: list[str] = []
+                has_n: bool = False
+                has_p: bool = False
+                for j in range(nox.json.object_len(v)):
+                    bk: str = nox.json.object_key(v, j)
+                    bv: JsonValue = nox.json.object_value(v, j)
+                    if bk == "name":
+                        check_dup(bseen, bk, "InvalidManifest")
+                        m.bin_name = req_str(bv, "InvalidManifest")
+                        has_n = True
+                    elif bk == "path":
+                        check_dup(bseen, bk, "InvalidManifest")
+                        m.bin_path = req_str(bv, "InvalidManifest")
+                        has_p = True
+                if not (has_n and has_p):
+                    raise ManifestError("InvalidManifest")
+                m.has_bin = True
+        elif k == "requires":
+            check_dup(seen, k, "InvalidManifest")
+            if not nox.json.is_array(v):
+                raise ManifestError("InvalidManifest")
+            reqs: list[Requirement] = []
+            for j in range(nox.json.array_len(v)):
+                reqs.append(parse_requirement(nox.json.array_get(v, j)))
+            m.requires = reqs
+        elif k == "source":
+            check_dup(seen, k, "InvalidManifest")
+            if nox.json.is_null(v):
+                m.has_source = False
+            else:
+                m.source = req_str(v, "InvalidManifest")
+                m.has_source = True
+    return m
+
+
+# `validateManifest`: `nox` takma adı ayrılmıştır; takma adlar benzersizdir.
+def validate_manifest(m: Manifest) -> None:
+    for i in range(len(m.requires)):
+        if m.requires[i].alias == "nox":
+            raise ManifestError("ReservedAlias")
+        for j in range(i):
+            if m.requires[j].alias == m.requires[i].alias:
+                raise ManifestError("DuplicateAlias")
+
+
+# `loadManifest(dir)`: `<dir>/nox.json`.
+def load_manifest(dir_path: str) -> Manifest:
+    text: str = read_limited(dir_path + "/nox.json")
+    m: Manifest = parse_manifest(text)
+    validate_manifest(m)
+    return m
+
+
+def parse_lockfile(text: str) -> Lockfile:
+    root: JsonValue = parse_json(text, "InvalidLockfile")
+    if not nox.json.is_object(root):
+        raise ManifestError("InvalidLockfile")
+    lf: Lockfile = Lockfile()
+    seen: list[str] = []
+    for i in range(nox.json.object_len(root)):
+        k: str = nox.json.object_key(root, i)
+        v: JsonValue = nox.json.object_value(root, i)
+        if k == "packages":
+            check_dup(seen, k, "InvalidLockfile")
+            if not nox.json.is_array(v):
+                raise ManifestError("InvalidLockfile")
+            pk: list[LockedPackage] = []
+            for j in range(nox.json.array_len(v)):
+                e: JsonValue = nox.json.array_get(v, j)
+                if not nox.json.is_object(e):
+                    raise ManifestError("InvalidLockfile")
+                pseen: list[str] = []
+                vals: list[str] = ["", "", "", ""]
+                has: list[bool] = [False, False, False, False]
+                names: list[str] = ["alias", "repo", "ref", "resolved"]
+                for q in range(nox.json.object_len(e)):
+                    pkey: str = nox.json.object_key(e, q)
+                    for w in range(4):
+                        if pkey == names[w]:
+                            check_dup(pseen, pkey, "InvalidLockfile")
+                            vals[w] = req_str(nox.json.object_value(e, q), "InvalidLockfile")
+                            has[w] = True
+                if not (has[0] and has[1] and has[2] and has[3]):
+                    raise ManifestError("InvalidLockfile")
+                pk.append(LockedPackage(vals[0], vals[1], vals[2], vals[3]))
+            lf.packages = pk
+    return lf
+
+
+# `loadLockfile(dir)`: dosya yoksa boş kilit; varsa bozuksa `InvalidLockfile`.
+def load_lockfile(dir_path: str) -> Lockfile:
+    path: str = dir_path + "/nox.lock"
+    if not nox.fs.exists(path):
+        return Lockfile()
+    return parse_lockfile(read_limited(path))
+
+
+def find_locked(lf: Lockfile, alias: str) -> int:
+    for i in range(len(lf.packages)):
+        if lf.packages[i].alias == alias:
+            return i
+    return -1
+
+
+# `std.fs.path.dirname` (POSIX): sondaki `/`ler atılır; kök ya da ayırıcısız yol için "" (= null).
+def dirname(p: str) -> str:
+    n: int = len(p)
+    if n == 0:
+        return ""
+    end: int = n - 1
+    while end > 0 and p[end] == "/":
+        end = end - 1
+    if end == 0 and p[0] == "/":
+        return ""
+    while end > 0 and p[end] != "/":
+        end = end - 1
+    if end == 0 and p[0] != "/":
+        return ""
+    while end > 0 and p[end] == "/":
+        end = end - 1
+    if end == 0:
+        if p[0] == "/":
+            return "/"
+        return ""
+    return p[0:end + 1]
+
+
+# `findProjectRoot(start_dir)`: `start_dir`den yukarı `nox.json` arar; bulunamazsa "".
+def find_project_root(start_dir: str) -> str:
+    cur: str = start_dir
+    while True:
+        if nox.fs.exists(cur + "/nox.json"):
+            return cur
+        parent: str = dirname(cur)
+        if parent == "" or parent == cur:
+            return ""
+        cur = parent
+    return ""
+
+
+# `fetch.sanitizeRepoForCachePath`.
+def sanitize_repo_for_cache_path(repo: str) -> str:
+    s: str = repo
+    idx: int = s.find("://")
+    if idx >= 0:
+        s = s[idx + 3:len(s)]
+    while len(s) > 0 and s[0] == "/":
+        s = s[1:len(s)]
+    bs: list[int] = []
+    for i in range(nox.strings.byte_len(s)):
+        o: int = nox.strings.byte_at(s, i)
+        ok: bool = (o >= 97 and o <= 122) or (o >= 65 and o <= 90) or (o >= 48 and o <= 57) or o == 46 or o == 45 or o == 95 or o == 47
+        if ok:
+            bs.append(o)
+        else:
+            bs.append(95)
+    buf: str = nox.bytes.str_from_list(bs)
+    segs: list[str] = buf.split("/")
+    out: list[str] = []
+    for seg in segs:
+        if seg == "." or seg == "..":
+            out.append("_")
+        else:
+            out.append(seg)
+    return "/".join(out)
+
+
+def is_all_hex(s: str) -> bool:
+    for i in range(nox.strings.byte_len(s)):
+        o: int = nox.strings.byte_at(s, i)
+        if not ((o >= 48 and o <= 57) or (o >= 97 and o <= 102) or (o >= 65 and o <= 70)):
+            return False
+    return True
+
+
+# `fetch.cachedDirFor`: `<nox_home>/pkg/mod/<temiz repo>/<sha>`; sha onaltılık değilse `InvalidResolvedSha`.
+def cached_dir_for(nox_home: str, repo: str, resolved_sha: str) -> str:
+    sub: str = sanitize_repo_for_cache_path(repo)
+    if not is_all_hex(resolved_sha):
+        raise ManifestError("InvalidResolvedSha")
+    return nox_home + "/pkg/mod/" + sub + "/" + resolved_sha
+
+
+# `std.fs.path.resolvePosix(&.{ base, rel })`: mutlak `rel` tabanı geçersiz kılar; `.` atılır, `..` bir bileşen geri gider (kökte kalır); sondaki `/` yok.
+def resolve_path(base: str, rel: str) -> str:
+    parts: list[str] = []
+    full: str = rel
+    if not rel.startswith("/"):
+        full = base + "/" + rel
+    for seg in full.split("/"):
+        if seg == "" or seg == ".":
+            continue
+        if seg == "..":
+            if len(parts) > 0:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return "/" + "/".join(parts)
+
+
+# `resolveInstallRoot`: `NOX_RESOURCE_DIR` verilmişse o; yoksa `<exe_dir>/..` (normalleştirilmeden).
+def resolve_install_root(override: str, has_override: bool, exe_path: str) -> str:
+    if has_override:
+        return override
+    return dirname(exe_path) + "/.."
+
+
+def stdlib_dir(install_root: str) -> str:
+    return install_root + "/lib/nox/stdlib"

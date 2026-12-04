@@ -169,6 +169,120 @@ class Gen:
             raise SystemExit(f"gen_selfhost_ast: value({t})")
         return L
 
+    # --- derin kopya (Aşama 5.1a): `s` Ast'indeki bir değeri `d` Ast'ine kopyalar; dizeler `d.sb`ye taşınır, ifade span tablosu KOPYALANMAZ ---
+    def cp_value(self, t, lst, idx, ind):
+        """`t` türündeki `lst[idx..]` değerini kopyalar. Dönüş: (satırlar, hedefe yazılacak yuva ifadeleri)."""
+        k = t[0]
+        if k in ("bool", "int", "f64"):
+            v = f"c{self.uid()}"
+            return [f"{ind}{v}: int = {lst}[{idx}]"], [v]
+        if k == "void":
+            return [], []
+        if k == "str":
+            x, y = f"c{self.uid()}", f"c{self.uid()}"
+            return [f"{ind}{x}: int = cp_sx(d, s, {lst}[{idx}], {lst}[({idx}) + 1])", f"{ind}{y}: int = cp_sy({lst}[{idx}], {lst}[({idx}) + 1])"], [x, y]
+        if k == "name":
+            v = f"c{self.uid()}"
+            if self.types[t[1]]["kind"] == "enum":
+                return [f"{ind}{v}: int = {lst}[{idx}]"], [v]
+            return [f"{ind}{v}: int = cp_{t[1]}(d, s, {lst}[{idx}])"], [v]
+        if k == "ptr":
+            return self.cp_value(t[1], lst, idx, ind)
+        if k == "opt":
+            inner = t[1]
+            base = inner[1] if inner[0] == "ptr" else inner
+            if base[0] == "opt":
+                return self.cp_value(base, lst, idx, ind)
+            if self.is_node(inner):
+                v, w = f"c{self.uid()}", f"c{self.uid()}"
+                L = [f"{ind}{w}: int = {lst}[{idx}]", f"{ind}{v}: int = -1", f"{ind}if {w} >= 0:"]
+                sub, slots = self.cp_value(inner, lst, idx, ind + "    ")
+                L += sub
+                L.append(f"{ind}    {v} = {slots[0]}")
+                return L, [v]
+            if base[0] in ("str", "slice"):
+                x, y = f"c{self.uid()}", f"c{self.uid()}"
+                L = [f"{ind}{x}: int = {lst}[{idx}]", f"{ind}{y}: int = {lst}[({idx}) + 1]", f"{ind}if {x} != {NONE}:"]
+                sub, slots = self.cp_value(base, lst, idx, ind + "    ")
+                L += sub
+                L.append(f"{ind}    {x} = {slots[0]}")
+                L.append(f"{ind}    {y} = {slots[1]}")
+                return L, [x, y]
+            raise SystemExit(f"gen_selfhost_ast: cp opt({inner}) desteklenmiyor")
+        if k == "slice":
+            elem = t[1]
+            stride = self.size(elem)
+            st, n, i, buf, ns = (f"c{self.uid()}" for _ in range(5))
+            L = [f"{ind}{st}: int = {lst}[{idx}]", f"{ind}{n}: int = {lst}[({idx}) + 1]", f"{ind}{buf}: list[int] = []", f"{ind}for {i} in range({n}):"]
+            sub, slots = self.cp_value(elem, "s.l", f"{st} + {i} * {stride}", ind + "    ")
+            L += sub
+            for sl in slots:
+                L.append(f"{ind}    {buf}.append({sl})")
+            j = f"c{self.uid()}"
+            L.append(f"{ind}{ns}: int = len(d.l)")
+            L.append(f"{ind}for {j} in range(len({buf})):")
+            L.append(f"{ind}    d.l.append({buf}[{j}])")
+            return L, [ns, n]
+        raise SystemExit(f"gen_selfhost_ast: cp_value({t})")
+
+    def gen_copy(self):
+        o = []
+        o.append(
+            '''# --- derin kopya (selfhost Aşama 5.1a, modül yükleyici): `cp_<Tür>(d, s, id)` `s`deki düğümü `d`ye kopyalar ve yeni kimliği döner.
+# Dize alanları `d.sb`ye taşınır (kaynak tamponu `s`ye özgüdür); ifade span tablosu (`sp_*`) kopyalanmaz (Zig `module_loader` yalnız kullanıcı modülünün span'lerini tutar).
+def cp_sx(d: Ast, s: Ast, x: int, y: int) -> int:
+    if x == ''' + str(NONE) + ''':
+        return x
+    st: int = len(d.sb)
+    if x >= 0:
+        for i in range(y - x):
+            d.sb.append(at(s.src, x + i))
+    else:
+        b: int = -x - 1
+        for i in range(y):
+            d.sb.append(s.sb[b + i])
+    return -st - 1
+
+def cp_sy(x: int, y: int) -> int:
+    if x >= 0 and x != ''' + str(NONE) + ''':
+        return y - x
+    return y
+''')
+        for name, ty in self.types.items():
+            if ty["kind"] == "enum" or name == "Module":
+                continue
+            o.append(f"def cp_{name}(d: Ast, s: Ast, id: int) -> int:")
+            if ty["kind"] == "struct":
+                slots_all = []
+                off = 0
+                for fname, ftype, _ in ty["fields"]:
+                    t = parse_type(ftype)
+                    if t[0] == "skip":
+                        continue
+                    sub, slots = self.cp_value(t, "s.n", f"id + {off}", "    ")
+                    o += sub
+                    slots_all += slots
+                    off += self.size(t)
+                o.append("    nid: int = len(d.n)")
+                for sl in slots_all:
+                    o.append(f"    d.n.append({sl})")
+                o.append("    return nid")
+            else:
+                o.append("    tag: int = s.n[id]")
+                for i, (vname, vtype, _) in enumerate(ty["fields"]):
+                    t = parse_type(vtype)
+                    o.append(f"    if tag == {i}:")
+                    sub, slots = self.cp_value(t, "s.n", "id + 1", "        ") if t[0] != "void" else ([], [])
+                    o += sub
+                    o.append("        nid: int = len(d.n)")
+                    o.append(f"        d.n.append({i})")
+                    for sl in slots:
+                        o.append(f"        d.n.append({sl})")
+                    o.append("        return nid")
+                o.append("    return -1")
+            o.append("")
+        return o
+
     def gen(self):
         o = self.out
         types = self.types
@@ -406,6 +520,7 @@ def put_span_suffix(a: Ast, id: int) -> None:
                     o += ss
                     o.append("    return id")
                     o.append("")
+        o += self.gen_copy()
         # modül yazıcısı ve C ABI
         o.append(
             '''# Modül dökümü (Zig `dumpModuleFull`): `{body=[...] exports=[...]}` + satır sonu. Kökler: gövde (l içinde başlangıç, uzunluk) ve exports (başlangıç, uzunluk).

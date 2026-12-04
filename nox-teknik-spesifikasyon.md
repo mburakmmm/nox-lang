@@ -30882,3 +30882,8 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - Nightly seçicileri `noxc-nox`ta: `nox` etkisiz kabul edilir, `zig` açık hatayla (çıkış 1) reddedilir. `bindgen`/`tokens`/`ast` `noxc-nox`ta yoktur (K3/K5).
 - Kapılar: `scripts/cli_diff.py` (`tests/cli/cli_corpus.txt`; stdout/stderr/çıkış kodu/dosya hash'i, `@pty` ile renkli stderr yolu), `scripts/cli_mutants.py`. CLI testleri `NOXC_BIN` ile ikili seçebilir (K6, `tests/cli/noxc_bin.zig`).
 
+### 3.618 v2.2.186 — selfhost Aşama 5.1a-1: Nox modül yükleyici (2026-12-04)
+- **Dil davranışı değişmedi.** `selfhost/loader.nox` (`compiler/module_loader.zig` portu) ve `selfhost/project.nox` (`project.zig`: `nox.json`/`nox.lock`/proje kökü, paket önbellek yolu). Köprüsüz hat (K2): her içe aktarılan dosya Nox parser'ıyla ayrıştırılır ve şemadan üretilen derin kopyalayıcılarla (`ast_schema.nox` `cp_<Tür>`) kullanıcı modülüne yeniden adlandırılarak taşınır.
+- Referans: `noxc ast --full --resolved <dosya>` (geliştirici dökümü, `check`/`build` ile aynı birleştirme). Kapı `scripts/loader_diff.py`: 1927 dosya (golden, fikstür, stdlib, örnekler, `tests/loader` paket fikstürleri) bayt-birebir; `scripts/loader_mutants.py` 22/22.
+- **Kayıt (Zig davranışı, parite gereği aynen korunur):** Zig yükleyicisi içe aktarılan modülde yeniden kurduğu düğümlerde bazı alanları varsayılana düşürür: `FuncDef.line/ret_omitted/link_name/globals/allow_await`, `Call` ve `Binary` bayrakları (`fstring`, `eval_order`, …), `ListComp.is_genexpr/result_type`, `IfStmt.is_assert/match_origin/is_else_tail`, `ClassDef.base_args/mixins`, `FieldDecl.line`, `WithStmt.uid`, `ExceptClause.synth_*`; yeniden adlandırılan deyimin span'i sıfırdır. Davranış etkisi ayrıca incelenecek (açık iş).
+
