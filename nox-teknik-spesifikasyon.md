@@ -30859,3 +30859,6 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 
 ### 3.611 v2.2.179 — selfhost Aşama 4.10a: `-g` Nox kod üretecinde (2026-12-04)
 - **Dil davranışı değişmedi.** `--codegen nox -g` `dbgfile`/`dbgloc` yönergelerini Zig ile birebir üretir. Nox denetleyicisinin sentetik deyim satırları (yükseltilen lambda, üreteç `for` indirgemesi) Zig AST'siyle hizalandı (yalnız `-g` satır bilgisini etkiler).
+
+### 3.612 v2.2.180 — selfhost Aşama 4.10b: çapraz hedefler (masaüstü + mobil) (2026-12-04)
+- **Dil davranışı değişmedi.** `--codegen nox --target <masaüstü|mobil>` LLVM üçlüsünü ve modülü Zig ile birebir üretir; wasm ve freestanding hâlâ açık notla Zig kod üretecine düşer.

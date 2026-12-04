@@ -1340,6 +1340,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     var lib_kind: u8 = 0;
     // 4.10a: `-g` (`dbgfile`/`dbgloc`; yol = dosya yolu).
     var cg_debug = false;
+    // 4.10b: `--target <ad>` (barındırılan hedef; LLVM'de `target triple` satırı, denetleyici yapılandırması).
+    var cg_target: ?qbe_target.HostedTargetInfo = null;
     var cg_module_name: ?[]const u8 = null;
     var fi: usize = 1;
     while (fi < rest.len) {
@@ -1359,6 +1361,12 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         } else if (std.mem.eql(u8, arg, "-g")) {
             cg_debug = true;
             fi += 1;
+        } else if (std.mem.eql(u8, arg, "--target") and fi + 1 < rest.len) {
+            cg_target = qbe_target.hostedTargetInfo(rest[fi + 1]) orelse {
+                printErr("cg-diff: unknown hosted target '{s}'\n", .{rest[fi + 1]});
+                std.process.exit(1);
+            };
+            fi += 2;
         } else if (std.mem.eql(u8, arg, "--module-name") and fi + 1 < rest.len) {
             cg_module_name = rest[fi + 1];
             fi += 2;
@@ -1447,8 +1455,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             continue;
         };
         const flat = try flat_mod.encodeModule(aa, zmod, source);
-        const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted };
-        var emit_opts: frontend.EmitOptions = .{ .debug_source_path = if (cg_debug) path else null };
+        const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted, .hosted_info = cg_target };
+        var emit_opts: frontend.EmitOptions = .{ .debug_source_path = if (cg_debug) path else null, .llvm_triple = if (cg_target != null and backend == .llvm) cg_target.?.llvmTriple() else "" };
         // Referans metin.
         const ref: []const u8 = switch (kind) {
             .ir => blk: {

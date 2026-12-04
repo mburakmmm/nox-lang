@@ -15,6 +15,8 @@ GATES = [
     # 4.9a (v2.2.177): kütüphane kipleri.
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib-split", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
+    # 4.10b (v2.2.180): çapraz hedef (LLVM üçlüsü).
+    ["{BIN}", "cg-diff", "ir", "--summary", "--target", "windows-x64", "--backend", "llvm", "tests/fixtures/cg_main/m_print_multi.nox", "tests/fixtures/cg_main/m_round_j.nox"],
     # 4.10a (v2.2.179): `-g`.
     ["{BIN}", "cg-diff", "ir", "--summary", "-g", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     # 4.9b (v2.2.178): `--host-abi` sarmalayıcıları ve Nox'un topladığı dışa aktarımlar.
@@ -961,4 +963,8 @@ MUTANTS = [
     ('rn-withexit', CG, '    if cg.dbg and cg.wx_line[k] > 0:\n        w(cg, "    dbgloc " + str(cg.wx_line[k]) + "\\n")', '    pass'),
     ('rn-lamline', TC, '            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), 0, -1))', '            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), 1, -1))'),
     ('rn-pickline', TC, 'pkx(el_sl), pky(el_sl), 0, -1, 0)), g.line, -1)', 'pkx(el_sl), pky(el_sl), 0, -1, 0)), g.line + 1, -1)'),
+    # 4.10b (v2.2.180): çapraz hedef üçlüsü.
+    ('ro-triple', CG, '        w(cg, "target triple = \\"" + cg.triple + "\\"\\n")', '        w(cg, "target triple = \\"" + cg.triple + "x\\"\\n")'),
+    ('ro-triple-llvm', CG, '    if cg.backend == BK_LLVM and cg.triple != "":', '    if cg.backend == BK_QBE and cg.triple != "":'),
+    ('ro-parse', CG, '        elif f[0] == "T" and len(f) == 2:\n            cg.triple = f[1]', '        elif f[0] == "T" and len(f) == 2:\n            cg.triple = ""'),
 ]

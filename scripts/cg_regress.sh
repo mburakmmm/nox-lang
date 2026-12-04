@@ -127,6 +127,8 @@ for bk in qbe llvm; do
   # 4.9b (v2.2.178): `--host-abi` (modül adı = dosya adı; dışa aktarımları Nox kod üreteci kendisi toplar).
   # 4.10a (v2.2.179): `-g` (`dbgfile`/`dbgloc`; CLI `-g` QBE'ye zorlar, LLVM metni de aynı yönergeleri taşır).
   add_job "debug $bk" "$BIN cg-diff ir --summary -g --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
+  # 4.10b (v2.2.180): çapraz hedefler (masaüstü: Windows; mobil: Android — LLVM `target triple`, denetleyici yapılandırması).
+  add_job "target win $bk" "$BIN cg-diff ir --summary --target windows-x64 --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "hostabi $bk" "$BIN cg-diff ir --summary --host-abi --backend $bk tests/compat/host_abi/*.nox tests/fixtures/cg_host/*.nox"
   add_job "fixtures $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/golden/codegen_cases/*.nox tests/golden/typecheck_cases/*.nox tests/fixtures/ck_close/*.nox"
   add_job "multimod $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox"
@@ -142,6 +144,7 @@ add_job "ck lines derive" "$BIN ck-diff ir -g --summary tests/fixtures/ck_close/
 # 4.4a-1: çağrı analizi (`must_not_raise`/`heap_readonly`/özyineleme/satır içi) — dal fixture'ı + tüm depo korpusu (yalnız kurulum; ucuz).
 add_job "analysis" "$BIN cg-diff analysis --summary tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
 add_job "analysis repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff analysis --summary"
+add_job "target android" "$BIN cg-diff ir --summary --target android-arm64 --backend llvm tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
 # Üretilmiş programlar (`ck_gen.py` kipleri; tohumlar `ck_regress.sh`ten ayrı).
 seed=400
 for mode in "" --methods --closure --try --generic-fn; do

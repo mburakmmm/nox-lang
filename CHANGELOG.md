@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.180] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4.10b: çapraz hedefler (masaüstü + mobil) Nox kod üretecinde.** `--target` ile LLVM `target triple` satırı (köprü giriş metninde `T` satırı); mobil hedefler (iOS/Android) kod üretecinde yalnız üçlüyle ayrışır, `cfg:mobile` kip 0 kapısı kaldırıldı. `cg-diff ir --target <ad>` (denetleyici yapılandırması + üçlü).
+- cg_main + golden: `macos-arm64`, `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64` (iki backend) ve `ios-arm64`, `ios-simulator-arm64`, `android-arm64`, `android-x64` (LLVM) tam modül bayt-birebir. `cg_regress` `target win`/`target android` işleri, mutasyon kapısı, 3 yeni `ro-*` mutant.
+
+### Değiştirilmedi
+- wasm hedefleri (`wasm_abi_table` çağrı ABI'si, i32 kelime sabitleri, atomik geri dönüşler) ve freestanding profili 4.10c'de; bu kipler açık notla Zig kod üretecine düşer.
+
 ## [2.2.179] - 2026-12-04
 
 ### Eklenenler

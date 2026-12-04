@@ -38,11 +38,12 @@ pub fn optFlags(opts: frontend.EmitOptions) i64 {
 }
 
 /// 4.9b/4.10a: Nox giriş metni (`parse_cg_input`), satır başına bir kayıt (alanlar `\t`):
-/// `H <modül adı> <kullanıcı deyim sayısı>` (`--host-abi`; dışa aktarımları Nox kod üreteci kendisi toplar), `G <kaynak yolu>` (`-g`).
+/// `H <modül adı> <kullanıcı deyim sayısı>` (`--host-abi`; dışa aktarımları Nox kod üreteci kendisi toplar), `G <kaynak yolu>` (`-g`), `T <LLVM üçlüsü>` (`--target`).
 fn inputText(a: std.mem.Allocator, opts: frontend.EmitOptions) ![]u8 {
     var b: std.ArrayListUnmanaged(u8) = .empty;
     if (opts.host_abi) |h| try b.print(a, "H\t{s}\t{d}\n", .{ h.module_name, opts.host_user_stmts });
     if (opts.debug_source_path) |p| try b.print(a, "G\t{s}\n", .{p});
+    if (opts.llvm_triple.len > 0) try b.print(a, "T\t{s}\n", .{opts.llvm_triple});
     return b.items;
 }
 

@@ -368,6 +368,8 @@ class Cg:
     # 4.10a: `-g` (`debug_info`) ve `dbgfile` yolu.
     dbg: bool
     dbg_path: str
+    # 4.10b: `--target` LLVM üçlüsü (boş = yerel).
+    triple: str
     rn_end: int
     defer_dl: str
     # Tur C: `narrowed_unbox` — şu an daraltılmış kutulu Optional-ilkel adlar (okuma kutu yerine içindeki skaleri verir).
@@ -693,6 +695,7 @@ class Cg:
         self.hx = []
         self.dbg = False
         self.dbg_path = ""
+        self.triple = ""
         self.rn_end = 0
         self.defer_dl = ""
         self.nu = []
@@ -20008,6 +20011,8 @@ def parse_cg_input(cg: Cg, body: int) -> None:
         elif f[0] == "G" and len(f) == 2:
             cg.dbg_path = f[1]
             got_g = True
+        elif f[0] == "T" and len(f) == 2:
+            cg.triple = f[1]
         else:
             raise unsup(cg, "cg:input")
     if cg.habi and not got_h:
@@ -20680,8 +20685,6 @@ def gen_host_abi(cg: Cg) -> None:
 
 # Kip 0: tam modül ya da kapsam dışı (durum 2). Kip 1: başlık + üretilebilen işlevler; kapsam dışı öğeler `why`a yazılır (durum 0).
 def cg_module(cg: Cg, body: int, flags: int) -> int:
-    if (flags & 16) != 0:
-        raise unsup(cg, "opt:triple")
     cg.lib_mode = (flags & 2) != 0
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
@@ -20691,8 +20694,12 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
         raise unsup(cg, "cfg:freestanding")
     if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
         raise unsup(cg, "cfg:wasm")
-    if cg.ck.cfg_mobile != 0:
-        raise unsup(cg, "cfg:mobile")
+    # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
+    if (flags & 16) != 0 and cg.triple == "":
+        raise unsup(cg, "opt:triple")
+    if cg.backend == BK_LLVM and cg.triple != "":
+        # Faz LLVM.4: çapraz hedefin LLVM üçlüsü modülün ilk satırıdır.
+        w(cg, "target triple = \"" + cg.triple + "\"\n")
     if cg.dbg:
         # Faz T.3: `dbgfile "<yol>"` modülün başında; her deyimden önce `dbgloc <satır>` (`gen_stmts`).
         w(cg, "dbgfile \"" + qbe_escape_str(cg.dbg_path) + "\"\n")
