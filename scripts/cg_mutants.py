@@ -15,6 +15,8 @@ GATES = [
     # 4.9a (v2.2.177): kütüphane kipleri.
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib-split", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
+    # 4.9b (v2.2.178): `--host-abi` sarmalayıcıları ve Nox'un topladığı dışa aktarımlar.
+    ["{BIN}", "cg-diff", "ir", "--summary", "--host-abi", "--backend", "llvm", "tests/compat/host_abi/fm.nox", "tests/compat/host_abi/containers.nox", "tests/compat/host_abi/classes.nox", "tests/compat/host_abi/tasks.nox", "tests/compat/host_abi/traps.nox", "tests/fixtures/cg_host/h_round_m.nox"],
     # 4.1: dikiş farksalı (QBE, QBE+M:N, LLVM).
     ["{BIN}", "cg-diff", "seam", "3000", "5"],
     # 4.2a: sınıf makinesi (`--expect`: kalıba uyan Zig öğelerinin hepsi Nox'ta üretilmeli; `cg_regress.sh` CLASS_EXPECT ile aynı).
@@ -937,4 +939,16 @@ MUTANTS = [
     ('rl-th-globals', CG, '            if len(cg.mg_name) > 0:\n                call(cg, "", QT_NONE, "$nox_init_globals", [QT_L], ["%rt"])\n            pa: str', '            if False:\n                call(cg, "", QT_NONE, "$nox_init_globals", [QT_L], ["%rt"])\n            pa: str'),
     ('rl-mc-start', CG, '    alloc(cg, isl, 8, 8)\n    store_imm_l(cg, 1, isl)', '    alloc(cg, isl, 8, 8)\n    store_imm_l(cg, 0, isl)'),
     ('rl-mc-join', CG, '    call(cg, "", QT_NONE, "$nox_thread_destroy", [QT_L, QT_L], ["%rt", jh])', '    pass'),
+    # 4.9b (v2.2.178): `--host-abi` (host_abi.zig portu + Nox `collect_host_exports` + taşma denetimi).
+    ('rm-utf8', CG, '        ret(cg, True, "5")', '        ret(cg, True, "3")'),
+    ('rm-guard', CG, '    call(cg, st, QT_W, "$nox_host_guarded", [QT_L, QT_L, QT_L], ["%ctx", body, fr])', '    call(cg, st, QT_W, "$nox_host_guarded", [QT_L, QT_L, QT_L], ["%ctx", body, "0"])'),
+    ('rm-bool', CG, '            op2imm(cg, mk, QT_W, "and", "%a" + str(i), 255)', '            op2imm(cg, mk, QT_W, "and", "%a" + str(i), 1)'),
+    ('rm-handle-out', CG, '            op2imm(cg, s3, QT_W, "mul", bd, 2)', '            op2imm(cg, s3, QT_W, "mul", bd, 3)'),
+    ('rm-container', CG, '        return gn == "list" or gn == "dict" or gn == "tuple"', '        return gn == "list" or gn == "dict"'),
+    ('rm-ename', CG, '    if str_starts(nm, "nox_hcls_"):\n        return nm[9:]', '    if str_starts(nm, "nox_hcls_"):\n        return nm[8:]'),
+    ('rm-subcls', CG, '                if cur == csym:\n                    subs.append(sym_str(cg, ck.cls_sym[k]))', '                if False:\n                    subs.append(sym_str(cg, ck.cls_sym[k]))'),
+    ('rm-hvcls', CG, '            cg.hx_cls.append(en[11:])', '            cg.hx_cls.append(en)'),
+    ('rm-checked', CG, '    hck: bool = fk < 0 and common == QT_L and cg.habi', '    hck: bool = fk < 0 and common == QT_L and False'),
+    ('rm-trap', CG, '    if cg.habi:\n        emit_propagate_body(cg)\n    else:\n        default_ret(cg)', '    default_ret(cg)'),
+    ('rm-athunk', CG, '    call(cg, "", QT_NONE, "$nox_host_async_free_args", [QT_L], ["%argv"])\n    ret(cg, True, task)', '    ret(cg, True, task)'),
 ]

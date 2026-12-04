@@ -1407,14 +1407,35 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const aa = arena.allocator();
-        const source = std.Io.Dir.cwd().readFileAlloc(io, path, aa, .limited(1024 * 1024)) catch {
+        var source = std.Io.Dir.cwd().readFileAlloc(io, path, aa, .limited(1024 * 1024)) catch {
             skipped += 1;
             continue;
         };
-        const user_mod = parseUserSource(aa, source, path) catch {
+        var user_mod = parseUserSource(aa, source, path) catch {
             skipped += 1;
             continue;
         };
+        // 4.9b: `--host-abi` — `build` yolu gibi UR-009 sınıf sarmalayıcıları ve UR-008 konteyner adaptörleri kaynağın sonuna eklenir.
+        if (lib_kind == 3) {
+            var synth_failed = false;
+            inline for (.{ host_adapt.synthesizeClasses, host_adapt.synthesize }) |synth| {
+                if (!synth_failed) switch (synth(aa, user_mod) catch .none) {
+                    .none => {},
+                    .err => synth_failed = true,
+                    .text => |extra| {
+                        source = std.mem.concat(aa, u8, &.{ source, "\n", extra }) catch unreachable;
+                        user_mod = parseUserSource(aa, source, path) catch blk: {
+                            synth_failed = true;
+                            break :blk user_mod;
+                        };
+                    },
+                };
+            }
+            if (synth_failed) {
+                zig_err += 1;
+                continue;
+            }
+        }
         // `snap`: `tests/golden/codegen_ir_diff_test.zig` ile AYNI yükleyici; diğerleri `noxc build` yükleyicisi.
         const zmod = (if (kind == .snap) module_loader.resolveImports(aa, io, user_mod) else resolveImportsForBuild(io, aa, user_mod, path, nox_home, resource_dirs, fetch_policy)) catch {
             skipped += 1;
@@ -1471,8 +1492,14 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox checker error: {t}\n", .{ sub, path, err });
             continue;
         };
+        // 4.9b: Nox kod üreteci `--host-abi` dışa aktarımlarını kendisi toplar (yalnız modül adı + kullanıcı deyim sayısı geçer).
+        var nox_opts = emit_opts;
+        if (lib_kind == 3) {
+            nox_opts.host_abi = .{ .module_name = cg_module_name orelse moduleNameFromPath(path), .exports = &.{} };
+            nox_opts.host_user_stmts = user_mod.body.len;
+        }
         // 4.4c-2: `explain` Nox kip 3 (yol `<file>` etiketiyle; kullanıcı deyim sayısı prelude sınırını verir).
-        const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, emit_opts)) catch |err| {
+        const res = (if (kind == .explain) cg_bridge.emitExplain(aa, nrt, flat, user_mod.body.len) else cg_bridge.emit(aa, nrt, flat, if (kind == .analysis) .analysis else if (per_fn) .per_fn else .module, nox_opts)) catch |err| {
             nox_err += 1;
             if (list or !summary) printErr("cg-diff {s}: {s}: Nox codegen internal error: {t}\n", .{ sub, path, err });
             continue;
@@ -4472,13 +4499,17 @@ fn applyExportSpec(io: std.Io, a: std.mem.Allocator, user_module: *ast.Module, s
     return p;
 }
 
-fn collectHostExports(a: std.mem.Allocator, user_module: ast.Module, st: *checker.Checker, module_name: []const u8) !codegen.HostAbiOpts {
+fn validateHostModuleName(module_name: []const u8) !void {
     for (module_name) |c| {
         if (!(std.ascii.isAlphanumeric(c) or c == '_')) {
             printErr("--module-name '{s}': only letters, digits and '_' are allowed\n", .{module_name});
             return error.BuildFailed;
         }
     }
+}
+
+fn collectHostExports(a: std.mem.Allocator, user_module: ast.Module, st: *checker.Checker, module_name: []const u8) !codegen.HostAbiOpts {
+    try validateHostModuleName(module_name);
     var list: std.ArrayListUnmanaged(codegen.HostExport) = .empty;
     for (user_module.body) |stmt| {
         if (stmt.kind != .func_def) continue;
@@ -4556,8 +4587,8 @@ fn hostParamClasses(a: std.mem.Allocator, st: *checker.Checker, params: []const 
         out[i] = "";
         if (pt != .class) continue;
         if (st.tuple_elem_types.contains(pt.class)) continue;
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
-        try buf.appendSlice(a, pt.class);
+        // 4.9b: torunlar ada göre sıralı (önceden hash sırası; Nox kod üreteci aynı listeyi üretir).
+        var subs: std.ArrayListUnmanaged([]const u8) = .empty;
         var it = st.classes.iterator();
         while (it.next()) |e| {
             if (std.mem.eql(u8, e.key_ptr.*, pt.class)) continue;
@@ -4566,12 +4597,22 @@ fn hostParamClasses(a: std.mem.Allocator, st: *checker.Checker, params: []const 
             while (cur) |b| : (guard += 1) {
                 if (guard > 64) break;
                 if (std.mem.eql(u8, b, pt.class)) {
-                    try buf.append(a, '|');
-                    try buf.appendSlice(a, e.key_ptr.*);
+                    try subs.append(a, e.key_ptr.*);
                     break;
                 }
                 cur = if (st.classes.get(b)) |ci| ci.base else null;
             }
+        }
+        std.mem.sort([]const u8, subs.items, {}, struct {
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.lessThan(u8, x, y);
+            }
+        }.lt);
+        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        try buf.appendSlice(a, pt.class);
+        for (subs.items) |sn| {
+            try buf.append(a, '|');
+            try buf.appendSlice(a, sn);
         }
         out[i] = buf.items;
     }
@@ -6225,6 +6266,9 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     var analyzed = false;
     // Aşama 4 (K1): Nox denetleyicisi başarılıysa onun düz-dizi AST'si (gövde dilimi) Nox kod üretecine verilir.
     var nox_checked_flat: ?@import("parser/ast_flat.zig").Flat = null;
+    // 4.9b: Nox denetleyicisi köprüsü işlev imzalarını (`state.functions`) taşımaz; `--host-abi` dışa aktarım listesi (CLI meta verisi) Nox öncesi
+    // modülün Zig analiziyle toplanır (açık iş: imza köprüsü / Nox'ta `collectHostExports`).
+    const pre_nox_module = module;
     if (comptime build_options.nightly) {
         // Aşama 3.14: Nox denetleyicisi → düz-dizi AST köprüsü → aynı Zig codegen. Kapsam dışı yapı → Zig checker'a açık notla düşer.
         // v2.2.111: freestanding/mobil/wasm/backend kuralları Nox denetleyicisinde (köprü `setConfig` ile hedefi geçirir).
@@ -6278,6 +6322,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     const library_mode = emit != .exe;
     // UR-002: `--host-abi` — `@export` işlevlerinin C ABI sarmalayıcıları (yalnız masaüstü LLVM kütüphane çıktısı).
     var host_abi_opts: ?codegen.HostAbiOpts = null;
+    const host_module_name = g_module_name orelse moduleNameFromPath(path_arg);
     if (g_host_abi) {
         if (emit == .exe or emit == .host_obj) {
             printErr("--host-abi requires --emit-obj, --emit-static-lib or --emit-shared-lib\n", .{});
@@ -6287,10 +6332,12 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
             printErr("--host-abi supports desktop targets only\n", .{});
             return error.BuildFailed;
         }
-        host_abi_opts = try collectHostExports(a, user_module, &analysis.state, g_module_name orelse moduleNameFromPath(path_arg));
+        try validateHostModuleName(host_module_name);
+        // 4.9b: Nox kod üreteci dışa aktarımları Nox denetleyicisinin durumundan kendisi toplar; Zig listesi yalnız Zig kod üreteci için (aşağıda tembel).
+        if (nox_checked_flat == null) host_abi_opts = try collectHostExports(a, user_module, &analysis.state, host_module_name);
     }
     const llvm_triple: []const u8 = if (hosted_info) |ht| (if (ht.llvmOnly() or (release and ht.isDesktop())) ht.llvmTriple() else "") else "";
-    const emit_opts: frontend.EmitOptions = .{ .debug_source_path = debug_source_path, .library_mode = library_mode, .lib_split = emit == .host_obj or host_abi_opts != null, .host_abi = host_abi_opts, .llvm_triple = llvm_triple };
+    var emit_opts: frontend.EmitOptions = .{ .debug_source_path = debug_source_path, .library_mode = library_mode, .lib_split = emit == .host_obj or g_host_abi, .host_abi = host_abi_opts, .llvm_triple = llvm_triple };
     // Aşama 4 (K3): `--codegen nox` — Nox kod üreteci tam modül IR'ı üretirse o kullanılır; kapsam dışı bir yapıda modül BÜTÜNÜYLE Zig codegen'e açık notla düşer.
     var nox_ir: ?[]const u8 = null;
     if (comptime build_options.nightly) {
@@ -6299,7 +6346,12 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 const cg_bridge = @import("selfhost_cg_bridge.zig");
                 const glue = @import("selfhost_glue.zig");
                 const nrt: glue.Runtime = @as(*glue.Runtime, @ptrCast(@alignCast(g_nightly_rt.?))).*;
-                switch (try cg_bridge.emit(a, nrt, flat, .module, emit_opts)) {
+                var nox_opts = emit_opts;
+                if (g_host_abi) {
+                    nox_opts.host_abi = .{ .module_name = host_module_name, .exports = &.{} };
+                    nox_opts.host_user_stmts = user_module.body.len;
+                }
+                switch (try cg_bridge.emit(a, nrt, flat, .module, nox_opts)) {
                     .ir => |t| nox_ir = t,
                     .unsupported => |why| printErr("note: --codegen nox: this program uses a construct the Nox code generator does not cover yet ({s}); falling back to the Zig code generator\n", .{why}),
                 }
@@ -6307,6 +6359,15 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 printErr("note: --codegen nox: the Nox type checker did not check this program; falling back to the Zig code generator\n", .{});
             }
         }
+    }
+    // Zig kod üreteci + `--host-abi` + Nox denetleyicisi: köprü işlev imzalarını taşımadığından dışa aktarımlar Nox öncesi modülün Zig analiziyle toplanır.
+    if (nox_ir == null and g_host_abi and host_abi_opts == null) {
+        var z_an = frontend.analyze(a, pre_nox_module, fe_cfg, .{}) catch |e| switch (e) {
+            error.BuildFailed => return error.BuildFailed,
+            else => return e,
+        };
+        host_abi_opts = try collectHostExports(a, user_module, &z_an.state, host_module_name);
+        emit_opts.host_abi = host_abi_opts;
     }
     const ir = if (nox_ir) |t| t else (frontend.emit(a, module, &analysis, fe_cfg, emit_opts, .{}) catch |e| switch (e) {
         error.BuildFailed => return error.BuildFailed,

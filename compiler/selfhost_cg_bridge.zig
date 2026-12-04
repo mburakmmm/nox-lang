@@ -8,6 +8,7 @@ const std = @import("std");
 const ast_flat = @import("parser/ast_flat.zig");
 const frontend = @import("frontend.zig");
 const glue = @import("selfhost_glue.zig");
+const codegen = @import("codegen_qbe/codegen.zig");
 
 pub const Mode = enum(i64) {
     /// Tam modül IR'ı (üretim; `--codegen nox`).
@@ -37,8 +38,15 @@ pub fn optFlags(opts: frontend.EmitOptions) i64 {
     return f;
 }
 
+/// 4.9b: `--host-abi` -> Nox giriş metni (`parse_host_opts`): 1. satır modül adı, 2. satır kullanıcı deyim sayısı. Dışa aktarımları ve sınıf
+/// kısayollarını Nox kod üreteci denetleyici durumundan kendisi toplar (`collect_host_exports`).
+fn hostOptsText(a: std.mem.Allocator, h: codegen.HostAbiOpts, user_stmts: usize) ![]u8 {
+    return std.fmt.allocPrint(a, "{s}\n{d}\n", .{ h.module_name, user_stmts });
+}
+
 pub fn emit(a: std.mem.Allocator, nrt: glue.Runtime, flat: ast_flat.Flat, mode: Mode, opts: frontend.EmitOptions) !Result {
     const api = nrt.codegen();
+    api.setInput(if (opts.host_abi) |h| try hostOptsText(a, h, opts.host_user_stmts) else "");
     const st = api.emit(@intFromEnum(mode), flat.body_start, flat.body_len, optFlags(opts));
     return switch (st) {
         0 => .{ .ir = try api.text(a, 0) },

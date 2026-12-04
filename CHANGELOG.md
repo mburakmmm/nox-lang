@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.178] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4.9b: `--host-abi` Nox kod üretecinde (Aşama 4.9 tamam).**
+  - `host_abi.zig` portu: `nox_host_module_init/fini_<modül>`, senkron `nox_host_export_<modül>_<ad>` ve UR-011 eşzamansız `nox_host_async_start_*` + `nox_host_athunk_*` sarmalayıcıları, UR-015 bellek yetersizliği bariyeri (`nox_host_guarded` + gövde), UR-009 sınıf kısayolları (`nox_hv_obj_*`/`nox_hv_new_obj_*`); `--host-abi` modüllerinde düz `int` `+ - *` taşma denetimi ve kurtarılabilir taşma tuzağı.
+  - **Dışa aktarım listesi de Nox'ta:** `collectHostExports` (main.zig) Nox kod üretecine taşındı (`collect_host_exports`): `@export` işlevleri, async başlatma ve UR-008 adaptörleri, parametre sınıf kümeleri, sınıf kısayolları Nox denetleyicisinin imza/sınıf tablolarından toplanır. Köprü yalnız modül adını ve kullanıcı deyim sayısını geçirir (`nox_cg_set_input`).
+  - Zig: `hostParamClasses` torunları ada göre sıralı (önceden hash sırası). Nox denetleyicisi + Zig kod üreteci (yedek yol) `--host-abi` dışa aktarımlarını Nox öncesi modülün Zig analiziyle toplar (köprü imza taşımıyordu: `--checker nox --host-abi` boş liste üretiyordu).
+  - `cg-diff ir --host-abi` `build` yolu gibi UR-008/009 adaptör sentezini uygular.
+- `tests/compat/host_abi/*.nox` (9 modül) iki backend'de tam modül bayt-birebir; host-ABI testinin tüm `--emit-obj --host-abi` derlemeleri (export-spec'li `public/lib.nox` dahil) `--codegen nox` ile Zig ile aynı `.ll`. `cg_regress` `hostabi` işleri, mutasyon kapısı, 11 yeni `rm-*` mutant.
+
 ## [2.2.177] - 2026-12-04
 
 ### Eklenenler

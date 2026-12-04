@@ -30853,3 +30853,6 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.609 v2.2.177 — selfhost Aşama 4.9a: kütüphane kipleri, kendi kendini derleme sabit noktası (2026-12-04)
 - **Dil davranışı değişmedi.** `--codegen nox` kütüphane çıktılarında (`--emit-obj`/`--emit-static-lib`/`--emit-shared-lib`) ve `--selfhost-obj`ta da Nox kod üreteciyle üretir; M:N dışı `nox.thread.start` ve `serve_multicore` Zig ile birebir.
 - **Selfhost:** Nox kod üreteci Nox derleyicisinin kendisini (`selfhost/selfhost.nox`) derler ve sonuç Zig kod üretecininkiyle bayt-birebir aynıdır (stage-2 == stage-1; `scripts/selfhost_fixpoint.sh`).
+
+### 3.610 v2.2.178 — selfhost Aşama 4.9b: `--host-abi` Nox kod üretecinde (2026-12-04)
+- **Dil davranışı değişmedi.** `--codegen nox --host-abi` C ABI sarmalayıcılarını, modül init/fini girişlerini, bellek yetersizliği bariyerini ve sınıf kısayollarını Zig ile birebir üretir; dışa aktarım listesini Nox kod üreteci denetleyici durumundan kendisi toplar. Zig: `.handle` parametrelerinin kabul edilen sınıf kümesinde torunlar ada göre sıralıdır (çalışma zamanı anlamı değişmez).

@@ -216,6 +216,23 @@ class CS:
         self.rank = 0
         self.seq = 0
 
+# 4.9b: `codegen.HostExport` (tür kodları `HostKind` sırası: int 0, float 1, bool 2, str 3, bytes 4, handle 5, value 6, none 7).
+class HX:
+    name: str
+    ename: str
+    is_async: bool
+    ret: int
+    params: list[int]
+    pcls: list[str]
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.ename = ""
+        self.is_async = False
+        self.ret = 7
+        self.params = []
+        self.pcls = []
+
 class Cg:
     a: Ast
     ck: Ck
@@ -342,6 +359,10 @@ class Cg:
     lib_mode: bool
     lib_split: bool
     habi: bool
+    # 4.9b: `HostAbiOpts` (köprü giriş tamponundan): modül adı, sınıflar, dışa aktarımlar.
+    hx_mod: str
+    hx_cls: list[str]
+    hx: list[HX]
     rn_end: int
     defer_dl: str
     # Tur C: `narrowed_unbox` — şu an daraltılmış kutulu Optional-ilkel adlar (okuma kutu yerine içindeki skaleri verir).
@@ -662,6 +683,9 @@ class Cg:
         self.lib_mode = False
         self.lib_split = False
         self.habi = False
+        self.hx_mod = ""
+        self.hx_cls = []
+        self.hx = []
         self.rn_end = 0
         self.defer_dl = ""
         self.nu = []
@@ -8659,7 +8683,7 @@ def fixed_val(text: str, qt: int, k: int) -> Val:
     v.fixed = k
     return v
 
-# `emitOverflowTrapIfNonzero` (`--host-abi` Nox'ta yok: tuzak sonrası varsayılan dönüş).
+# `emitOverflowTrapIfNonzero` (tuzak sonrası varsayılan dönüş; `--host-abi`de istisna yayılımı).
 def emit_overflow_trap(cg: Cg, cond: str, k: int) -> None:
     tl: str = new_label(cg, "ovf_trap")
     ol: str = new_label(cg, "ovf_ok")
@@ -8671,7 +8695,17 @@ def emit_overflow_trap(cg: Cg, cond: str, k: int) -> None:
 def emit_trap_call(cg: Cg, k: int) -> None:
     nm: str = intern_fmt_string(cg, FIK_NAMES[k])
     call(cg, "", QT_NONE, "$nox_int_overflow_trap", [QT_L, QT_L], ["%rt", nm])
-    default_ret(cg)
+    # UR-015: `--host-abi` modüllerinde taşma kurtarılabilir (çalışma zamanı bekleyen tuzak bırakıp döner): istisna yayılımıyla çık.
+    if cg.habi:
+        emit_propagate_body(cg)
+    else:
+        default_ret(cg)
+
+# `expr.hostCheckedInt`: düz `int` için i64 denetimli işlem; `fixed` işareti atılır.
+def host_checked_int(cg: Cg, mn: str, l: Val, r: Val) -> Val:
+    v: Val = emit_checked_fixed_bin(cg, mn, l, r, 7)
+    v.fixed = -1
+    return v
 
 def narrow_ext(k: int) -> str:
     nm: str = FIK_NAMES[k]
@@ -9208,17 +9242,25 @@ def gen_binary(cg: Cg, b: int) -> Val:
     rc: Val = convert(cg, r0, common)
     # Denetleyicinin "aynı tür" kuralı: yalnız sol işlenenin sabit genişliği belirleyicidir.
     fk: int = l0.fixed
+    # UR-015: `--host-abi` modüllerinde düz `int` `+`/`-`/`*` taşma denetimlidir (sonuç `int` kalır).
+    hck: bool = fk < 0 and common == QT_L and cg.habi and l0.qt == QT_L and r0.qt == QT_L and l0.heap == HK_NONE and r0.heap == HK_NONE
     if op == {{E:BinaryOp.add}}:
         if fk >= 0:
             return emit_checked_fixed_bin(cg, "add", lc, rc, fk)
+        if hck:
+            return host_checked_int(cg, "add", lc, rc)
         return emit_bin(cg, "add", lc, rc, common)
     if op == {{E:BinaryOp.sub}}:
         if fk >= 0:
             return emit_checked_fixed_bin(cg, "sub", lc, rc, fk)
+        if hck:
+            return host_checked_int(cg, "sub", lc, rc)
         return emit_bin(cg, "sub", lc, rc, common)
     if op == {{E:BinaryOp.mul}}:
         if fk >= 0:
             return emit_checked_fixed_bin(cg, "mul", lc, rc, fk)
+        if hck:
+            return host_checked_int(cg, "mul", lc, rc)
         return emit_bin(cg, "mul", lc, rc, common)
     if op == {{E:BinaryOp.floordiv}} or op == {{E:BinaryOp.mod}}:
         emit_zero_divisor_check(cg, rc, common)
@@ -19906,17 +19948,683 @@ def renumber_syms(cg: Cg, s_seq: list[int], f_seq: list[int]) -> None:
     cg.fd_len = fl
     cg.fd_txt = ft
 
+# ---- 4.9b: `host_abi.zig` (UR-002/009/011/015) — `--host-abi`: `@export` işlevlerinin C ABI sarmalayıcıları, modül init/fini, sınıf kısayolları. ----
+# Giriş biçimi (satır = `\n`, alan = `\t`): 1. satır modül adı; 2. satır sınıflar (`,`); sonraki her satır bir dışa aktarım:
+# ad, dışa açık ad (boş = yok), async (0/1), dönüş türü, parametre türleri (`,`), parametre sınıfları (`,`).
+def in_fields(line: str, sep: str) -> list[str]:
+    out: list[str] = []
+    cur: str = ""
+    for i in range(len(line)):
+        if line[i] == sep:
+            out.append(cur)
+            cur = ""
+        else:
+            cur = cur + line[i]
+    out.append(cur)
+    return out
+
+def parse_host_opts(cg: Cg, body: int) -> None:
+    txt: str = ""
+    for i in range(len(G_IN)):
+        txt = txt + chr(int(G_IN[i]))
+    lines: list[str] = in_fields(txt, "\n")
+    if len(lines) < 2:
+        raise unsup(cg, "host:opts")
+    cg.hx_mod = lines[0]
+    collect_host_exports(cg, body, int(lines[1]))
+
+# `host_adapt.isContainerish`: `T | None`, `list[...]`, `dict[...]`, `tuple[...]`.
+def host_containerish(cg: Cg, te: int) -> bool:
+    a: Ast = cg.a
+    if a.n[te] == {{T:TypeExpr.optional}}:
+        return True
+    if a.n[te] == {{T:TypeExpr.generic}}:
+        gn: str = ast_name(cg, a.n[te + 1], {{O:Generic.name}})
+        return gn == "list" or gn == "dict" or gn == "tuple"
+    return False
+
+# `hostKindOf` (denetleyici tip kimliği; -1 = sınırı geçemez).
+def host_kind_of(cg: Cg, t: int, is_ret: bool) -> int:
+    tg: int = cg.ck.tt.tag[t]
+    if tg == 0:
+        return HOK_INT
+    if tg == 1:
+        return HOK_FLOAT
+    if tg == 2:
+        return HOK_BOOL
+    if tg == 3:
+        return HOK_STR
+    if tg == 18:
+        return HOK_BYTES
+    if tg == 6:
+        return HOK_HANDLE
+    if tg == 4 and is_ret:
+        return HOK_NONE
+    return -1
+
+# `host_adapt.exportNameOf`: UR-009 sınıf sarmalayıcısı önekini atar.
+def host_export_name(nm: str) -> str:
+    if str_starts(nm, "nox_hcls_"):
+        return nm[9:]
+    return nm
+
+# `hostParamClasses`: `.class` parametresi için "Sınıf|Torun1|Torun2" (torunlar ada göre sıralı), diğerleri boş.
+def host_param_classes(cg: Cg, ps: list[int]) -> list[str]:
+    ck: Ck = cg.ck
+    out: list[str] = []
+    for i in range(len(ps)):
+        t: int = ps[i]
+        if ck.tt.tag[t] != 6:
+            out.append("")
+            continue
+        csym: int = ck.tt.xa[t]
+        ci: int = class_idx(ck, csym)
+        if ci >= 0 and ck.tup_s[ci] >= 0:
+            out.append("")
+            continue
+        subs: list[str] = []
+        for k in range(len(ck.cls_sym)):
+            if ck.cls_sym[k] == csym:
+                continue
+            cur: int = ck.cls_base[k]
+            guard: int = 0
+            while cur >= 0 and guard <= 64:
+                if cur == csym:
+                    subs.append(sym_str(cg, ck.cls_sym[k]))
+                    break
+                bi: int = class_idx(ck, cur)
+                if bi < 0:
+                    break
+                cur = ck.cls_base[bi]
+                guard = guard + 1
+        for x in range(1, len(subs)):
+            y: int = x
+            while y > 0 and str_lt(subs[y], subs[y - 1]):
+                tmp: str = subs[y]
+                subs[y] = subs[y - 1]
+                subs[y - 1] = tmp
+                y = y - 1
+        r: str = sym_str(cg, csym)
+        for k2 in range(len(subs)):
+            r = r + "|" + subs[k2]
+        out.append(r)
+    return out
+
+def host_sig(cg: Cg, nm: str, ps: list[int]) -> int:
+    ck: Ck = cg.ck
+    fe: int = m2_get(ck.fmap, 0, str_sym(cg, nm))
+    if fe < 0:
+        return -1
+    fi: int = ck.fmap.vv[fe]
+    for i in range(ck.fpn[fi]):
+        ps.append(ck.fpar[ck.fps[fi] + i])
+    return ck.fret[fi]
+
+# `collectHostExports` (main.zig): kullanıcı modülündeki `@export def`ler -> `HX` (async başlatma ve UR-008 adaptörleri dahil) + UR-009 sınıf kısayolları.
+# Sınırı geçemeyen tip / generic `@export` kapsam dışıdır: Zig yolu tanılamayı verir.
+def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
+    a: Ast = cg.a
+    lo: int = pky(body) - user_n
+    if lo < 0:
+        raise unsup(cg, "host:user-range")
+    for si in range(lo, pky(body)):
+        kn: int = a.n[stmt_at(a, body, si) + {{O:Stmt.kind}}]
+        if a.n[kn] != {{T:StmtKind.func_def}}:
+            continue
+        fd: int = a.n[kn + 1]
+        decs: int = sl_at(a, fd, {{O:FuncDef.decorators}})
+        is_exp: bool = False
+        for d in range(pky(decs)):
+            if ast_name(cg, stmt_at(a, decs, d), {{O:Decorator.name}}) == "export":
+                is_exp = True
+        if not is_exp:
+            continue
+        nm: str = fd_name(cg, fd)
+        sps: list[int] = []
+        sret: int = host_sig(cg, nm, sps)
+        if sret < 0:
+            continue
+        if pky(sl_at(a, fd, {{O:FuncDef.type_params}})) > 0:
+            raise unsup(cg, "host:generic-export")
+        fps: int = sl_at(a, fd, {{O:FuncDef.params}})
+        if a.n[fd + {{O:FuncDef.is_async}}] != 0:
+            sn: str = "nox_host_astart_" + nm
+            aps: list[int] = []
+            if host_sig(cg, sn, aps) < 0:
+                raise unsup(cg, "host:async-adapter")
+            xa: HX = HX(sn)
+            for i in range(len(aps)):
+                k: int = -1
+                if i < pky(fps) and host_containerish(cg, a.n[stmt_at(a, fps, i) + {{O:Param.type_expr}}]):
+                    k = HOK_VALUE
+                else:
+                    k = host_kind_of(cg, aps[i], False)
+                if k < 0:
+                    raise unsup(cg, "host:param-type")
+                xa.params.append(k)
+            xa.ret = HOK_NONE
+            xa.ename = host_export_name(nm)
+            xa.is_async = True
+            xa.pcls = host_param_classes(cg, aps)
+            cg.hx.append(xa)
+            continue
+        adn: str = "nox_host_adapt_" + nm
+        adps: list[int] = []
+        adr: int = host_sig(cg, adn, adps)
+        if adr >= 0:
+            xd: HX = HX(adn)
+            for i in range(len(adps)):
+                kd: int = host_kind_of(cg, adps[i], False)
+                if kd < 0:
+                    raise unsup(cg, "host:param-type")
+                xd.params.append(kd)
+            rkd: int = host_kind_of(cg, adr, True)
+            if rkd < 0:
+                raise unsup(cg, "host:ret-type")
+            xd.ret = rkd
+            xd.ename = host_export_name(nm)
+            cg.hx.append(xd)
+            continue
+        x: HX = HX(nm)
+        for i in range(len(sps)):
+            kp: int = host_kind_of(cg, sps[i], False)
+            if kp < 0:
+                raise unsup(cg, "host:param-type")
+            x.params.append(kp)
+        rk: int = host_kind_of(cg, sret, True)
+        if rk < 0:
+            raise unsup(cg, "host:ret-type")
+        x.ret = rk
+        if host_export_name(nm) != nm:
+            x.ename = host_export_name(nm)
+        x.pcls = host_param_classes(cg, sps)
+        cg.hx.append(x)
+    for si in range(lo, pky(body)):
+        kn2: int = a.n[stmt_at(a, body, si) + {{O:Stmt.kind}}]
+        if a.n[kn2] != {{T:StmtKind.extern_def}}:
+            continue
+        en: str = ast_name(cg, a.n[kn2 + 1], {{O:ExternDef.name}})
+        if str_starts(en, "nox_hv_obj_") and en != "nox_hv_obj_take":
+            cg.hx_cls.append(en[11:])
+
+HOK_INT: int = 0
+HOK_FLOAT: int = 1
+HOK_BOOL: int = 2
+HOK_STR: int = 3
+HOK_BYTES: int = 4
+HOK_HANDLE: int = 5
+HOK_VALUE: int = 6
+HOK_NONE: int = 7
+
+def host_qt(k: int) -> int:
+    if k == HOK_FLOAT:
+        return QT_D
+    if k == HOK_BOOL:
+        return QT_W
+    if k == HOK_NONE:
+        return QT_NONE
+    return QT_L
+
+def host_reset(cg: Cg) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    mk: list[str] = []
+    mt: list[str] = []
+    mq: list[int] = []
+    cg.mc_key = mk
+    cg.mc_text = mt
+    cg.mc_qt = mq
+
+# `emitCtxCheck`: `ctx` -> `rt` (`nox_host_enter`); 0 ise bağlam durumu döner.
+def host_ctx_check(cg: Cg) -> str:
+    rt: str = new_temp(cg)
+    call(cg, rt, QT_L, "$nox_host_enter", [QT_L], ["%ctx"])
+    bad: str = new_temp(cg)
+    op2imm(cg, bad, QT_W, "ceql", rt, 0)
+    bl: str = new_label(cg, "host_ctx_bad")
+    gl: str = new_label(cg, "host_ctx_ok")
+    jnz(cg, bad, bl, gl)
+    label(cg, bl)
+    st: str = new_temp(cg)
+    call(cg, st, QT_W, "$nox_host_ctx_status", [QT_L], ["%ctx"])
+    ret(cg, True, st)
+    label(cg, gl)
+    return rt
+
+# `emitGuardOuter` (UR-015 bellek yetersizliği bariyeri): parametreler çerçeveye yazılır, `nox_host_guarded(ctx, body, frame)`.
+def host_guard_outer(cg: Cg, sym: str, body: str, pn: list[str], pq: list[int]) -> None:
+    host_reset(cg)
+    func_header_start(cg, QT_W, sym)
+    for i in range(len(pn)):
+        func_param(cg, pq[i], pn[i], i == 0)
+    func_header_end(cg)
+    fr: str = new_temp(cg)
+    alloc(cg, fr, 8, len(pn) * 8)
+    for i in range(len(pn)):
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", fr, i * 8)
+        store(cg, pq[i], pn[i], ad)
+    st: str = new_temp(cg)
+    call(cg, st, QT_W, "$nox_host_guarded", [QT_L, QT_L, QT_L], ["%ctx", body, fr])
+    ret(cg, True, st)
+    func_end(cg)
+
+def host_guard_body_header(cg: Cg, body: str, pn: list[str], pq: list[int]) -> None:
+    host_reset(cg)
+    func_header_start(cg, QT_W, body)
+    func_param(cg, QT_L, "%frame", True)
+    func_header_end(cg)
+    for i in range(len(pn)):
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", "%frame", i * 8)
+        load(cg, pn[i], pq[i], pq[i], ad)
+
+# `hostParamDescs`: `%ctx`, parametreler (`str`/`bytes` iki sözcük), ekler.
+def host_params(cg: Cg, x: HX, extra: list[str], pn: list[str], pq: list[int]) -> None:
+    pn.append("%ctx")
+    pq.append(QT_L)
+    for i in range(len(x.params)):
+        k: int = x.params[i]
+        if k == HOK_INT or k == HOK_HANDLE or k == HOK_VALUE:
+            pn.append("%a" + str(i))
+            pq.append(QT_L)
+        elif k == HOK_FLOAT:
+            pn.append("%a" + str(i))
+            pq.append(QT_D)
+        elif k == HOK_BOOL:
+            pn.append("%a" + str(i))
+            pq.append(QT_W)
+        elif k == HOK_STR or k == HOK_BYTES:
+            pn.append("%d" + str(i))
+            pq.append(QT_L)
+            pn.append("%n" + str(i))
+            pq.append(QT_L)
+        else:
+            raise unsup(cg, "host:param-none")
+    for e in range(len(extra)):
+        pn.append(extra[e])
+        pq.append(QT_L)
+
+def host_leave(cg: Cg) -> None:
+    call(cg, "", QT_NONE, "$nox_host_leave", [QT_L], ["%ctx"])
+
+def host_pending(cg: Cg, rt: str, el: str, ol: str) -> None:
+    pd: str = new_temp(cg)
+    call(cg, pd, QT_W, "$nox_exception_pending", [QT_L], [rt])
+    jnz(cg, pd, el, ol)
+
+def host_handle_type_check(cg: Cg, x: HX, i: int, obj: str, rt: str) -> None:
+    if i >= len(x.pcls) or x.pcls[i] == "":
+        return
+    sp: str = intern_fmt_string(cg, x.pcls[i])
+    ok: str = new_temp(cg)
+    call(cg, ok, QT_W, "$nox_host_obj_is_type", [QT_L, QT_L, QT_L], [rt, obj, sp])
+    bl: str = new_label(cg, "host_type_bad")
+    nl: str = new_label(cg, "host_type_ok")
+    jnz(cg, ok, nl, bl)
+    label(cg, bl)
+    host_leave(cg)
+    ret(cg, True, "7")
+    label(cg, nl)
+
+def host_utf8_checks(cg: Cg, x: HX) -> None:
+    for i in range(len(x.params)):
+        if x.params[i] != HOK_STR:
+            continue
+        ok: str = new_temp(cg)
+        call(cg, ok, QT_W, "$nox_host_utf8_ok", [QT_L, QT_L], ["%d" + str(i), "%n" + str(i)])
+        bl: str = new_label(cg, "host_utf8_bad")
+        nl: str = new_label(cg, "host_utf8_ok")
+        jnz(cg, ok, nl, bl)
+        label(cg, bl)
+        host_leave(cg)
+        ret(cg, True, "5")
+        label(cg, nl)
+
+def host_handle_obj(cg: Cg, x: HX, i: int, rt: str) -> str:
+    obj: str = new_temp(cg)
+    call(cg, obj, QT_L, "$nox_host_handle_obj", [QT_L, QT_L], ["%ctx", "%a" + str(i)])
+    isn: str = new_temp(cg)
+    op2imm(cg, isn, QT_W, "ceql", obj, 0)
+    bl: str = new_label(cg, "host_handle_bad")
+    nl: str = new_label(cg, "host_handle_ok")
+    jnz(cg, isn, bl, nl)
+    label(cg, bl)
+    host_leave(cg)
+    ret(cg, True, "7")
+    label(cg, nl)
+    host_handle_type_check(cg, x, i, obj, rt)
+    return obj
+
+# `genHostModuleEntry`: `nox_host_module_init_<mod>(ctx, err)` (bariyer altında `$nox_lib_init`) ve `nox_host_module_fini_<mod>(ctx)`.
+def gen_host_module_entry(cg: Cg, mod: str) -> None:
+    host_reset(cg)
+    isym: str = "$nox_host_module_init_" + mod
+    ibody: str = "$nox_host_body_module_init_" + mod
+    pn: list[str] = ["%ctx", "%err"]
+    pq: list[int] = [QT_L, QT_L]
+    host_guard_outer(cg, isym, ibody, pn, pq)
+    host_guard_body_header(cg, ibody, pn, pq)
+    rt: str = host_ctx_check(cg)
+    call(cg, "", QT_NONE, "$nox_lib_init", [QT_L], [rt])
+    el: str = new_label(cg, "host_init_exc")
+    ol: str = new_label(cg, "host_init_ok")
+    host_pending(cg, rt, el, ol)
+    label(cg, el)
+    st: str = new_temp(cg)
+    call(cg, st, QT_W, "$nox_host_capture", [QT_L, QT_L], ["%ctx", "%err"])
+    host_leave(cg)
+    ret(cg, True, st)
+    label(cg, ol)
+    host_leave(cg)
+    ret(cg, True, "0")
+    func_end(cg)
+    host_reset(cg)
+    func_header_start(cg, QT_NONE, "$nox_host_module_fini_" + mod)
+    func_param(cg, QT_L, "%ctx", True)
+    func_header_end(cg)
+    rt2: str = new_temp(cg)
+    call(cg, rt2, QT_L, "$nox_host_enter", [QT_L], ["%ctx"])
+    nn: str = new_temp(cg)
+    op2imm(cg, nn, QT_W, "ceql", rt2, 0)
+    sl: str = new_label(cg, "host_fini_skip")
+    dl: str = new_label(cg, "host_fini_do")
+    jnz(cg, nn, sl, dl)
+    label(cg, dl)
+    call(cg, "", QT_NONE, "$nox_lib_fini", [QT_L], [rt2])
+    host_leave(cg)
+    ret(cg, False, "")
+    label(cg, sl)
+    ret(cg, False, "")
+    func_end(cg)
+
+# `genHostExport` (senkron): doğrulama, Nox değerleri, çağrı, istisna yakalama, sonucu `out`a yazma.
+def gen_host_export(cg: Cg, mod: str, x: HX) -> None:
+    if x.is_async:
+        gen_host_async_export(cg, mod, x)
+        return
+    en: str = x.ename
+    if en == "":
+        en = x.name
+    sym: str = "$nox_host_export_" + mod + "_" + en
+    body: str = "$nox_host_body_" + mod + "_" + en
+    pn: list[str] = []
+    pq: list[int] = []
+    ext: list[str] = ["%err"]
+    if x.ret != HOK_NONE:
+        ext = ["%out", "%err"]
+    host_params(cg, x, ext, pn, pq)
+    host_guard_outer(cg, sym, body, pn, pq)
+    host_guard_body_header(cg, body, pn, pq)
+    rt: str = host_ctx_check(cg)
+    host_utf8_checks(cg, x)
+    hobj: list[str] = []
+    for i in range(len(x.params)):
+        if x.params[i] != HOK_HANDLE:
+            hobj.append("")
+            continue
+        hobj.append(host_handle_obj(cg, x, i, rt))
+    aq: list[int] = [QT_L]
+    at: list[str] = [rt]
+    owned: list[str] = []
+    for i in range(len(x.params)):
+        k: int = x.params[i]
+        if k == HOK_INT or k == HOK_VALUE:
+            aq.append(QT_L)
+            at.append("%a" + str(i))
+        elif k == HOK_HANDLE:
+            aq.append(QT_L)
+            at.append(hobj[i])
+        elif k == HOK_FLOAT:
+            aq.append(QT_D)
+            at.append("%a" + str(i))
+        elif k == HOK_BOOL:
+            mk: str = new_temp(cg)
+            op2imm(cg, mk, QT_W, "and", "%a" + str(i), 255)
+            nm: str = new_temp(cg)
+            op2imm(cg, nm, QT_W, "cnew", mk, 0)
+            aq.append(QT_W)
+            at.append(nm)
+        elif k == HOK_STR or k == HOK_BYTES:
+            sv: str = new_temp(cg)
+            call(cg, sv, QT_L, "$nox_host_str_new", [QT_L, QT_L, QT_L], [rt, "%d" + str(i), "%n" + str(i)])
+            owned.append(sv)
+            aq.append(QT_L)
+            at.append(sv)
+        else:
+            raise unsup(cg, "host:param-none")
+    fsym: str = "$" + user_fn_name(cg, x.name)
+    rq: int = host_qt(x.ret)
+    res: str = ""
+    if rq != QT_NONE:
+        res = new_temp(cg)
+    call(cg, res, rq, fsym, aq, at)
+    el: str = new_label(cg, "host_exc")
+    ol: str = new_label(cg, "host_ok")
+    host_pending(cg, rt, el, ol)
+    label(cg, el)
+    st: str = new_temp(cg)
+    call(cg, st, QT_W, "$nox_host_capture", [QT_L, QT_L], ["%ctx", "%err"])
+    for i in range(len(owned)):
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, owned[i]])
+    host_leave(cg)
+    ret(cg, True, st)
+    label(cg, ol)
+    status: str = "0"
+    if res != "":
+        if x.ret == HOK_INT or x.ret == HOK_VALUE:
+            store(cg, QT_L, res, "%out")
+        elif x.ret == HOK_HANDLE:
+            hh: str = new_temp(cg)
+            call(cg, hh, QT_L, "$nox_host_handle_new", [QT_L, QT_L], ["%ctx", res])
+            store(cg, QT_L, hh, "%out")
+            bd: str = new_temp(cg)
+            op2imm(cg, bd, QT_W, "ceql", hh, 0)
+            s3: str = new_temp(cg)
+            op2imm(cg, s3, QT_W, "mul", bd, 2)
+            status = s3
+        elif x.ret == HOK_FLOAT:
+            store(cg, QT_D, res, "%out")
+        elif x.ret == HOK_BOOL:
+            store(cg, QT_B, res, "%out")
+        elif x.ret == HOK_STR or x.ret == HOK_BYTES:
+            s2: str = new_temp(cg)
+            call(cg, s2, QT_W, "$nox_host_str_out", [QT_L, QT_L], [res, "%out"])
+            call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, res])
+            status = s2
+    for i in range(len(owned)):
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, owned[i]])
+    host_leave(cg)
+    ret(cg, True, status)
+    func_end(cg)
+
+# `genHostAsyncExport` (UR-011): işçi tarafı thunk + bariyerli başlatma sarmalayıcısı.
+def gen_host_async_export(cg: Cg, mod: str, x: HX) -> None:
+    en: str = x.ename
+    if en == "":
+        en = x.name
+    thunk: str = "$nox_host_athunk_" + mod + "_" + en
+    host_reset(cg)
+    func_header_start(cg, QT_L, thunk)
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%argv", False)
+    func_header_end(cg)
+    tq: list[int] = [QT_L]
+    tt: list[str] = ["%rt"]
+    rel_n: list[str] = []
+    rel_s: list[bool] = []
+    for i in range(len(x.params)):
+        k: int = x.params[i]
+        ad: str = new_temp(cg)
+        op2imm(cg, ad, QT_L, "add", "%argv", i * 8)
+        v: str = new_temp(cg)
+        q: int = QT_L
+        if k == HOK_FLOAT:
+            q = QT_D
+        elif k == HOK_BOOL:
+            q = QT_W
+        elif k == HOK_NONE:
+            raise unsup(cg, "host:param-none")
+        load(cg, v, q, q, ad)
+        tq.append(q)
+        tt.append(v)
+        if k == HOK_STR or k == HOK_BYTES:
+            rel_n.append(v)
+            rel_s.append(True)
+        if k == HOK_HANDLE:
+            rel_n.append(v)
+            rel_s.append(False)
+    fsym: str = "$" + user_fn_name(cg, x.name)
+    task: str = new_temp(cg)
+    call(cg, task, QT_L, fsym, tq, tt)
+    for r in range(len(rel_n)):
+        if rel_s[r]:
+            call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", rel_n[r]])
+        else:
+            call(cg, "", QT_NONE, "$nox_host_obj_release", [QT_L, QT_L], ["%rt", rel_n[r]])
+    call(cg, "", QT_NONE, "$nox_host_async_free_args", [QT_L], ["%argv"])
+    ret(cg, True, task)
+    func_end(cg)
+    sym: str = "$nox_host_async_start_" + mod + "_" + en
+    body: str = "$nox_host_body_async_start_" + mod + "_" + en
+    pn: list[str] = []
+    pq: list[int] = []
+    host_params(cg, x, ["%on_done", "%ud", "%out_task", "%err"], pn, pq)
+    host_guard_outer(cg, sym, body, pn, pq)
+    host_guard_body_header(cg, body, pn, pq)
+    rt: str = host_ctx_check(cg)
+    call(cg, "", QT_NONE, "$nox_host_clear_err", [QT_L], ["%err"])
+    chk: list[str] = ["%out_task", "%on_done"]
+    for c in range(len(chk)):
+        isn: str = new_temp(cg)
+        op2imm(cg, isn, QT_W, "ceql", chk[c], 0)
+        bl: str = new_label(cg, "host_async_arg_bad")
+        nl: str = new_label(cg, "host_async_arg_ok")
+        jnz(cg, isn, bl, nl)
+        label(cg, bl)
+        host_leave(cg)
+        ret(cg, True, "3")
+        label(cg, nl)
+    host_utf8_checks(cg, x)
+    hobj: list[str] = []
+    for i in range(len(x.params)):
+        hobj.append("")
+        if x.params[i] == HOK_HANDLE:
+            hobj[i] = host_handle_obj(cg, x, i, rt)
+        elif x.params[i] == HOK_VALUE:
+            ok: str = new_temp(cg)
+            call(cg, ok, QT_W, "$nox_host_value_check", [QT_L, QT_L], ["%ctx", "%a" + str(i)])
+            vbl: str = new_label(cg, "host_value_bad")
+            vnl: str = new_label(cg, "host_value_ok")
+            jnz(cg, ok, vnl, vbl)
+            label(cg, vbl)
+            host_leave(cg)
+            ret(cg, True, "7")
+            label(cg, vnl)
+    argv: str = new_temp(cg)
+    call(cg, argv, QT_L, "$nox_host_async_args", [QT_L, QT_L], ["%ctx", str(len(x.params))])
+    an: str = new_temp(cg)
+    op2imm(cg, an, QT_W, "ceql", argv, 0)
+    mbl: str = new_label(cg, "host_async_nomem")
+    mnl: str = new_label(cg, "host_async_mem_ok")
+    jnz(cg, an, mbl, mnl)
+    label(cg, mbl)
+    host_leave(cg)
+    ret(cg, True, "2")
+    label(cg, mnl)
+    os_: list[str] = []
+    oo: list[str] = []
+    ov: list[str] = []
+    for i in range(len(x.params)):
+        k2: int = x.params[i]
+        ad2: str = new_temp(cg)
+        op2imm(cg, ad2, QT_L, "add", argv, i * 8)
+        av: str = "%a" + str(i)
+        if k2 == HOK_INT:
+            store(cg, QT_L, av, ad2)
+        elif k2 == HOK_FLOAT:
+            store(cg, QT_D, av, ad2)
+        elif k2 == HOK_BOOL:
+            mk2: str = new_temp(cg)
+            op2imm(cg, mk2, QT_W, "and", av, 255)
+            nm2: str = new_temp(cg)
+            op2imm(cg, nm2, QT_W, "cnew", mk2, 0)
+            store(cg, QT_W, nm2, ad2)
+        elif k2 == HOK_STR or k2 == HOK_BYTES:
+            sv: str = new_temp(cg)
+            call(cg, sv, QT_L, "$nox_host_str_new", [QT_L, QT_L, QT_L], [rt, "%d" + str(i), "%n" + str(i)])
+            os_.append(sv)
+            store(cg, QT_L, sv, ad2)
+        elif k2 == HOK_HANDLE:
+            call(cg, "", QT_NONE, "$nox_host_obj_retain", [QT_L], [hobj[i]])
+            oo.append(hobj[i])
+            store(cg, QT_L, hobj[i], ad2)
+        elif k2 == HOK_VALUE:
+            dv: str = new_temp(cg)
+            call(cg, dv, QT_L, "$nox_host_value_dup", [QT_L, QT_L], ["%ctx", av])
+            ov.append(dv)
+            store(cg, QT_L, dv, ad2)
+        else:
+            raise unsup(cg, "host:param-none")
+    st: str = new_temp(cg)
+    call(cg, st, QT_W, "$nox_host_async_submit", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_L, QT_L], ["%ctx", thunk, argv, str(len(x.params)), "%on_done", "%ud", "%out_task"])
+    fl: str = new_label(cg, "host_async_fail")
+    okl: str = new_label(cg, "host_async_ok")
+    jnz(cg, st, fl, okl)
+    label(cg, fl)
+    for i in range(len(os_)):
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, os_[i]])
+    for i in range(len(oo)):
+        call(cg, "", QT_NONE, "$nox_host_obj_release", [QT_L, QT_L], [rt, oo[i]])
+    for i in range(len(ov)):
+        call(cg, "", QT_NONE, "$nox_host_value_drop", [QT_L, QT_L], ["%ctx", ov[i]])
+    call(cg, "", QT_NONE, "$nox_host_async_free_args", [QT_L], [argv])
+    host_leave(cg)
+    ret(cg, True, st)
+    label(cg, okl)
+    host_leave(cg)
+    ret(cg, True, "0")
+    func_end(cg)
+
+# `genHostClassStubs` (UR-009): `nox_hv_obj_<S>(rt, h)` / `nox_hv_new_obj_<S>(rt, o)`.
+def gen_host_class_stubs(cg: Cg, cn: str) -> None:
+    host_reset(cg)
+    func_header_start(cg, QT_L, "$nox_hv_obj_" + cn)
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%h", False)
+    func_header_end(cg)
+    r1: str = new_temp(cg)
+    call(cg, r1, QT_L, "$nox_hv_obj_take", [QT_L, QT_L], ["%rt", "%h"])
+    ret(cg, True, r1)
+    func_end(cg)
+    host_reset(cg)
+    func_header_start(cg, QT_L, "$nox_hv_new_obj_" + cn)
+    func_param(cg, QT_L, "%rt", True)
+    func_param(cg, QT_L, "%o", False)
+    func_header_end(cg)
+    r2: str = new_temp(cg)
+    call(cg, r2, QT_L, "$nox_hv_new_obj", [QT_L, QT_L], ["%rt", "%o"])
+    ret(cg, True, r2)
+    func_end(cg)
+
+def gen_host_abi(cg: Cg) -> None:
+    gen_host_module_entry(cg, cg.hx_mod)
+    for i in range(len(cg.hx_cls)):
+        gen_host_class_stubs(cg, cg.hx_cls[i])
+    for i in range(len(cg.hx)):
+        gen_host_export(cg, cg.hx_mod, cg.hx[i])
+
 # Kip 0: tam modül ya da kapsam dışı (durum 2). Kip 1: başlık + üretilebilen işlevler; kapsam dışı öğeler `why`a yazılır (durum 0).
 def cg_module(cg: Cg, body: int, flags: int) -> int:
     if (flags & 1) != 0:
         raise unsup(cg, "opt:debug")
     if (flags & 16) != 0:
         raise unsup(cg, "opt:triple")
-    if (flags & 8) != 0:
-        raise unsup(cg, "opt:host-abi")
     cg.lib_mode = (flags & 2) != 0
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
+    if cg.habi:
+        parse_host_opts(cg, body)
     if cg.ck.cfg_profile != 0:
         raise unsup(cg, "cfg:freestanding")
     if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
@@ -19964,6 +20672,8 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     set_sec(cg, SEC_PRE)
     gen_fnval_trampolines(cg)
     gen_cb_trampolines(cg)
+    if cg.habi:
+        gen_host_abi(cg)
     gen_clo_trampolines(cg)
     set_sec(cg, SEC_REFLECT)
     gen_reflect_templates(cg, body)
@@ -22526,6 +23236,7 @@ def cg_explain(cg: Cg, body: int, user_len: int) -> int:
 # ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----
 G_CG: Cg = Cg(loaded_ast(), ck_current(), 0, 0)
 G_TXT: list[u8] = []
+G_IN: list[u8] = []
 
 # `nox_ck_check_loaded_bridge` başarıyla döndükten SONRA çağrılır. flags: 1 `-g`, 2 kütüphane kipi, 4 `lib_split`, 8 `--host-abi`, 16 boş olmayan LLVM üçlüsü.
 # Dönüş: 0 = IR hazır (`nox_cg_text(0)`), 2 = kapsam dışı (`nox_cg_text(1)` ilk why), -1 = iç hata.
@@ -22560,6 +23271,15 @@ def nox_cg_text(which: int) -> int:
         nox_u8list_extend_from_str(G_TXT, G_CG.why[i])
         G_TXT.append(u8(10))
     return len(G_TXT)
+
+# 4.9b: köprü giriş tamponu (Zig `HostAbiOpts` serileştirmesi; `parse_host_opts`). `base`/`n`: Zig'e ait bayt aralığı, kopyalanır.
+def nox_cg_set_input(base: int, n: int) -> int:
+    global G_IN
+    xs: list[u8] = []
+    G_IN = xs
+    if n > 0:
+        nox_u8list_extend_from_bytes(G_IN, base, n)
+    return n
 
 def nox_cg_out_buffer() -> int:
     xs: list[u8] = G_TXT

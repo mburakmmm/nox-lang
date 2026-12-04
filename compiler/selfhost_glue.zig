@@ -98,6 +98,7 @@ extern fn typecheck_nox_ck_ast_ptr(rt: ?*anyopaque, which: i64) i64;
 extern fn codegen_nox_cg_emit(rt: ?*anyopaque, mode: i64, body_start: i64, body_len: i64, flags: i64) i64;
 extern fn codegen_nox_cg_text(rt: ?*anyopaque, which: i64) i64;
 extern fn codegen_nox_cg_out_buffer(rt: ?*anyopaque) i64;
+extern fn codegen_nox_cg_set_input(rt: ?*anyopaque, base: i64, n: i64) i64;
 extern fn codegen_nox_cg_seam(rt: ?*anyopaque, backend: i64, seed: i64, ops: i64, mn_qbe: i64) i64;
 
 /// Aşama 4: Nox kod üretecinin (`selfhost/codegen.nox`) Zig tarafı sarmalayıcısı. `emit` yalnızca `CheckApi.checkLoadedBridge` 0 döndükten SONRA çağrılır
@@ -112,6 +113,10 @@ pub const CodegenApi = struct {
     /// 4.1 `cg-diff seam`: dikiş iş yükü (çıktı `text(a, 0)`). backend 0 qbe / 1 llvm. Dönüş 0 ya da -1 (iç hata).
     pub fn seam(self: CodegenApi, backend: i64, seed: i64, ops: i64, mn_qbe: bool) i64 {
         return codegen_nox_cg_seam(self.rt, backend, seed, ops, @intFromBool(mn_qbe));
+    }
+    /// 4.9b: `emit` öncesi giriş tamponu (ör. `--host-abi` seçenekleri); Nox kopyalar.
+    pub fn setInput(self: CodegenApi, bytes: []const u8) void {
+        _ = codegen_nox_cg_set_input(self.rt, @intCast(@intFromPtr(bytes.ptr)), @intCast(bytes.len));
     }
     /// which: 0 = IR metni, 1 = why (kip 0: tek etiket; kip 1: satır başına bir etiket).
     pub fn text(self: CodegenApi, a: std.mem.Allocator, which: i64) ![]u8 {

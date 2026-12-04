@@ -120,6 +120,8 @@ pub const EmitOptions = struct {
     lib_split: bool = false,
     /// `noxc build --host-abi` (UR-002): `nox_host.h` sarmalayıcıları; `lib_split` ile birlikte kurulur.
     host_abi: ?codegen.HostAbiOpts = null,
+    /// 4.9b (yalnız Nox kod üreteci): modül gövdesinin sonundaki kullanıcı deyim sayısı (`collectHostExports` kullanıcı modülünü tarar).
+    host_user_stmts: usize = 0,
     llvm_triple: []const u8 = "",
 };
 
