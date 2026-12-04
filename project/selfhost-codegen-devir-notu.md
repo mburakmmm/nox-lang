@@ -62,7 +62,8 @@
 | 4.10a | v2.2.179 | ✔ `cg.dbg`/`dbg_path`, `parse_cg_input` (`H`/`G` satırları), `qbe_escape_str`, `stmt_dbgloc` (5 deyim döngüsü), `for` hoist / `defer` / `with` çıkışı sentetik `dbgloc`; denetleyici: lambda `pending` satırı 0, üreteç `pk_if` `g.line` |
 | 4.10b | v2.2.180 | ✔ `cg.triple` (`T` giriş satırı), LLVM `target triple` ilk satır, `cfg:mobile` kapısı kaldırıldı; cg-diff `--target` |
 | 4.10c | v2.2.181 | ✔ `is_wasm`/`is_wasm_threads` (LLVM + üçlü), `WASM_ABI_NAMES/SIGS` (şablon, `gen_selfhost_parser.wasm_abi_literals`), `wasm_entry` (ikili arama), `wasm_arg_text`/`wasm_call_line`, `call`/`call_variadic`/`ll_ensure_declared`/`ll_operand` uyarlaması, `wasm_word_struct`/`wasm_word_line` (vtable/veri/fnval), atomik geri dönüş, `emit_pending_query`/karma/ayırma/bırakma/globals/`$main` havuzu kapıları, freestanding `runtimeInitSymbol`; cg-diff `--freestanding` |
-| sıradaki | — | ekosistem korpusu (`--codegen nox` ile paketler), 4.12 perf (derleme süresi ≤ 2× Zig), 4.13 `--codegen nox` varsayılan kararı (kullanıcı) |
+| eko | v2.2.182 | ✔ `emit_propagate_body` (işlev dalı): `prop_exc` boşaltma sırasında geçici temizlenir; `gen_functions` sonu üretim sırası kuyruklar → pool → klonlar → mc işçileri; `scripts/cg_eco.sh` |
+| sıradaki | — | 4.12 perf (Nox kod üreteci derleme süresi/bellek ≤ 2× Zig; ReleaseFast), 4.13 `--codegen nox` varsayılan kararı (kullanıcı) |
 | 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
 ## Mimari (4.0'da kurulan)

@@ -7643,11 +7643,15 @@ def emit_propagate_body(cg: Cg) -> None:
         ret(cg, False, "")
         return
     if cg.in_fn:
-        # İşlev: boşaltmalar, yereller bırakılır, varsayılan dönüş (istisna çağırana yayılır).
+        # İşlev: boşaltmalar, yereller bırakılır, varsayılan dönüş (istisna çağırana yayılır). `except_name` (Zig parametresi) yalnız bu
+        # yayılımın bırakmasına uygulanır: boşaltılan `finally`/`defer` gövdelerinin kendi istisna denetimleri onu tanımaz.
+        pe: str = cg.prop_exc
+        cg.prop_exc = ""
         drain_finally(cg)
         drain_arenas(cg)
         drain_function_arena(cg)
         drain_defer(cg)
+        cg.prop_exc = pe
         release_all_locals_except(cg, cg.prop_exc)
         default_ret(cg)
         return
@@ -18068,18 +18072,20 @@ def gen_functions(cg: Cg, body: int) -> None:
             cg.why.append(cg.cur_why)
     # Zig'de `$main`den SONRA üretilen öğeler (klonlar, kapanışlar) `$main` declare'lerini görür.
     cg.mdl_skip = False
-    set_sec(cg, SEC_CLONE)
-    gen_clones(cg, body)
+    # Zig `generateModule` üretim sırası: kuyruklar (kapanış, bağlı metod, spawn, http, iş parçacığı, pool) -> tüketen klonlar -> çok çekirdekli
+    # işçiler. Klon gereksinimi kapanış gövdelerindeki çağrı sitelerinden de doğar (sabit noktanın ilk turu onları görmeli).
     set_sec(cg, SEC_QUEUE)
     gen_closures(cg)
     gen_bound_trampolines(cg)
     gen_spawn_wrappers(cg)
     gen_http_serve_wrappers(cg)
     gen_thread_wrappers(cg)
-    set_sec(cg, SEC_MC)
-    gen_http_mc_workers(cg)
     set_sec(cg, SEC_QUEUE + 1)
     gen_pool_wrappers(cg)
+    set_sec(cg, SEC_CLONE)
+    gen_clones(cg, body)
+    set_sec(cg, SEC_MC)
+    gen_http_mc_workers(cg)
 
 # `async_thread.genThreadStartExpr` (M:N dışı): gerçek OS iş parçacığı (`nox_thread_spawn`), `thread_wrap_<n>` sarmalayıcısı tembel kaydedilir.
 def gen_thread_start_os(cg: Cg, c: int) -> Val:

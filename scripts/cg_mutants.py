@@ -981,4 +981,7 @@ MUTANTS = [
     ('rp-pending', CG, '    if cg.ck.cfg_profile != 0 or is_wasm(cg):\n        pq: str', '    if cg.ck.cfg_profile != 0:\n        pq: str'),
     ('rp-tlcb', CG, '            rel = "$nox_tasklocal_release_str_cb"', '            rel = "$nox_str_release"'),
     ('rp-fsinit', CG, '            ris = "$nox_runtime_init_freestanding"', '            ris = "$nox_runtime_init"'),
+    # Ekosistem turu (v2.2.182): yayılımda `except` adı yalnız son bırakmaya; klonlar kuyruklardan SONRA.
+    ('rq-propexc', CG, '        pe: str = cg.prop_exc\n        cg.prop_exc = ""\n        drain_finally(cg)', '        pe: str = cg.prop_exc\n        drain_finally(cg)'),
+    ('rq-cloneorder', CG, '    set_sec(cg, SEC_QUEUE)\n    gen_closures(cg)', '    gen_clones(cg, body)\n    set_sec(cg, SEC_QUEUE)\n    gen_closures(cg)'),
 ]

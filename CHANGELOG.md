@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.182] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4 ekosistem korpusu: `nox-packages` (1020 dosya) iki backend'de Nox kod üreteci = Zig kod üreteci (tam modül bayt-birebir).** Kapı: `sh scripts/cg_eco.sh [dizin]`.
+- Bulunan ve düzeltilen iki parite hatası: (1) `except ... as e: raise e` yayılımında boşaltılan `finally`/`defer` gövdelerinin kendi istisna denetimleri artık `e`yi de bırakır (Zig `emitExceptionCheckExcept`: hariç tutulan ad yalnız yayılımın son bırakmasına uygulanır); (2) Nox üretim sırası Zig'e hizalandı — kuyruklar (kapanış, bağlı metod, spawn, http, iş parçacığı, pool) tüketen klonlardan ÖNCE üretilir, böylece yalnız bir kapanış/üreteç adımından istenen `__init__` klonu sabit noktanın ilk turunda görülür.
+- Fikstür `m_round_o`, 2 yeni `rq-*` mutant.
+
 ## [2.2.181] - 2026-12-04
 
 ### Eklenenler

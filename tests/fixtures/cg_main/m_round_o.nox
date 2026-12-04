@@ -1,0 +1,66 @@
+# Ekosistem turu (v2.2.182): `except ... as e: raise e` + `finally` (boşaltılan `finally` gövdesinin istisna denetimleri `e`yi de bırakır) ve
+# yalnız bir üreteç adım kapanışından istenen tüketen generic `__init__` klonu (Zig: kuyruklar klonlardan önce üretilir).
+
+class ZoErr(Exception):
+    pass
+
+class ZoBox:
+    def __init__(self, xs: list[int]) -> None:
+        self.xs = xs
+
+class ZoRes[T]:
+    ok: bool
+    val: T | None
+    errs: list[str]
+
+    def __init__(self, ok: bool, val: T | None, errs: list[str]) -> None:
+        self.ok = ok
+        self.val = val
+        self.errs = errs
+
+class ZoParser[T]:
+    def __init__(self, seed: T) -> None:
+        self.seed = seed
+
+    def parse(self, n: int) -> Iterator[ZoRes[T]]:
+        for i in range(n):
+            if i % 2 == 0:
+                yield ZoRes[T](True, self.seed, [])
+            else:
+                yield ZoRes[T](False, None, ["odd"])
+
+def zo_note(s: str) -> None:
+    print(s)
+
+def zo_load(n: int) -> int:
+    if n > 2:
+        raise ZoErr("big")
+    return n
+
+def zo_guard(n: int) -> int:
+    t: int = 0
+    try:
+        t = zo_load(n)
+    except ZoErr as e:
+        zo_note("err")
+        raise e
+    finally:
+        zo_note("fin")
+        zo_load(0)
+    return t
+
+def zo_outer(n: int) -> int:
+    def inner(k: int) -> int:
+        b: ZoBox = ZoBox([k, n, 3])
+        return len(b.xs)
+    return inner(n)
+
+print(zo_guard(1))
+print(zo_outer(4))
+zp: ZoParser[ZoBox] = ZoParser[ZoBox](ZoBox([1]))
+for r in zp.parse(3):
+    print(r.ok, len(r.errs))
+try:
+    print(zo_guard(5))
+except ZoErr:
+    print("caught")
