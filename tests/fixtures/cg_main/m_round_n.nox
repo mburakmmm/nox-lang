@@ -1,0 +1,41 @@
+# Aşama 4.10a (v2.2.179): `-g` (`dbgfile`/`dbgloc`) — üreteç içinde yineleyici üzerinde `for` (indirgenmiş `pick` deyiminin satırı),
+# `with` çıkışı, `defer` kapanışı, `for` gizli yereli, yükseltilen lambda.
+
+class ZnRes:
+    def __init__(self, n: str) -> None:
+        self.n = n
+
+    def __enter__(self) -> ZnRes:
+        return self
+
+    def __exit__(self) -> None:
+        print("exit " + self.n)
+
+def zn_src(n: int) -> Iterator[int]:
+    for i in range(n):
+        yield i
+
+def zn_map(src: Iterator[int]) -> Iterator[int]:
+    for v in src:
+        print("map", v)
+        yield v * 10
+
+def zn_note(s: str) -> None:
+    print(s)
+
+def zn_items() -> list[int]:
+    return [1, 2]
+
+def zn_run(k: int) -> int:
+    defer zn_note("done")
+    f: (int) -> int = lambda x: x + k
+    t: int = 0
+    for v in zn_items():
+        t = t + f(v)
+    with ZnRes("r") as r:
+        t = t + len(r.n)
+    return t
+
+for x in zn_map(zn_src(3)):
+    print(x)
+print(zn_run(2))

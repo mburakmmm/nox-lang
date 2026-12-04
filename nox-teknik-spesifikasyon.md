@@ -30856,3 +30856,6 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 
 ### 3.610 v2.2.178 — selfhost Aşama 4.9b: `--host-abi` Nox kod üretecinde (2026-12-04)
 - **Dil davranışı değişmedi.** `--codegen nox --host-abi` C ABI sarmalayıcılarını, modül init/fini girişlerini, bellek yetersizliği bariyerini ve sınıf kısayollarını Zig ile birebir üretir; dışa aktarım listesini Nox kod üreteci denetleyici durumundan kendisi toplar. Zig: `.handle` parametrelerinin kabul edilen sınıf kümesinde torunlar ada göre sıralıdır (çalışma zamanı anlamı değişmez).
+
+### 3.611 v2.2.179 — selfhost Aşama 4.10a: `-g` Nox kod üretecinde (2026-12-04)
+- **Dil davranışı değişmedi.** `--codegen nox -g` `dbgfile`/`dbgloc` yönergelerini Zig ile birebir üretir. Nox denetleyicisinin sentetik deyim satırları (yükseltilen lambda, üreteç `for` indirgemesi) Zig AST'siyle hizalandı (yalnız `-g` satır bilgisini etkiler).

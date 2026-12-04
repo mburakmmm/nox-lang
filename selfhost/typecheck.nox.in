@@ -13838,7 +13838,8 @@ def gd_emit_for(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
         vd_nx: int = gd_stmt(g, a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(nxsr), pky(nxsr), mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr)), nx_c, 0, 0, 0, 0)))
         th_sl: int = ast_stmt_list(a, [gd_assign(g, a, gd_idx0(a, v_b[0]), mk_ident_node(a, nx))])
         el_sl: int = ast_stmt_list(a, [gd_stmt(g, a, mk_StmtKind_break_stmt(a))])
-        pk_if: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, gd_bin(a, {{E:BinaryOp.ne}}, mk_ident_node(a, nx), mk_Expr_none_lit(a)), pkx(th_sl), pky(th_sl), 0, 0, pkx(el_sl), pky(el_sl), 0, -1, 0)), a.n[st + {{O:Stmt.line}}], -1)
+        # Zig `self.ifStmt` (`self.line`: gövde indirgendikten sonraki geçerli satır).
+        pk_if: int = mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, gd_bin(a, {{E:BinaryOp.ne}}, mk_ident_node(a, nx), mk_Expr_none_lit(a)), pkx(th_sl), pky(th_sl), 0, 0, pkx(el_sl), pky(el_sl), 0, -1, 0)), g.line, -1)
         pull_sl: int = ast_stmt_list(a, [vd_nx, pk_if])
         lb2: list[int] = [gd_if_stmt(g, a, gd_bin(a, {{E:BinaryOp.eq}}, gd_idx0(a, br2[0]), mk_Expr_int_lit(a, 0)), pull_sl)]
         for bci2 in range(pky(br2[1])):
@@ -17460,7 +17461,8 @@ def cea_expr_at(ck: Ck, a: Ast, is_l: bool, idx: int, pending: list[int], in_fun
                 if len(ks) >= len(old_pref) and ks[:len(old_pref)] == old_pref:
                     ck.clos_key[ci] = ks[1:]
         else:
-            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), a.n[fd + {{O:FuncDef.line}}], -1))
+            # Zig `call_expand_apply`: yükseltilen lambda `def` deyiminin satırı varsayılan 0'dır (`-g` `dbgloc` yazılmaz).
+            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), 0, -1))
         id_e: int = mk_ident_node(a, fnm)
         if is_l:
             a.l[idx] = id_e

@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.179] - 2026-12-04
+
+### Eklenenler
+- **Selfhost Aşama 4.10a: `-g` (hata ayıklama satır bilgisi) Nox kod üretecinde.** `dbgfile "<yol>"` (QBE dize kaçışıyla) ve her deyimden önce `dbgloc <satır>`; Zig'in sentetik deyimlerinin satırları da izlenir (`for` gizli yereli, `defer` kapanış gövdesi, `with` çıkışı). Köprü giriş metni satır türlerine genelleştirildi (`H` host-ABI, `G` kaynak yolu). `cg-diff ir -g`.
+- Nox denetleyicisi (satır meta verisi, Zig AST'siyle hizalı): yükseltilen lambda `def` deyiminin satırı 0; üreteç indirgemesinde yineleyici `for`unun `pick` deyimi geçerli satırı (`g.line`) alır.
+- cg_main + golden (753 modül) `-g` ile tam modül bayt-birebir. `cg_regress` `debug` işleri, mutasyon kapısı, 7 yeni `rn-*` mutant, fikstür `m_round_n`.
+
 ## [2.2.178] - 2026-12-04
 
 ### Eklenenler

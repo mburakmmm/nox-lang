@@ -1338,6 +1338,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
     // Aşama 4.9: kütüphane kipleri (`--lib`: `library_mode`; `--lib-split`: + `lib_split` (`--selfhost-obj`); `--host-abi`: + `host_abi`
     // (`--module-name`, yoksa dosya adı)) — iki üreteç aynı `EmitOptions` ile karşılaştırılır.
     var lib_kind: u8 = 0;
+    // 4.10a: `-g` (`dbgfile`/`dbgloc`; yol = dosya yolu).
+    var cg_debug = false;
     var cg_module_name: ?[]const u8 = null;
     var fi: usize = 1;
     while (fi < rest.len) {
@@ -1353,6 +1355,9 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--host-abi")) {
             lib_kind = 3;
+            fi += 1;
+        } else if (std.mem.eql(u8, arg, "-g")) {
+            cg_debug = true;
             fi += 1;
         } else if (std.mem.eql(u8, arg, "--module-name") and fi + 1 < rest.len) {
             cg_module_name = rest[fi + 1];
@@ -1443,7 +1448,7 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         };
         const flat = try flat_mod.encodeModule(aa, zmod, source);
         const cfg: frontend.Config = .{ .backend = backend, .profile = .hosted };
-        var emit_opts: frontend.EmitOptions = .{};
+        var emit_opts: frontend.EmitOptions = .{ .debug_source_path = if (cg_debug) path else null };
         // Referans metin.
         const ref: []const u8 = switch (kind) {
             .ir => blk: {
@@ -1458,7 +1463,9 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
                         zig_err += 1;
                         continue;
                     };
-                    emit_opts = .{ .library_mode = true, .lib_split = lib_kind >= 2, .host_abi = ho };
+                    emit_opts.library_mode = true;
+                    emit_opts.lib_split = lib_kind >= 2;
+                    emit_opts.host_abi = ho;
                 }
                 break :blk frontend.emit(aa, zmod, &z_an, cfg, emit_opts, .{}) catch {
                     zig_err += 1;

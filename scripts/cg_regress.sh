@@ -125,6 +125,8 @@ for bk in qbe llvm; do
   add_job "lib $bk" "$BIN cg-diff ir --summary --lib --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "libsplit $bk" "$BIN cg-diff ir --summary --lib-split --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   # 4.9b (v2.2.178): `--host-abi` (modül adı = dosya adı; dışa aktarımları Nox kod üreteci kendisi toplar).
+  # 4.10a (v2.2.179): `-g` (`dbgfile`/`dbgloc`; CLI `-g` QBE'ye zorlar, LLVM metni de aynı yönergeleri taşır).
+  add_job "debug $bk" "$BIN cg-diff ir --summary -g --backend $bk tests/fixtures/cg_main/*.nox tests/golden/codegen_cases/*.nox"
   add_job "hostabi $bk" "$BIN cg-diff ir --summary --host-abi --backend $bk tests/compat/host_abi/*.nox tests/fixtures/cg_host/*.nox"
   add_job "fixtures $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/golden/codegen_cases/*.nox tests/golden/typecheck_cases/*.nox tests/fixtures/ck_close/*.nox"
   add_job "multimod $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox"

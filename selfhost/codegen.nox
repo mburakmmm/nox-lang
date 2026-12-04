@@ -365,6 +365,9 @@ class Cg:
     hx_mod: str
     hx_cls: list[str]
     hx: list[HX]
+    # 4.10a: `-g` (`debug_info`) ve `dbgfile` yolu.
+    dbg: bool
+    dbg_path: str
     rn_end: int
     defer_dl: str
     # Tur C: `narrowed_unbox` — şu an daraltılmış kutulu Optional-ilkel adlar (okuma kutu yerine içindeki skaleri verir).
@@ -688,6 +691,8 @@ class Cg:
         self.hx_mod = ""
         self.hx_cls = []
         self.hx = []
+        self.dbg = False
+        self.dbg_path = ""
         self.rn_end = 0
         self.defer_dl = ""
         self.nu = []
@@ -3646,6 +3651,9 @@ def gen_with(cg: Cg, w: int, line: int) -> None:
 
 # Sentetik `finally` deyimi: `gizli.__exit__()` (deyim satırı `raise_line` olur; sonuç geçici olarak bırakılır).
 def gen_with_exit(cg: Cg, k: int) -> None:
+    # Zig `genWith`: `__exit__` çağrısı `with` satırlı sentetik deyim olarak `genStmts`ten geçer (`-g`: `dbgloc`).
+    if cg.dbg and cg.wx_line[k] > 0:
+        w(cg, "    dbgloc " + str(cg.wx_line[k]) + "\n")
     cg.raise_line = cg.wx_line[k]
     r: Val = hidden_method_call(cg, cg.wx_name[k], "__exit__")
     release_call_result(cg, r)
@@ -3832,6 +3840,9 @@ def gen_for_list(cg: Cg, f: int) -> None:
     lname: str = ""
     if hs != -4611686018427387904 and hs >= 0:
         lname = ast_name(cg, hs, 0)
+        # Zig sentetik `var_decl` deyimini `genStmts`ten geçirir (`-g`: geçerli satırla ikinci `dbgloc`).
+        if cg.dbg and cg.raise_line > 0:
+            w(cg, "    dbgloc " + str(cg.raise_line) + "\n")
         hl: int = lv_find(cg, lname)
         hv: Val = convert(cg, retain_if_aliasing(cg, it, gen_expr_for_local(cg, it, hl)), cg.lv_qt[hl])
         if is_heap_managed(cg.lv_heap[hl]) and not cg.lv_stk[hl] and cg.lv_ga[hl] == "":
@@ -9793,6 +9804,11 @@ def gen_expr_for_local(cg: Cg, e: int, li: int) -> Val:
         lga = ""
     return gen_expr_target_list(cg, e, cg.lv_ti[li], lga)
 
+# Faz T.3 (`genStmts`): `-g` altında her deyimden önce `dbgloc <satır>`.
+def stmt_dbgloc(cg: Cg, st: int) -> None:
+    if cg.dbg and cg.a.n[st + 1] > 0:
+        w(cg, "    dbgloc " + str(cg.a.n[st + 1]) + "\n")
+
 def gen_stmts(cg: Cg, s: int) -> None:
     ids: list[int] = []
     for k in range(pky(s)):
@@ -9800,6 +9816,7 @@ def gen_stmts(cg: Cg, s: int) -> None:
     for i in range(len(ids)):
         cg.sib = ids
         cg.sib_i = i
+        stmt_dbgloc(cg, ids[i])
         gen_stmt(cg, ids[i])
         if cg.blk_ret:
             # Satır içi `return` (Zig `genStmts` `return`): bloğun kalan deyimleri üretilmez.
@@ -17081,6 +17098,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     for i in range(len(stmts)):
         cg.sib = stmts
         cg.sib_i = i
+        stmt_dbgloc(cg, stmts[i])
         gen_stmt(cg, stmts[i])
         if cg.blk_ret:
             cg.blk_ret = False
@@ -17629,6 +17647,7 @@ def gen_closure_func(cg: Cg, sp: CS) -> None:
         for i in range(len(stmts)):
             cg.sib = stmts
             cg.sib_i = i
+            stmt_dbgloc(cg, stmts[i])
             gen_stmt(cg, stmts[i])
             if cg.blk_ret:
                 cg.blk_ret = False
@@ -17636,6 +17655,9 @@ def gen_closure_func(cg: Cg, sp: CS) -> None:
     else:
         cg.defer_dl = ""
         cg.raise_line = sp.line
+        # Zig `defer` kapanışının gövdesi tek deyimli (`genStmts`): `-g` altında deyim satırıyla `dbgloc`.
+        if cg.dbg and sp.line > 0:
+            w(cg, "    dbgloc " + str(sp.line) + "\n")
         gen_call_stmt(cg, sp.dc)
     drain_defer(cg)
     drain_function_arena(cg)
@@ -18129,6 +18151,7 @@ def gen_main_stmts(cg: Cg, loose: list[int]) -> None:
         for i in range(len(loose)):
             cg.sib = loose
             cg.sib_i = i
+            stmt_dbgloc(cg, loose[i])
             gen_stmt(cg, loose[i])
         return
     for p in range(len(cg.mp_kind)):
@@ -18139,6 +18162,7 @@ def gen_main_stmts(cg: Cg, loose: list[int]) -> None:
             for i in range(len(run)):
                 cg.sib = run
                 cg.sib_i = i
+                stmt_dbgloc(cg, run[i])
                 gen_stmt(cg, run[i])
 
 # `async_thread.genPoolRunGlobalsInitWrapper`/`DeinitWrapper`: işçi slotu için `$nox_init_globals`/`$nox_deinit_globals` sarmalayıcısı.
@@ -19965,15 +19989,53 @@ def in_fields(line: str, sep: str) -> list[str]:
     out.append(cur)
     return out
 
-def parse_host_opts(cg: Cg, body: int) -> None:
+# Köprü giriş metni (`selfhost_cg_bridge.inputText`): `H\t<modül>\t<kullanıcı deyim sayısı>` (`--host-abi`), `G\t<yol>` (`-g`).
+def parse_cg_input(cg: Cg, body: int) -> None:
     txt: str = ""
     for i in range(len(G_IN)):
         txt = txt + chr(int(G_IN[i]))
     lines: list[str] = in_fields(txt, "\n")
-    if len(lines) < 2:
+    got_h: bool = False
+    got_g: bool = False
+    for li in range(len(lines)):
+        if lines[li] == "":
+            continue
+        f: list[str] = in_fields(lines[li], "\t")
+        if f[0] == "H" and len(f) == 3:
+            cg.hx_mod = f[1]
+            got_h = True
+            collect_host_exports(cg, body, int(f[2]))
+        elif f[0] == "G" and len(f) == 2:
+            cg.dbg_path = f[1]
+            got_g = True
+        else:
+            raise unsup(cg, "cg:input")
+    if cg.habi and not got_h:
         raise unsup(cg, "host:opts")
-    cg.hx_mod = lines[0]
-    collect_host_exports(cg, body, int(lines[1]))
+    if cg.dbg and not got_g:
+        raise unsup(cg, "dbg:path")
+
+# `abi.escapeForQbeString`: `"`, ters bölü, satır sonu/sekme/satır başı kaçışı; diğer kontrol baytları üç basamaklı sekizlik.
+def qbe_escape_str(s: str) -> str:
+    out: str = ""
+    bs: str = chr(92)
+    for i in range(len(s)):
+        c: int = ord(s[i])
+        if c == 34:
+            out = out + bs + chr(34)
+        elif c == 92:
+            out = out + bs + bs
+        elif c == 10:
+            out = out + bs + "n"
+        elif c == 9:
+            out = out + bs + "t"
+        elif c == 13:
+            out = out + bs + "r"
+        elif c < 32 or c == 127:
+            out = out + bs + str(c // 64) + str((c // 8) % 8) + str(c % 8)
+        else:
+            out = out + s[i]
+    return out
 
 # `host_adapt.isContainerish`: `T | None`, `list[...]`, `dict[...]`, `tuple[...]`.
 def host_containerish(cg: Cg, te: int) -> bool:
@@ -20618,21 +20680,22 @@ def gen_host_abi(cg: Cg) -> None:
 
 # Kip 0: tam modül ya da kapsam dışı (durum 2). Kip 1: başlık + üretilebilen işlevler; kapsam dışı öğeler `why`a yazılır (durum 0).
 def cg_module(cg: Cg, body: int, flags: int) -> int:
-    if (flags & 1) != 0:
-        raise unsup(cg, "opt:debug")
     if (flags & 16) != 0:
         raise unsup(cg, "opt:triple")
     cg.lib_mode = (flags & 2) != 0
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
-    if cg.habi:
-        parse_host_opts(cg, body)
+    cg.dbg = (flags & 1) != 0
+    parse_cg_input(cg, body)
     if cg.ck.cfg_profile != 0:
         raise unsup(cg, "cfg:freestanding")
     if cg.ck.cfg_wasm or cg.ck.cfg_wasm_fs:
         raise unsup(cg, "cfg:wasm")
     if cg.ck.cfg_mobile != 0:
         raise unsup(cg, "cfg:mobile")
+    if cg.dbg:
+        # Faz T.3: `dbgfile "<yol>"` modülün başında; her deyimden önce `dbgloc <satır>` (`gen_stmts`).
+        w(cg, "dbgfile \"" + qbe_escape_str(cg.dbg_path) + "\"\n")
     emit_fmt_header(cg)
     # 4.2a: sınıf makinesi `$main`den önce (Zig `generateModule` sırası). `mn_qbe` (M:N: atomik RC çağrıları) tüm modül için ÖNCE belirlenir.
     # Zig `generateModule`: `mn_qbe = qbe and hosted and !library and (moduleUsesAsync or moduleUsesMulticorePool)`.

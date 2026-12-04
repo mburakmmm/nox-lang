@@ -15,6 +15,8 @@ GATES = [
     # 4.9a (v2.2.177): kütüphane kipleri.
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--summary", "--lib-split", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
+    # 4.10a (v2.2.179): `-g`.
+    ["{BIN}", "cg-diff", "ir", "--summary", "-g", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     # 4.9b (v2.2.178): `--host-abi` sarmalayıcıları ve Nox'un topladığı dışa aktarımlar.
     ["{BIN}", "cg-diff", "ir", "--summary", "--host-abi", "--backend", "llvm", "tests/compat/host_abi/fm.nox", "tests/compat/host_abi/containers.nox", "tests/compat/host_abi/classes.nox", "tests/compat/host_abi/tasks.nox", "tests/compat/host_abi/traps.nox", "tests/fixtures/cg_host/h_round_m.nox"],
     # 4.1: dikiş farksalı (QBE, QBE+M:N, LLVM).
@@ -951,4 +953,12 @@ MUTANTS = [
     ('rm-checked', CG, '    hck: bool = fk < 0 and common == QT_L and cg.habi', '    hck: bool = fk < 0 and common == QT_L and False'),
     ('rm-trap', CG, '    if cg.habi:\n        emit_propagate_body(cg)\n    else:\n        default_ret(cg)', '    default_ret(cg)'),
     ('rm-athunk', CG, '    call(cg, "", QT_NONE, "$nox_host_async_free_args", [QT_L], ["%argv"])\n    ret(cg, True, task)', '    ret(cg, True, task)'),
+    # 4.10a (v2.2.179): `-g` (`dbgfile`/`dbgloc`, sentetik deyim satırları; denetleyicide yükseltilen lambda ve üreteç `pick` satırı).
+    ('rn-dbgloc', CG, '    if cg.dbg and cg.a.n[st + 1] > 0:\n        w(cg, "    dbgloc "', '    if cg.dbg and cg.a.n[st + 1] > 1:\n        w(cg, "    dbgloc "'),
+    ('rn-dbgfile', CG, '        w(cg, "dbgfile \\"" + qbe_escape_str(cg.dbg_path) + "\\"\\n")', '        w(cg, "dbgfile \\"" + cg.dbg_path + "x\\"\\n")'),
+    ('rn-forhoist', CG, '        if cg.dbg and cg.raise_line > 0:\n            w(cg, "    dbgloc " + str(cg.raise_line) + "\\n")\n        hl: int', '        hl: int'),
+    ('rn-defer', CG, '        if cg.dbg and sp.line > 0:\n            w(cg, "    dbgloc " + str(sp.line) + "\\n")', '        pass'),
+    ('rn-withexit', CG, '    if cg.dbg and cg.wx_line[k] > 0:\n        w(cg, "    dbgloc " + str(cg.wx_line[k]) + "\\n")', '    pass'),
+    ('rn-lamline', TC, '            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), 0, -1))', '            pending.append(mk_Stmt(a, mk_StmtKind_func_def(a, fd), 1, -1))'),
+    ('rn-pickline', TC, 'pkx(el_sl), pky(el_sl), 0, -1, 0)), g.line, -1)', 'pkx(el_sl), pky(el_sl), 0, -1, 0)), g.line + 1, -1)'),
 ]
