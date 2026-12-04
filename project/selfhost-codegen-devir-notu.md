@@ -64,7 +64,8 @@
 | 4.10c | v2.2.181 | ✔ `is_wasm`/`is_wasm_threads` (LLVM + üçlü), `WASM_ABI_NAMES/SIGS` (şablon, `gen_selfhost_parser.wasm_abi_literals`), `wasm_entry` (ikili arama), `wasm_arg_text`/`wasm_call_line`, `call`/`call_variadic`/`ll_ensure_declared`/`ll_operand` uyarlaması, `wasm_word_struct`/`wasm_word_line` (vtable/veri/fnval), atomik geri dönüş, `emit_pending_query`/karma/ayırma/bırakma/globals/`$main` havuzu kapıları, freestanding `runtimeInitSymbol`; cg-diff `--freestanding` |
 | eko | v2.2.182 | ✔ `emit_propagate_body` (işlev dalı): `prop_exc` boşaltma sırasında geçici temizlenir; `gen_functions` sonu üretim sırası kuyruklar → pool → klonlar → mc işçileri; `scripts/cg_eco.sh` |
 | 4.12 | v2.2.183 | ✔ Zig üretim sırası (`gen_class_items`/`gen_class_methods`, `gen_functions_tail`, `$main` işlevlerden sonra + `reset_fn_state`), `mdl_*` kaldırıldı; `decl_index`/`decl_add`/`decl_touch`, `def_has`, `alloca_m`/`alloca_nt`/`tmp_num`, `sym_of`/`sym_txt`, `reserved_has`, `module_uses` önbelleği, `begin_cold`/`stash_cold` arabellek değişimi (`COLD_SWAP`), `mangle_non_ascii` sembol tablosu kısa yolu; `cg-diff ir --time` |
-| sıradaki | — | 4.13 `--codegen nox` varsayılan yapma kararı (kullanıcı); bootstrap tamamlanınca Zig ön yüzünün emekliye ayrılması (kullanıcı, ayrı karar) |
+| 4.13 | v2.2.184 | ✔ `noxc-nightly` varsayılan `--codegen nox` (`g_codegen_explicit`; açık bayrak yoksa kod üreteci denetleyiciyi izler, `--checker zig` → Zig), `selfhost-info` etkin denetleyici/kod üreteci — **Aşama 4 tamam** |
+| sıradaki | — | Aşama 5 (sürücü Nox'ta), Aşama 6 (sabit nokta/bootstrap), ardından Zig ön yüzünün emekliye ayrılması (kullanıcı, ayrı karar) |
 | 4.3c | — | sıradaki: indeks/dilim (`genIndex`, `genStrIndex`, sınır elemesi, satır taşıma), `in`, Optional daraltma (`narrowed_unbox`, `top_guards`), `T | None` eşitliği (`genOptionalEq`/`genNullSafeEq`), sınıf `==` siteleri (`genClassEqInline`) |
 
 ## Mimari (4.0'da kurulan)

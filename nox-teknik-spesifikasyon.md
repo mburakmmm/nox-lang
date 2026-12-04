@@ -30871,3 +30871,7 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 
 ### 3.615 v2.2.183 — selfhost Aşama 4.12: kod üretici performansı (2026-12-04)
 - **Dil davranışı değişmedi.** Nox kod üreteci öğeleri Zig üretim sırasıyla üretir ve doğrusal aramalar önbellek/kümelerle değiştirildi; kod üretimi süresi Zig'in 1.67–1.90 katı (hedef ≤ 2×), tepe bellek eşit. Üretilen IR değişmedi (bayt-birebir parite).
+
+### 3.616 v2.2.184 — selfhost Aşama 4.13: noxc-nightly varsayılan Nox kod üreteci (2026-12-04)
+- **Dil davranışı değişmedi.** `noxc-nightly` bayraksız çağrıldığında denetleyici (`--checker nox`) ve kod üreteci (`--codegen nox`) Nox bileşenleridir. `--codegen` açıkça verilmezse kod üreteci denetleyiciyi izler: `--checker zig` → Zig kod üreteci (K1 kuralı: Zig denetleyici + Nox kod üreteci birleşimi hata verir). `--codegen zig` Zig kod üretecini seçer. Üretilen IR Zig kod üreteciyle bayt-birebir (4.11/4.12 parite kapıları), dolayısıyla çalışan programın davranışı ve performansı aynıdır.
+- Normal `noxc` Zig ön yüzüyle kalır; Zig ön yüzünün emekliye ayrılması Aşama 6 (sabit nokta/bootstrap) sonrasına ayrı bir karardır.

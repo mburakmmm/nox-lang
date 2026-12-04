@@ -105,14 +105,17 @@ fn detectLiveProgress(io: std.Io, environ_map: *const std.process.Environ.Map) b
 var g_deny_capabilities: []const u8 = "";
 /// `--frontend zig|nox` (noxc-nightly Aşama 0.4): hangi ön yüz bileşeninin kullanılacağı. Normal `noxc`te yalnızca `zig`; nightly'de `nox` bileşen hazır oldukça (şimdilik hiçbiri) o bileşeni seçer.
 var g_frontend_nox: bool = build_options.nightly;
-/// `--checker zig|nox` (noxc-nightly Aşama 3.14): `build`/`run` tip denetimini Zig `checker` (varsayılan) ya da Nox denetleyicisi (`selfhost/typecheck.nox` + `selfhost_ck_bridge.zig`) ile yapar; codegen her iki durumda da Zig'dir. Normal `noxc`te yalnızca `zig`.
+/// `--checker zig|nox` (noxc-nightly Aşama 3.14): `build`/`run` tip denetimini Zig `checker` ya da Nox denetleyicisi (`selfhost/typecheck.nox` + `selfhost_ck_bridge.zig`) ile yapar.
+/// 4.13 (v2.2.184, kullanıcı kararı 2026-12-04): noxc-nightly'de varsayılan `nox` (Nox kod üreteci varsayılanının gereği); `--checker zig` Zig denetleyici + Zig kod üreteci. Normal `noxc`te yalnızca `zig`.
 var g_checker_nox: bool = false;
-/// `--codegen zig|nox` (noxc-nightly Aşama 4, K3): `build`/`run` kod üretimini Zig codegen (varsayılan) ya da Nox kod üreteci (`selfhost/codegen.nox` +
+/// `--codegen zig|nox` (noxc-nightly Aşama 4, K3): `build`/`run` kod üretimini Zig codegen ya da Nox kod üreteci (4.13, v2.2.184: noxc-nightly'de varsayılan) (`selfhost/codegen.nox` +
 /// `selfhost_cg_bridge.zig`) ile yapar. `nox` Nox denetleyicisini gerektirir (K1: üreteç onun süreç içi durumunu okur) ve `--checker nox`u örtük açar;
 /// Nox üretecinin kapsamadığı bir yapıda modül BÜTÜNÜYLE Zig codegen'e açık notla düşer. Normal `noxc`te yalnızca `zig`.
 var g_codegen_nox: bool = false;
 /// `--checker zig` açıkça verildi mi (`--codegen nox` ile çelişkiyi bildirmek için).
 var g_checker_explicit_zig: bool = false;
+/// `--codegen` açıkça verildi mi (4.13: verilmezse noxc-nightly Nox kod üretecini, `--checker zig` ile ise Zig kod üretecini seçer).
+var g_codegen_explicit: bool = false;
 /// noxc-nightly: işlem boyunca yaşayan Nox çalışma zamanı (`nightlyMain` büyük yığınlı iş parçacığında kurar); normal `noxc`te `null`.
 var g_nightly_rt: ?*anyopaque = null;
 
@@ -445,6 +448,7 @@ fn realMain(init: std.process.Init) !void {
                 codegen_val = arg["--codegen=".len..];
             }
             if (codegen_val) |gv| {
+                g_codegen_explicit = true;
                 if (std.mem.eql(u8, gv, "zig")) {
                     g_codegen_nox = false;
                 } else if (std.mem.eql(u8, gv, "nox")) {
@@ -477,6 +481,11 @@ fn realMain(init: std.process.Init) !void {
             w += 1;
         }
         all_args.shrinkRetainingCapacity(w);
+    }
+    // 4.13 (v2.2.184, kullanıcı kararı 2026-12-04): noxc-nightly'de varsayılan kod üreteci Nox'tur; yalnız `--checker zig` verilmişse (ve `--codegen`
+    // verilmemişse) Zig denetleyici + Zig kod üreteci yolu kullanılır. Normal `noxc`te Nox bileşenleri yoktur (her zaman Zig).
+    if (comptime build_options.nightly) {
+        if (!g_codegen_explicit) g_codegen_nox = !g_checker_explicit_zig;
     }
     // K1: Nox kod üreteci Nox denetleyicisinin süreç içi durumunu okur — `--codegen nox` `--checker nox`u örtük açar; açık `--checker zig` ile çelişir.
     if (g_codegen_nox) {
@@ -2041,7 +2050,7 @@ fn cmdSelfhostInfo(io: std.Io, a: std.mem.Allocator, rest: []const []const u8) !
     var stdout_buf: [512]u8 = undefined;
     var w = std.Io.File.stdout().writer(io, &stdout_buf);
     const count: usize = if (out.tokens) |t| t.len else 0;
-    try w.interface.print("noxc-nightly {s}: Nox components linked: lexer (nox_lex_run); default frontend: {s}\n{s}: {d} bytes, {d} tokens{s}\n", .{ build_options.version, if (g_frontend_nox) "nox" else "zig", path, src.len, count, if (out.err != null) " (lex error)" else "" });
+    try w.interface.print("noxc-nightly {s}: Nox components linked: lexer, parser, formatter, type checker, code generator; default frontend: {s}; checker: {s}; codegen: {s}\n{s}: {d} bytes, {d} tokens{s}\n", .{ build_options.version, if (g_frontend_nox) "nox" else "zig", if (g_checker_nox) "nox" else "zig", if (g_codegen_nox) "nox" else "zig", path, src.len, count, if (out.err != null) " (lex error)" else "" });
     // R1-P2.2 (v2.2.52): platform durumu AÇIKÇA raporlanır; CI'da doğrulanmayan platform "doğrulandı" sayılmaz (bkz. project/nightly-dagitim-sozlesmesi-2026-11-24.md).
     const ci_verified = (builtin.os.tag == .linux and builtin.cpu.arch == .x86_64) or (builtin.os.tag == .macos and builtin.cpu.arch == .aarch64);
     try w.interface.print("platform: {s}-{s}; nightly CI doğrulaması: linux-x86_64, macos-aarch64 → bu platform {s}\n", .{ @tagName(builtin.os.tag), @tagName(builtin.cpu.arch), if (ci_verified) "DOĞRULANMIŞ" else "DOĞRULANMAMIŞ (desteklenmiyor olabilir)" });

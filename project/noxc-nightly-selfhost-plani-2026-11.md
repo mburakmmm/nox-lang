@@ -176,7 +176,7 @@ Alt aşamalar (her biri ayrı kapanır, bir önceki bitmeden sonrakine geçilmez
 
 ## 7. Aşama 4 — Sahiplik analizi ve kod üretimi (Nox)
 
-> **Güncel tam plan: `project/selfhost-asama4-plani-2026-11-29.md` (K1–K7 onaylı 2026-11-30). Canlı durum: `project/selfhost-codegen-devir-notu.md`. [x] 4.0 altyapı (v2.2.119).** Aşağıdaki liste ilk taslaktır; dilimler ve ölçüler orada güncellendi (HPy kaldırıldı, 28 dosya / 31,5k satır, 664 IR anlık görüntüsü).
+> **Güncel tam plan: `project/selfhost-asama4-plani-2026-11-29.md` (K1–K7 onaylı 2026-11-30). Canlı durum: `project/selfhost-codegen-devir-notu.md`. [x] 4.0 altyapı (v2.2.119) … [x] 4.13 (v2.2.184): Aşama 4 TAMAM — aşağıdaki taslak maddeler o planda kapandı.** Aşağıdaki liste ilk taslaktır; dilimler ve ölçüler orada güncellendi (HPy kaldırıldı, 28 dosya / 31,5k satır, 664 IR anlık görüntüsü).
 
 Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800 satır). Çıkış ölçütü: 645+ IR anlık görüntüsünün hepsi **bayt-bayt aynı** (QBE) ve LLVM çıktısı fixture korpusunda davranış-eşdeğer; ASAP/ARC kararları (`explain`) aynı; sızıntı/çift-serbest testleri yeşil.
 
@@ -282,8 +282,8 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 0 Altyapı | 11 | 11 | **bitti (v2.2.32)** — sıradaki Aşama 1 (lexer) |
 | 1 Lexer | 13 | 13 | **bitti (v2.2.33–35; tam-geçiş kuralına göre denetlendi)** — sıradaki Aşama 2 (parser/AST) |
 | 2 Parser/AST | 15 | 15 | **bitti (v2.2.42 parser, v2.2.44 biçimlendirici, v2.2.45 dogfood kapanışı)** — sıradaki Aşama 3 (tip denetleyici) |
-| 3 Tip denetleyici | 17 | 2 | **sürüyor** — 3.1 (v2.2.66) ve 3.2 (v2.2.67–68) bitti; 3.3 `[~]` (v2.2.68 dilim A: skaler tipli ifade/deyim + kullanıcı işlevleri, kapsam-kapılı farksal); sıradaki 3.3 dilim B (for/range, liste/sözlük) |
-| 4 Sahiplik + codegen | 13 | 0 | açık |
+| 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
+| 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
 | 5 Sürücü | 5 | 0 | açık |
 | 7 Zig bağımsızlığı | 8 | 0 | açık — eklendi 2026-12-01 (kullanıcı kararı); 7.1/7.2 Aşama 6'dan bağımsız başlayabilir |
 | 6 Sabit nokta | 5 | 0 | açık |

@@ -77,7 +77,7 @@ metni → mevcut araç zinciri (qbe/clang). Çıkış ölçütü (hepsi birlikte
 | **4.10** Hedefler (**[x] 4.10a `-g` v2.2.179; [x] 4.10b çapraz hedef üçlüsü (masaüstü + mobil) v2.2.180; [x] 4.10c wasm + freestanding v2.2.181** — 4.10 TAMAM) | `wasm_abi_table` (813), freestanding/mobil/wasm/Windows dalları (dosyalara dağılmış) | ~0.8k+ | `cg-diff` hedef matrisi (`ck_target` + golden), Windows çapraz bağlama |
 | **4.11** Kapanış (**[x] 4.11a üretim kipi `--codegen nox` düşüşsüz + [x] 4.11b tam modül bayt paritesi (öğe sırası, sabit numaraları, declare sırası) v2.2.176** — korpus 1270/1270 modül, 675 golden program uçtan uca aynı; [x] ekosistem korpusu `nox-packages` 1020/1020 iki backend v2.2.182 (`scripts/cg_eco.sh`); hedef kapıları 4.10'da kapandı — 4.11 TAMAM) | tüm `unsupported` kapıları kaldırılır; tam korpus + ekosistem iki backend 0 fark; mutasyon turu | — | `cg_regress` `unsupported=0` |
 | **4.12** Perf (**[x] v2.2.183**: kod üretimi QBE 1.74×, LLVM 1.90×, selfhost 1.67×; RSS eşit) | derleme süresi/bellek ölçümü (ReleaseFast), sıcak yol iyileştirmeleri | — | ≤ 2× Zig |
-| **4.13** Belge | spec bölümleri, CHANGELOG, devir notu, `--codegen nox` varsayılan yapma kararı (ayrı kullanıcı kararı) | — | — |
+| **4.13** Belge (**[x] v2.2.184**: `noxc-nightly` varsayılan `--codegen nox`, kullanıcı kararı 2026-12-04 — **Aşama 4 TAMAM**) | spec bölümleri, CHANGELOG, devir notu, `--codegen nox` varsayılan yapma kararı (ayrı kullanıcı kararı) | — | — |
 
 Toplam taşınacak: ~32.4k Zig satırı → tahmini ~40–45k Nox satırı (Aşama 3 oranı: checker ~17k Zig → 18.1k Nox).
 

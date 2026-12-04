@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.184] - 2026-12-04
+
+### Değişenler
+- **Selfhost Aşama 4.13: `noxc-nightly` artık varsayılan olarak Nox kod üretecini kullanır (`--codegen nox`; kullanıcı kararı 2026-12-04).** Bayrak verilmezse denetleyici + kod üreteci Nox'tur; `--checker zig` verilirse (K1: Zig denetleyicisinin çıktısı Nox kod üretecine bağlanmaz) kod üreteci de Zig'e döner; `--codegen zig` Zig kod üretecini açıkça seçer. `noxc-nightly selfhost-info` etkin denetleyici/kod üretecini yazar. Normal `noxc` değişmedi (Nox bileşenlerini içermez); Zig ön yüzü bootstrap tamamlanana dek yedek kalır.
+- Kapılar: `ck_deny_diff` 286/286, `cg_regress`, `ck_regress` yeşil; varsayılan yapı çıktısı Zig `noxc` ile aynı.
+
 ## [2.2.183] - 2026-12-04
 
 ### Değişenler
