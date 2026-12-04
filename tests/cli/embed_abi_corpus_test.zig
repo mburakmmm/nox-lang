@@ -4,6 +4,7 @@
 //! (`zig build mobile-rt`) test atlanır; `.github/workflows/mobile.yml` bunu açıkça çalıştırır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn runtimeObjectReady(name: []const u8) bool {
@@ -217,7 +218,7 @@ test "simulator embed abi corpus" {
     defer gpa.free(src);
     const archive = try std.fmt.allocPrint(gpa, "{s}/libnoxlib.a", .{dir});
     defer gpa.free(archive);
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--target", "ios-simulator-arm64", "--emit-static-lib", "-o", archive, src });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--target", "ios-simulator-arm64", "--emit-static-lib", "-o", archive, src });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (built.term != .exited or built.term.exited != 0) {

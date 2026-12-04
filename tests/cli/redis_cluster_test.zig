@@ -2,13 +2,14 @@
 //! düzelmesi, göç sürerken `-ASK`. İki arka uç. `redis-server`/`redis-cli`/python3 yoksa ya da küme kurulamazsa atlanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "redis_cluster: yuva hesabi, MOVED ve ASK gercek kumede" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/redis_cluster_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/redis_cluster_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);

@@ -196,6 +196,9 @@ Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800
 
 ## 8. Aşama 5 — Sürücü ve araçlar (Nox)
 
+Ayrıntılı plan (K1–K6 onaylı, 2026-12-04): `project/selfhost-asama5-plani-2026-12-04.md`; komut × bayrak matrisi: `project/selfhost-asama5-matris-2026-12-04.md`.
+
+- [x] 5.0 Altyapı — **v2.2.185.** `zig-out/bin/noxc-nox` (bağımsız Nox sürücüsü; yardım/sürüm/global bayraklar birebir), `scripts/cli_diff.py` + `cli_mutants.py`, `NOXC_BIN`, `nox.os.write_stdout/write_stderr/executable_path`.
 - [ ] 5.1 `noxc check/build/run/test/fmt/explain/expand` sürücüsü Nox'ta (clang/qbe/zig çağrıları `nox.process`).
 - [ ] 5.2 Paket sistemi: `nox.json`, kilit dosyası, `fetch/update/add/delete/publish/search/login/install` (mevcut CLI testleri aynı).
 - [ ] 5.3 `noxc upgrade`/imza/SBOM/doğrulama.
@@ -284,6 +287,6 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 2 Parser/AST | 15 | 15 | **bitti (v2.2.42 parser, v2.2.44 biçimlendirici, v2.2.45 dogfood kapanışı)** — sıradaki Aşama 3 (tip denetleyici) |
 | 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
-| 5 Sürücü | 5 | 0 | açık |
+| 5 Sürücü | 5 | 0 | sürüyor (5.0 altyapı v2.2.185) |
 | 7 Zig bağımsızlığı | 8 | 0 | açık — eklendi 2026-12-01 (kullanıcı kararı); 7.1/7.2 Aşama 6'dan bağımsız başlayabilir |
 | 6 Sabit nokta | 5 | 0 | açık |

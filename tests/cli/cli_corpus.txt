@@ -1,0 +1,72 @@
+# Selfhost Aşama 5: `scripts/cli_diff.py` korpusu (noxc ↔ noxc-nox). Biçim: betiğin belge notu. Her dilim kendi komutlarının satırlarını ekler.
+# Komut × bayrak kapsamı: project/selfhost-asama5-matris-2026-12-04.md.
+
+# --- 5.0: yardım ve sürüm ---
+
+--help
+-h
+help
+LANG=tr_TR.UTF-8
+LANG=tr_TR.UTF-8 --help
+LC_ALL=TR_tr help
+LC_ALL= LC_MESSAGES=tr_TR LANG=en_US help
+LC_ALL=en_US LANG=tr_TR help
+LANG=t help
+version
+--version
+-V
+version --build-info
+version extra --build-info
+-V --build-info
+LANG=tr_TR.UTF-8 version
+NO_COLOR=1 version
+
+# Yan etkili/konumsal argümanlı alt komutlarda ilk argüman --help/-h → yardım (VAULT 3.1)
+publish --help
+add -h
+delete --help
+install --help
+uninstall -h
+login --help
+sign --help
+refresh -h
+cache --help
+search --help
+sbom -h
+LANG=tr_TR.UTF-8 publish --help
+
+# --- 5.0: global ön geçiş (realMain) ---
+--deny-capability
+--deny-capability fs version
+--deny-capability=network,fs version
+NOX_DENY_CAPABILITY=fs version
+--vfs-dir
+--vfs-dir /x version
+--vfs-dir=/x --help
+version --vfs-dir /x --build-info
+--frontend
+--checker
+--codegen
+--frontend bad
+--checker=bad
+--codegen=
+
+# Bilinçli farklar (matris §1, kullanıcı kararı 2026-12-04): noxc-nox'ta Zig bileşeni yok.
+@nox-only rc=1 err~"--frontend zig: noxc-nox has no Zig frontend components" :: --frontend zig version
+@nox-only rc=1 err~"--checker zig: noxc-nox has no Zig type checker" :: --checker=zig version
+@nox-only rc=1 err~"--codegen zig: noxc-nox has no Zig code generator" :: --codegen zig version
+@nox-only rc=0 err~"noxc 2." :: --frontend nox version
+@nox-only rc=0 err~"noxc 2." :: --checker=nox version
+@nox-only rc=0 err~"Subcommands:" :: --codegen nox --checker nox help
+# K3/K5: bindgen ve geliştirme dökümleri noxc-nox'ta yok.
+@nox-only rc=1 err~"'bindgen' is not part of noxc-nox" :: bindgen x.h
+@nox-only rc=1 err~"'tokens' is not part of noxc-nox" :: tokens x.nox
+@nox-only rc=1 err~"'ast' is not part of noxc-nox" :: ast x.nox
+
+# stderr terminal iken renkli hata yolu (`printErr`); `NO_COLOR` kapatır, yardım ekranı her zaman renksiz.
+@pty --deny-capability
+@pty --frontend bad
+@pty NO_COLOR=1 --vfs-dir
+@pty NO_COLOR= --checker
+@pty --help
+@pty version

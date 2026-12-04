@@ -3,6 +3,7 @@
 //! Windows'ta sembolik bağ oluşturmak ayrıcalık ister; test orada atlanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn absPath(io: std.Io, dir: std.Io.Dir, buf: []u8) ![]const u8 {
@@ -53,7 +54,7 @@ test "nox.path.safe_join: sembolik baglar ve baglantili kok" {
     var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir = try a.dupe(u8, try absPath(io, tmp.dir, &buf));
     const cwd = try std.process.currentPathAlloc(io, a);
-    const noxc = try std.fmt.allocPrint(a, "{s}/zig-out/bin/noxc", .{cwd});
+    const noxc = try noxc_bin.abs(a, cwd);
     const r = try std.process.run(a, io, .{ .argv = &.{ noxc, "run", "t.nox" }, .cwd = .{ .path = dir }, .environ_map = &env });
     if (r.term != .exited or r.term.exited != 0) std.debug.print("noxc run basarisiz: {s}\n", .{r.stderr});
     try std.testing.expectEqualStrings(

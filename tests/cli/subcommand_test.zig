@@ -9,6 +9,7 @@
 //! olduğundan `zig build test` çalıştırıldığında ZATEN garanti edilir).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 /// MinGW `-o stem` dosyayı `stem.exe` olarak yazar. `noxc` de aynı eki
@@ -23,7 +24,7 @@ fn noxcPath(a: std.mem.Allocator) ![]const u8 {
     // KENDİSİNİN de kurulmuş olmasına) bağımlı olduğundan bu her zaman var
     // olmalıdır (bkz. build.zig, `b.installArtifact(noxc)`).
     _ = a;
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 /// `noxcPath`in MUTLAK sürümü — `.cwd` İLE farklı bir çalışma dizininde

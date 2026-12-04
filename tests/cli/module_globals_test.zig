@@ -1,5 +1,6 @@
 //! Dogfood D2.3 (selfhost Aşama 2): farklı modüllerde AYNI adlı modül-düzeyi değişkenler ayrı yuvalardır (önceden `a.G` ↔ `b.G` tek yuvayı paylaşıyor, sessiz yanlış sonuç veriyordu).
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn absPath(io: std.Io, dir: std.Io.Dir, buf: []u8) ![]const u8 {
     const len = try dir.realPath(io, buf);
@@ -16,7 +17,7 @@ fn runWith(a: std.mem.Allocator, io: std.Io, backend: []const u8) !void {
     try proj.dir.writeFile(io, .{ .sub_path = "gb.nox", .data = "G: list[int] = [7, 8, 9]\nCOUNT: int = 6\n\ndef size() -> int:\n    return len(G) * 100 + COUNT\n" });
     try proj.dir.writeFile(io, .{ .sub_path = "main.nox", .data = "import ga\nimport gb\nfrom gb import COUNT as GB_COUNT\n\nprint(ga.bump(), gb.size())\nG: int = 99\nprint(G)\nprint(GB_COUNT)\n" });
     const main_path = try std.fmt.allocPrint(a, "{s}/main.nox", .{root});
-    const r = try std.process.run(a, io, .{ .argv = &.{ "zig-out/bin/noxc", "run", "--backend", backend, main_path } });
+    const r = try std.process.run(a, io, .{ .argv = &.{ noxc_bin.rel(), "run", "--backend", backend, main_path } });
     try std.testing.expect(r.term == .exited and r.term.exited == 0);
     // ga.bump(): len([11,12]) + 5 = 7; gb.size(): 3 * 100 + 6 = 306; kullanıcı dosyasının kendi G'si 99; `from gb import COUNT as GB_COUNT` modül değişkenini yerel adla getirir (6)
     try std.testing.expectEqualStrings("7 306\n99\n6\n", r.stdout);
@@ -45,7 +46,7 @@ fn runAliasClosure(a: std.mem.Allocator, io: std.Io, backend: []const u8) !void 
     try proj.dir.writeFile(io, .{ .sub_path = "tb.nox", .data = "type Id = str\nG: Id = \"x\"\n\ndef get() -> Id:\n    def inner() -> Id:\n        return G + \"y\"\n    return inner()\n" });
     try proj.dir.writeFile(io, .{ .sub_path = "main.nox", .data = "import ta\nimport tb\n\nprint(ta.get())\nprint(tb.get())\n" });
     const main_path = try std.fmt.allocPrint(a, "{s}/main.nox", .{root});
-    const r = try std.process.run(a, io, .{ .argv = &.{ "zig-out/bin/noxc", "run", "--backend", backend, main_path } });
+    const r = try std.process.run(a, io, .{ .argv = &.{ noxc_bin.rel(), "run", "--backend", backend, main_path } });
     try std.testing.expect(r.term == .exited and r.term.exited == 0);
     try std.testing.expectEqualStrings("11\nxy\n", r.stdout);
 }

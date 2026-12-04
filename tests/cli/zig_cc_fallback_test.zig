@@ -2,6 +2,7 @@
 //! PATH yalnızca `zig` içeren bir dizine daraltılır; `noxc` yine de LLVM yolunu seçmeli (`.ll` üretir, QBE notu basmaz) ve program çalışmalı.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "LLVM backend: PATH'te clang yokken zig cc ile derler ve calisir" {
@@ -40,7 +41,7 @@ test "LLVM backend: PATH'te clang yokken zig cc ile derler ve calisir" {
     try env_map.put("PATH", only_zig_dir);
 
     const build = try std.process.run(gpa, io, .{
-        .argv = &.{ "zig-out/bin/noxc", "build", "-o", out, src },
+        .argv = &.{ noxc_bin.rel(), "build", "-o", out, src },
         .environ_map = &env_map,
     });
     defer gpa.free(build.stdout);

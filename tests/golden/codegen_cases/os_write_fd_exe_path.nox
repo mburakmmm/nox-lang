@@ -1,0 +1,21 @@
+import nox.os
+import nox.path
+from nox.process import Command, Output
+
+# Selfhost Aşama 5.0: nox.os.write_stdout/write_stderr (ham, `print` tamponundan sonra sırayı korur) ve executable_path().
+# Program kendini `child` argümanıyla yeniden çalıştırır; çocuğun stdout/stderr'i ayrı ayrı yakalanır.
+if nox.os.arg_count() > 1 and nox.os.arg(1) == "child":
+    print("p1")
+    nox.os.write_stdout("w1\n")
+    nox.os.write_stderr("e1\n")
+    print("p2")
+    nox.os.write_stderr("e2\n")
+    nox.os.write_stdout("")
+else:
+    exe: str = nox.os.executable_path()
+    print(len(exe) > 0, nox.path.is_absolute(exe))
+    out: Output = Command(exe).arg("child").run()
+    print(out.status)
+    print(out.stdout, end="")
+    print("--")
+    print(out.stderr, end="")

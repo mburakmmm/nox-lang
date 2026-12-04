@@ -1,0 +1,320 @@
+# noxc-nox (selfhost Aşama 5): Nox ile yazılmış bağımsız derleyici sürücüsü. Referans: `compiler/main.zig` (`realMain`, `printHelp`, `cmdVersion`).
+# Plan: project/selfhost-asama5-plani-2026-12-04.md, matris: project/selfhost-asama5-matris-2026-12-04.md. `zig build nightly` bunu stage0 `noxc build` ile
+# `zig-out/bin/noxc-nox`a derler. `build_info.nox` derleme adımının ürettiği (git'te olmayan) dosyadır: sürüm, commit, hedef, kip.
+# Kural (tam geçiş): her komut Zig karşılığının bayraklarını, stdout/stderr çıktısını ve çıkış kodunu birebir karşılar; `scripts/cli_diff.py` doğrular.
+import nox.os
+import nox.terminal
+import build_info
+from nox.os import OsError
+
+
+class Cli:
+    use_color: bool
+    is_tr: bool
+    deny_capabilities: str
+    vfs_dir: str
+
+    def __init__(self) -> None:
+        self.use_color = False
+        self.is_tr = False
+        self.deny_capabilities = ""
+        self.vfs_dir = ""
+
+
+# `printErr`: renk açıksa kırmızı ANSI ile sarılır; her zaman stderr.
+def print_err(cli: Cli, msg: str) -> None:
+    if cli.use_color:
+        nox.os.write_stderr("\x1b[31m" + msg + "\x1b[0m")
+    else:
+        nox.os.write_stderr(msg)
+
+
+def env_or_empty(name: str) -> str:
+    try:
+        return nox.os.getenv(name)
+    except OsError as e:
+        return ""
+
+
+def env_is_set(name: str) -> bool:
+    try:
+        nox.os.getenv(name)
+        return True
+    except OsError as e:
+        return False
+
+
+# `detectUseColor`: `NO_COLOR` boş olmayan bir değerle verilmişse kapalı; aksi halde stderr bir terminalse açık.
+def detect_use_color() -> bool:
+    if env_or_empty("NO_COLOR") != "":
+        return False
+    return nox.terminal.is_tty(2)
+
+
+# `detectTurkishLocale`: `LC_ALL`, `LC_MESSAGES`, `LANG` sırasıyla ilk BOŞ OLMAYAN değer "tr" ile (büyük/küçük harf duyarsız) başlıyor mu.
+def detect_turkish_locale() -> bool:
+    keys: list[str] = ["LC_ALL", "LC_MESSAGES", "LANG"]
+    for key in keys:
+        v: str = env_or_empty(key)
+        if v != "":
+            return len(v) >= 2 and v[0:2].lower() == "tr"
+    return False
+
+
+def help_text(is_tr: bool) -> str:
+    v: str = build_info.version()
+    if is_tr:
+        lines: list[str] = [
+            "noxc " + v + " — Nox dili derleyicisi ve proje aracı",
+            "",
+            "Kullanım:",
+            "  noxc <dosya.nox>              dosyayı çalıştırılabilir bir ikiliye derler (build'in kısayolu)",
+            "  noxc <alt-komut> [seçenekler]",
+            "",
+            "Alt komutlar:",
+            "  build <dosya.nox>     derler, çalıştırılabilir bir ikili üretir",
+            "  run <dosya.nox>       derler + hemen çalıştırır (-- ile argv iletilir)",
+            "  test [isim|yol ...]   *_test.nox dosyalarını çalıştırır; isim dosya adında aranır",
+            "  check <dosya.nox>     yalnızca tip denetimi yapar (codegen/qbe/cc yok, hızlı)",
+            "  expand <dosya.nox>    decorator metadata'sını (isim/argümanlar) yazdırır",
+            "  bindgen <baslik.h>    bir C basligindan Nox binding'i uretir (--lib zorunlu; noxc bindgen --help)",
+            "  explain [--release] <dosya.nox>  yerel değişkenlerin stack/arena/ARC tahsis kararını ve nedenini yazdırır",
+            "  fmt <dosya.nox>       dosyayı standart biçimde yeniden yazar",
+            "  init [ad]             yeni bir proje iskeleti oluşturur (nox.json + main.nox)",
+            "  fetch                 nox.json'daki bağımlılıkları önbelleğe doldurur",
+            "  update                bağımlılıkları en son ref'lerine yeniden çözer, nox.lock'u günceller",
+            "  search <q>            merkezi indekste (varsayilan: noxpkg.noxlang.com) sorgular",
+            "  search <indeks> <q>   belirtilen bir paket indeksini (dosya veya URL) sorgular",
+            "  add <alias> [repo]    bagimliligi nox.json'a ekler (repo verilmezse indeksten cozer)",
+            "  delete <alias>        bagimliligi nox.json'dan (ve nox.lock'tan) cikarir",
+            "  publish <repo>        paket metadatasini merkezi indekse gonderir (admin onayi bekler)",
+            "  login                 GitHub ile giris yapar (publish icin gerekli; jeton ~/.nox/credentials'a yazilir)",
+            "  logout                cikis yapar ve sunucudaki jetonu iptal eder",
+            "  whoami                hangi GitHub hesabiyla girildigini gosterir",
+            "  upgrade [--check] [s] noxc'nin kendisini en son (ya da belirtilen) surume gunceller",
+            "  install <ad|repo>     bir paketi GLOBAL olarak kurar (paketin kendi 'bin' giris noktasi gerekir)",
+            "  uninstall <komut>     global kurulu bir paketi kaldirir",
+            "  list                  global kurulu paketleri listeler",
+            "  refresh [paket] [--force]  global kurulu paket(ler)i gunceller; zaten guncel olani atlar (paket verilmezse TUMU; --force yeniden derler)",
+            "  cache prune [--dry-run] [--all]  paket onbelleginin eski SHA dizinlerini siler (install/refresh/upgrade de otomatik yapar)",
+            "  version               sürüm bilgisini yazdırır (--version/-V ile aynı)",
+            "",
+            "Ortak seçenekler:",
+            "  --dump, -v             ayrıntılı/AST dökümü (build/run/check ile)",
+            "  -o <çıktı>             çıktı ikilisinin adı (yalnızca build ile)",
+            "  --profile <hosted|freestanding>  stdlib import allowlist'i (build/check ile, varsayılan: hosted)",
+            "  --backend <llvm|qbe>   kod üretim backend'i (varsayılan: llvm; freestanding/--target/--emit-asm/-g yada clang ve zig yoksa qbe)",
+            "  --strict-spawn-shared  lint: spawn ile paylaşılan list/dict/sınıfın eş zamanlı değiştirilmesini derleme hatası yap (varsayılan kapalı)",
+            "",
+            "Örnekler:",
+            "  noxc run main.nox -- a b c",
+            "  noxc build -o app main.nox",
+            "  noxc search http",
+            "  noxc search https://example.com/index.json http",
+            "",
+            "Daha fazla bilgi: https://github.com/mburakmmm/nox-lang",
+            "",
+        ]
+        return "\n".join(lines)
+    lines_en: list[str] = [
+        "noxc " + v + " — the Nox language compiler and project tool",
+        "",
+        "Usage:",
+        "  noxc <file.nox>              compile the file to an executable (shortcut for build)",
+        "  noxc <subcommand> [options]",
+        "",
+        "Subcommands:",
+        "  build <file.nox>      compile, producing an executable binary",
+        "  run <file.nox>        compile + run immediately (argv after --)",
+        "  test [name|path ...]  run *_test.nox files; a name matches the file name",
+        "  check <file.nox>      type-check only (no codegen/qbe/cc, fast feedback)",
+        "  expand <file.nox>     print decorator metadata (name/args) extracted from the file",
+        "  bindgen <header.h>    generate Nox bindings from a C header (--lib required; see noxc bindgen --help)",
+        "  explain [--release] <file.nox>  print each local variable's stack/arena/ARC allocation decision and why",
+        "  fmt <file.nox>        rewrite the file in the standard format",
+        "  init [name]           scaffold a new project (nox.json + main.nox)",
+        "  fetch                 populate the dependency cache from nox.json",
+        "  update                re-resolve dependencies to their latest refs, update nox.lock",
+        "  search <q>            query the central index (default: noxpkg.noxlang.com)",
+        "  search <index> <q>    query a specific package index (file or URL)",
+        "  add <alias> [repo]    add a dependency to nox.json (resolves repo from the index if omitted)",
+        "  delete <alias>        remove a dependency from nox.json (and nox.lock)",
+        "  publish <repo>        submit package metadata to the central index (awaits admin approval)",
+        "  login                 sign in with GitHub (required to publish; the token is saved in ~/.nox/credentials)",
+        "  logout                sign out and revoke the token on the server",
+        "  whoami                show which GitHub account you are signed in as",
+        "  upgrade [--check] [v] self-update noxc to the latest (or a given) version",
+        "  install <name|repo>   GLOBALLY install a package (needs its own 'bin' entry point)",
+        "  uninstall <command>   remove a globally installed package",
+        "  list                  list globally installed packages",
+        "  refresh [command] [--force]  update globally installed packages; ones that are already current are skipped (--force rebuilds)",
+        "  cache prune [--dry-run] [--all]  delete stale package-cache SHA dirs (install/refresh/upgrade also do this automatically)",
+        "  version               print version info (same as --version/-V)",
+        "",
+        "Common options:",
+        "  --dump, -v             verbose/AST dump (with build/run/check)",
+        "  -o <output>            output binary name (build only)",
+        "  --profile <hosted|freestanding>  stdlib import allowlist (with build/check, default: hosted)",
+        "  --backend <llvm|qbe>   code generation backend (default: llvm; qbe for freestanding/--target/--emit-asm/-g or when neither clang nor zig is found)",
+        "  --strict-spawn-shared  lint: reject concurrent mutation of lists/dicts/classes shared through spawn (off by default)",
+        "",
+        "Examples:",
+        "  noxc run main.nox -- a b c",
+        "  noxc build -o app main.nox",
+        "  noxc search http",
+        "  noxc search https://example.com/index.json http",
+        "",
+        "More info: https://github.com/mburakmmm/nox-lang",
+        "",
+    ]
+    return "\n".join(lines_en)
+
+
+# `printHelp`: yardım ekranı her zaman stderr'e, renksiz.
+def print_help(cli: Cli) -> None:
+    nox.os.write_stderr(help_text(cli.is_tr))
+
+
+# `cmdVersion`: düz biçim stderr'e tek satır (`install.sh` buna güvenir); `--build-info` stdout'a `anahtar: değer` satırları.
+def cmd_version(args: list[str]) -> None:
+    build_info_flag: bool = False
+    for a in args:
+        if a == "--build-info":
+            build_info_flag = True
+    if not build_info_flag:
+        nox.os.write_stderr("noxc " + build_info.version() + "\n")
+        return
+    nox.os.write_stdout("version: " + build_info.version() + "\ncommit: " + build_info.commit() + "\nzig: " + build_info.zig() + "\ntarget: " + build_info.target() + "\noptimize: " + build_info.optimize() + "\n")
+
+
+# Nightly ön yüz seçicileri (`--frontend/--checker/--codegen`): noxc-nox'ta yalnız Nox bileşenleri vardır. `nox` kabul edilir (etkisiz), `zig` normal
+# `noxc`nin `nox` hatasının aynası olan iletiyle reddedilir (kullanıcı kararı, 2026-12-04; matris §1).
+def apply_selector(cli: Cli, flag: str, value: str) -> None:
+    if value == "nox":
+        return
+    if value == "zig":
+        what: str = "Zig frontend components"
+        if flag == "--checker":
+            what = "Zig type checker"
+        elif flag == "--codegen":
+            what = "Zig code generator"
+        print_err(cli, flag + " zig: noxc-nox has no " + what + " (use the stable noxc)\n")
+        nox.os.exit(1)
+    print_err(cli, flag + " expects 'zig' or 'nox' (got '" + value + "')\n")
+    nox.os.exit(1)
+
+
+# `realMain`in global ön geçişi: bu bayraklar her alt komutta geçerlidir ve listeden çıkarılır (alt komut ayrıştırıcıları görmez).
+def strip_global_flags(cli: Cli, args: list[str]) -> list[str]:
+    out: list[str] = []
+    selectors: list[str] = ["--frontend", "--checker", "--codegen"]
+    r: int = 0
+    while r < len(args):
+        arg: str = args[r]
+        if arg == "--deny-capability":
+            if r + 1 >= len(args):
+                print_err(cli, "--deny-capability expects a comma-separated list of capabilities\n")
+                nox.os.exit(1)
+            r = r + 1
+            cli.deny_capabilities = args[r]
+            r = r + 1
+            continue
+        if arg.startswith("--deny-capability="):
+            cli.deny_capabilities = arg[len("--deny-capability="):len(arg)]
+            r = r + 1
+            continue
+        handled: bool = False
+        for flag in selectors:
+            if not handled:
+                if arg == flag:
+                    if r + 1 >= len(args):
+                        print_err(cli, flag + " expects 'zig' or 'nox'\n")
+                        nox.os.exit(1)
+                    r = r + 1
+                    apply_selector(cli, flag, args[r])
+                    handled = True
+                elif arg.startswith(flag + "="):
+                    apply_selector(cli, flag, arg[len(flag) + 1:len(arg)])
+                    handled = True
+        if handled:
+            r = r + 1
+            continue
+        if arg == "--vfs-dir":
+            if r + 1 >= len(args):
+                print_err(cli, "--vfs-dir expects a directory\n")
+                nox.os.exit(1)
+            r = r + 1
+            cli.vfs_dir = args[r]
+            r = r + 1
+            continue
+        if arg.startswith("--vfs-dir="):
+            cli.vfs_dir = arg[len("--vfs-dir="):len(arg)]
+            r = r + 1
+            continue
+        out.append(arg)
+        r = r + 1
+    return out
+
+
+# `realMain`in alt komut tablosu. Kapsam dışı (K3: bindgen; K5: selfhost geliştirme komutları normal `noxc`de de olmayan nightly komutlarıdır ve burada
+# `legacy`ye düşer; `tokens`/`ast` normal `noxc`de açıktır, burada açık hatayla reddedilir).
+def subcommand_of(args: list[str]) -> str:
+    if len(args) == 0:
+        return "help"
+    first: str = args[0]
+    known: list[str] = ["sbom", "sign", "build", "run", "test", "fmt", "fetch", "update", "search", "add", "delete", "publish", "login", "logout", "whoami", "init", "check", "tokens", "ast", "expand", "explain", "bindgen", "upgrade", "install", "uninstall", "list", "refresh", "cache"]
+    for k in known:
+        if first == k:
+            return k
+    if first == "version" or first == "--version" or first == "-V":
+        return "version"
+    if first == "help" or first == "--help" or first == "-h":
+        return "help"
+    return "legacy"
+
+
+def is_helpable(sub: str) -> bool:
+    helpable: list[str] = ["publish", "add", "delete", "install", "uninstall", "login", "sign", "refresh", "cache", "search", "sbom"]
+    for h in helpable:
+        if sub == h:
+            return True
+    return False
+
+
+def run_cli() -> None:
+    cli: Cli = Cli()
+    cli.use_color = detect_use_color()
+    raw: list[str] = []
+    i: int = 1
+    n: int = nox.os.arg_count()
+    while i < n:
+        raw.append(nox.os.arg(i))
+        i = i + 1
+    if env_is_set("NOX_DENY_CAPABILITY"):
+        cli.deny_capabilities = env_or_empty("NOX_DENY_CAPABILITY")
+    args: list[str] = strip_global_flags(cli, raw)
+    cli.is_tr = detect_turkish_locale()
+    sub: str = subcommand_of(args)
+    rest: list[str] = []
+    if sub == "legacy" or len(args) == 0:
+        rest = args
+    else:
+        rest = args[1:len(args)]
+    if is_helpable(sub) and len(rest) > 0 and (rest[0] == "--help" or rest[0] == "-h"):
+        print_help(cli)
+        return
+    if sub == "help":
+        print_help(cli)
+        return
+    if sub == "version":
+        cmd_version(rest)
+        return
+    if sub == "bindgen" or sub == "tokens" or sub == "ast":
+        print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")
+        nox.os.exit(1)
+    # Aşama 5.1+ dilimleri: henüz taşınmamış komutlar açıkça reddedilir (nightly ara durumu; Zig'e düşüş yok).
+    print_err(cli, "noxc-nox: '" + sub + "' is not implemented yet (selfhost stage 5)\n")
+    nox.os.exit(1)
+
+
+run_cli()

@@ -21,6 +21,8 @@ from nox.os import OsError
 | `set_var(name, value)` | sets an environment variable for this process and its children |
 | `current_dir()` | the current working directory |
 | `exit(code)` | terminates the program immediately with exit status `code` |
+| `write_stdout(s)` / `write_stderr(s)` | write `s` unbuffered and byte-exact to standard output / standard error; buffered `print` output is flushed first, so order is kept. Raises `OsError` on failure |
+| `executable_path()` | absolute path of the running program; `""` where it cannot be determined (wasm, bare-metal kernels) |
 
 Arguments given to `noxc run file.nox -- a b c` (or to a compiled program) appear as `arg(1)`, `arg(2)`, `arg(3)`.
 
@@ -49,4 +51,5 @@ not set
   from the top level exits with status 0, an uncaught exception with status 1.
 - `getenv` has no default-value form; test for absence with `try`/`except OsError`.
 - On Windows `set_var(name, "")` deletes the variable (Win32 `_putenv_s`), so an empty-valued variable never appears in `environ()` there.
+- `print` always writes to standard output; use `write_stderr` for diagnostics.
 - Environment changes made with `set_var` are visible to child processes started with [`nox.process`](process.md).

@@ -1,11 +1,12 @@
 //! `noxc sign` (ADR-011): anahtar üretimi, imzalama, güven, iptal ve doğrulama uçtan uca; izole bir `NOX_HOME` ile.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn noxc(gpa: std.mem.Allocator, io: std.Io, home: []const u8, args: []const []const u8) !std.process.RunResult {
     var argv: std.ArrayListUnmanaged([]const u8) = .empty;
     defer argv.deinit(gpa);
-    try argv.append(gpa, "zig-out/bin/noxc");
+    try argv.append(gpa, noxc_bin.rel());
     try argv.appendSlice(gpa, args);
     var env = std.process.Environ.Map.init(gpa);
     defer env.deinit();

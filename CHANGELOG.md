@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.185] - 2026-12-04
+
+### Eklendi
+- `nox.os.write_stdout` / `nox.os.write_stderr` (ham, sıralı, ikili güvenli) ve `nox.os.executable_path()`.
+- Selfhost Aşama 5.0: `zig build nightly` `zig-out/bin/noxc-nox` üretir (Nox ile yazılmış sürücü; şimdilik yardım, sürüm ve global bayraklar). `scripts/cli_diff.py` (noxc ↔ noxc-nox CLI paritesi), `scripts/cli_mutants.py`, CLI testlerinde `NOXC_BIN`.
+
 ## [2.2.184] - 2026-12-04
 
 ### Değişenler

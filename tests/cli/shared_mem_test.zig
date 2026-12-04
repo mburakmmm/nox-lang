@@ -9,6 +9,7 @@
 //! çağrısıyla (biri YAZAR biri OKUR) çalıştırılır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn hostPid() u32 {
@@ -17,7 +18,7 @@ fn hostPid() u32 {
 }
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 test "nox.sharedmem: iki BAGIMSIZ noxc run process'i AYNI isimli paylasimli bellek bolgesini gorur" {

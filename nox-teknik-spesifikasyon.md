@@ -30875,3 +30875,10 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 ### 3.616 v2.2.184 — selfhost Aşama 4.13: noxc-nightly varsayılan Nox kod üreteci (2026-12-04)
 - **Dil davranışı değişmedi.** `noxc-nightly` bayraksız çağrıldığında denetleyici (`--checker nox`) ve kod üreteci (`--codegen nox`) Nox bileşenleridir. `--codegen` açıkça verilmezse kod üreteci denetleyiciyi izler: `--checker zig` → Zig kod üreteci (K1 kuralı: Zig denetleyici + Nox kod üreteci birleşimi hata verir). `--codegen zig` Zig kod üretecini seçer. Üretilen IR Zig kod üreteciyle bayt-birebir (4.11/4.12 parite kapıları), dolayısıyla çalışan programın davranışı ve performansı aynıdır.
 - Normal `noxc` Zig ön yüzüyle kalır; Zig ön yüzünün emekliye ayrılması Aşama 6 (sabit nokta/bootstrap) sonrasına ayrı bir karardır.
+
+### 3.617 v2.2.185 — selfhost Aşama 5.0: `noxc-nox` sürücü altyapısı (2026-12-04)
+- **Dil değişmedi; stdlib genişledi.** `nox.os.write_stdout(s)` / `write_stderr(s)`: ham, tamponsuz, ikili güvenli yazım (önce `print` tamponu boşaltılır, sıra korunur; hata `OsError`). Nox'ta ilk kez stderr'e yazma ilkeli. `nox.os.executable_path()`: çalışan ikilinin mutlak yolu (belirlenemezse `""`). Runtime: `nox_os_write_fd_raw`, `nox_os_executable_path_raw`.
+- `zig build nightly` ek olarak `zig-out/bin/noxc-nox` üretir: `main`i Nox'ta (`selfhost/driver.nox`) olan bağımsız ikili, stage0 `noxc build` ile derlenir (K1). 5.0'da yardım, sürüm (`--build-info` dahil), global ön geçiş (`--deny-capability`, `--vfs-dir`, `--frontend/--checker/--codegen`) ve yardım-alabilen alt komutlarda `--help` Zig `noxc` ile birebir; diğer komutlar sonraki dilimlerde.
+- Nightly seçicileri `noxc-nox`ta: `nox` etkisiz kabul edilir, `zig` açık hatayla (çıkış 1) reddedilir. `bindgen`/`tokens`/`ast` `noxc-nox`ta yoktur (K3/K5).
+- Kapılar: `scripts/cli_diff.py` (`tests/cli/cli_corpus.txt`; stdout/stderr/çıkış kodu/dosya hash'i, `@pty` ile renkli stderr yolu), `scripts/cli_mutants.py`. CLI testleri `NOXC_BIN` ile ikili seçebilir (K6, `tests/cli/noxc_bin.zig`).
+

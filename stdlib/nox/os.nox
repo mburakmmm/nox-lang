@@ -22,6 +22,9 @@ extern def nox_os_exit_raw(code: int) -> None from "zig-out/lib/noxrt.o"
 extern def nox_os_set_var_raw(name: str, value: str) -> None from "zig-out/lib/noxrt.o"
 extern def nox_os_environ_raw() -> list[str] from "zig-out/lib/noxrt.o" with_rt
 extern def nox_os_current_dir_raw() -> str from "zig-out/lib/noxrt.o" with_rt
+# Selfhost Aşama 5.0.
+extern def nox_os_write_fd_raw(fd: int, s: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_os_executable_path_raw() -> str from "zig-out/lib/noxrt.o" with_rt
 
 def arg_count() -> int:
     return nox_os_arg_count_raw()
@@ -53,6 +56,19 @@ def environ() -> dict[str, str]:
         if eq > 0:
             out[entry[0:eq]] = entry[eq + 1:len(entry)]
     return out
+
+# Ham (tamponsuz, ikili güvenli) stdout/stderr yazımı. `print`in tamponu önce boşaltılır, sıra korunur. Yazılamazsa `OsError`.
+def write_stdout(s: str) -> None:
+    if nox_os_write_fd_raw(1, s) != 0:
+        raise OsError("cannot write to stdout")
+
+def write_stderr(s: str) -> None:
+    if nox_os_write_fd_raw(2, s) != 0:
+        raise OsError("cannot write to stderr")
+
+# Çalışan ikilinin mutlak yolu; belirlenemezse (wasm, çekirdek, işletim sistemi hatası) boş dize.
+def executable_path() -> str:
+    return nox_os_executable_path_raw()
 
 def env_names() -> list[str]:
     names: list[str] = []

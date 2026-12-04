@@ -2,13 +2,14 @@
 //! AUTH/ACL, kopan bağlantı + `reconnect`. `redis-server`/python3 yoksa atlanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "redis: komutlar, Streams, betik, AUTH/ACL ve reconnect gercek sunucuda" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/redis_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/redis_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);

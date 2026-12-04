@@ -43,3 +43,7 @@ Plan ve takip listesi: `project/noxc-nightly-selfhost-plani-2026-11.md`. Bu dizi
 
 `codegen.nox` ÜRETİLMİŞTİR (Aşama 4.0+; kaynak `codegen.nox.in`, aynı üretici): Nox kod üreteci (QBE + LLVM, tek `qbe*` dikişi). Nox denetleyicisinin süreç içi durumunu (`ck_current()`, `loaded_ast()`) okur; `noxc-nightly --codegen nox` ile seçilir, kapsam dışı modül bütünüyle Zig codegen'e düşer. Doğrulama: `noxc-nightly cg-diff ir|snap|explain [--per-fn] <dosya...>`, `sh scripts/cg_regress.sh [--quick]`; durum ve sıradaki dilim `project/selfhost-codegen-devir-notu.md`.
 
+
+## Aşama 5 (sürücü: `noxc-nox`)
+
+`driver.nox` ELLE yazılmıştır (üretilmiş değil): `main`i Nox'ta olan bağımsız derleyici sürücüsü. `zig build nightly` onu stage0 `noxc build` ile (`--selfhost-obj` OLMADAN) `zig-out/bin/noxc-nox`a derler; Zig köprüsü kullanılmaz. `build_info.nox` aynı adımda üretilir ve git'e girmez (sürüm/commit/hedef/kip). Referans `compiler/main.zig`: her taşınan komut bayrakları, stdout/stderr ve çıkış koduyla birebir olmalıdır. Doğrulama: `python3 scripts/cli_diff.py [--only <komut>]` (korpus `tests/cli/cli_corpus.txt`, bilinçli farklar `@nox-only`), `python3 scripts/cli_mutants.py`, `NOXC_BIN=zig-out/bin/noxc-nox` ile `tests/cli`. Plan: `project/selfhost-asama5-plani-2026-12-04.md`, matris: `project/selfhost-asama5-matris-2026-12-04.md`.

@@ -3,6 +3,7 @@
 //! Linux/Windows çapraz paylaşımlı kütüphane yalnız `zig` ve çapraz runtime nesneleri kuruluysa denenir (ELF bağlayıcısı PIC olmayan nesneyi reddeder).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 const Source =
@@ -43,7 +44,7 @@ test "desktop --emit-obj produces a relocatable object without main" {
     defer gpa.free(src);
     const obj = try std.fmt.allocPrint(gpa, "{s}/prog.o", .{dir});
     defer gpa.free(obj);
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "-o", obj, src });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "-o", obj, src });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(built));
@@ -69,7 +70,7 @@ test "desktop --emit-static-lib packs the runtime and --emit-shared-lib links" {
 
     const archive = try std.fmt.allocPrint(gpa, "{s}/libprog.a", .{dir});
     defer gpa.free(archive);
-    const a = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-static-lib", "-o", archive, src });
+    const a = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-static-lib", "-o", archive, src });
     defer gpa.free(a.stdout);
     defer gpa.free(a.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(a));
@@ -78,7 +79,7 @@ test "desktop --emit-static-lib packs the runtime and --emit-shared-lib links" {
 
     const shared = try std.fmt.allocPrint(gpa, "{s}/libprog.{s}", .{ dir, if (builtin.os.tag == .macos) "dylib" else "so" });
     defer gpa.free(shared);
-    const s = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-shared-lib", "-o", shared, src });
+    const s = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-shared-lib", "-o", shared, src });
     defer gpa.free(s.stdout);
     defer gpa.free(s.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(s));
@@ -95,7 +96,7 @@ test "desktop library emit rejects the qbe backend with a clear message" {
     const dir = try workDir(io, &tmp, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/prog.nox", .{dir});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "qbe", "--emit-obj", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "qbe", "--emit-obj", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expect(exitCode(r) != 0);
@@ -116,7 +117,7 @@ test "cross --emit-shared-lib links a PIC runtime for linux-x64 and linux-arm64"
     for ([_][]const u8{ "linux-x64", "linux-arm64" }) |t| {
         const out = try std.fmt.allocPrint(gpa, "{s}/lib_{s}.so", .{ dir, t });
         defer gpa.free(out);
-        const r = run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-shared-lib", "--target", t, "-o", out, src }) catch return; // zig yoksa atla
+        const r = run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-shared-lib", "--target", t, "-o", out, src }) catch return; // zig yoksa atla
         defer gpa.free(r.stdout);
         defer gpa.free(r.stderr);
         try std.testing.expectEqual(@as(u8, 0), exitCode(r));

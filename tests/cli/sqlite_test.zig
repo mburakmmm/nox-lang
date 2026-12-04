@@ -10,10 +10,11 @@
 //! gerçek `noxc`yi çağırır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 /// Nox dize literali `\n` `\t` `\r` çözer. Windows yolu `D:\a\nox-lang\...`

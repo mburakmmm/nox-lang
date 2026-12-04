@@ -2,6 +2,7 @@
 //! yetenek onayı, kayıtlı-işlev ↔ manifest çapraz doğrulaması, native hata, iş parçacığı olayı ve `nox_plugin_shutdown_v1` doğrulanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "Plugin API v1: manifest, imza denetimi, yetenek onayi, shutdown" {
@@ -160,7 +161,7 @@ test "Plugin API v1: manifest, imza denetimi, yetenek onayi, shutdown" {
     for ([_][]const u8{ "llvm", "qbe" }) |backend| {
         tmp.dir.deleteFile(io, "marker.txt") catch {};
         const result = try std.process.run(gpa, io, .{
-            .argv = &.{ "zig-out/bin/noxc", "run", "--backend", backend, nox_path },
+            .argv = &.{ noxc_bin.rel(), "run", "--backend", backend, nox_path },
             .environ_map = &env_map,
         });
         defer gpa.free(result.stdout);
@@ -244,7 +245,7 @@ test "Plugin API: manifest list ve dict donus turlerini denetler" {
     try tmp.dir.writeFile(io, .{ .sub_path = "prog.nox", .data = source });
 
     const result = try std.process.run(gpa, io, .{
-        .argv = &.{ "zig-out/bin/noxc", "run", nox_path },
+        .argv = &.{ noxc_bin.rel(), "run", nox_path },
     });
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);

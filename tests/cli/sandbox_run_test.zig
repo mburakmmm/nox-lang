@@ -2,6 +2,7 @@
 //! `sandbox-exec` ile çalışır; diğer platformlarda atlanır (Linux `bwrap` birim testleri `compiler/sandbox.zig`dedir).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 const Source =
@@ -52,13 +53,13 @@ test "sandbox ev dizinine yazmayı ve ağı reddeder, sandbox'sız program yazar
     defer gpa.free(probe);
     defer std.Io.Dir.cwd().deleteFile(io, probe) catch {};
 
-    const sandboxed = try runNoxc(gpa, io, &.{ "zig-out/bin/noxc", "run", "--sandbox", src }, probe);
+    const sandboxed = try runNoxc(gpa, io, &.{ noxc_bin.rel(), "run", "--sandbox", src }, probe);
     defer gpa.free(sandboxed.stdout);
     defer gpa.free(sandboxed.stderr);
     try std.testing.expectEqualStrings("yazilamadi\nag kapali\n", sandboxed.stdout);
     std.Io.Dir.cwd().access(io, probe, .{}) catch {
         // beklenen: dosya oluşmadı
-        const plain = try runNoxc(gpa, io, &.{ "zig-out/bin/noxc", "run", src }, probe);
+        const plain = try runNoxc(gpa, io, &.{ noxc_bin.rel(), "run", src }, probe);
         defer gpa.free(plain.stdout);
         defer gpa.free(plain.stderr);
         try std.testing.expect(std.mem.startsWith(u8, plain.stdout, "yazildi\n"));
@@ -70,7 +71,7 @@ test "sandbox ev dizinine yazmayı ve ağı reddeder, sandbox'sız program yazar
 test "sandbox bayrakları --sandbox olmadan reddedilir" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try std.process.run(gpa, io, .{ .argv = &.{ "zig-out/bin/noxc", "run", "--allow-net", "x.nox" } });
+    const r = try std.process.run(gpa, io, .{ .argv = &.{ noxc_bin.rel(), "run", "--allow-net", "x.nox" } });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expect(r.term == .exited and r.term.exited != 0);

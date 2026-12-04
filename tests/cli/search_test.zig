@@ -3,10 +3,11 @@
 //! `zig-out/bin/noxc`yi GERÇEK bir alt süreç olarak çalıştırarak — doğrular.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const sys = @import("sys_compat");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 const FIXTURE_INDEX =

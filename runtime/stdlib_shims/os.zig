@@ -27,6 +27,8 @@ const free_env = wasm_host.is_freestanding_wasm or http_client.bare_kernel;
 const dupeToNoxStr = http_client.dupeToNoxStr;
 const arc = @import("../alloc/arc.zig");
 const abi_layout = @import("abi_layout");
+const str_mod = @import("../str.zig");
+const stdout_flush = @import("../stdout_flush.zig");
 
 var g_argc: i64 = 0;
 var g_argv: ?[*]const ?[*:0]const u8 = null;
@@ -204,6 +206,68 @@ export fn nox_os_current_dir_raw(rt: ?*anyopaque) callconv(.c) ?[*:0]u8 {
     const result = std.c.getcwd(&buf, buf.len) orelse return dupeToNoxStr(rt, "");
     const z: [*:0]u8 = @ptrCast(result);
     return dupeToNoxStr(rt, std.mem.span(z));
+}
+
+/// Selfhost Aşama 5.0: `nox.os.write_stdout/write_stderr` — ham (tamponsuz, ikili güvenli) yazım. `print` tamponlu stdout'a yazar; sırayı korumak için
+/// önce o boşaltılır (`nox.terminal.write_raw` ile aynı kural). `fd` yalnız 1 ya da 2. Başarı 0, hata -1. Çıplak çekirdekte (`bare_kernel`) desteklenmez (-1).
+export fn nox_os_write_fd_raw(fd: i64, s: ?[*:0]const u8) callconv(.c) i64 {
+    if (fd != 1 and fd != 2) return -1;
+    const p = s orelse return 0;
+    var bytes: []const u8 = str_mod.nox_str_slice(p);
+    if (comptime http_client.bare_kernel) return -1;
+    if (comptime wasm_host.is_freestanding_wasm) {
+        _ = wasm_host.write(@intCast(fd), bytes.ptr, bytes.len);
+        return 0;
+    }
+    stdout_flush.flushStdout();
+    if (comptime builtin.os.tag == .windows) {
+        const crt = struct {
+            extern "c" fn _write(f: c_int, buf: [*]const u8, n: c_uint) c_int;
+        };
+        while (bytes.len > 0) {
+            const chunk: c_uint = @intCast(@min(bytes.len, 1 << 30));
+            const w = crt._write(@intCast(fd), bytes.ptr, chunk);
+            if (w <= 0) return -1;
+            bytes = bytes[@intCast(w)..];
+        }
+        return 0;
+    }
+    while (bytes.len > 0) {
+        const w = std.c.write(@intCast(fd), bytes.ptr, bytes.len);
+        if (w < 0) {
+            if (std.posix.errno(w) == .INTR) continue;
+            return -1;
+        }
+        bytes = bytes[@intCast(w)..];
+    }
+    return 0;
+}
+
+/// Selfhost Aşama 5.0: `nox.os.executable_path()` — çalışan ikilinin mutlak yolu (`noxc`nin `resolveResourceDirs`/`toolchainStamp` girdisi).
+/// Bulunamazsa (wasm/çekirdek ya da işletim sistemi hatası) boş dize.
+export fn nox_os_executable_path_raw(rt: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    if (comptime free_env or builtin.os.tag == .wasi) return dupeToNoxStr(rt, "");
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = std.process.executablePath(std.Io.Threaded.global_single_threaded.io(), &buf) catch return dupeToNoxStr(rt, "");
+    return dupeToNoxStr(rt, buf[0..n]);
+}
+
+test "nox_os_executable_path_raw mutlak ve var olan bir yol doner" {
+    if (comptime free_env or builtin.os.tag == .wasi) return error.SkipZigTest;
+    const asap = @import("../alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const p = nox_os_executable_path_raw(rt) orelse return error.Failed;
+    defer str_mod.nox_str_release(rt, p);
+    const slice = std.mem.sliceTo(p, 0);
+    try std.testing.expect(slice.len > 0);
+    try std.testing.expect(std.fs.path.isAbsolute(slice));
+}
+
+test "nox_os_write_fd_raw gecersiz fd'yi reddeder" {
+    try std.testing.expectEqual(@as(i64, -1), nox_os_write_fd_raw(0, "x"));
+    try std.testing.expectEqual(@as(i64, -1), nox_os_write_fd_raw(3, "x"));
+    try std.testing.expectEqual(@as(i64, 0), nox_os_write_fd_raw(1, null));
 }
 
 test "Faz III.5: nox_os_set_var_raw ortam degiskenini gercekten ayarlar" {

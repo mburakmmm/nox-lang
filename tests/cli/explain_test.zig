@@ -5,9 +5,10 @@
 //! senaryo BİR (verdict, gerekçe metni) çiftini KANITLAR.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 fn writeTempSource(gpa: std.mem.Allocator, io: std.Io, source: []const u8, tmp: *std.testing.TmpDir) ![]const u8 {

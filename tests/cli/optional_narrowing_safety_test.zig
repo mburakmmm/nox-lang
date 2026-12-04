@@ -1,6 +1,7 @@
 //! R1-P0.3/P0.4/P0.5 (GPT-6 sağlamlaştırma raporu): Optional özellik-yolu daraltması takma ad, yan etkili bileşik koşul ve kullanıcı dunder'ı karşısında güvenli olmalı
 //! (önceden `alias.left = None` / `n.left != None and clear(n)` sonrası `n.left.value` KABUL edilip program None üzerinden çöküyordu). Geçerli kalıplar reddedilmemeli.
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 const prelude =
     \\class Node:
@@ -34,7 +35,7 @@ fn check(a: std.mem.Allocator, io: std.Io, body: []const u8) !struct { ok: bool,
     const dir = buf[0..try tmp.dir.realPath(io, &buf)];
     const path = try std.fmt.allocPrint(a, "{s}/m.nox", .{dir});
     defer a.free(path);
-    const r = try std.process.run(a, io, .{ .argv = &.{ "zig-out/bin/noxc", "check", path } });
+    const r = try std.process.run(a, io, .{ .argv = &.{ noxc_bin.rel(), "check", path } });
     a.free(r.stdout);
     return .{ .ok = r.term == .exited and r.term.exited == 0, .stderr = r.stderr };
 }

@@ -2,6 +2,7 @@
 //! Tipler checker'dan gelir (`int`, `str` ...), docstring ilk dize deyimidir, `thread_policy` `@export("...")` ilk argümanıdır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 const Source =
@@ -38,7 +39,7 @@ test "expand --json emits schema v1 metadata for @export functions only" {
     const len = try tmp.dir.realPath(io, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/fm.nox", .{buf[0..len]});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "fastmath", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "fastmath", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -95,7 +96,7 @@ test "expand --json uses canonical surface spelling for tuple/containers and emi
     const len = try tmp.dir.realPath(io, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/canon.nox", .{buf[0..len]});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "canon", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "canon", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -138,7 +139,7 @@ test "expand --json fails on a type error without emitting JSON" {
     const len = try tmp.dir.realPath(io, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/bad.nox", .{buf[0..len]});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expect(exitCode(r) != 0);
@@ -207,7 +208,7 @@ test "expand --json (UR-009) emits class, method kinds, properties and exception
     const len = try tmp.dir.realPath(io, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/cl.nox", .{buf[0..len]});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "fastmath", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "fastmath", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     if (exitCode(r) != 0) std.debug.print("{s}\n", .{r.stderr});
@@ -268,7 +269,7 @@ test "expand --json (UR-010) reports HostObject as external_ref" {
     if (builtin.os.tag == .windows) return;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "cb", "tests/compat/host_abi/callbacks.nox" });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "cb", "tests/compat/host_abi/callbacks.nox" });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -298,7 +299,7 @@ test "expand --json (UR-011) reports is_async for functions and methods" {
     if (builtin.os.tag == .windows) return;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "tk", "tests/compat/host_abi/tasks.nox" });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "tk", "tests/compat/host_abi/tasks.nox" });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -325,7 +326,7 @@ test "expand --json (UR-014) reports a b\"...\" default as hex" {
     if (builtin.os.tag == .windows) return;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--json", "--module", "bd", "tests/compat/host_abi/bytes_default.nox" });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--json", "--module", "bd", "tests/compat/host_abi/bytes_default.nox" });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -351,7 +352,7 @@ test "expand --public-api --json: paket dizini, parametre türleri, uyumluluk ko
     if (builtin.os.tag == .windows) return;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--json", "--specialize", "first_of[float]=first_f", "tests/compat/host_abi/public" });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--public-api", "--json", "--specialize", "first_of[float]=first_f", "tests/compat/host_abi/public" });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     if (exitCode(r) != 0) std.debug.print("noxc: {s}\n", .{r.stderr});
@@ -406,7 +407,7 @@ test "expand --public-api --json: süreç-geneli stdlib içe aktaran modül subi
     const len = try tmp.dir.realPath(io, &buf);
     const src = try std.fmt.allocPrint(gpa, "{s}/net.nox", .{buf[0..len]});
     defer gpa.free(src);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--json", src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--public-api", "--json", src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(r));
@@ -422,7 +423,7 @@ test "expand --public-api --host-abi --json: --export-public dönüşümünün e
     if (builtin.os.tag == .windows) return;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "expand", "--public-api", "--host-abi", "--json", "--export-modules", "errors", "--specialize", "Box[float]=FloatBox", "--module-name", "pub", "tests/compat/host_abi/public/lib.nox" });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "expand", "--public-api", "--host-abi", "--json", "--export-modules", "errors", "--specialize", "Box[float]=FloatBox", "--module-name", "pub", "tests/compat/host_abi/public/lib.nox" });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     if (exitCode(r) != 0) std.debug.print("noxc: {s}\n", .{r.stderr});

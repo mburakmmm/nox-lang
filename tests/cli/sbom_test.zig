@@ -1,9 +1,10 @@
 //! `noxc sbom` (TODO 7.4 S1): CycloneDX 1.5 çıktısı geçerli, deterministik, native işaretleri doğru; saf Nox projesi native=false.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn runSbom(a: std.mem.Allocator, io: std.Io, dir: []const u8) ![]u8 {
-    const r = try std.process.run(a, io, .{ .argv = &.{ "zig-out/bin/noxc", "sbom", dir } });
+    const r = try std.process.run(a, io, .{ .argv = &.{ noxc_bin.rel(), "sbom", dir } });
     defer a.free(r.stderr);
     if (r.term != .exited or r.term.exited != 0) {
         std.debug.print("noxc sbom basarisiz: {s}\n", .{r.stderr});

@@ -1,0 +1,90 @@
+# Selfhost Aşama 5: Sürücü ve araçlar Nox'ta (plan, 2026-12-04)
+
+Üst plan: `project/noxc-nightly-selfhost-plani-2026-11.md` §8. Önceki aşama: Aşama 4 TAMAM (v2.2.184). Sıra (kullanıcı, 2026-12-04): **5 → 6 → 7**.
+Değişmez kural: tam geçiş. Taşınan her komut, Zig karşılığının tüm bayraklarını, çıktılarını, hata iletilerini ve çıkış kodlarını eksiksiz karşılar. Kısmi geçiş yapılmaz, Zig'e geçici dayanak da bırakılmaz.
+
+## 0. Hedef ve ürün
+
+- **Çıktı:** `noxc-nox`. `main`i Nox'ta yazılmış, bağımsız bir derleyici ikilisi. Stage0 (`noxc`, Zig) onu **normal `noxc build`** ile derler (`--selfhost-obj` kullanılmaz), ardından önceden derlenmiş `noxrt.o` ile bağlanır. Aşama 6'da bu ikili stage1 olur.
+- **Hat tamamen Nox'ta:** dosya okuma → modül yükleme → Nox parser → Nox denetleyici → Nox kod üreteci → `.ssa`/`.ll` → `qbe`/`clang`/`cc` (`nox.process`) → bağlama. Zig köprüsü (`selfhost_glue.zig`, `selfhost_ck_bridge.zig`, düz AST serileştirmesi) bu yolda **kullanılmaz**.
+- **Referans:** `noxc` (Zig) ve `noxc-nightly`. Bunlar parite kapısının karşı tarafı olarak kalır. Zig ön yüzü Aşama 6'dan sonra emekliye ayrılabilir (ayrı karar).
+
+## 1. Envanter (Zig, taşınacak yüzey)
+
+| Bileşen | Zig dosyası | Satır | Not |
+|---|---|---|---|
+| CLI ayrıştırma + komutlar | `compiler/main.zig` | 7184 | nightly/selfhost geliştirme komutları hariç ~5.5k |
+| Modül yükleme | `compiler/module_loader.zig` | 1128 | import çözümleme, paket yolu, `__all__` |
+| Proje / manifest | `compiler/project.zig` | 388 | `nox.json` |
+| Paket sistemi | `compiler/pkg/*.zig` (15 dosya) | 3417 | fetch/index/registry/auth/credentials/install/run_cache/cache_prune/progress/source_kind |
+| İmza/SBOM/yükseltme | `pkg/signing`, `attest`, `sbom`, `upgrade` | ~1250 | `pkg/*` içinde |
+| Yardımcılar | `public_api` 662, `host_adapt` 731, `qbe_target` 267, `syntax_report` 177, `frontend` 146, `wasm_compiler` 195, `wasm_link` 108, `sandbox` 115, `effect_graph` 74, `report_sink` 39 | ~2.5k | |
+| **Toplam** | | **~15k** | tahmin ~17–19k Nox satırı |
+
+Komutlar (`cmd*`): build, run, test, check, fmt, explain, expand, public-api, version/help, init, fetch, update, add, delete, install, uninstall, list, refresh, cache, search, publish, login, logout, whoami, upgrade, sbom, sign (+ keygen/trust/revoke/verify/lock/register alt komutları).
+**Kapsam dışı:** `lsp_main`/`lsp_nav` (2.4k) ve `bindgen` (2.4k), öneri K3. Selfhost geliştirme komutları (`tokens`, `ast*`, `parse-nox`, `*-diff`, `*-bench`, `selfhost-*`) da kapsam dışı, öneri K5.
+
+## 2. Kararlar `[K]`
+
+**Karar (kullanıcı, 2026-12-04): K1–K6'nın tümü önerildiği gibi onaylandı.** Bağımsız `noxc-nox`; köprüsüz hat; LSP/bindgen Zig'de (7.6); `build.nox` 5.1–5.5 sonrası ayrı tur; geliştirme komutları kapsam dışı (7.4); `NOXC_BIN` eklenir (varsayılan `zig-out/bin/noxc`).
+
+- **K1 Ürün şekli:** bağımsız `noxc-nox` (öneri), yoksa Zig `main` + Nox komut katmanı.
+- **K2 Köprüsüz hat:** Nox parser'ın AST'si denetleyiciye ve kod üretecine doğrudan, bellek içinde verilir. Düz AST serileştirmesi bu yolda kalkar (öneri: evet). Nightly köprüsü parite aracı olarak kalır.
+- **K3 LSP/bindgen:** Zig'de kalır. Kararı Aşama 7.6'ya ertelenir (öneri: evet).
+- **K4 `build.nox` (5.6, ayrı tasarım K1–K5):** Aşama 5'in sonunda mı yapılsın, yoksa Aşama 6'dan sonra mı (6.6 ona bağlı)? Öneri: 5.1–5.5 bitince ayrı tur. Bu sıra Aşama 6'yı bekletmez.
+- **K5 Geliştirme komutları** (`cg-diff`/`ck-diff`/bench): `noxc-nox`a girmez, Aşama 7.4'te yeniden ele alınır.
+- **K6 CLI test koşucusu:** `tests/cli/*.zig` (48 dosya) `zig-out/bin/noxc` yolunu sabit kullanıyor. `NOXC_BIN` ortam değişkeniyle ikili seçilebilsin mi (öneri: evet; varsayılan değişmez)?
+
+## 3. Dilimler
+
+Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parite → fikstür/mutant → regress → test-fast → belge → yayın).
+
+- **5.0 Altyapı:** [x] v2.2.185 (cli_diff 58 çağrı 0 fark, mutant 24/24; stdlib: `nox.os.write_stdout/write_stderr/executable_path`)
+  - `selfhost/driver.nox.in` iskeleti (`main`, argüman ayrıştırma, `version`/`help` birebir).
+  - `zig build nightly` ek olarak `zig-out/bin/noxc-nox` üretir.
+  - **`scripts/cli_diff.py`:** komut korpusu (`tests/cli/cli_corpus.txt`), `noxc` ↔ `noxc-nox` karşılaştırması: stdout, stderr, çıkış kodu, üretilen dosyaların hash'i.
+  - K6 ortam değişkeni.
+  - Komut × bayrak matrisi belgesi (bu plana ek): `project/selfhost-asama5-matris-2026-12-04.md` (stdlib eksik listesiyle birlikte).
+- **5.1a check:**
+  - Nox modül yükleyici (`module_loader` tam yüzeyi: göreli/paket/stdlib yolu, `__all__`, yeniden dışa aktarma, döngü tanısı).
+  - `project.zig` (`nox.json`).
+  - `noxc check` tüm bayraklarıyla (`--deny-capability`, hedef kuralları).
+  - Tanı çıktısı birebir: korpus 355+ tanı, `ck_deny_diff` matrisi `noxc-nox` ile.
+- **5.1b build/run (hosted):**
+  - `.ssa`/`.ll` yazma, `qbe`/`clang`/`cc` çağrısı, `noxrt.o` bağlama.
+  - `--backend`, `-o`, `--emit-*`, `--release`, run önbelleği (`pkg/run_cache`), `run` + `runAndWait` (çıkış kodu/sinyal aktarımı).
+  - Kapı: `cg_e2e.py` 675 golden program iki backend'de `noxc-nox` ile.
+- **5.1c Hedefler:**
+  - `--target` (masaüstü/mobil/wasm/freestanding), `--lib`/`--lib-split`/`--host-abi`, `-g`, sandbox (`sandbox.zig`), `wasm_link`/`wasm_compiler`, `host_adapt`, `qbe_target`.
+  - Kapı: `mobile_target_test`, `freestanding_build_test`, `host_abi_test`, `desktop_lib_emit_test`, `wasm*` testleri `NOXC_BIN=noxc-nox` ile.
+- **5.1d Araç komutları:**
+  - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
+  - Kapı: ilgili `tests/cli/*_test.zig`.
+- **5.2 Paket sistemi:**
+  - `fetch/update/add/delete/install/uninstall/list/refresh/cache/search/publish/login/logout/whoami`, kilit dosyası, kimlik bilgileri, ilerleme göstergesi.
+  - Kapı: `install_test`, `noxpkg_auth_smoke.py`, yerel kayıt sunucusuna karşı uçtan uca.
+- **5.3 Yükseltme/imza/SBOM:**
+  - `upgrade` ve `sign` (keygen/trust/revoke/verify), `sbom`, `attest`.
+  - ed25519/sha256 için `nox.crypto`/`nox.ed25519` kullanılır. İmza çıktısı Zig'le bayt-birebir olmalı.
+- **5.5 CLI davranış paritesi:**
+  - `tests/cli/*` (48 dosya, LSP/bindgen hariç) `NOXC_BIN=noxc-nox` ile yeşil.
+  - `cli_diff.py` tam korpus 0 fark.
+  - Yardım ekranları, hata iletileri ve çıkış kodları birebir.
+- **5.7 Perf + bellek kapanışı:**
+  - `noxc-nox build` uçtan uca süre ≤ 2× `noxc` (ReleaseFast; C/qbe süresi dahil). RSS ≤ 2×.
+  - `NOX_RC_STATS=1` ile sızıntı yok.
+- **5.8 Belge:** spec, CHANGELOG, `selfhost/README.md`, nightly planında §8 [x].
+- **5.6 `build.nox`:** K4 kararına göre ayrı tur.
+
+## 4. Kapılar (her dilimde)
+
+- `python3 scripts/cli_diff.py [--only <komut>]`: 0 fark (stdout/stderr/çıkış/dosya hash).
+- Var olan kapılar korunur: `cg_regress`, `ck_regress`, `ck_deny_diff`, `selfhost_fixpoint.sh`, `cg_eco.sh`, `cg_e2e.py`, test-fast, precheck.
+- Yeni Nox kodu: fikstür + mutant (`scripts/cg_mutants.py` modeli; sürücü için `cli_mutants`) ve sızıntı sayacı.
+
+## 5. Riskler
+
+- **Süreç/IO yüzeyi:** `nox.process`/`nox.fs`/`nox.os`ta Zig'in kullandığı bir çağrı eksikse (sinyal aktarımı, ortam, `exec`, kalıcı dosya izinleri), stdlib önce Zig'de genişletilir, sonra kullanılır. Eksikler 5.0'da listelenir.
+- **Ağ:** paket komutları `nox.http`/`nox.tls` ister. TLS ve vekil sunucu davranışı Zig `std.http` ile aynı olmalı.
+- **Bellek:** sürücü tek seferlik çalışır. Arena kullanımı serbesttir, yine de sızıntı sayacı sıfır olmalıdır.
+- **Derleme süresi:** `noxc-nox`un kendisi ~65k satır Nox. Stage0 ile derleme süresi ölçülür (Aşama 6 bütçesi).

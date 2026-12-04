@@ -3,10 +3,11 @@
 //! varsa üretilir ve 16 KiB hizası ölçülür.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 const Source =

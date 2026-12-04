@@ -2,13 +2,14 @@
 //! 2 MB yanıt), bilinmeyen metot; iki arka uç. `python3` ya da `grpcio` yoksa atlanır (CI'da `pip install grpcio` ile çalışır).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "grpc: unary, akis, hata, ust veri ve akis denetimi gercek sunucuda" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/grpc_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/grpc_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);
@@ -22,7 +23,7 @@ test "grpc_server: unary, akislar, hata durumu ve buyuk mesajlar grpcio istemcis
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/grpc_server_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/grpc_server_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);

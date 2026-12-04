@@ -4,10 +4,11 @@
 //! süreciyle doğrulanır (`profile_test.zig`nin AYNI deseni): hangi ara dosyanın üretildiği backend'i ayırt eder.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 const Probe = struct {

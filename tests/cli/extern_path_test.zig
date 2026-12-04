@@ -3,6 +3,7 @@
 //! Native nesne `zig cc -c` ile üretilir (`zig` yoksa test atlanır). `$NOX_HOME` yalıtılır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn absPath(io: std.Io, dir: std.Io.Dir, buf: []u8) ![]const u8 {
@@ -42,7 +43,7 @@ fn setup(a: std.mem.Allocator, io: std.Io, home: *std.testing.TmpDir, env: *std.
     var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     try env.put("NOX_HOME", try a.dupe(u8, try absPath(io, home.dir, &home_buf)));
     const cwd = try std.process.currentPathAlloc(io, a);
-    return .{ .a = a, .io = io, .noxc = try std.fmt.allocPrint(a, "{s}/zig-out/bin/noxc", .{cwd}), .env = env };
+    return .{ .a = a, .io = io, .noxc = try noxc_bin.abs(a, cwd), .env = env };
 }
 
 test "extern from: calisma dizininde yoksa proje kokunde bulunur (ornek klasorunden calistirma)" {

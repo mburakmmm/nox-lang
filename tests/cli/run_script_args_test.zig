@@ -3,6 +3,7 @@
 //! `$NOX_HOME`, `local_import_test.zig` ile aynı izolasyon desenidir.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn absPath(io: std.Io, dir: std.Io.Dir, buf: []u8) ![]const u8 {
@@ -18,7 +19,7 @@ const script_body =
 
 fn runNoxc(a: std.mem.Allocator, io: std.Io, env_map: *std.process.Environ.Map, argv: []const []const u8) !std.process.RunResult {
     var full: std.ArrayListUnmanaged([]const u8) = .empty;
-    try full.append(a, "zig-out/bin/noxc");
+    try full.append(a, noxc_bin.rel());
     try full.appendSlice(a, argv);
     return std.process.run(a, io, .{ .argv = full.items, .environ_map = env_map });
 }

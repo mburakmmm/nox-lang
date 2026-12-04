@@ -8,10 +8,11 @@
 //! disiplini, `compiler/pkg/fetch.zig`nin `fetchToCache`i).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 /// `noxcPath`in MUTLAK sürümü — `.cwd` İLE farklı bir çalışma dizininde
@@ -23,7 +24,7 @@ fn noxcPath() []const u8 {
 /// `ENOENT`-benzeri bir `processSpawnPosix` çökmesiyle KEŞFEDİLDİ).
 fn noxcAbsPath(io: std.Io, a: std.mem.Allocator) ![]const u8 {
     const cwd = try std.process.currentPathAlloc(io, a);
-    return std.fs.path.join(a, &.{ cwd, noxcPath() });
+    return noxc_bin.abs(a, cwd);
 }
 
 fn absPath(io: std.Io, dir: std.Io.Dir, buf: []u8) ![]const u8 {

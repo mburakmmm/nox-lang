@@ -2,9 +2,10 @@
 //! yönergesi yoktur; ad, `qbe` çıktısından sonra `.debug_str` bölümüne eklenir.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 test "noxc build -g --emit-asm: skaler yerel adi .s icinde" {

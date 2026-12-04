@@ -3,6 +3,7 @@
 //! `clang` ya da hazır `zig-out/lib/noxrt.o` yoksa atlanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 fn run(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) !std.process.RunResult {
@@ -33,7 +34,7 @@ test "host-abi: C ana makinesi nox_host.h ile Nox kütüphanesini çağırır" {
     const exe = try std.fmt.allocPrint(gpa, "{s}/host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "fm", "-o", obj, "tests/compat/host_abi/fm.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "fm", "-o", obj, "tests/compat/host_abi/fm.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     try std.testing.expectEqual(@as(u8, 0), exitCode(built));
@@ -68,7 +69,7 @@ test "host-abi: konteyner/Optional/tuple imzaları NoxHostValue ile geçer (UR-0
     const exe = try std.fmt.allocPrint(gpa, "{s}/ct_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "ct", "-o", obj, "tests/compat/host_abi/containers.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "ct", "-o", obj, "tests/compat/host_abi/containers.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -110,7 +111,7 @@ test "host-abi: konteyner içinde desteklenmeyen eleman tipleri açık iletiyle 
         defer gpa.free(src);
         const out = try std.fmt.allocPrint(gpa, "{s}/{s}.o", .{ buf[0..len], cs.name });
         defer gpa.free(out);
-        const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
+        const r = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
         defer gpa.free(r.stdout);
         defer gpa.free(r.stderr);
         try std.testing.expect(exitCode(r) != 0);
@@ -131,12 +132,12 @@ test "host-abi: desteklenmeyen imza ve eksik kütüphane bayrağı açık iletiy
     defer gpa.free(src);
     const out = try std.fmt.allocPrint(gpa, "{s}/bad.o", .{buf[0..len]});
     defer gpa.free(out);
-    const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
+    const r = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     try std.testing.expect(exitCode(r) != 0);
     try std.testing.expect(std.mem.indexOf(u8, r.stderr, "cannot cross the host ABI") != null);
-    const r2 = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--host-abi", src });
+    const r2 = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--host-abi", src });
     defer gpa.free(r2.stdout);
     defer gpa.free(r2.stderr);
     try std.testing.expect(exitCode(r2) != 0);
@@ -158,7 +159,7 @@ test "host-abi: iki bağımsız paylaşılan kütüphane aynı süreçte yaşar,
     var paths: [2][]u8 = undefined;
     for (libs, 0..) |mod, i| {
         paths[i] = try std.fmt.allocPrint(gpa, "{s}/lib{s}.{s}", .{ dir, mod, ext });
-        const b = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-shared-lib", "--host-abi", "--module-name", mod, "-o", paths[i], "tests/compat/host_abi/fm.nox" });
+        const b = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-shared-lib", "--host-abi", "--module-name", mod, "-o", paths[i], "tests/compat/host_abi/fm.nox" });
         defer gpa.free(b.stdout);
         defer gpa.free(b.stderr);
         try std.testing.expectEqual(@as(u8, 0), exitCode(b));
@@ -193,7 +194,7 @@ test "host-abi: @export class — kurucu/yöntem/özellik/statik/classmethod/dun
     const exe = try std.fmt.allocPrint(gpa, "{s}/cl_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "cl", "-o", obj, "tests/compat/host_abi/classes.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "cl", "-o", obj, "tests/compat/host_abi/classes.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -235,7 +236,7 @@ test "host-abi: @export class desteklenmeyen biçimler açık iletiyle reddedili
         defer gpa.free(src);
         const out = try std.fmt.allocPrint(gpa, "{s}/{s}.o", .{ buf[0..len], cs.name });
         defer gpa.free(out);
-        const r = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
+        const r = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "-o", out, src });
         defer gpa.free(r.stdout);
         defer gpa.free(r.stderr);
         try std.testing.expect(exitCode(r) != 0);
@@ -258,7 +259,7 @@ test "host-abi: HostObject geri çağrıları, yeniden giriş, host istisnası +
     const exe = try std.fmt.allocPrint(gpa, "{s}/cb_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "cb", "-o", obj, "tests/compat/host_abi/callbacks.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "cb", "-o", obj, "tests/compat/host_abi/callbacks.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -294,7 +295,7 @@ test "host-abi: @export async def — başlat/on_done/take_result/iptal/release/
     const exe = try std.fmt.allocPrint(gpa, "{s}/tk_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "tk", "-o", obj, "tests/compat/host_abi/tasks.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "tk", "-o", obj, "tests/compat/host_abi/tasks.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -330,7 +331,7 @@ test "host-abi: pinned buffer + TYPED_ARRAY zero-copy (UR-012)" {
     const exe = try std.fmt.allocPrint(gpa, "{s}/bf_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "bf", "-o", obj, "tests/compat/host_abi/buffers.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "bf", "-o", obj, "tests/compat/host_abi/buffers.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -366,7 +367,7 @@ test "host-abi: kurtarılabilir taşma + host ayırıcısı + yetenekler + bağl
     const exe = try std.fmt.allocPrint(gpa, "{s}/tr_host", .{dir});
     defer gpa.free(exe);
 
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "tr", "-o", obj, "tests/compat/host_abi/traps.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "tr", "-o", obj, "tests/compat/host_abi/traps.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});
@@ -409,7 +410,7 @@ test "host-abi: Windows DLL YALNIZCA nox_host_* sembollerini dışa açar (UR-01
     const len = try tmp.dir.realPath(io, &buf);
     const dll = try std.fmt.allocPrint(gpa, "{s}/fm.dll", .{buf[0..len]});
     defer gpa.free(dll);
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-shared-lib", "--host-abi", "--module-name", "fm", "--target", "windows-x64", "-o", dll, "tests/compat/host_abi/fm.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-shared-lib", "--host-abi", "--module-name", "fm", "--target", "windows-x64", "-o", dll, "tests/compat/host_abi/fm.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) return; // zig yok ya da hedef araç zinciri kurulu değil: atla
@@ -483,7 +484,7 @@ test "host-abi: @export içermeyen paket --export-public/--export-modules/--spec
     defer gpa.free(obj);
     const exe = try std.fmt.allocPrint(gpa, "{s}/pub_host", .{dir});
     defer gpa.free(exe);
-    const flags = [_][]const u8{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--export-modules", "errors", "--specialize", "first_of[float]=first_f", "--specialize", "Box[float]=FloatBox", "--specialize", "errors.pick[int]=pick_i", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" };
+    const flags = [_][]const u8{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--export-modules", "errors", "--specialize", "first_of[float]=first_f", "--specialize", "Box[float]=FloatBox", "--specialize", "errors.pick[int]=pick_i", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" };
     const built = try run(gpa, io, &flags);
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
@@ -509,18 +510,18 @@ test "host-abi: @export içermeyen paket --export-public/--export-modules/--spec
     try std.testing.expect(std.mem.indexOf(u8, r.stdout, "ALL OK") != null);
 
     // `--strict-export`: seçilmiş ama dışa açılamayan sembol derlemeyi durdurur; `--export-select` yalnız seçilenleri açar.
-    const strict = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    const strict = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-public", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
     defer gpa.free(strict.stdout);
     defer gpa.free(strict.stderr);
     try std.testing.expect(exitCode(strict) != 0);
     try std.testing.expect(std.mem.indexOf(u8, strict.stderr, "lib.many (function): VARARGS_UNSUPPORTED") != null);
-    const sel = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-select", "add,errors.tag", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    const sel = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--export-select", "add,errors.tag", "--strict-export", "--module-name", "pub", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
     defer gpa.free(sel.stdout);
     defer gpa.free(sel.stderr);
     if (exitCode(sel) != 0) std.debug.print("noxc: {s}\n", .{sel.stderr});
     try std.testing.expectEqual(@as(u8, 0), exitCode(sel));
     // `--export-public` olmadan `--host-abi` gerekliliği
-    const no_abi = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--export-public", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
+    const no_abi = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--export-public", "-o", obj, "tests/compat/host_abi/public/lib.nox" });
     defer gpa.free(no_abi.stdout);
     defer gpa.free(no_abi.stderr);
     try std.testing.expect(exitCode(no_abi) != 0);
@@ -561,7 +562,7 @@ test "host-abi: çalışma zamanı içi bellek yetersizliği süreci öldürmez 
     defer gpa.free(obj);
     const exe = try std.fmt.allocPrint(gpa, "{s}/om_host", .{dir});
     defer gpa.free(exe);
-    const built = try run(gpa, io, &.{ "zig-out/bin/noxc", "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "om", "-o", obj, "tests/compat/host_abi/oom.nox" });
+    const built = try run(gpa, io, &.{ noxc_bin.rel(), "build", "--backend", "llvm", "--emit-obj", "--host-abi", "--module-name", "om", "-o", obj, "tests/compat/host_abi/oom.nox" });
     defer gpa.free(built.stdout);
     defer gpa.free(built.stderr);
     if (exitCode(built) != 0) std.debug.print("noxc: {s}\n", .{built.stderr});

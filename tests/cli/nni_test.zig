@@ -3,6 +3,7 @@
 //! (tamsayı/ondalık/bool/dize argümanları, hata iletisi, bilinmeyen işlev, yerel iş parçacığından `post_event`).
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "NNI v1: gercek bir C eklentisi yuklenir, cagrilir, hata ve iplik olaylari calisir" {
@@ -89,7 +90,7 @@ test "NNI v1: gercek bir C eklentisi yuklenir, cagrilir, hata ve iplik olaylari 
         "42\n60\n3\n42.0\nmerhaba, dünya! (6 bayt)\nhata: fail: bilerek basarisiz\nhata: yok: no registered native function with that name\nbitti 30\nacilamadi\n";
     for ([_][]const u8{ "llvm", "qbe" }) |backend| {
         const result = try std.process.run(gpa, io, .{
-            .argv = &.{ "zig-out/bin/noxc", "run", "--backend", backend, nox_path },
+            .argv = &.{ noxc_bin.rel(), "run", "--backend", backend, nox_path },
         });
         defer gpa.free(result.stdout);
         defer gpa.free(result.stderr);
@@ -147,7 +148,7 @@ test "NNI v1 oneki: eski baslik yeni hostta skaler cagri yapar" {
     defer gpa.free(nox_path);
 
     const result = try std.process.run(gpa, io, .{
-        .argv = &.{ "zig-out/bin/noxc", "run", nox_path },
+        .argv = &.{ noxc_bin.rel(), "run", nox_path },
     });
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);

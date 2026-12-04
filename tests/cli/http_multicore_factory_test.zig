@@ -2,13 +2,14 @@
 //! çalışma zamanından closure geçirilemez). `scripts/http_factory_probe.py` iki arka uçta gerçek bir sunucu çalıştırır. python3 yoksa atlanır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const builtin = @import("builtin");
 
 test "serve_multicore: fabrika her worker'da bir kez cagrilir, durum worker'a ozeldir" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/http_factory_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/http_factory_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);
@@ -21,7 +22,7 @@ test "serve_multicore: configure(ip_family) IPv6 dual-stack ve yalnizca-IPv6" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     const r = std.process.run(std.testing.allocator, io, .{
-        .argv = &.{ "python3", "scripts/http_ipv6_probe.py", "zig-out/bin/noxc" },
+        .argv = &.{ "python3", "scripts/http_ipv6_probe.py", noxc_bin.rel() },
     }) catch return error.SkipZigTest; // python3 yok
     defer std.testing.allocator.free(r.stdout);
     defer std.testing.allocator.free(r.stderr);

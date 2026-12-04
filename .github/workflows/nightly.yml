@@ -54,6 +54,11 @@ jobs:
         run: ./zig-out/bin/noxc-nightly selfhost-info compiler/main.zig
       - name: "Farksal test koşucusu (Zig ↔ Nox: lexer, parser, biçimlendirici; depo + mutasyonlu girdiler)"
         run: zig build frontend-diff-test
+      # Selfhost Aşama 5: `noxc` ↔ `noxc-nox` (Nox sürücüsü) CLI paritesi: stdout/stderr/çıkış kodu/dosya hash'i (`tests/cli/cli_corpus.txt`).
+      - name: "CLI paritesi (noxc ↔ noxc-nox)"
+        run: |
+          python3 scripts/cli_diff.py --selftest
+          python3 scripts/cli_diff.py
       # R2-L (v2.2.56): kalıcı perf kapıları. v2.2.55/56 ölçümleri (992 KB korpus, ReleaseFast): lexer 0,63×, parse 0,80×, fmt 0,79× (Nox/Zig). Eşikler CI koşucusu gürültüsü için
       # bol paylı (ölçülenin ~1,6-2×'i) ama eski 3× bütçeden sıkıdır: bir tahsis/arena/algoritma gerilemesi (ör. bayt başına arena çifti = 1,9× lexer) kırmızı yapar.
       - name: Nox lexer/parse/fmt hız bütçesi (lexer ≤ 1,2×, parse ≤ 1,3×, fmt ≤ 1,3× Zig)

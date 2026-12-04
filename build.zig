@@ -837,6 +837,33 @@ pub fn build(b: *std.Build) void {
         nightly_step.dependOn(&b.addFail("noxc-nightly Windows'ta desteklenmiyor (bkz. project/nightly-dagitim-sozlesmesi-2026-11-24.md); kararlı noxc kullanın").step);
     } else {
         nightly_step.dependOn(&install_nightly.step);
+        // ---- noxc-nox (selfhost Aşama 5, K1: bağımsız ikili) ----
+        // `main`i Nox'ta (`selfhost/driver.nox`) olan derleyici. Stage0 `noxc` onu NORMAL `noxc build` ile derler (`--selfhost-obj` yok) ve `noxrt.o` ile bağlar.
+        // `selfhost/build_info.nox` (git'te değil) `noxc version --build-info` alanlarını taşır; Zig `cmdVersion` ile aynı değerler.
+        const usf_build_info = b.addUpdateSourceFiles();
+        usf_build_info.addBytesToSource(b.fmt(
+            \\# ÜRETİLMİŞ DOSYA (build.zig, `zig build nightly`): elle düzenlemeyin, git'e eklenmez.
+            \\def version() -> str:
+            \\    return "{s}"
+            \\
+            \\def commit() -> str:
+            \\    return "{s}"
+            \\
+            \\def zig() -> str:
+            \\    return "{s}"
+            \\
+            \\def target() -> str:
+            \\    return "{s}-{s}"
+            \\
+            \\def optimize() -> str:
+            \\    return "{s}"
+            \\
+        , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize) }), "selfhost/build_info.nox");
+        const noxc_nox_build = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", "noxc" }), "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
+        noxc_nox_build.has_side_effects = true; // girdisi tüm selfhost/ + stdlib; önbellek yerine stage0'ın kendi çalışma önbelleği kullanılır
+        noxc_nox_build.step.dependOn(&usf_build_info.step);
+        noxc_nox_build.step.dependOn(b.getInstallStep());
+        nightly_step.dependOn(&noxc_nox_build.step);
     }
 
     // noxc-nightly Aşama 0.6: farksal test koşucusu. `frontend-diff-test` koşucunun kendi sağlamlık denetimini (fark yakalama + küçültme) ve Zig↔Zig özdeşlik koşusunu çalıştırır; Nox bileşenleri

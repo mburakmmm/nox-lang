@@ -5,6 +5,7 @@
 //! negatif testler GERÇEK `noxc check`i alt süreç olarak çalıştırır.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 
 fn checkSource(io: std.Io, a: std.mem.Allocator, source: []const u8) !std.process.RunResult {
     var tmp = std.testing.tmpDir(.{});
@@ -14,7 +15,7 @@ fn checkSource(io: std.Io, a: std.mem.Allocator, source: []const u8) !std.proces
     const len = try tmp.dir.realPath(io, &buf);
     const dir_path = buf[0..len];
     const cwd = try std.process.currentPathAlloc(io, a);
-    const noxc = try std.fs.path.join(a, &.{ cwd, "zig-out/bin/noxc" });
+    const noxc = try noxc_bin.abs(a, cwd);
     return std.process.run(std.testing.allocator, io, .{
         .argv = &.{ noxc, "check", "main.nox" },
         .cwd = .{ .path = dir_path },

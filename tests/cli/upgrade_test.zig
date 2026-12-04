@@ -7,10 +7,11 @@
 //! tmpDir`e YÖNLENDİRİLİR — GERÇEK kurulu makine ORTAMI ASLA hedef alınmaz.
 
 const std = @import("std");
+const noxc_bin = @import("noxc_bin.zig");
 const sys = @import("sys_compat");
 
 fn noxcPath() []const u8 {
-    return "zig-out/bin/noxc";
+    return noxc_bin.rel();
 }
 
 fn currentVersion(gpa: std.mem.Allocator, io: std.Io) ![]const u8 {
