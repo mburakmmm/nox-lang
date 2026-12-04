@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.176] - 2026-12-03
+
+### Eklenenler
+- **Selfhost Aşama 4.11a/b: `noxc-nightly build --codegen nox` artık modülü GERÇEKTEN Nox kod üreteciyle üretir (Zig'e düşüş yok) ve çıktı Zig'inkiyle bayt-birebir aynıdır.**
+  - 4.11a: üretim kipindeki koşulsuz `item:module-synthetics` kapısı kaldırıldı; kip 0 yalnız tam modülü kabul eder (herhangi bir öğe kapsam dışıysa açık notla Zig'e düşülür). Hedef kapıları (freestanding/wasm/mobil) ve optimizasyon bayrakları 4.10'a dek düşmeye devam eder.
+  - 4.11b: Nox öğeleri Zig `generateModule` sırasına dizilir (bölüm anahtarı: trampolinler → sınıf başına metodlar + sınıf makinesi → dispatch → globals → işlevler → `$main` → liste yardımcıları → kuyruklar → klonlar → çok çekirdekli işçiler → yansıma); `$strN`/`$fmt_litN` sabitleri parça başına üretim aralığıyla yeniden numaralanır; liste/eşitlik/bağlı metod kuyrukları, `__fnval_static` verisi ve LLVM `declare`leri Zig'in (en erken) kayıt sırasına dizilir; kapanış kuyruğu Zig gibi tekilleştirilmez.
+  - Zig: kod üreteci `functions_used_as_value`/`callback_targets` trampolinlerini ada göre sıralı üretir (çağıranlar listeyi hash sırasıyla kuruyordu, belirlenimci değildi; 29 IR snapshot'ı yalnız trampolin sırası bakımından yenilendi).
+- Korpusta tam modül metni 1270 / 1270 dosyada iki backend'de bayt-birebir (işlev düzeyi 154984 / 154984). Uçtan uca: golden `codegen_cases`+`ownership_cases` 675 program `--codegen nox` ile derlenip Zig ile aynı çıktıyı verir (iki backend; `scripts/cg_e2e.py`). `cg_regress` `module`/`build` işleri artık tam eşleşme ve düşüşsüz üretim ister; mutasyon kapılarına tam modül karşılaştırması eklendi, 8 yeni `rk-*` mutant.
+
 ## [2.2.175] - 2026-12-03
 
 ### Eklenenler

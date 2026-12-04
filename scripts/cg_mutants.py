@@ -9,6 +9,9 @@ CLASS_EXPECT = ["--expect", "*_release", "--expect", "*_vtable", "--expect", "*_
 GATES = [
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
     ["{BIN}", "cg-diff", "ir", "--per-fn", "--summary", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
+    # 4.11b (v2.2.176): tam modül metni (öğe sırası, `$strN`/`$fmt_litN` numaraları, LLVM declare sırası) bayt-birebir.
+    ["{BIN}", "cg-diff", "ir", "--summary", "--backend", "qbe", "tests/fixtures/cg_main/m_*.nox"],
+    ["{BIN}", "cg-diff", "ir", "--summary", "--backend", "llvm", "tests/fixtures/cg_main/m_*.nox"],
     # 4.1: dikiş farksalı (QBE, QBE+M:N, LLVM).
     ["{BIN}", "cg-diff", "seam", "3000", "5"],
     # 4.2a: sınıf makinesi (`--expect`: kalıba uyan Zig öğelerinin hepsi Nox'ta üretilmeli; `cg_regress.sh` CLASS_EXPECT ile aynı).
@@ -911,4 +914,13 @@ MUTANTS = [
     ('rj-http-req', CG, '                call(cg, rt_, QT_L, "$nox_http_request_" + fnm, [QT_L, QT_L], ["%rt", "%req"])', '                call(cg, rt_, QT_L, "$nox_http_req_" + fnm, [QT_L, QT_L], ["%rt", "%req"])'),
     ('rj-eval-order', CG, '    if len(eo) == n:\n        return eo', '    if False:\n        return eo'),
     ('rj-lam-rw', TC, '            lam_rw = ck.last_synth_kind', '            lam_rw = -1'),
+    # 4.11a/b (v2.2.176): üretim kipi + Zig modül öğe sırası (bölüm anahtarı, sabit yeniden numaralandırma, kuyruk/declare kayıt anahtarı).
+    ('rk-reorder', CG, '    reorder_items(cg)\n', '    pass\n'),
+    ('rk-sec-main', CG, 'SEC_MAIN: int = 5000000', 'SEC_MAIN: int = 3500000'),
+    ('rk-renumber', CG, '    renumber_syms(cg, s_seq, f_seq)', '    pass'),
+    ('rk-decl-order', CG, '    dp: list[int] = stable_perm(cg.decl_key)', '    dp: list[int] = stable_perm([])\n    for dq in range(len(cg.decl_key)):\n        dp.append(dq)'),
+    ('rk-decl-min', CG, '                if k < cg.decl_key[i]:', '                if False:'),
+    ('rk-queues', CG, '    sort_queues(cg)', '    pass'),
+    ('rk-stable', CG, '        while j > 0 and cg.ch_key[idx[j - 1]] > cg.ch_key[idx[j]]:', '        while j > 0 and cg.ch_key[idx[j - 1]] >= cg.ch_key[idx[j]]:'),
+    ('rk-bound', CG, '    bp: list[int] = stable_perm(cg.bm_key)', '    bp: list[int] = stable_perm([])\n    for bq in range(len(cg.bm_key)):\n        bp.append(bq)'),
 ]

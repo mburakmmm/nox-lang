@@ -2186,11 +2186,18 @@ pub fn generateModuleWithMetaSinkSplit(allocator: std.mem.Allocator, module: ast
     // bir fonksiyon GÖVDESİ üretilmeden ÖNCEKİ TEK nokta — bu YÜZDEN
     // trampoline'lar BURADA üretilir (`.identifier` codegen'inin, bkz.
     // `expr.zig`, referans verdiği sembol HER ZAMAN ÖNCEDEN VAR olur).
-    for (functions_used_as_value) |name| try gen.genFunctionValueTrampoline(name);
+    // 4.11b: çağıranlar listeyi hash sırasıyla kurar (belirlenimci değil) — trampolin sırası ada göre sabitlenir (Nox kod üreteci paritesi).
+    const fnv_sorted = try allocator.dupe([]const u8, functions_used_as_value);
+    defer allocator.free(fnv_sorted);
+    std.mem.sort([]const u8, fnv_sorted, {}, nameLessThan);
+    for (fnv_sorted) |name| try gen.genFunctionValueTrampoline(name);
     // v2.0 madde 2.3 (bkz. `ffi_callback.zig`nin modül üstü notu): AYNI
     // "HERHANGİ bir fonksiyon GÖVDESİ üretilmeden ÖNCEKİ TEK nokta" —
     // `@ffi.callback` hedeflerinin C-ABI trampoline'ları BURADA üretilir.
-    for (callback_targets) |name| try gen.genFfiCallbackTrampoline(name);
+    const cbt_sorted = try allocator.dupe([]const u8, callback_targets);
+    defer allocator.free(cbt_sorted);
+    std.mem.sort([]const u8, cbt_sorted, {}, nameLessThan);
+    for (cbt_sorted) |name| try gen.genFfiCallbackTrampoline(name);
     // UR-002: host C ABI sarmalayıcıları (aynı konum: tüm imzalar kayıtlı, gövde yok).
     if (gen.host_abi) |h| try gen.genHostAbi(h);
     // v2.1.101 (TODO 3.4 F2): `nox.ffi.Callback[F]` somutlaştırılmışsa (`nox_ffi_Callback__...` sınıfı, `fn` + `box` alanlı) her `@ffi.callback` extern def'i için
@@ -2657,4 +2664,8 @@ fn mangleNonAsciiSymbols(allocator: std.mem.Allocator, ir: []u8) CodegenError![]
     }
     allocator.free(ir);
     return out.toOwnedSlice(allocator);
+}
+
+fn nameLessThan(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
 }

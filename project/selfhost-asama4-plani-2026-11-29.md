@@ -75,7 +75,7 @@ metni → mevcut araç zinciri (qbe/clang). Çıkış ölçütü (hepsi birlikte
 | **4.8** Satır içi açma | `inlining` (1806), tüketen sözleşme klonları, `ref_params` | ~1.8k | inline golden'ları + perf karşılaştırması |
 | **4.9** Ara kodlar | `http_intrinsics` (1453), `decorators` (636), `ffi_callback` (186), `host_abi` (562; UR-015 bariyerli sarmalayıcılar dahil) | ~2.8k | http/router/FFI/host-abi C testleri ALL OK |
 | **4.10** Hedefler | `wasm_abi_table` (813), freestanding/mobil/wasm/Windows dalları (dosyalara dağılmış) | ~0.8k+ | `cg-diff` hedef matrisi (`ck_target` + golden), Windows çapraz bağlama |
-| **4.11** Kapanış | tüm `unsupported` kapıları kaldırılır; tam korpus + ekosistem iki backend 0 fark; mutasyon turu | — | `cg_regress` `unsupported=0` |
+| **4.11** Kapanış (**[x] 4.11a üretim kipi `--codegen nox` düşüşsüz + [x] 4.11b tam modül bayt paritesi (öğe sırası, sabit numaraları, declare sırası) v2.2.176** — korpus 1270/1270 modül, 675 golden program uçtan uca aynı; açık: ekosistem korpusu, hedef kapıları 4.10 ile) | tüm `unsupported` kapıları kaldırılır; tam korpus + ekosistem iki backend 0 fark; mutasyon turu | — | `cg_regress` `unsupported=0` |
 | **4.12** Perf | derleme süresi/bellek ölçümü (ReleaseFast), sıcak yol iyileştirmeleri | — | ≤ 2× Zig |
 | **4.13** Belge | spec bölümleri, CHANGELOG, devir notu, `--codegen nox` varsayılan yapma kararı (ayrı kullanıcı kararı) | — | — |
 

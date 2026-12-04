@@ -15,6 +15,23 @@ data $fmt_rparen = { b ")", b 0 }
 data $fmt_comma_sp = { b ", ", b 0 }
 data $fmt_uint = { b "%llu\n", b 0 }
 data $fmt_uint_frag = { b "%llu", b 0 }
+export function l $keep__fnval(l %rt, l %env, l %p0) {
+@start
+    %t0 =l call $keep(l %rt, l %p0)
+    ret %t0
+}
+export function $keep__fnval_release(l %rt, l %p) {
+@start
+    %t0 =l sub %p, 8
+    %t1 =l call $nox_atomic_rc_sub(l %t0, l 1)
+    %t2 =w cslel %t1, 0
+    jnz %t2, @release_free0, @release_done1
+@release_free0
+    call $nox_rc_free_payload(l %rt, l %p, l 16)
+    jmp @release_done1
+@release_done1
+    ret
+}
 export function l $maybe__fnval(l %rt, l %env, l %p0) {
 @start
     %t0 =l call $maybe(l %rt, l %p0)
@@ -49,46 +66,29 @@ export function $observe__fnval_release(l %rt, l %p) {
 @release_done1
     ret
 }
-export function l $rec_same__fnval(l %rt, l %env, l %p0, l %p1) {
-@start
-    %t0 =l call $rec_same(l %rt, l %p0, l %p1)
-    ret %t0
-}
-export function $rec_same__fnval_release(l %rt, l %p) {
-@start
-    %t0 =l sub %p, 8
-    %t1 =l call $nox_atomic_rc_sub(l %t0, l 1)
-    %t2 =w cslel %t1, 0
-    jnz %t2, @release_free0, @release_done1
-@release_free0
-    call $nox_rc_free_payload(l %rt, l %p, l 16)
-    jmp @release_done1
-@release_done1
-    ret
-}
-export function l $keep__fnval(l %rt, l %env, l %p0) {
-@start
-    %t0 =l call $keep(l %rt, l %p0)
-    ret %t0
-}
-export function $keep__fnval_release(l %rt, l %p) {
-@start
-    %t0 =l sub %p, 8
-    %t1 =l call $nox_atomic_rc_sub(l %t0, l 1)
-    %t2 =w cslel %t1, 0
-    jnz %t2, @release_free0, @release_done1
-@release_free0
-    call $nox_rc_free_payload(l %rt, l %p, l 16)
-    jmp @release_done1
-@release_done1
-    ret
-}
 export function l $rec__fnval(l %rt, l %env, l %p0) {
 @start
     %t0 =l call $rec(l %rt, l %p0)
     ret %t0
 }
 export function $rec__fnval_release(l %rt, l %p) {
+@start
+    %t0 =l sub %p, 8
+    %t1 =l call $nox_atomic_rc_sub(l %t0, l 1)
+    %t2 =w cslel %t1, 0
+    jnz %t2, @release_free0, @release_done1
+@release_free0
+    call $nox_rc_free_payload(l %rt, l %p, l 16)
+    jmp @release_done1
+@release_done1
+    ret
+}
+export function l $rec_same__fnval(l %rt, l %env, l %p0, l %p1) {
+@start
+    %t0 =l call $rec_same(l %rt, l %p0, l %p1)
+    ret %t0
+}
+export function $rec_same__fnval_release(l %rt, l %p) {
 @start
     %t0 =l sub %p, 8
     %t1 =l call $nox_atomic_rc_sub(l %t0, l 1)

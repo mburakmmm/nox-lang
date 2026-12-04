@@ -144,8 +144,8 @@ for mode in "" --methods --closure --try --generic-fn; do
   dir="$OUT/gen_$name"
   add_job "gen $name" "rm -rf '$dir' && python3 scripts/ck_gen.py --out '$dir' --count $N --seed $seed $mode >/dev/null && $BIN cg-diff ir --per-fn --summary '$dir'/*.nox"
 done
-# `--codegen nox` uçtan uca: derlenip çalışan ikili Zig codegen'inkiyle aynı çıktıyı verir (4.0'da modül Zig'e açık notla düşer).
-add_job "build" "d='$OUT/build' && rm -rf \"\$d\" && mkdir -p \"\$d\" && $BIN build --codegen nox -o \"\$d/a\" tests/fixtures/cg_main/m_print_multi.nox 2>\"\$d/err\" && \"\$d/a\" > \"\$d/out\" && printf 'one\n2\nthree\n\n5\n' | cmp -s - \"\$d/out\" && grep -q 'falling back to the Zig code generator' \"\$d/err\" && echo 'cg-diff: build total=1 matched=1 diff=0 unsupported=1 nox_err=0'"
+# `--codegen nox` uçtan uca: modül Nox kod üreteciyle üretilir (4.11a, v2.2.176: düşüş YOK) ve ikili beklenen çıktıyı verir. Geniş kapı: `python3 scripts/cg_e2e.py`.
+add_job "build" "d='$OUT/build' && rm -rf \"\$d\" && mkdir -p \"\$d\" && $BIN build --codegen nox -o \"\$d/a\" tests/fixtures/cg_main/m_print_multi.nox 2>\"\$d/err\" && \"\$d/a\" > \"\$d/out\" && printf 'one\n2\nthree\n\n5\n' | cmp -s - \"\$d/out\" && ! grep -q 'falling back to the Zig code generator' \"\$d/err\" && echo 'cg-diff: build total=1 matched=1 diff=0 unsupported=0 nox_err=0'"
 
 { for no in $LONG; do echo "$no"; done; ls "$JOBDIR" | sed -n 's/\.cmd$//p' | grep -vxF -e x $(for no in $LONG; do printf -- '-e %s ' "$no"; done); } |
   xargs -n 1 -P "$JOBS" sh scripts/cg_regress.sh --job

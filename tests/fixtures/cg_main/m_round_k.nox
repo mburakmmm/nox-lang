@@ -1,0 +1,30 @@
+# Aşama 4.11b (v2.2.176): Zig modül öğe sırası — `$main` işlevlerden ÖNCE üretilse de liste yardımcı kuyruğu ve bağlı metod
+# trampolinleri Zig'in kayıt sırasıyla (işlevler, sonra `$main`) yazılır.
+
+class ZkA:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+class ZkB:
+    def __init__(self, s: str) -> None:
+        self.s = s
+
+class ZkCtl:
+    def __init__(self, k: int) -> None:
+        self.k = k
+
+    def m1(self, x: int) -> int:
+        return x + self.k
+
+    def m2(self, x: int) -> int:
+        return x * self.k
+
+def zk_fn(c: ZkCtl) -> int:
+    xs: list[ZkA] = [ZkA(1), ZkA(2)]
+    f: (int) -> int = c.m1
+    return f(len(xs)) + xs[0].v
+
+c: ZkCtl = ZkCtl(3)
+ys: list[ZkB] = [ZkB("a")]
+g: (int) -> int = c.m2
+print(zk_fn(c) + g(len(ys)))
