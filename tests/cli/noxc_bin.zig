@@ -26,7 +26,10 @@ pub fn abs(a: std.mem.Allocator, cwd: []const u8) ![]const u8 {
 test "noxc_bin: varsayılan ya da NOXC_BIN" {
     const r = rel();
     try std.testing.expect(r.len > 0);
-    if (std.testing.environ.getPosix("NOXC_BIN") == null) try std.testing.expectEqualStrings(default_rel, r);
+    // Windows'ta `Environ.getPosix` derlenmez (`GlobalBlock.view` yok); orada `rel()` her zaman varsayılandır.
+    if (comptime builtin.os.tag == .windows) {
+        try std.testing.expectEqualStrings(default_rel, r);
+    } else if (std.testing.environ.getPosix("NOXC_BIN") == null) try std.testing.expectEqualStrings(default_rel, r);
     const p = try abs(std.testing.allocator, "/repo");
     defer std.testing.allocator.free(p);
     try std.testing.expect(std.fs.path.isAbsolute(p));
