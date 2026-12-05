@@ -2120,6 +2120,8 @@ class Val:
     fresh: bool
     # Yığın yuvası / arena kaynaklı olabilir (`is_stack_slot`/`arena`): tüketen klon seçiminde muhafazakâr kapsam dışı.
     sa: bool
+    # `Value.arena` (Zig ile birebir): `lowlevel` arenasından / büyüyebilen arenadan gelir — `checkNoLowlevelEscape` (`ll_esc`) kaçışı reddeder.
+    ar: bool
     # `Value.is_stack_slot` (Zig ile birebir: GG.16/17 yığın yuvası, arena DIŞINDA): geçici olarak bırakılmaz.
     ss: bool
     # Tur F: kapanış değerinin işlev imzası (`Value.func_sig`, `Cg.fss` indeksi, -1 = bilinmiyor).
@@ -2140,6 +2142,7 @@ class Val:
         self.di = -1
         self.fresh = False
         self.sa = False
+        self.ar = False
         self.ss = False
         self.fs = -1
 
@@ -2647,6 +2650,7 @@ def gen_expr(cg: Cg, e: int) -> Val:
         if lvv.ga == LL_ARENA:
             lvv.ga = ""
         lvv.sa = cg.lv_ga[li] != "" or cg.lv_stk[li]
+        lvv.ar = cg.lv_ga[li] != ""
         return lvv
     if tag == 9:
         return gen_field_read(cg, a.n[e + 1])
@@ -2887,6 +2891,7 @@ def gen_comp_for(cg: Cg, cls: int, i: int, fc: int, st: CST) -> None:
         label(cg, el)
     else:
         it0: Val = gen_expr(cg, it)
+        ll_esc(cg, it0)
         if it0.heap != HK_LIST:
             raise unsup(cg, "comp:iterable")
         snv: Val = snapshot_read(cg, it0)
@@ -2958,6 +2963,7 @@ def gen_comp_leaf(cg: Cg, st: CST) -> None:
     a: Ast = cg.a
     if st.is_list:
         ev0: Val = gen_expr_for_ti(cg, st.elem, st.et)
+        ll_esc(cg, ev0)
         ev: Val = retain_if_aliasing(cg, st.elem, ev0)
         pl: Val = to_payload(cg, ev)
         cur: str = new_temp(cg)
@@ -2999,8 +3005,10 @@ def gen_comp_leaf(cg: Cg, st: CST) -> None:
         return
     dd: DI = cg.dis[st.di]
     k0: Val = gen_expr(cg, st.key)
+    ll_esc(cg, k0)
     kv: Val = retain_if_aliasing(cg, st.key, k0)
     v0: Val = gen_expr_for_ti(cg, st.value, dict_val_ti(dict_value_value(cg, st.di, "0", dd.val_qt)))
+    ll_esc(cg, v0)
     vv: Val = retain_if_aliasing(cg, st.value, v0)
     kp: Val = to_payload(cg, kv)
     vp: Val = to_payload(cg, vv)
@@ -3121,12 +3129,14 @@ def gen_bind_method(cg: Cg, c: int) -> Val:
         fv: Val = gen_field_read_parts(cg, re0, attr)
         if not fv.pinned and not fv.fresh and not is_temporary_expr(cg, re0):
             if is_heap_managed(fv.heap):
+                ll_esc(cg, fv)
                 emit_inline_retain(cg, fv.text, fv.heap)
             elif is_spawn_rc(cg, fv.heap):
                 retain_non_arc(cg, fv.text, fv.heap)
         return fv
     if ci_method(info, attr) < 0:
         raise unsup(cg, "bind:method")
+    ll_esc(cg, obj)
     base: str = cn + "_" + attr + "__bound"
     if not def_has(cg, base):
         cg.defined.append(base)
@@ -3563,6 +3573,7 @@ def gen_call(cg: Cg, c: int) -> Val:
             raise unsup(cg, "call:builtin-arity")
         sae: int = stmt_at(a, sca, 0)
         sv: Val = gen_expr(cg, sae)
+        ll_esc(cg, sv)
         sres: str = new_temp(cg)
         call(cg, sres, QT_L, "$nox_str_chars", [QT_L, QT_L], ["%rt", sv.text])
         release_if_temporary(cg, sae, sv)
@@ -3625,6 +3636,7 @@ def gen_call(cg: Cg, c: int) -> Val:
             raise unsup(cg, "call:builtin-arity")
         rpe: int = stmt_at(a, rpa, 0)
         rpv: Val = gen_expr(cg, rpe)
+        ll_esc(cg, rpv)
         rpr: Val = gen_repr_string(cg, rpv)
         release_if_temporary(cg, rpe, rpv)
         return rpr
@@ -3837,6 +3849,7 @@ def read_local(cg: Cg, li: int) -> Val:
     if v.ga == LL_ARENA:
         v.ga = ""
     v.sa = cg.lv_ga[li] != "" or cg.lv_stk[li]
+    v.ar = cg.lv_ga[li] != ""
     return v
 
 # `buildMethodCallExpr(gizli, m)` + `genExpr`: gizli yerel alıcı üzerinden argümansız metod çağrısı.
@@ -3908,6 +3921,7 @@ def gen_raise(cg: Cg, e: int) -> None:
     moves: bool = li >= 0 and not cg.lv_param[li] and cg.lv_ga[li] == "" and is_heap_managed(cg.lv_heap[li])
     if not moves:
         obj = retain_if_aliasing(cg, e, obj)
+    ll_esc(cg, obj)
     exc_line_store(cg, obj.text, obj.cls, cg.raise_line)
     call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])
     if moves:
@@ -4249,6 +4263,7 @@ def tern_branch(cg: Cg, e: int, names: list[str], t: TI, use_t: bool) -> Val:
         v0 = gen_expr(cg, e)
     nu_pop(cg, added)
     mc_restore(cg, snap)
+    ll_esc(cg, v0)
     v: Val = retain_if_aliasing(cg, e, v0)
     v.fresh = False
     v.pinned = False
@@ -4263,6 +4278,7 @@ def gen_branch_for_target(cg: Cg, e: int, t: TI) -> Val:
     else:
         v0 = gen_expr_target_list(cg, e, t, "")
     mc_restore(cg, snap)
+    ll_esc(cg, v0)
     v: Val = retain_if_aliasing(cg, e, v0)
     v.fresh = False
     v.pinned = False
@@ -4281,6 +4297,8 @@ def gen_dict_get_like(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
     dd: DI = cg.dis[obj.di]
     ke: int = stmt_at(a, args, 0)
     kv0: Val = gen_expr(cg, ke)
+    ll_esc(cg, obj)
+    ll_esc(cg, kv0)
     kp: Val = to_payload(cg, kv0)
     ks: str = b01(dd.key_is_str)
     heap_value: bool = dd.val_is_str or dict_val_is_arc(dd)
@@ -4401,6 +4419,7 @@ def gen_dict_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
             raise unsup(cg, "dict-method:arity")
         ke: int = stmt_at(a, args, 0)
         kv0: Val = gen_expr(cg, ke)
+        ll_esc(cg, kv0)
         kp: Val = to_payload(cg, kv0)
         r: str = new_temp(cg)
         dict_contains(cg, r, obj.text, ks, kp.text)
@@ -4410,17 +4429,21 @@ def gen_dict_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
     if m == "get" or m == "pop" or m == "setdefault":
         return gen_dict_get_like(cg, oe, obj, m, args)
     if m == "clear":
+        ll_esc(cg, obj)
         call(cg, "", QT_NONE, "$nox_dict_clear", [QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", obj.text, ks, vs, va])
         release_if_temporary(cg, oe, obj)
         return val_s("0", QT_W)
     if m == "update":
         oe2: int = stmt_at(a, args, 0)
         ot: Val = gen_expr(cg, oe2)
+        ll_esc(cg, obj)
+        ll_esc(cg, ot)
         call(cg, "", QT_NONE, "$nox_dict_update", [QT_L, QT_L, QT_L, QT_W, QT_W, QT_W], ["%rt", obj.text, ot.text, ks, vs, va])
         release_if_temporary(cg, oe2, ot)
         release_if_temporary(cg, oe, obj)
         return val_s("0", QT_W)
     if m == "copy":
+        ll_esc(cg, obj)
         ct: str = new_temp(cg)
         call(cg, ct, QT_L, "$nox_dict_new", [QT_L, QT_W], ["%rt", ks])
         emit_dict_install_value_release(cg, ct, obj.di)
@@ -4478,6 +4501,7 @@ def gen_del(cg: Cg, e: int) -> None:
     ie: int = a.n[ix + 1]
     obj: Val = gen_expr(cg, oe)
     if obj.heap == HK_LIST:
+        ll_esc(cg, obj)
         iv: Val = convert(cg, gen_expr(cg, ie), QT_L)
         # Tur F: `genListDelete` `enterMut` altında (liste tutandan yeniden okunuyorsa kapsam dışı: hata yolu taban değeri ayrı bırakır).
         dmc: MC = enter_mut(cg, oe, obj)
@@ -4492,6 +4516,8 @@ def gen_del(cg: Cg, e: int) -> None:
         raise unsup(cg, "del:kind")
     dd: DI = cg.dis[obj.di]
     kv0: Val = gen_expr(cg, ie)
+    ll_esc(cg, obj)
+    ll_esc(cg, kv0)
     kp: Val = to_payload(cg, kv0)
     rm: str = new_temp(cg)
     call(cg, rm, QT_W, "$nox_dict_remove", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L], ["%rt", obj.text, b01(dd.key_is_str), b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp.text])
@@ -4517,6 +4543,7 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
         lv0 = val_of_ti("0", tgt)
     else:
         lv0 = gen_expr_target_list(cg, ve, tgt, "")
+    ll_esc(cg, lv0)
     val: Val = convert(cg, retain_if_aliasing(cg, ve, lv0), obj.elem_qt)
     vo: Val = Val(val.text, val.qt, val.heap)
     vo.cls = val.cls
@@ -4653,15 +4680,18 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         return val_none()
     if m == "pop":
         if pky(args) == 1:
+            ll_esc(cg, obj)
             return gen_list_pop_at(cg, oe, obj, stmt_at(a, args, 0))
         return gen_list_pop(cg, oe, obj)
     if m == "reverse":
+        ll_esc(cg, obj)
         rmc: MC = enter_mut(cg, oe, obj)
         call(cg, "", QT_NONE, "$nox_list_reverse", [QT_L, QT_L], [rmc.text, esz])
         finish_mut(cg, rmc)
         release_if_temporary(cg, oe, obj)
         return val_none()
     if m == "clear":
+        ll_esc(cg, obj)
         cmc: MC = enter_mut(cg, oe, obj)
         if elem_user_code(cg, obj):
             # Elemanlar kullanıcı kodu (`__del__`) çalıştırabilir: kilit altında yeni bloğa taşınır, bırakma kilit DIŞINDA.
@@ -4678,6 +4708,7 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         release_if_temporary(cg, oe, obj)
         return val_none()
     if m == "copy":
+        ll_esc(cg, obj)
         pmc: MC = enter_mut(cg, oe, obj)
         ct: str = new_temp(cg)
         call(cg, ct, QT_L, "$nox_list_copy", [QT_L, QT_L, QT_L, QT_W], ["%rt", pmc.text, esz, list_kind_lit(cg, obj)])
@@ -4822,6 +4853,8 @@ def gen_list_search(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
         raise unsup(cg, "list-search:args")
     xe: int = stmt_at(a, args, 0)
     x: Val = gen_expr(cg, xe)
+    ll_esc(cg, obj)
+    ll_esc(cg, x)
     if elem_user_code(cg, obj):
         return gen_list_search_uc(cg, oe, obj, m, xe, x)
     mc: MC = enter_mut(cg, oe, obj)
@@ -4980,6 +5013,7 @@ def gen_dict_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     a: Ast = cg.a
     if obj.heap != HK_DICT or obj.di < 0:
         raise unsup(cg, "assign:index-kind")
+    ll_esc(cg, obj)
     dd: DI = cg.dis[obj.di]
     tgt: TI = dict_val_ti(dict_value_value(cg, obj.di, "0", dd.val_qt))
     v0: Val = val_s("0", QT_L)
@@ -4987,9 +5021,12 @@ def gen_dict_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
         v0 = val_of_ti("0", tgt)
     else:
         v0 = gen_expr_target_list(cg, ve, tgt, "")
+    ll_esc(cg, v0)
     vv: Val = convert(cg, retain_if_aliasing(cg, ve, v0), dd.val_qt)
     ke: int = a.n[ix + 1]
-    kv: Val = retain_if_aliasing(cg, ke, gen_expr(cg, ke))
+    kv00: Val = gen_expr(cg, ke)
+    ll_esc(cg, kv00)
+    kv: Val = retain_if_aliasing(cg, ke, kv00)
     kp: Val = to_payload(cg, kv)
     vp: Val = to_payload(cg, vv)
     # Faz 9.0 F5: paylaşım kipinde yığın değerli sözlüğe konan değer eklenmeden ÖNCE yayımlanır.
@@ -5022,6 +5059,8 @@ def dict_set_scalar(cg: Cg, obj: str, key: str, value: str) -> None:
 def gen_in(cg: Cg, op: int, le: int, re: int) -> Val:
     x: Val = gen_expr(cg, le)
     coll: Val = gen_expr(cg, re)
+    ll_esc(cg, x)
+    ll_esc(cg, coll)
     found: str = ""
     if coll.heap == HK_STR:
         t: str = new_temp(cg)
@@ -5175,6 +5214,7 @@ def gen_slice(cg: Cg, p: int) -> Val:
     a: Ast = cg.a
     oe: int = a.n[p + 0]
     obj: Val = gen_expr(cg, oe)
+    ll_esc(cg, obj)
     bx: list[int] = [a.n[p + 1], a.n[p + 2], a.n[p + 3]]
     bt: list[str] = []
     bh: list[str] = []
@@ -5229,9 +5269,11 @@ def str_list_index(xs: list[str], s: str) -> int:
 # `genStrMethod`: argümanlar sırayla üretilir; sonuç (str / list[str] / bool / int) taze. Tanınmayan metod kapsam dışı.
 def gen_str_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
     a: Ast = cg.a
+    ll_esc(cg, obj)
     vals: list[Val] = []
     for i in range(pky(args)):
         vals.append(gen_expr(cg, stmt_at(a, args, i)))
+        ll_esc(cg, vals[i])
     res: str = new_temp(cg)
     ret: Val = Val(res, QT_L, HK_STR)
     ci: int = str_list_index(STR_CASE_METHODS, m)
@@ -5921,7 +5963,9 @@ def gen_construct_args(cg: Cg, name: str, args: int, sti: int, ari: int) -> Val:
     for k in range(len(cord)):
         i: int = cord[k]
         ip: TI = info.init_params[i]
-        vals[i] = convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), ip), ip.qt)
+        cv0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), ip)
+        ll_esc(cg, cv0)
+        vals[i] = convert(cg, cv0, ip.qt)
     st_slot: str = ""
     ar_h: str = ""
     if sti >= 0:
@@ -6030,6 +6074,7 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
     r: Val = Val(t, QT_L, HK_CLASS)
     r.cls = name
     r.sa = st_slot != "" or ar_h != "" or cur_arena(cg) != ""
+    r.ar = ar_h != "" or cur_arena(cg) != ""
     return r
 
 # `emitClassAlloc` (barındırılan 64 bit: havuz sınıfına sığan boyutta serbest-liste başı satır içi çekilir, aksi halde `nox_rc_alloc`).
@@ -6181,7 +6226,9 @@ def gen_super_call(cg: Cg, c: int, att: int) -> Val:
     for k in range(len(sord)):
         i: int = sord[k]
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i + 1) + 6])
-        vals[i] = convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt)
+        av0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        ll_esc(cg, av0)
+        vals[i] = convert(cg, av0, pt.qt)
     qs: list[int] = [QT_L, QT_L]
     ts: list[str] = ["%rt", sv]
     for i in range(len(vals)):
@@ -6316,6 +6363,7 @@ def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int)
     ci: int = ci_find(cg, mcls)
     if ci < 0:
         raise unsup(cg, "method:class")
+    ll_esc(cg, obj)
     info: CI = cg.cis[ci]
     mj: int = ci_method(info, attr)
     if mj < 0:
@@ -6344,7 +6392,9 @@ def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int)
     for k in range(len(mord)):
         i: int = mord[k]
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i + 1) + 6])
-        vals[i] = convert(cg, gen_arg_for_target(cg, stmt_at(a, args, i), pt), pt.qt)
+        av0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        ll_esc(cg, av0)
+        vals[i] = convert(cg, av0, pt.qt)
     rt: TI = resolve_type(cg, a.n[fd + 6])
     res: str = ""
     if rt.qt != QT_NONE:
@@ -6478,6 +6528,7 @@ def gen_empty_list_lit(cg: Cg, t: TI, ga: str) -> Val:
     v.qt = QT_L
     v.heap = HK_LIST
     v.sa = ah != ""
+    v.ar = ah != ""
     return v
 
 # `literalHasEmpty` (Zig birebir: dolu sözlük yalnız boş değer değişmezi içeriyorsa).
@@ -6587,6 +6638,7 @@ def gen_list_lit_hint(cg: Cg, el: int, key: int, hint: TI, has_hint: bool) -> Va
         store(cg, eq, vals[i].text, addr)
     r: Val = Val(t, QT_L, HK_LIST)
     r.sa = pslot != "" or si >= 0 or ai >= 0 or cur_arena(cg) != ""
+    r.ar = (pslot == "" and si < 0 and ai >= 0) or cur_arena(cg) != ""
     r.ss = (pslot != "" or si >= 0) and cur_arena(cg) == ""
     r.elem_qt = eq
     r.eh = eh
@@ -6860,12 +6912,14 @@ def gen_dict_lit(cg: Cg, ps: int, vh: int) -> Val:
         ke: int = a.n[dp + 0]
         ve: int = a.n[dp + 1]
         k0: Val = gen_expr(cg, ke)
+        ll_esc(cg, k0)
         kvs.append(retain_if_aliasing(cg, ke, k0))
         v0: Val = val_s("0", QT_L)
         if vh >= 0:
             v0 = gen_expr_target_list(cg, ve, cg.tis[vh], "")
         else:
             v0 = gen_expr(cg, ve)
+        ll_esc(cg, v0)
         vvs.append(retain_if_aliasing(cg, ve, v0))
     di: int = make_dict_info(cg, dict_val_ti(kvs[0]), dict_val_ti(vvs[0]))
     dd: DI = cg.dis[di]
@@ -6967,6 +7021,7 @@ def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     if cg.sg_owned and (dd.val_is_str or dict_val_is_arc(dd)):
         return gen_dict_get_owned(cg, oe, obj, ke)
     kv0: Val = gen_expr(cg, ke)
+    ll_esc(cg, kv0)
     kp: Val = to_payload(cg, kv0)
     ks: str = b01(dd.key_is_str)
     ct: str = new_temp(cg)
@@ -7209,6 +7264,8 @@ def gen_list_append(cg: Cg, oe: int, obj: Val, args: int) -> Val:
 # `genListAppend` çekirdeği (`ae`: eklenen değerin ifadesi; `insert` de kullanır).
 def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     a: Ast = cg.a
+    if obj.ar and obj.ga == "":
+        raise unsup(cg, UNSUP_GENERIC)
     if cg.conc:
         raise unsup(cg, "append:dyn-share")
     recv: str = ""
@@ -7222,6 +7279,7 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
         if a.n[fo] == 5:
             base: Val = gen_expr(cg, fo)
             if base.heap == HK_CLASS:
+                ll_esc(cg, base)
                 bci: int = rc_cls(cg, base.cls)
                 if bci >= 0:
                     bfi: int = ci_field(cg.cis[bci], ast_name(cg, fa, 1))
@@ -7239,6 +7297,7 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
             op2imm(cg, recv, QT_L, "add", ab, cg.mg_off[agi])
             gsl = True
     v0: Val = gen_expr_for_ti(cg, ae, elem_ti(cg, obj))
+    ll_esc(cg, v0)
     v: Val = convert(cg, retain_if_aliasing(cg, ae, v0), obj.elem_qt)
     esz: int = qt_size(obj.elem_qt)
     hfl: str = ""
@@ -7529,6 +7588,7 @@ def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
         i: int = ordr[k]
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
         v0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        ll_esc(cg, v0)
         vals[i] = convert(cg, v0, pt.qt)
     rt: TI = resolve_type(cg, a.n[fd + 6])
     rh: int = HEAP_NONE
@@ -7608,7 +7668,9 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
             pt0: TI = resolve_type(cg, a.n[stmt_at(a, ps, pi) + 6])
             extern_ty(cg, call_val_heap(cg, pt0))
             ae: int = stmt_at(a, args, ai)
-            vals.append(convert(cg, gen_expr(cg, ae), pt0.qt))
+            ev0: Val = gen_expr(cg, ae)
+            ll_esc(cg, ev0)
+            vals.append(convert(cg, ev0, pt0.qt))
             rel_e.append(ae)
             ai = ai + 1
     else:
@@ -7617,7 +7679,9 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
         for i in range(pky(args)):
             pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
             extern_ty(cg, call_val_heap(cg, pt))
-            vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
+            xv0: Val = gen_expr(cg, stmt_at(a, args, i))
+            ll_esc(cg, xv0)
+            vals.append(convert(cg, xv0, pt.qt))
             rel_e.append(stmt_at(a, args, i))
     rt: TI = resolve_type(cg, a.n[ed + 4])
     rh: int = HEAP_NONE
@@ -8686,6 +8750,7 @@ def gen_inline_return(cg: Cg, e: int) -> None:
         raise unsup(cg, "stmt:return")
     if e >= 0:
         v0: Val = gen_arg_for_target(cg, e, cg.inl_rti)
+        ll_esc(cg, v0)
         cg.rn_fresh = v0.fresh
         if is_heap_managed(v0.heap) and return_needs_retain(cg, e):
             emit_inline_retain(cg, v0.text, v0.heap)
@@ -8740,6 +8805,7 @@ def gen_inlined_call(cg: Cg, c: int, s: IS) -> Val:
                 al = cg.lv_slot[ai]
         alias.append(al)
         v0: Val = gen_arg_for_target(cg, e, s.p_ti[i])
+        ll_esc(cg, v0)
         v0s.append(v0)
         v: Val = convert(cg, v0, s.p_qt[i])
         store(cg, s.p_qt[i], v.text, s.p_slot[i])
@@ -9431,6 +9497,8 @@ def gen_binary(cg: Cg, b: int) -> Val:
         return gen_str_binop(cg, op, le, re, l0, r0)
     # Tur I: `list == list` / `sınıf == sınıf` / `dict == dict` — derin yapısal eşitlik (küçük sınıf satır içi, aksi halde `$..._eq`).
     if (l0.heap == HK_LIST or l0.heap == HK_CLASS or l0.heap == HK_DICT) and r0.heap == l0.heap and (op == 7 or op == 8):
+        ll_esc(cg, l0)
+        ll_esc(cg, r0)
         if cg.conc:
             raise unsup(cg, "eq:dyn-share")
         eqt: str = ""
@@ -9449,6 +9517,8 @@ def gen_binary(cg: Cg, b: int) -> Val:
         return val_s(eqt, QT_W)
     # v1.150.0: `list + list` / `list * n` / `n * list` — yeni taze liste (`nox_list_concat`/`nox_list_repeat`).
     if l0.heap == HK_LIST and r0.heap == HK_LIST and op == 0:
+        ll_esc(cg, l0)
+        ll_esc(cg, r0)
         if cg.conc:
             raise unsup(cg, "list-concat:dyn-share")
         snl: Val = snapshot_read(cg, l0)
@@ -9472,6 +9542,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
             lst = r0
             n0 = l0
             lse = re
+        ll_esc(cg, lst)
         if cg.conc:
             raise unsup(cg, "list-repeat:dyn-share")
         nn: Val = convert(cg, n0, QT_L)
@@ -9728,6 +9799,8 @@ def gen_str_binop(cg: Cg, op: int, le: int, re: int, l0: Val, r0: Val) -> Val:
         release_if_temporary(cg, re, r0)
         return res
     if both and op == 0:
+        ll_esc(cg, l0)
+        ll_esc(cg, r0)
         ct: str = new_temp(cg)
         call(cg, ct, QT_L, "$nox_str_concat", [QT_L, QT_L, QT_L], ["%rt", l0.text, r0.text])
         release_if_temporary(cg, le, l0)
@@ -9833,6 +9906,8 @@ def gen_fstring_chain(cg: Cg, b: int) -> Val:
             v = gen_expr(cg, pe)
         if not iv and v.heap != HEAP_STR:
             raise unsup(cg, "fstring:piece")
+        if not iv:
+            ll_esc(cg, v)
         tag_addr: str = new_temp(cg)
         op2imm(cg, tag_addr, QT_L, "add", slot, 16 * k)
         if iv:
@@ -9963,6 +10038,7 @@ def gen_stmt(cg: Cg, st: int) -> None:
             return
         ae: int = a.n[pay + 1]
         av0: Val = gen_expr_for_local(cg, ae, ti)
+        ll_esc(cg, av0)
         # v1.156.0: yeniden atama kutulu Optional'ın daraltmasını geçersiz kılar (RHS eski daraltmayla okunur).
         nu_remove(cg, cg.lv_name[ti])
         av: Val = convert(cg, retain_if_aliasing(cg, ae, av0), cg.lv_qt[ti])
@@ -10185,6 +10261,7 @@ def retain_if_aliasing(cg: Cg, e: int, v: Val) -> Val:
                 mc_invalidate_slot(cg, cg.lv_slot[li])
                 return v
     if not v.fresh and is_aliasing_expr(cg, e) and is_heap_managed(v.heap):
+        ll_esc(cg, v)
         emit_inline_retain(cg, v.text, v.heap)
     elif not v.fresh and is_aliasing_expr(cg, e) and is_spawn_rc(cg, v.heap):
         retain_non_arc(cg, v.text, v.heap)
@@ -10217,6 +10294,7 @@ def try_str_append(cg: Cg, li: int, pay: int) -> bool:
         v: Val = gen_expr(cg, ex)
         if v.heap != HEAP_STR:
             raise unsup(cg, "str-append:piece")
+        ll_esc(cg, v)
         vals.append(v)
         exprs.append(ex)
     acc: str = new_temp(cg)
@@ -11559,6 +11637,7 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
         raise unsup(cg, "http:arity")
     pe: int = stmt_at(a, args, 0)
     pv0: Val = gen_expr(cg, pe)
+    ll_esc(cg, pv0)
     pv: Val = convert(cg, pv0, QT_L)
     release_if_temporary(cg, pe, pv0)
     he: int = stmt_at(a, args, 1)
@@ -11584,6 +11663,7 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
         rsc = rst.cls
     te: int = stmt_at(a, args, 2)
     tv0: Val = gen_expr(cg, te)
+    ll_esc(cg, tv0)
     tv: Val = convert(cg, tv0, QT_L)
     release_if_temporary(cg, te, tv0)
     mct: str = "0"
@@ -11939,6 +12019,7 @@ def gen_http_serve(cg: Cg, c: int, tls: bool) -> Val:
         raise unsup(cg, "http:arity")
     pe: int = stmt_at(a, args, 0)
     pv0: Val = gen_expr(cg, pe)
+    ll_esc(cg, pv0)
     pv: Val = convert(cg, pv0, QT_L)
     release_if_temporary(cg, pe, pv0)
     he: int = stmt_at(a, args, 1)
@@ -11962,11 +12043,13 @@ def gen_http_serve(cg: Cg, c: int, tls: bool) -> Val:
         # `genHttpServeGeneric(tls)`: sertifika/anahtar yolları handler'dan sonra.
         ce_: int = stmt_at(a, args, 2)
         cv0: Val = gen_expr(cg, ce_)
+        ll_esc(cg, cv0)
         cv1: Val = convert(cg, cv0, QT_L)
         release_if_temporary(cg, ce_, cv0)
         ctxt = cv1.text
         ke_: int = stmt_at(a, args, 3)
         kv0: Val = gen_expr(cg, ke_)
+        ll_esc(cg, kv0)
         kv1: Val = convert(cg, kv0, QT_L)
         release_if_temporary(cg, ke_, kv0)
         ktxt = kv1.text
@@ -11975,6 +12058,7 @@ def gen_http_serve(cg: Cg, c: int, tls: bool) -> Val:
     if pky(args) > mi:
         me: int = stmt_at(a, args, mi)
         mv0: Val = gen_expr(cg, me)
+        ll_esc(cg, mv0)
         mv: Val = convert(cg, mv0, QT_L)
         release_if_temporary(cg, me, mv0)
         mc = mv.text
@@ -12139,6 +12223,7 @@ def gen_pool_run(cg: Cg, c: int) -> Val:
         raise unsup(cg, "pool:arity")
     ne: int = stmt_at(a, args, 0)
     nv0: Val = gen_expr(cg, ne)
+    ll_esc(cg, nv0)
     nv: Val = convert(cg, nv0, QT_L)
     release_if_temporary(cg, ne, nv0)
     fe: int = stmt_at(a, args, 1)
@@ -12586,6 +12671,15 @@ def qt_size(t: int) -> int:
     if t == QT_L or t == QT_D:
         return 8
     return 0
+
+# Zig `frontend.emit`in `error.Unsupported` iletisi (`!` öneki: sürücü olduğu gibi basar).
+UNSUP_GENERIC: str = "!codegen: this program contains a construct that is not supported at the moment (e.g. a nested function/class definition, an unsupported type expression, or a for loop over an iterable other than range()/list[T]) - see the language reference at https://noxlang.com/docs/language/\n"
+
+# `ownership.checkNoLowlevelEscape`: arena kaynaklı (`.arena`) ya da `lowlevel` içindeyken (`in_lowlevel_depth > 0`) heap tipli bir değer
+# çağrıya argüman/alıcı olamaz, döndürülemez, takma ad olamaz.
+def ll_esc(cg: Cg, v: Val) -> None:
+    if is_heap_managed(v.heap) and (v.ar or cg.ll_depth > 0):
+        raise unsup(cg, UNSUP_GENERIC)
 
 def is_heap_managed(h: int) -> bool:
     return h == HK_LIST or h == HK_CLASS or h == HK_STR or h == HK_CLOSURE or h == HK_DICT or h == HK_BOXED
@@ -14301,6 +14395,8 @@ def gen_eq_compare_or_jump(cg: Cg, va: str, vb: str, qt: int, heap: int, cls: st
 
 # `genOptionalEq`: kutulu skaler Optional işlenen(ler)de null dalı + iç değer karşılaştırması (`phi`); aksi halde `genNullSafeEq`.
 def gen_optional_eq(cg: Cg, op: int, l0: Val, r0: Val) -> Val:
+    ll_esc(cg, l0)
+    ll_esc(cg, r0)
     lb: bool = l0.heap == HK_BOXED
     rb: bool = r0.heap == HK_BOXED
     eq: str = ""
@@ -15694,7 +15790,9 @@ def gen_task_local_op(cg: Cg, oe: int, tv: Val, m: str, args: int) -> Val:
             if pky(args) != 1:
                 raise unsup(cg, "tasklocal:arity")
             ae: int = stmt_at(a, args, 0)
-            cv: Val = convert(cg, retain_if_aliasing(cg, ae, gen_expr(cg, ae)), tv.elem_qt)
+            tlv0: Val = gen_expr(cg, ae)
+            ll_esc(cg, tlv0)
+            cv: Val = convert(cg, retain_if_aliasing(cg, ae, tlv0), tv.elem_qt)
             pl: Val = to_payload(cg, cv)
             old = new_temp(cg)
             call(cg, old, QT_L, "$nox_tasklocal_set", [QT_L, QT_L, QT_L], ["%rt", tv.text, pl.text])
@@ -17271,6 +17369,7 @@ def gen_globals_items(cg: Cg, body: int) -> None:
 def gen_fn_return(cg: Cg, e: int) -> None:
     if e >= 0:
         v0: Val = gen_arg_for_target(cg, e, cg.fn_rti)
+        ll_esc(cg, v0)
         cg.rn_fresh = v0.fresh
         if is_heap_managed(v0.heap) and return_needs_retain(cg, e):
             emit_inline_retain(cg, v0.text, v0.heap)
@@ -17835,6 +17934,10 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
         ad: str = new_temp(cg)
         op2imm(cg, ad, QT_L, "add", blk, CLOSURE_HEADER_SIZE + 8 * i)
         li2: int = lv_find(cg, sp.names[i])
+        if is_heap_managed(sp.tis[i].heap):
+            ccv: Val = Val("", cg.lv_qt[li2], cg.lv_heap[li2])
+            ccv.ar = cg.lv_ga[li2] != ""
+            ll_esc(cg, ccv)
         v: str = new_temp(cg)
         load(cg, v, cg.lv_qt[li2], cg.lv_qt[li2], cg.lv_slot[li2])
         if is_heap_managed(sp.tis[i].heap):
@@ -17913,6 +18016,7 @@ def gen_closure_call(cg: Cg, cp: str, fsi: int, args: int) -> Val:
     vals: list[Val] = []
     for i in range(pky(args)):
         v0: Val = gen_expr_for_ti(cg, stmt_at(a, args, i), fs.params[i])
+        ll_esc(cg, v0)
         vals.append(convert(cg, v0, fs.params[i].qt))
     res: str = ""
     if fs.ret.qt != QT_NONE:
@@ -19651,6 +19755,7 @@ def snapshot_read(cg: Cg, v: Val) -> Val:
     nv.pinned = v.pinned
     nv.fresh = v.fresh
     nv.sa = v.sa
+    nv.ar = v.ar
     nv.ss = v.ss
     nv.ga = v.ga
     nv.elem_fixed = v.elem_fixed
@@ -19818,6 +19923,7 @@ def routed_dict_gi(cg: Cg, e: int) -> int:
 def gen_dict_get_owned(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     dd: DI = cg.dis[obj.di]
     kv0: Val = gen_expr(cg, ke)
+    ll_esc(cg, kv0)
     kp: Val = to_payload(cg, kv0)
     pt: str = new_temp(cg)
     arc: str = "1"
@@ -20023,6 +20129,7 @@ def gen_attr_assign(cg: Cg, att: int, ve: int) -> None:
     obj: Val = gen_expr(cg, oe)
     if obj.heap != HK_CLASS:
         raise unsup(cg, "assign:attr-non-class")
+    ll_esc(cg, obj)
     info: CI = cg.cis[ci_find(cg, obj.cls)]
     fi: int = ci_field(info, ast_name(cg, att, 1))
     if fi < 0:
@@ -20032,11 +20139,15 @@ def gen_attr_assign(cg: Cg, att: int, ve: int) -> None:
     if is_dyn_class(cg, obj.cls) and is_barrier_field(ft):
         if not barrier_heap_ok(cg, ft.heap):
             raise unsup(cg, "assign:attr-dyn-heap-kind")
-        dv: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)
+        dv0: Val = gen_expr_for_ti(cg, ve, ft)
+        ll_esc(cg, dv0)
+        dv: Val = convert(cg, retain_if_aliasing(cg, ve, dv0), ft.qt)
         emit_barrier_field_store(cg, obj.text, ft, info.f_off[fi], dv.text, info.layout == LM_PACKED)
         release_if_temporary(cg, oe, obj)
         return
-    v: Val = convert(cg, retain_if_aliasing(cg, ve, gen_expr_for_ti(cg, ve, ft)), ft.qt)
+    av0: Val = gen_expr_for_ti(cg, ve, ft)
+    ll_esc(cg, av0)
+    v: Val = convert(cg, retain_if_aliasing(cg, ve, av0), ft.qt)
     ad: str = new_temp(cg)
     op2imm(cg, ad, QT_L, "add", obj.text, info.f_off[fi])
     if is_heap_managed(ft.heap):

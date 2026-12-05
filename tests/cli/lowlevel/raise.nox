@@ -1,0 +1,20 @@
+class E(Exception):
+    pass
+
+def mk(k: int) -> E:
+    if k == 0:
+        return E("boom")
+    return mk(k - 1)
+
+def g() -> None:
+    lowlevel:
+        raise mk(2)
+
+def f() -> int:
+    try:
+        g()
+    except E:
+        return 9
+    return 0
+
+print(f())
