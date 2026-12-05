@@ -231,11 +231,13 @@ class Ck:
     cls_alias_by_fn: Map2
     props: Map2
     generic_origin: Map2
+    # R1-P0.4 alan-yazma etkisi özeti (Zig `field_effects.Summary`; ilk `may_run_user_code`da kurulur)
     fe_built: bool
-    fe_bad_fn: Map2
-    fe_bad_m: Map2
-    fe_def: Map2
-    fe_unsafe_d: Map2
+    fe_body: int
+    fe_defined: dict[str, bool]
+    fe_classes: dict[str, bool]
+    fe_bad: dict[str, bool]
+    fe_unsafe: dict[str, bool]
     synth_follow: bool
     cls_layout: Map2
     cls_meth_owners: Map2
@@ -438,10 +440,11 @@ class Ck:
         self.props = Map2()
         self.generic_origin = Map2()
         self.fe_built = False
-        self.fe_bad_fn = Map2()
-        self.fe_bad_m = Map2()
-        self.fe_def = Map2()
-        self.fe_unsafe_d = Map2()
+        self.fe_body = 0
+        self.fe_defined = {}
+        self.fe_classes = {}
+        self.fe_bad = {}
+        self.fe_unsafe = {}
         self.synth_follow = False
         self.cls_layout = Map2()
         self.cls_meth_owners = Map2()
@@ -1950,9 +1953,390 @@ def path_type(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
             return ck.cls_fields.vv[fe]
     return -1
 
+# ---- R1-P0.4: Zig `typecheck/field_effects.zig` + `effect_graph.propagateBad` (bir çağrı sınıf ALANLARINI değiştirebilir mi?) ----
+# Ad tabanlı, muhafazakâr, dolaylı özet: düğüm `f:<işlev>` / `m:<metot>`; doğrudan güvensiz (alan ataması — `__init__` içinde doğrudan `self.f =` hariç —, `with`/`lowlevel`,
+# `await`/`spawn`, çözülemeyen/değer olarak çağrılan hedef, `extern def`) tohumlar ters çağrı kenarlarıyla yayılır.
+def fe_related_dunders(name: str) -> list[str]:
+    if name == "str" or name == "print" or name == "repr":
+        return ["__str__", "__repr__"]
+    if name == "len":
+        return ["__len__"]
+    if name == "bool" or name == "any" or name == "all":
+        return ["__bool__", "__len__", "__iter__", "__next__"]
+    if name == "int":
+        return ["__int__", "__index__"]
+    if name == "float":
+        return ["__float__"]
+    if name == "abs":
+        return ["__abs__"]
+    if name == "round":
+        return ["__round__"]
+    if name == "min" or name == "max" or name == "sorted":
+        return ["__lt__", "__gt__", "__le__", "__ge__", "__eq__", "__iter__", "__next__"]
+    if name == "sum":
+        return ["__add__", "__radd__", "__iter__", "__next__"]
+    if name == "list" or name == "dict" or name == "enumerate" or name == "zip":
+        return ["__iter__", "__next__", "__getitem__", "__len__"]
+    return []
+
+# Zig `isPureBuiltinWith`: `use_unsafe` iken ilgili dunder'lardan biri alan yazıyorsa yerleşik saf sayılmaz.
+def fe_pure_with(ck: Ck, name: str, use_unsafe: bool) -> bool:
+    if use_unsafe:
+        for d in fe_related_dunders(name):
+            if d in ck.fe_unsafe:
+                return False
+    for n in ["len", "str", "int", "float", "bool", "print", "abs", "min", "max", "round", "sum", "repr", "ord", "chr", "range", "super", "list", "dict", "sorted", "enumerate", "zip", "any", "all", "isinstance"]:
+        if n == name:
+            return True
+    return name.startswith("__nox_")
+
+class FeB:
+    defined: dict[str, bool]
+    def_list: list[str]
+    classes: dict[str, bool]
+    seeds: list[str]
+    rev: dict[str, list[str]]
+    cur: str
+    cur_self: str
+    cur_is_init: bool
+    use_unsafe: bool
+
+    def __init__(self, use_unsafe: bool) -> None:
+        self.defined = {}
+        self.def_list = []
+        self.classes = {}
+        self.seeds = []
+        self.rev = {}
+        self.cur = ""
+        self.cur_self = ""
+        self.cur_is_init = False
+        self.use_unsafe = use_unsafe
+
+def fe_define(b: FeB, name: str) -> None:
+    if name not in b.defined:
+        b.defined[name] = True
+        b.def_list.append(name)
+
+def fe_edge(b: FeB, callee: str) -> None:
+    if callee not in b.rev:
+        b.rev[callee] = []
+    b.rev[callee].append(b.cur)
+
+def fe_name(a: Ast, node: int, off: int) -> str:
+    return sref_str(a, pk(a.n[node + off], a.n[node + off + 1]))
+
+def fe_opt_body(a: Ast, node: int, off: int) -> int:
+    if a.n[node + off] == {{NONE}}:
+        return pk(0, 0)
+    return sl_at(a, node, off)
+
+def fe_collect_defs(b: FeB, a: Ast, sl: int) -> None:
+    for i in range(pky(sl)):
+        kn: int = a.n[stmt_at(a, sl, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.func_def}}:
+            fe_define(b, fe_name(a, pay, {{O:FuncDef.name}}))
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:FuncDef.body}}))
+        elif tag == {{T:StmtKind.class_def}}:
+            b.classes[fe_name(a, pay, {{O:ClassDef.name}})] = True
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for j in range(pky(ms)):
+                m: int = stmt_at(a, ms, j)
+                fe_define(b, fe_name(a, m, {{O:FuncDef.name}}))
+                fe_collect_defs(b, a, sl_at(a, m, {{O:FuncDef.body}}))
+        elif tag == {{T:StmtKind.protocol_def}}:
+            pms: int = sl_at(a, pay, {{O:ProtocolDef.methods}})
+            for j2 in range(pky(pms)):
+                fe_define(b, fe_name(a, stmt_at(a, pms, j2), {{O:FuncDef.name}}))
+        elif tag == {{T:StmtKind.extern_def}}:
+            fe_define(b, fe_name(a, pay, {{O:ExternDef.name}}))
+        elif tag == {{T:StmtKind.if_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:IfStmt.then_body}}))
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j3 in range(pky(ecs)):
+                fe_collect_defs(b, a, sl_at(a, stmt_at(a, ecs, j3), {{O:ElifClause.body}}))
+            fe_collect_defs(b, a, fe_opt_body(a, pay, {{O:IfStmt.else_body}}))
+        elif tag == {{T:StmtKind.while_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:WhileStmt.body}}))
+        elif tag == {{T:StmtKind.for_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:ForStmt.body}}))
+        elif tag == {{T:StmtKind.try_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:TryStmt.try_body}}))
+            xs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for j4 in range(pky(xs)):
+                fe_collect_defs(b, a, sl_at(a, stmt_at(a, xs, j4), {{O:ExceptClause.body}}))
+            fe_collect_defs(b, a, fe_opt_body(a, pay, {{O:TryStmt.finally_body}}))
+        elif tag == {{T:StmtKind.with_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:WithStmt.body}}))
+        elif tag == {{T:StmtKind.lowlevel_stmt}}:
+            fe_collect_defs(b, a, sl_at(a, pay, {{O:LowLevelStmt.body}}))
+
+def fe_scan_func(b: FeB, a: Ast, kind: str, fd: int, self_name: str, is_init: bool) -> None:
+    sc: str = b.cur
+    ss: str = b.cur_self
+    si: bool = b.cur_is_init
+    b.cur = kind + ":" + fe_name(a, fd, {{O:FuncDef.name}})
+    b.cur_self = self_name
+    b.cur_is_init = is_init
+    fe_scan_stmts(b, a, sl_at(a, fd, {{O:FuncDef.body}}))
+    b.cur = sc
+    b.cur_self = ss
+    b.cur_is_init = si
+
+def fe_scan_top(b: FeB, a: Ast, sl: int) -> None:
+    for i in range(pky(sl)):
+        kn: int = a.n[stmt_at(a, sl, i) + {{O:Stmt.kind}}]
+        pay: int = a.n[kn + 1]
+        if a.n[kn] == {{T:StmtKind.func_def}}:
+            fe_scan_func(b, a, "f", pay, "", False)
+        elif a.n[kn] == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, pay, {{O:ClassDef.methods}})
+            for j in range(pky(ms)):
+                m: int = stmt_at(a, ms, j)
+                ps: int = sl_at(a, m, {{O:FuncDef.params}})
+                sn: str = ""
+                if pky(ps) > 0:
+                    sn = fe_name(a, stmt_at(a, ps, 0), {{O:Param.name}})
+                fe_scan_func(b, a, "m", m, sn, fe_name(a, m, {{O:FuncDef.name}}) == "__init__")
+
+def fe_scan_stmts(b: FeB, a: Ast, sl: int) -> None:
+    for i in range(pky(sl)):
+        fe_scan_stmt(b, a, stmt_at(a, sl, i))
+
+def fe_scan_stmt(b: FeB, a: Ast, st: int) -> None:
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    tag: int = a.n[kn]
+    pay: int = a.n[kn + 1]
+    if tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+        fe_scan_expr(b, a, pay)
+    elif tag == {{T:StmtKind.var_decl}}:
+        fe_scan_expr(b, a, a.n[pay + {{O:VarDecl.value}}])
+    elif tag == {{T:StmtKind.assign}}:
+        fe_scan_expr(b, a, a.n[pay + {{O:Assign.value}}])
+        tg: int = a.n[pay + {{O:Assign.target}}]
+        if a.n[tg] == {{T:Expr.attribute}}:
+            at: int = a.n[tg + 1]
+            ob: int = a.n[at + {{O:Attribute.obj}}]
+            direct: bool = b.cur_is_init and a.n[ob] == {{T:Expr.identifier}} and len(b.cur_self) > 0 and fe_name(a, ob, 1) == b.cur_self
+            if not direct:
+                b.seeds.append(b.cur)
+            fe_scan_expr(b, a, ob)
+        elif a.n[tg] == {{T:Expr.index}}:
+            ip: int = a.n[tg + 1]
+            fe_scan_expr(b, a, a.n[ip + {{O:Index.obj}}])
+            fe_scan_expr(b, a, a.n[ip + {{O:Index.index}}])
+    elif tag == {{T:StmtKind.if_stmt}}:
+        fe_scan_expr(b, a, a.n[pay + {{O:IfStmt.cond}}])
+        fe_scan_stmts(b, a, sl_at(a, pay, {{O:IfStmt.then_body}}))
+        ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+        for j in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, j)
+            fe_scan_expr(b, a, a.n[ec + {{O:ElifClause.cond}}])
+            fe_scan_stmts(b, a, sl_at(a, ec, {{O:ElifClause.body}}))
+        fe_scan_stmts(b, a, fe_opt_body(a, pay, {{O:IfStmt.else_body}}))
+    elif tag == {{T:StmtKind.while_stmt}}:
+        fe_scan_expr(b, a, a.n[pay + {{O:WhileStmt.cond}}])
+        fe_scan_stmts(b, a, sl_at(a, pay, {{O:WhileStmt.body}}))
+    elif tag == {{T:StmtKind.for_stmt}}:
+        fe_scan_expr(b, a, a.n[pay + {{O:ForStmt.iterable}}])
+        fe_scan_stmts(b, a, sl_at(a, pay, {{O:ForStmt.body}}))
+    elif tag == {{T:StmtKind.func_def}}:
+        fe_scan_stmts(b, a, sl_at(a, pay, {{O:FuncDef.body}}))
+    elif tag == {{T:StmtKind.return_stmt}}:
+        if pay >= 0:
+            fe_scan_expr(b, a, pay)
+    elif tag == {{T:StmtKind.try_stmt}}:
+        fe_scan_stmts(b, a, sl_at(a, pay, {{O:TryStmt.try_body}}))
+        xs: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+        for j2 in range(pky(xs)):
+            fe_scan_stmts(b, a, sl_at(a, stmt_at(a, xs, j2), {{O:ExceptClause.body}}))
+        fe_scan_stmts(b, a, fe_opt_body(a, pay, {{O:TryStmt.finally_body}}))
+    elif tag == {{T:StmtKind.defer_stmt}}:
+        fe_scan_call(b, a, a.n[pay + {{O:DeferStmt.call}}])
+    elif tag == {{T:StmtKind.with_stmt}} or tag == {{T:StmtKind.lowlevel_stmt}}:
+        b.seeds.append(b.cur)
+
+# Zig `Summary.propNameOfBind`: `__nox_bind_method(x, "ad")` → "ad" (yoksa boş).
+def fe_prop_of_bind(a: Ast, cp: int) -> str:
+    cal: int = a.n[cp + {{O:Call.callee}}]
+    if a.n[cal] != {{T:Expr.identifier}} or fe_name(a, cal, 1) != "__nox_bind_method":
+        return ""
+    cas: int = sl_at(a, cp, {{O:Call.args}})
+    if pky(cas) != 2:
+        return ""
+    s1: int = stmt_at(a, cas, 1)
+    if a.n[s1] != {{T:Expr.string_lit}}:
+        return ""
+    return fe_name(a, s1, 1)
+
+def fe_scan_call(b: FeB, a: Ast, cp: int) -> None:
+    cas: int = sl_at(a, cp, {{O:Call.args}})
+    for i in range(pky(cas)):
+        fe_scan_expr(b, a, stmt_at(a, cas, i))
+    cal: int = a.n[cp + {{O:Call.callee}}]
+    if a.n[cal] == {{T:Expr.identifier}}:
+        n: str = fe_name(a, cal, 1)
+        pn: str = fe_prop_of_bind(a, cp)
+        if len(pn) > 0:
+            if pn in b.defined:
+                fe_edge(b, "m:" + pn)
+        elif n in b.defined:
+            fe_edge(b, "f:" + n)
+        elif n in b.classes:
+            fe_edge(b, "m:__init__")
+        elif not fe_pure_with(CG, n, b.use_unsafe):
+            b.seeds.append(b.cur)
+    elif a.n[cal] == {{T:Expr.attribute}}:
+        at: int = a.n[cal + 1]
+        fe_scan_expr(b, a, a.n[at + {{O:Attribute.obj}}])
+        an: str = fe_name(a, at, {{O:Attribute.attr}})
+        if an in b.defined:
+            fe_edge(b, "m:" + an)
+    else:
+        fe_scan_expr(b, a, cal)
+        b.seeds.append(b.cur)
+
+def fe_scan_clauses(b: FeB, a: Ast, sl: int) -> None:
+    for i in range(pky(sl)):
+        cl: int = stmt_at(a, sl, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            fe_scan_expr(b, a, a.n[a.n[cl + 1] + {{O:CompForClause.iterable}}])
+        else:
+            fe_scan_expr(b, a, a.n[cl + 1])
+
+def fe_scan_expr(b: FeB, a: Ast, e: int) -> None:
+    if e < 0:
+        return
+    tag: int = a.n[e]
+    if tag <= {{T:Expr.identifier}}:
+        return
+    if tag == {{T:Expr.unary}}:
+        fe_scan_expr(b, a, a.n[a.n[e + 1] + {{O:Unary.operand}}])
+    elif tag == {{T:Expr.binary}}:
+        bp: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[bp + {{O:Binary.left}}])
+        fe_scan_expr(b, a, a.n[bp + {{O:Binary.right}}])
+    elif tag == {{T:Expr.call}}:
+        fe_scan_call(b, a, a.n[e + 1])
+    elif tag == {{T:Expr.attribute}}:
+        fe_scan_expr(b, a, a.n[a.n[e + 1] + {{O:Attribute.obj}}])
+    elif tag == {{T:Expr.index}}:
+        ip: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[ip + {{O:Index.obj}}])
+        fe_scan_expr(b, a, a.n[ip + {{O:Index.index}}])
+    elif tag == {{T:Expr.slice}}:
+        sp: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[sp + {{O:Slice.obj}}])
+        fe_scan_expr(b, a, a.n[sp + {{O:Slice.lo}}])
+        fe_scan_expr(b, a, a.n[sp + {{O:Slice.hi}}])
+        fe_scan_expr(b, a, a.n[sp + {{O:Slice.step}}])
+    elif tag == {{T:Expr.list_lit}} or tag == {{T:Expr.tuple_lit}}:
+        el: int = sl_at(a, e, 1)
+        for i in range(pky(el)):
+            fe_scan_expr(b, a, stmt_at(a, el, i))
+    elif tag == {{T:Expr.dict_lit}}:
+        dl: int = sl_at(a, e, 1)
+        for i2 in range(pky(dl)):
+            dp: int = a.l[pkx(dl) + i2]
+            fe_scan_expr(b, a, a.n[dp + {{O:DictPair.key}}])
+            fe_scan_expr(b, a, a.n[dp + {{O:DictPair.value}}])
+    elif tag == {{T:Expr.ternary}}:
+        tp: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[tp + {{O:Ternary.cond}}])
+        fe_scan_expr(b, a, a.n[tp + {{O:Ternary.then_expr}}])
+        fe_scan_expr(b, a, a.n[tp + {{O:Ternary.else_expr}}])
+    elif tag == {{T:Expr.kwarg}}:
+        fe_scan_expr(b, a, a.n[a.n[e + 1] + {{O:Kwarg.value}}])
+    elif tag == {{T:Expr.generic_construct}}:
+        gc: int = a.n[e + 1]
+        gas: int = sl_at(a, gc, {{O:GenericConstruct.args}})
+        for i3 in range(pky(gas)):
+            fe_scan_expr(b, a, stmt_at(a, gas, i3))
+        fe_edge(b, "m:__init__")
+    elif tag == {{T:Expr.list_comp}}:
+        lc: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[lc + {{O:ListComp.elem}}])
+        fe_scan_clauses(b, a, sl_at(a, lc, {{O:ListComp.clauses}}))
+    elif tag == {{T:Expr.dict_comp}}:
+        dc: int = a.n[e + 1]
+        fe_scan_expr(b, a, a.n[dc + {{O:DictComp.key}}])
+        fe_scan_expr(b, a, a.n[dc + {{O:DictComp.value}}])
+        fe_scan_clauses(b, a, sl_at(a, dc, {{O:DictComp.clauses}}))
+    elif tag == {{T:Expr.lambda}}:
+        fe_scan_expr(b, a, a.n[a.n[e + 1] + {{O:Lambda.body}}])
+    elif tag == {{T:Expr.await_expr}} or tag == {{T:Expr.spawn_expr}}:
+        b.seeds.append(b.cur)
+
+# Zig `field_effects.build`: 1. geçişte yerleşikler saf; alan yazan dunder'lar (`__init__` hariç) varsa 2. geçiş ilgili yerleşikleri güvensiz sayar.
+def fe_build(ck: Ck, a: Ast) -> None:
+    ck.fe_unsafe = {}
+    pas: int = 0
+    while True:
+        b: FeB = FeB(pas > 0)
+        fe_collect_defs(b, a, ck.fe_body)
+        fe_scan_top(b, a, ck.fe_body)
+        for i in range(pky(ck.fe_body)):
+            kn: int = a.n[stmt_at(a, ck.fe_body, i) + {{O:Stmt.kind}}]
+            if a.n[kn] == {{T:StmtKind.extern_def}}:
+                b.seeds.append("f:" + fe_name(a, a.n[kn + 1], {{O:ExternDef.name}}))
+        bad: dict[str, bool] = {}
+        work: list[str] = []
+        for sd in b.seeds:
+            work.append(sd)
+        while len(work) > 0:
+            k: str = work.pop()
+            if k in bad:
+                continue
+            bad[k] = True
+            if k in b.rev:
+                for c in b.rev[k]:
+                    if c not in bad:
+                        work.append(c)
+        ck.fe_defined = b.defined
+        ck.fe_classes = b.classes
+        ck.fe_bad = bad
+        if pas == 0:
+            for d in b.def_list:
+                if len(d) > 4 and d.startswith("__") and d.endswith("__") and d != "__init__" and ("m:" + d) in bad:
+                    ck.fe_unsafe[d] = True
+            if len(ck.fe_unsafe) > 0:
+                pas = 1
+                continue
+        ck.fe_built = True
+        return
+
+def fe_ensure(ck: Ck, a: Ast) -> None:
+    if not ck.fe_built:
+        fe_build(ck, a)
+
+# Zig `Summary.callMayWriteFields`.
+def fe_call_may_write(ck: Ck, a: Ast, cp: int) -> bool:
+    cal: int = a.n[cp + {{O:Call.callee}}]
+    if a.n[cal] == {{T:Expr.identifier}}:
+        n: str = fe_name(a, cal, 1)
+        pn: str = fe_prop_of_bind(a, cp)
+        if len(pn) > 0:
+            return fe_attr_may_write(ck, pn)
+        if n in ck.fe_defined:
+            return ("f:" + n) in ck.fe_bad
+        if n in ck.fe_classes:
+            return "m:__init__" in ck.fe_bad
+        return not fe_pure_with(ck, n, True)
+    if a.n[cal] == {{T:Expr.attribute}}:
+        an: str = fe_name(a, a.n[cal + 1], {{O:Attribute.attr}})
+        if an in ck.fe_defined:
+            return ("m:" + an) in ck.fe_bad
+        return False
+    return True
+
+def fe_attr_may_write(ck: Ck, name: str) -> bool:
+    return name in ck.fe_defined and ("m:" + name) in ck.fe_bad
+
 def may_run_user_code(ck: Ck, a: Ast, e: int) -> bool:
     if e < 0:
         return False
+    fe_ensure(ck, a)
     tag: int = a.n[e]
     if tag <= {{T:Expr.identifier}}:
         return False
@@ -1963,17 +2347,10 @@ def may_run_user_code(ck: Ck, a: Ast, e: int) -> bool:
         return may_run_user_code(ck, a, a.n[bp + {{O:Binary.left}}]) or may_run_user_code(ck, a, a.n[bp + {{O:Binary.right}}])
     if tag == {{T:Expr.call}}:
         cp: int = a.n[e + 1]
+        if fe_call_may_write(ck, a, cp):
+            return True
         cal: int = a.n[cp + {{O:Call.callee}}]
-        if a.n[cal] == {{T:Expr.identifier}}:
-            csym: int = sym_of(ck, a, pk(a.n[cal + 1], a.n[cal + 2]))
-            if not call_keeps_narrows_sym(ck, csym):
-                return True
-        elif a.n[cal] == {{T:Expr.attribute}}:
-            at: int = a.n[cal + 1]
-            asym: int = sym_of(ck, a, pk(a.n[at + {{O:Attribute.attr}}], a.n[at + {{O:Attribute.attr}} + 1]))
-            if m2_get(ck.fe_def, 0, asym) >= 0 or may_run_user_code(ck, a, a.n[at + {{O:Attribute.obj}}]):
-                return True
-        else:
+        if a.n[cal] == {{T:Expr.attribute}} and may_run_user_code(ck, a, a.n[a.n[cal + 1] + {{O:Attribute.obj}}]):
             return True
         cas: int = sl_at(a, cp, {{O:Call.args}})
         for i in range(pky(cas)):
@@ -1982,8 +2359,10 @@ def may_run_user_code(ck: Ck, a: Ast, e: int) -> bool:
         return False
     if tag == {{T:Expr.attribute}}:
         at2: int = a.n[e + 1]
-        asym2: int = sym_of(ck, a, pk(a.n[at2 + {{O:Attribute.attr}}], a.n[at2 + {{O:Attribute.attr}} + 1]))
-        return m2_get(ck.props, ck.tt.xa[0], asym2) >= 0 or may_run_user_code(ck, a, a.n[at2 + {{O:Attribute.obj}}])
+        return fe_attr_may_write(ck, fe_name(a, at2, {{O:Attribute.attr}})) or may_run_user_code(ck, a, a.n[at2 + {{O:Attribute.obj}}])
+    if tag == {{T:Expr.slice}}:
+        sp: int = a.n[e + 1]
+        return may_run_user_code(ck, a, a.n[sp + {{O:Slice.obj}}]) or may_run_user_code(ck, a, a.n[sp + {{O:Slice.lo}}]) or may_run_user_code(ck, a, a.n[sp + {{O:Slice.hi}}]) or may_run_user_code(ck, a, a.n[sp + {{O:Slice.step}}])
     if tag == {{T:Expr.index}}:
         ip: int = a.n[e + 1]
         return may_run_user_code(ck, a, a.n[ip + {{O:Index.obj}}]) or may_run_user_code(ck, a, a.n[ip + {{O:Index.index}}])
@@ -2006,7 +2385,13 @@ def may_run_user_code(ck: Ck, a: Ast, e: int) -> bool:
     if tag == {{T:Expr.kwarg}}:
         return may_run_user_code(ck, a, a.n[a.n[e + 1] + {{O:Kwarg.value}}])
     if tag == {{T:Expr.generic_construct}}:
-        return True
+        if "m:__init__" in ck.fe_bad:
+            return True
+        gas: int = sl_at(a, a.n[e + 1], {{O:GenericConstruct.args}})
+        for i4 in range(pky(gas)):
+            if may_run_user_code(ck, a, stmt_at(a, gas, i4)):
+                return True
+        return False
     return True
 
 def collect_narrows(ck: Ck, a: Ast, fx: Fx, cond: int, positive: bool, out_k: list[int], out_t: list[int]) -> None:
@@ -17673,6 +18058,8 @@ def apply_call_expansions_run(ck: Ck, a: Ast, body: int) -> None:
 
 # `Checker.checkModule` (skaler dilim). Dönüş: 0 = kabul, 1 = tanılama/hata (ayrıntı `nox_ck_diag_*`/`o_*`), 2 = kapsam dışı.
 def check_module(ck: Ck, a: Ast, body: int) -> int:
+    ck.fe_body = body
+    ck.fe_built = False
     ck.cur_line = 0
     ck.cur_span = -1
     ck.o_code = ""

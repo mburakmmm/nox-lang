@@ -126,3 +126,91 @@ check --threads --asyncify --target wasm32-freestanding {repo}/tests/loader/nost
 @tree=tests/cli/fetch/proj_unsupported check {tmp}/main.nox
 @gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_branch TERM=dumb check {tmp}/main.nox
 @pty @gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_badref check {tmp}/main.nox
+
+# --- 5.1b/5.1c: build / run / tekil dosya (köprüsüz Nox kod üreteci; IR dosyaları ve ikililer sha256 ile karşılaştırılır) ---
+build
+build missing.nox
+build missing
+missing
+@tree=tests/cli/build build {tmp}/hello.nox
+@tree=tests/cli/build build --backend qbe {tmp}/hello.nox
+@tree=tests/cli/build build --backend llvm -o {tmp}/out1 {tmp}/hello.nox
+@tree=tests/cli/build build -g --backend qbe {tmp}/hello.nox
+@tree=tests/cli/build build -g {tmp}/hello.nox
+@tree=tests/cli/build build --emit-asm {tmp}/hello.nox
+@tree=tests/cli/build build --emit-asm --backend llvm {tmp}/hello.nox
+@tree=tests/cli/build {tmp}/hello.nox
+@tree=tests/cli/build -o {tmp}/legacy_out {tmp}/hello.nox
+@tree=tests/cli/build build {tmp}/typeerr.nox
+@tree=tests/cli/build build {tmp}/syntaxerr.nox
+@tree=tests/cli/build build {tmp}/raise.nox
+@tree=tests/cli/build build --target linux-x64 {tmp}/hello.nox
+@tree=tests/cli/build build --target linux-x64 --backend qbe {tmp}/hello.nox
+@tree=tests/cli/build build --target windows-x64 {tmp}/hello.nox
+@tree=tests/cli/build build --target wasm32-wasi {tmp}/hello.nox
+@tree=tests/cli/build build --target wasm32-freestanding {tmp}/hello.nox
+@tree=tests/cli/build build --target bogus --backend qbe {tmp}/hello.nox
+@tree=tests/cli/build build --target bogus {tmp}/hello.nox
+@tree=tests/cli/build build --target ios-arm64 {tmp}/lib.nox
+@tree=tests/cli/build build --target ios-arm64 --emit-shared-lib {tmp}/lib.nox
+@tree=tests/cli/build build --emit-obj {tmp}/lib.nox
+@tree=tests/cli/build build --emit-static-lib {tmp}/lib.nox
+@tree=tests/cli/build build --emit-shared-lib {tmp}/lib.nox
+@tree=tests/cli/build build --emit-obj -o {tmp}/x.o {tmp}/lib.nox
+@tree=tests/cli/build build --emit-obj --backend qbe {tmp}/lib.nox
+@tree=tests/cli/build build --emit-obj --target wasm32-wasi {tmp}/lib.nox
+@tree=tests/cli/build build --selfhost-obj --target linux-x64 {tmp}/lib.nox
+@tree=tests/cli/build build --selfhost-obj --backend qbe {tmp}/lib.nox
+@tree=tests/cli/build build --profile freestanding --release {tmp}/hello.nox
+@tree=tests/cli/build build --profile freestanding --target riscv64 {tmp}/lib.nox
+@tree=tests/cli/build build --profile freestanding --target sparc {tmp}/lib.nox
+@tree=tests/cli/build build --profile freestanding --target riscv64 --emit-asm {tmp}/lib.nox
+@tree=tests/cli/build build --profile freestanding --emit-asm {tmp}/lib.nox
+@tree=tests/cli/build @nox-only rc=1 err~"--dump/-v is not implemented yet" :: build --dump {tmp}/hello.nox
+@tree=tests/cli/build @nox-only rc=1 err~"--host-abi" :: build --host-abi --emit-obj {tmp}/lib.nox
+run
+@tree=tests/cli/build run {tmp}/hello.nox a b
+@tree=tests/cli/build run --backend qbe {tmp}/hello.nox -- x -- y
+@tree=tests/cli/build run {tmp}/hello.nox -- --sandbox
+@tree=tests/cli/build run {tmp}/exit3.nox
+@tree=tests/cli/build run {tmp}/raise.nox
+@tree=tests/cli/build run {tmp}/typeerr.nox
+@tree=tests/cli/build run --emit-asm {tmp}/hello.nox
+@tree=tests/cli/build run --emit-obj {tmp}/lib.nox
+@tree=tests/cli/build run --allow-net {tmp}/hello.nox
+@tree=tests/cli/build run --allow-write=/tmp {tmp}/hello.nox
+@tree=tests/cli/build run --allow-process {tmp}/hello.nox
+@tree=tests/cli/build run --target linux-x64 {tmp}/hello.nox
+@tree=tests/cli/build run --sandbox {tmp}/hello.nox s1
+@tree=tests/cli/build run --sandbox --allow-net --allow-read=/usr {tmp}/hello.nox
+@tree=tests/cli/build run --sandbox --allow-read=rel {tmp}/hello.nox
+@tree=tests/cli/build run --target wasm32-wasi {tmp}/hello.nox w1
+@tree=tests/cli/build run --sandbox --target wasm32-wasi {tmp}/hello.nox
+build --backend qbe -o {tmp}/bt {repo}/tests/golden/codegen_cases/bytes_type.nox
+# 5.1b kapsam açıkları (CLI testlerinden): from-import işlevinin değer olarak kullanımı (kod üreteci), koşul içi alan yazan çağrının daraltmayı düşürmesi (field_effects)
+@tree=tests/cli/build/proj_fnval run {tmp}/main.nox
+@tree=tests/cli/build/proj_fnval build --backend qbe {tmp}/main.nox
+@tree=tests/cli/build/narrow check {tmp}/c01_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c02_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c03_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c04_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c05_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c06_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c07_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c08_A.nox
+@tree=tests/cli/build/narrow check {tmp}/c09_A.nox
+@tree=tests/cli/build/narrow check {tmp}/c10_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c11_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c12_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c13_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c14_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c15_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c16_R.nox
+@tree=tests/cli/build/narrow check {tmp}/c17_A.nox
+build --backend qbe -o {tmp}/hfq {repo}/tests/cli/build/http_factory.nox
+build --backend llvm -o {tmp}/hfl {repo}/tests/cli/build/http_factory.nox
+@pty build
+-v
+--dump
+@tree=tests/cli/build build --target wasm32-wasi {tmp}/d.d/prog
+@tree=tests/cli/build build -g --emit-asm --backend qbe {tmp}/gdup.nox

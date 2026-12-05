@@ -52,4 +52,6 @@ Modül yükleyici (5.1a-1): `loader.nox` ÜRETİLMİŞTİR (`loader.nox.in` + `s
 
 `check` (5.1a-2): `compile.nox` (ortak ön yüz hattı), `syntax_report.nox` (ÜRETİLMİŞ; `syntax_report.nox.in`), `buildopts.nox`, `qbe_target.nox`, `clio.nox` elle yazılmıştır. Doğrulama: `python3 scripts/check_diff.py [--flags "..."]`, `python3 scripts/cli_mutants.py`.
 
+build/run (5.1b/5.1c): `build.nox` elle yazılmıştır; `wasm_host_js.nox` ÜRETİLMİŞTİR (`compiler/wasm_host.mjs`, `gen_selfhost_parser.py`). Kod üreteci girişi `codegen.cg_emit_ast` (+ `cg_extern_froms`, `cg_scalar_local_names`). Doğrulama: `cli_diff.py`, `CG_E2E_DRIVER=nox CG_E2E_BACKEND=qbe|llvm python3 scripts/cg_e2e.py`, `NOXC_BIN=zig-out/bin/noxc-nox zig test -lc tests/cli/<ad>_test.zig`.
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

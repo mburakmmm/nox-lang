@@ -1,0 +1,29 @@
+import nox.os
+import nox.path
+from nox.os import OsError
+from nox.process import Command, ProcessError
+
+# Selfhost 5.1b: `Command.status()` çocuğu stdio'yu MİRAS alarak çalıştırır (çıktı doğrudan ebeveynin stdout'una gider) ve çıkış kodunu döndürür;
+# `env`/`set_cwd` uygulanır; başlatılamayan program `ProcessError`. Ebeveyn kendi satırlarını çocuklar bittikten sonra yazar (tamponlama sırası).
+if nox.os.arg_count() > 1 and nox.os.arg(1) == "exit7":
+    print("child exit7")
+    nox.os.exit(7)
+elif nox.os.arg_count() > 1 and nox.os.arg(1) == "envcwd":
+    v: str = ""
+    try:
+        v = nox.os.getenv("NOX_STATUS_PROBE")
+    except OsError as e:
+        v = "<unset>"
+    same: bool = nox.path.canonicalize(nox.os.current_dir()) == nox.path.canonicalize(nox.path.dirname(nox.os.executable_path()))
+    print("child env " + v + " cwd-is-exe-dir " + str(same))
+else:
+    exe: str = nox.os.executable_path()
+    here: str = nox.path.dirname(exe)
+    a: int = Command(exe).arg("exit7").status()
+    b: int = Command(exe).arg("envcwd").env("NOX_STATUS_PROBE", "on").set_cwd(here).status()
+    missing: str = "ok"
+    try:
+        Command(here + "/definitely-not-a-program-xyz").status()
+    except ProcessError as e2:
+        missing = "ProcessError"
+    print("status", a, b, missing)

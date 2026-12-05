@@ -20,6 +20,7 @@
 # kapsamı DIŞI.
 
 extern def nox_process_run_raw(program: str, args: list[str], cwd: str, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_process_status_raw(program: str, args: list[str], cwd: str, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_run_env_raw(program: str, args: list[str], cwd: str, timeout_ms: int, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_output_ok_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_process_output_status_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
@@ -101,3 +102,15 @@ class Command:
         err: str = nox_process_output_stderr_raw(h)
         nox_process_output_free_raw(h)
         return Output(status, out, err)
+
+    # v2.2.189: stdio ebeveynden miras alınarak çalıştırır (çıktı yakalanmaz, doğrudan terminale gider) ve çıkış kodunu döner; sinyalle biterse -1.
+    # Başlatılamazsa `ProcessError`. `set_timeout` uygulanmaz. wasm32-freestanding'de desteklenmez (`ProcessError`).
+    def status(self: Command) -> int:
+        h: ptr = nox_process_status_raw(self.program, self.args, self.cwd_path, self.env_pairs)
+        if nox_process_output_ok_raw(h) == 0:
+            nox_process_output_free_raw(h)
+            raise ProcessError("could not run the process (not found / contains a NUL byte): " + self.program)
+        code: int = nox_process_output_status_raw(h)
+        nox_process_output_free_raw(h)
+        return code
+

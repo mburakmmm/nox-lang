@@ -138,10 +138,50 @@ def check_error_codes(text):
         raise SystemExit("gen_selfhost_parser: bilinmeyen TypeError adları: " + ", ".join(bad))
 
 
+def nox_str_literal(s):
+    out = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def generate_wasm_host_js():
+    # Aşama 5.1c: Zig `@embedFile("wasm_host.mjs")` karşılığı (noxc-nox `run --target wasm32-*` Node sürücüsünü yazar).
+    src = open(os.path.join(ROOT, "compiler/wasm_host.mjs"), encoding="utf-8").read()
+    lines = [
+        "# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: compiler/wasm_host.mjs (scripts/gen_selfhost_parser.py).",
+        "# noxc-nox `run --target wasm32-*`: Zig `WASM_HOST_JS` (`@embedFile`) karşılığı.",
+        "",
+        "",
+        "def text() -> str:",
+        "    parts: list[str] = []",
+    ]
+    # Satır başına bir parça: tek dev literal yerine ayrıştırıcı/IR dostu.
+    for ln in src.splitlines(keepends=True):
+        lines.append("    parts.append(" + nox_str_literal(ln) + ")")
+    lines.append('    return "".join(parts)')
+    return "\n".join(lines) + "\n"
+
+
+EXTRA_OUTPUTS = [(generate_wasm_host_js, os.path.join(ROOT, "selfhost/wasm_host_js.nox"))]
+
+
 def main():
     rc = 0
-    for template, output in TEMPLATES:
-        text = generate(template)
+    jobs = [((lambda t=t: generate(t)), t, o) for t, o in TEMPLATES] + [(f, "", o) for f, o in EXTRA_OUTPUTS]
+    for gen, template, output in jobs:
+        text = gen()
         if template.endswith("typecheck.nox.in"):
             check_error_codes(text)
         rel = os.path.relpath(output, ROOT)

@@ -109,6 +109,45 @@ def parse_corpus(path):
     return cases
 
 
+def normalize_artifact(data):
+    """Derleme çıktısında çalışma dizinine bağlı, anlamsız baytları sıfırlar: `ar` üye başlıklarının zaman damgası/uid/gid (libtool/ar), Mach-O `LC_UUID`
+    ve `LC_CODE_SIGNATURE` bölgesi (yol içeren dylib'de içerik özeti; geçici dizin adı her koşuda farklıdır). Geri kalan her bayt karşılaştırılır."""
+    if data.startswith(b"!<arch>\n"):
+        b = bytearray(data)
+        off = 8
+        while off + 60 <= len(b):
+            size_txt = bytes(b[off + 48:off + 58]).strip()
+            if not size_txt.isdigit():
+                break
+            b[off + 16:off + 40] = b"0".ljust(24)  # mtime(12) + uid(6) + gid(6)
+            size = int(size_txt)
+            nxt = off + 60 + size + (size & 1)
+            body = bytes(b[off + 60:off + 60 + size])
+            b[off + 60:off + 60 + size] = normalize_artifact(body) if body.startswith(b"\xcf\xfa\xed\xfe") else body
+            off = nxt
+        return bytes(b)
+    if data[:4] == b"\xcf\xfa\xed\xfe" and len(data) >= 32:
+        b = bytearray(data)
+        ncmds = int.from_bytes(b[16:20], "little")
+        off = 32
+        for _ in range(ncmds):
+            if off + 8 > len(b):
+                break
+            cmd = int.from_bytes(b[off:off + 4], "little")
+            size = int.from_bytes(b[off + 4:off + 8], "little")
+            if cmd == 0x1B:  # LC_UUID
+                b[off + 8:off + 24] = bytes(16)
+            elif cmd == 0x1D:  # LC_CODE_SIGNATURE
+                doff = int.from_bytes(b[off + 8:off + 12], "little")
+                dsz = int.from_bytes(b[off + 12:off + 16], "little")
+                b[doff:doff + dsz] = bytes(dsz)
+            if size <= 0:
+                break
+            off += size
+        return bytes(b)
+    return data
+
+
 def snapshot(d, tmp=None):
     out = {}
     for base, dirs, files in os.walk(d):
@@ -118,7 +157,7 @@ def snapshot(d, tmp=None):
             rel = os.path.relpath(p, d)
             try:
                 with open(p, "rb") as fh:
-                    data = fh.read()
+                    data = normalize_artifact(fh.read())
                 if tmp:
                     data = data.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
                 out[rel] = hashlib.sha256(data).hexdigest()
@@ -191,6 +230,8 @@ def apply_setup(case, tmp):
 
 # İlerleme satırlarının süresi (`done (0.4s)`) zamanlamaya bağlıdır: karşılaştırmadan önce ` done` olarak normalleştirilir (100 ms eşiği dahil).
 DURATION_RE = re.compile(rb" done \((?:\d+\.\d+s|\d+m \d\ds)\)")
+# `run` önbellek girdisinin adı derleyici ikilisinin damgasını içerir (iki ikilide doğası gereği farklı): `cache/run/obj/{hex}`.
+RUNCACHE_RE = re.compile(rb"cache/run/obj/[0-9a-f]{16}")
 
 
 def run_one(binary, case):
@@ -215,7 +256,7 @@ def run_one(binary, case):
         files = snapshot(tmp, tmp)
 
         def norm(b):
-            b = DURATION_RE.sub(b" done", b)
+            b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", DURATION_RE.sub(b" done", b))
             return b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}
@@ -301,8 +342,14 @@ def eval_case(c, ref_bin, new_bin, ref_cache, verbose):
 
 
 # Paralel (`jobs`); `fail_fast`: ilk farkta kalan satırlar başlatılmaz (mutant turu). Çıktı satır sırasıyla basılır.
-def run_corpus(cases, ref_bin, new_bin, only, verbose, quiet=False, jobs=1, fail_fast=False, ref_cache=None):
+# `prefer`: bu komutların satırları önce başlatılır (mutant turu: mutasyonun dokunduğu komut ilk farkı erken verir; `file` = tekil dosya biçimi).
+def run_corpus(cases, ref_bin, new_bin, only, verbose, quiet=False, jobs=1, fail_fast=False, ref_cache=None, prefer=None):
     sel = [c for c in cases if not only or c.command() in only]
+    if prefer:
+        def hot(c):
+            cmd = c.command()
+            return cmd in prefer or ("file" in prefer and cmd.endswith(".nox"))
+        sel = [c for c in sel if hot(c)] + [c for c in sel if not hot(c)]
     results = {}
     stop = threading.Event()
 
@@ -364,6 +411,7 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", type=int, default=os.cpu_count() or 4, help="paralel çağrı sayısı")
     ap.add_argument("--fail-fast", action="store_true", help="ilk farkta dur (mutant turu)")
+    ap.add_argument("--prefer", default="", help="önce başlatılacak komutlar (virgüllü; `file` = tekil dosya biçimi)")
     ap.add_argument("--ref-cache", default="", help="referans sonuçları önbelleği (yoksa yazılır, varsa okunur)")
     a = ap.parse_args()
     cases = parse_corpus(a.corpus)
@@ -377,7 +425,7 @@ def main():
         return 0 if ok else 1
     only = set(x for x in a.only.split(",") if x)
     ref_cache = load_ref_cache(a.ref_cache, cases, a.ref, a.j) if a.ref_cache else None
-    n, f = run_corpus(cases, a.ref, a.new, only, a.verbose, jobs=a.j, fail_fast=a.fail_fast, ref_cache=ref_cache)
+    n, f = run_corpus(cases, a.ref, a.new, only, a.verbose, jobs=a.j, fail_fast=a.fail_fast, ref_cache=ref_cache, prefer=set(x for x in a.prefer.split(",") if x))
     if n == 0:
         print("VERDICT: FAIL (seçilen satır yok)")
         return 1

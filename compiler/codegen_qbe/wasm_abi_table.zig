@@ -517,6 +517,7 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_process_output_stdout_raw", Entry{ .params = "PP", .ret = 'P' } },
     .{ "nox_process_run_env_raw", Entry{ .params = "PPPPLP", .ret = 'P' } },
     .{ "nox_process_run_raw", Entry{ .params = "PPPPL", .ret = 'P' } },
+    .{ "nox_process_status_raw", Entry{ .params = "PPPPP", .ret = 'P' } },
     .{ "nox_raise", Entry{ .params = "PPL", .ret = 'v' } },
     .{ "nox_random_randint_raw", Entry{ .params = "LL", .ret = 'L' } },
     .{ "nox_random_random_raw", Entry{ .params = "", .ret = 'D' } },

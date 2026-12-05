@@ -31,6 +31,18 @@ export fn nox_process_run_env_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args
     return runImpl(rt, program, args, cwd, timeout_ms, env_pairs);
 }
 
+/// v2.2.189 `Command.status()`: wasm'da stdio mirası yok (host sağlayıcısı çıktıyı tamponlar); çalıştırılamadı sayılır (`ProcessError`).
+export fn nox_process_status_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    _ = rt;
+    _ = program;
+    _ = args;
+    _ = cwd;
+    _ = env_pairs;
+    const out = gpa.create(Out) catch return null;
+    out.* = .{};
+    return out;
+}
+
 fn joinNul(out: *std.ArrayListUnmanaged(u8), list: ?*anyopaque) bool {
     const a = list orelse return true;
     const bytes: [*]u8 = @ptrCast(a);

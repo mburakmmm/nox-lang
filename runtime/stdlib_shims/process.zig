@@ -108,6 +108,8 @@ const RunCtx = struct {
     env: ?std.process.Environ.Map = null,
     timeout_ms: i64,
     write_fd: posix.fd_t,
+    /// v2.2.189 `Command.status()`: stdio ebeveynden miras alınır (çıktı yakalanmaz), yalnız çıkış kodu döner.
+    inherit: bool = false,
 
     ok: bool = false,
     status: i64 = -1,
@@ -156,6 +158,26 @@ fn workerThreadFn(ctx: *RunCtx) void {
     else
         .none;
 
+    if (ctx.inherit) {
+        var child = std.process.spawn(io, .{
+            .argv = argv_view,
+            .cwd = cwd,
+            .environ_map = if (ctx.env) |*m| m else null,
+        }) catch {
+            ctx.ok = false;
+            return;
+        };
+        const term = child.wait(io) catch {
+            ctx.ok = false;
+            return;
+        };
+        ctx.status = switch (term) {
+            .exited => |code| code,
+            .signal, .stopped, .unknown => -1,
+        };
+        ctx.ok = true;
+        return;
+    }
     const result = std.process.run(ctx.allocator, io, .{
         .argv = argv_view,
         .cwd = cwd,
@@ -205,13 +227,24 @@ export fn nox_process_run_env_raw(
     return runImpl(rt, program, args, cwd, timeout_ms, env_pairs);
 }
 
-fn runImpl(
+/// v2.2.189 `Command.status()`: stdio miras alınarak çalıştırır (stdout/stderr yakalanmaz; `noxc run` gibi), bitmesini bekler. Tutamaç `nox_process_output_*` ile okunur
+/// (stdout/stderr boş); sinyalle biten süreçte durum -1. Ortam çiftleri ve PATH araması `nox_process_run_env_raw` ile aynı.
+export fn nox_process_status_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    return runImplMode(rt, program, args, cwd, 0, env_pairs, true);
+}
+
+fn runImpl(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) ?*anyopaque {
+    return runImplMode(rt, program, args, cwd, timeout_ms, env_pairs, false);
+}
+
+fn runImplMode(
     rt: ?*anyopaque,
     program: ?[*:0]const u8,
     args: ?*anyopaque,
     cwd: ?[*:0]const u8,
     timeout_ms: i64,
     env_pairs: ?*anyopaque,
+    inherit: bool,
 ) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const gpa = state.allocator();
@@ -264,6 +297,7 @@ fn runImpl(
         .timeout_ms = timeout_ms,
         .write_fd = fds[1],
         .env = snapshotEnv(gpa),
+        .inherit = inherit,
     };
     if (env_pairs != null) {
         const pairs = copyStrList(gpa, env_pairs) catch &.{};

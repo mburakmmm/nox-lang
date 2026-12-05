@@ -24,6 +24,7 @@ A builder: every setter returns the same `Command`, so calls chain.
 | `env(name, value)` | sets an environment variable for this child only (the parent's environment is unchanged; other variables are inherited). An empty name or one containing `=` raises `ProcessError` |
 | `set_timeout(ms)` | kills the program if it runs longer than `ms` milliseconds (`0` means no limit) |
 | `run()` | runs it **synchronously** and returns an `Output` |
+| `status()` | runs it synchronously with the parent's stdin/stdout/stderr (output is not captured) and returns the exit code (`-1` if a signal ended it); `set_timeout` does not apply. Not available on wasm32 targets (`ProcessError`) |
 
 ## `Output`
 

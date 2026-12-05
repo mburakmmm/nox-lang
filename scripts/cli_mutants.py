@@ -68,7 +68,54 @@ MUTANTS = [
     ("ck-usage-color", "compile.nox", 'clio.eprint("usage: noxc check', 'clio.print_err("usage: noxc check'),
     ("ck-strict-spawn", "compile.nox", "typecheck.ck_set_strict_spawn_shared(o.strict_spawn_shared)", "typecheck.ck_set_strict_spawn_shared(False)"),
     ("ck-manifest-msg", "compile.nox", '"nox.json could not be read or is invalid ("', '"nox.json could not be read ("'),
-    # `qt-android-mask` (Android maskesi → iOS): `check`te EŞDEĞER (denetleyici yalnız `mobile_mask != none`a bakar); 5.1c'de (mobil kod üretimi) geri eklenecek.
+    # `qt-android-mask` (Android maskesi → iOS): KALICI EŞDEĞER — 5.1c'de yeniden değerlendirildi: denetleyici yalnız `cfg_mobile != 0`a bakar, kod üreteci mobil
+    # hedefleri yalnız LLVM üçlüsüyle ayırır (maskeyi okumaz); Zig `mobileMaskOf` da aynı. Yerine 5.1c hedef mutantları (`bd-*`) eklendi.
+    # 5.1b/5.1c: build / run (selfhost/build.nox) ve kod üreteci giriş yardımcıları
+    ("bd-built-msg", "build.nox", 'clio.print_ok("built: " + out + "\\n")', 'clio.print_ok("build: " + out + "\\n")'),
+    ("bd-usage-stream", "build.nox", "        clio.eprint(usage)\n", "        clio.print_err(usage)\n"),
+    ("bd-legacy-usage", "driver.nox", '"usage: noxc [--dump|-v] <file.nox>  (for commands: noxc --help)\\n"', '"usage: noxc [--dump|-v] <file.nox>\\n"'),
+    ("bd-not-found", "build.nox", 'clio.fail("file not found: " + path_arg + "\\n")', 'clio.fail("not found: " + path_arg + "\\n")'),
+    # KALICI EŞDEĞER (çıkarıldı): bd-cross-gc (`zig cc -O2` ELF bağlamada gc-sections zaten açık; bayrak bayt-aynı ikili verir),
+    # bd-static-libtool (macOS `ar` cctools `libtool` ile aynı arşivi yazar; `ar rcs` ve `libtool -static` bayt-aynı).
+    ("bd-strip-ext", "build.nox", "    if slash >= 0 and dot < slash:\n        return path\n", "    if False:\n        return path\n"),
+    ("bd-strip-debug-mac", "build.nox", "        if target_win or not is_mac:\n", "        if target_win or is_mac:\n"),
+    ("bd-dead-strip", "build.nox", '    if host_os() == "macos":\n        return ["-Wl,-dead_strip"]', '    if host_os() == "macos":\n        return ["-Wl,-x"]'),
+    ("bd-win-libs", "build.nox", '        if target_win:\n            for x3 in ["-lntdll", "-lws2_32", "-lcrypt32"]:', '        if target_win:\n            for x3 in ["-lntdll", "-lws2_32"]:'),
+    ("bd-noxrt-seen", "build.nox", '    seen["zig-out/lib/noxrt.o"] = True\n', ''),
+    ("bd-qbe-unknown", "build.nox", '"--target: unknown hosted target \'"', '"--target: unknown target \'"'),
+    ("bd-fs-arch", "build.nox", '"--target: unknown freestanding architecture \'"', '"--target: unknown architecture \'"'),
+    ("bd-riscv-asm", "build.nox", 'o.target == "riscv64" and not o.emit_asm:', 'o.target == "riscv64":'),
+    ("bd-riscv-rewrite", "build.nox", "    if o.profile == PROFILE_FREESTANDING and o.has_target and o.target == \"riscv64\":\n        rewrite_riscv_abs_to_pcrel(asm_path)", "    if False:\n        rewrite_riscv_abs_to_pcrel(asm_path)"),
+    ("bd-emit-desktop-llvm", "build.nox", "        if desktop and not release:", "        if False:"),
+    ("bd-mobile-exe", "build.nox", "' does not emit an executable; pass --emit-obj", "' does not emit an executable; use --emit-obj"),
+    ("bd-ios-shared", "build.nox", "' emits a static library; --emit-shared-lib is for Android", "' emits a static library"),
+    ("bd-selfhost-obj", "build.nox", 'if o.emit == EMIT_HOST_OBJ and ((not release) or o.has_target):', 'if o.emit == EMIT_HOST_OBJ and o.has_target:'),
+    ("bd-fs-release", "build.nox", "    if release and o.profile == PROFILE_FREESTANDING:", "    if False:"),
+    ("bd-shared-ext", "build.nox", '    elif target_mac:\n        ext = "dylib"', '    elif target_mac:\n        ext = "so"'),
+    ("bd-wasm-strip", "build.nox", '    if not info.wasm_asyncify and not info.wasm_threads:\n        flags.append("-Wl,--strip-debug")', '    if False:\n        flags.append("-Wl,--strip-debug")'),
+    ("bd-wasm-abi-export", "build.nox", '"-Wl,--export=nox_host_abi_version"]', '"-Wl,--export=nox_host_alloc"]'),
+    ("bd-wasm-stack", "build.nox", '"-Wl,-z,stack-size=8388608"', '"-Wl,-z,stack-size=4194304"'),
+    ("bd-g-int", "codegen.nox", 'return n == "int" or n == "bool"', 'return n == "bool"'),
+    ("bd-g-apple", "build.nox", 'extra = extra + ".section __DWARF,__debug_str,regular,debug\\n"', 'extra = extra + ".section __DWARF,__debug_str\\n"'),
+    ("bd-g-dedupe", "codegen.nox", "        if nm not in out:\n            out.append(nm)", "        out.append(nm)"),
+    ("bd-ir-raw", "build.nox", "    return nox.bytes.str_from_list(ys)", "    return bytes(xs).decode()"),
+    ("rn-usage", "build.nox", '"usage: noxc run [--dump|-v] <file.nox> [argv...]\\n"', '"usage: noxc run <file.nox> [argv...]\\n"'),
+    ("rn-exit-code", "build.nox", "        if code < 0:\n            return 1\n        return code", "        if code < 0:\n            return 1\n        return 0"),
+    ("rn-double-dash", "build.nox", "            if not dd and arg == \"--\":", "            if arg == \"--\":"),
+    ("rn-allow-msg", "build.nox", '"noxc run: --allow-net/--allow-write/--allow-read only apply together with --sandbox', '"noxc run: --allow-net/--allow-write/--allow-read only apply with --sandbox'),
+    ("rn-wasm-only", "build.nox", "    if (w_allow_process or w_allow_serve) and not wasm_run:", "    if w_allow_serve and not wasm_run:"),
+    ("rn-emit", "build.nox", "    if o.emit_asm or o.emit != EMIT_EXE:", "    if o.emit_asm:"),
+    ("rn-cross", "build.nox", "cannot run on this machine (it is a cross-compiled binary)", "cannot run on this machine"),
+    ("rn-sbx-path", "build.nox", "    if len(p) == 0 or not p.startswith(\"/\"):", "    if len(p) == 0:"),
+    ("rn-sbx-wasm", "build.nox", "not supported with --target wasm32-wasi (the WASI runtime is the sandbox)", "not supported with --target wasm32-wasi"),
+    ("rn-prog-args", "build.nox", "    argv: list[str] = [bin_path]\n    for pa in prog_args:\n        argv.append(pa)", "    argv: list[str] = [bin_path]"),
+    ("ck-fe-propagate", "typecheck.nox", "            if k in b.rev:\n                for c in b.rev[k]:", "            if False:\n                for c in b.rev[k]:"),
+    ("ck-fe-dunder", "typecheck.nox", "                    ck.fe_unsafe[d] = True", "                    pass"),
+    ("ck-fe-init-self", "typecheck.nox", "            if not direct:\n                b.seeds.append(b.cur)", "            if False:\n                b.seeds.append(b.cur)"),
+    ("cg-fnval-fimp", "codegen.nox", "        mg: str = from_import_of(cg, name0)", "        mg: str = \"\""),
+    ("cg-hf-refcount", "codegen.nox", "        fl = fl | 2\n", "        fl = fl | 0\n"),
+    ("cg-hf-ctx-rt", "codegen.nox", '    if cm:\n        load_l(cg, "%rt", "%ctx")', '    if False:\n        load_l(cg, "%rt", "%ctx")'),
+    ("cg-hf-release", "codegen.nox", '        release_value_if_set(cg, clo, TI(QT_L, HK_CLOSURE))\n', '        pass\n'),
     # 5.1a-3: paket getirme dalı
     ("fe-insecure", "fetch.nox", 'raise FetchError("InsecureRepoSchemeRejected")', 'raise FetchError("UnsupportedRepoScheme")'),
     ("fe-unsupported", "fetch.nox", '        raise FetchError("UnsupportedRepoScheme")\n', '        raise FetchError("GitCommandFailed")\n'),
@@ -119,6 +166,14 @@ def prepare_refs(work, files, inner_jobs):
     return refs
 
 
+# Mutasyonun dokunduğu dosyaya göre önce koşulacak korpus komutları (`cli_diff --prefer`): ölen mutant ilk farkı erken verir, kalan satırlar başlatılmaz.
+PREFER = {
+    "build.nox": "build,run,file", "buildopts.nox": "build,run,file", "codegen.nox": "build,run,file",
+    "compile.nox": "check,build,run,file", "typecheck.nox": "check,build", "syntax_report.nox": "check,build",
+    "fetch.nox": "check", "project.nox": "check", "progress.nox": "check",
+}
+
+
 def run_mutant(m, work, files, refs, inner_jobs):
     if len(m) == 3:
         name, old, new = m
@@ -144,7 +199,7 @@ def run_mutant(m, work, files, refs, inner_jobs):
         if b.returncode != 0:
             return name, "HATA", "derlenemedi: " + ((b.stdout + b.stderr).strip().splitlines() or ["?"])[-1]
         env = gate_env()
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--new", exe, "--fail-fast", "--ref-cache", refs["cli"], "-j", str(inner_jobs)], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/cli_diff.py"), "--new", exe, "--fail-fast", "--ref-cache", refs["cli"], "-j", str(inner_jobs), "--prefer", PREFER.get(fname, "")], capture_output=True, text=True, env=env)
         if r.returncode != 0:
             return name, "öldü", "cli_diff: " + (r.stdout.strip().splitlines() or [""])[0]
         for fl in CHECK_FLAGS:
@@ -156,17 +211,26 @@ def run_mutant(m, work, files, refs, inner_jobs):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def default_jobs():
+    # Her mutant tüm selfhost'u derler (~1 çekirdek, ~2-3 GB tepe): çekirdek VE bellek sınırı (16 GB'ta 4-5; fazlası takasa düşer, tur uzar).
+    try:
+        mem_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (ValueError, OSError):
+        mem_gb = 8
+    return max(1, min((os.cpu_count() or 2) - 2, int(mem_gb // 3)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--null", action="store_true", help="yalnız etkisiz mutant (taban) denetimi de koşsun")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="aynı anda derlenen/denetlenen mutant sayısı")
+    ap.add_argument("-j", type=int, default=default_jobs(), help="aynı anda derlenen/denetlenen mutant sayısı")
     ap.add_argument("--inner-jobs", type=int, default=2, help="mutant başına kapı paralelliği")
     a = ap.parse_args()
     if not os.path.exists(BUILD_INFO):
         print("VERDICT: FAIL (selfhost/build_info.nox yok; önce `zig build nightly`)")
         return 1
-    sel = [m for m in MUTANTS if not a.only or m[0] == a.only]
+    sel = [m for m in MUTANTS if not a.only or m[0] in a.only.split(",")]
     if a.null or not a.only:
         # Etkisiz mutant: kapı ancak değişmemiş kopya 0 farkla geçiyorsa anlamlıdır.
         sel = [("null-baseline", "driver.nox", "import clio\n", "import clio\n")] + sel

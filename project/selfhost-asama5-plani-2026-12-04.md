@@ -54,11 +54,11 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
     - **5.1a-1:** [x] v2.2.186 (loader_diff 1900+ dosya 0 fark + paket fikstürleri `tests/loader`; mutant turu). `gen_selfhost_ast.py` → `c_<Tür>` derin kopyalayıcı (Ast → Ast); `selfhost/loader.nox` (çözümleme sırası, rename, `__all__`, takma değişkenler, paket kuralları; `module_loader.zig` tam yüzeyi). Kapı: `noxc ast --full --resolved <dosya>` (Zig birleşik modül dökümü) ↔ Nox birleşik `Ast` dökümü bayt-birebir (`scripts/loader_diff.py`: golden korpus + stdlib + proje/paket fikstürleri) + mutantlar.
     - **5.1a-2:** [x] v2.2.187 `noxc-nox check` (check_diff 1990 dosya × 11 bayrak kümesi 0 fark; `nox.process` PATH düzeltmesi). **5.1a-3** [x] v2.2.188: getirme dalı (fetch/progress/nox.lock), `Command.env`; `check` tamam. (`project.nox` 5.1a-1'de geldi: manifest/kilit/kök/önbellek yolu) `syntax_report` Nox'a (içe aktarılan ve kullanıcı dosyasında sözdizimi tanısı), `resolveImportsForBuild`in getirme dalı (fetch/git, nox.lock yazımı) ve (`nox.json`, kaynak dizinleri, kilit/alias kökleri) Nox'a; `noxc-nox check` tüm bayraklarıyla (denetleyici `2 = kapsam dışı` dönerse açık hata, Zig'e düşüş yok). Kapı: `cli_diff --only check`, tanı korpusu, `ck_deny_diff` matrisi `noxc-nox` ile.
     - Risk: yığın derinliği (noxc-nightly 256 MiB yığında koşuyor); düğüm numarası sırası Zig kodlamasından farklı olabilir (5.1b IR paritesinde ölçülür).
-- **5.1b build/run (hosted):**
+- **5.1b build/run (hosted):** [x] v2.2.189 (5.1c ile tek parti; `--dump/-v` ve `--host-abi`/`--export-*` 5.1d partisine kaldı, o zamana dek açık hata)
   - `.ssa`/`.ll` yazma, `qbe`/`clang`/`cc` çağrısı, `noxrt.o` bağlama.
   - `--backend`, `-o`, `--emit-*`, `--release`, run önbelleği (`pkg/run_cache`), `run` + `runAndWait` (çıkış kodu/sinyal aktarımı).
   - Kapı: `cg_e2e.py` 675 golden program iki backend'de `noxc-nox` ile.
-- **5.1c Hedefler:** (mutant notu: `cli_mutants` `qt-android-mask` burada geri eklenir — `check`te eşdeğerdi)
+- **5.1c Hedefler:** [x] v2.2.189 (`--host-abi`/`host_adapt` hariç → 5.1d). `qt-android-mask` yeniden değerlendirildi: KALICI eşdeğer (maskeyi ayıran tüketici yok).
   - `--target` (masaüstü/mobil/wasm/freestanding), `--lib`/`--lib-split`/`--host-abi`, `-g`, sandbox (`sandbox.zig`), `wasm_link`/`wasm_compiler`, `host_adapt`, `qbe_target`.
   - Kapı: `mobile_target_test`, `freestanding_build_test`, `host_abi_test`, `desktop_lib_emit_test`, `wasm*` testleri `NOXC_BIN=noxc-nox` ile.
 - **5.1d Araç komutları:**

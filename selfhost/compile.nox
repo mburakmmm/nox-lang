@@ -47,6 +47,10 @@ class Env:
     deny_capabilities: str
     allow_insecure_transport: bool
     progress_live: bool
+    install_root: str
+    noxrt_path: str
+    swap_asm_path: str
+    noxrt_freestanding_path: str
 
     def __init__(self) -> None:
         self.nox_home = env_get("NOX_HOME")
@@ -54,6 +58,11 @@ class Env:
             self.nox_home = env_get("HOME") + "/.nox"
         root: str = project.resolve_install_root(env_get("NOX_RESOURCE_DIR"), env_has("NOX_RESOURCE_DIR"), nox.os.executable_path())
         self.stdlib_dir = project.stdlib_dir(root)
+        # Zig `ResourceDirs`: `<kök>/lib/{noxrt.o, swap_asm.o, noxrt-freestanding.o}`.
+        self.install_root = root
+        self.noxrt_path = root + "/lib/noxrt.o"
+        self.swap_asm_path = root + "/lib/swap_asm.o"
+        self.noxrt_freestanding_path = root + "/lib/noxrt-freestanding.o"
         self.deny_capabilities = ""
         # Zig `main`: `NOX_ALLOW_INSECURE_TRANSPORT` boş olmayan bir değerle verilmişse düz-metin depo şemalarına izin; `progress_live` sürücü ayarlar.
         self.allow_insecure_transport = env_get("NOX_ALLOW_INSECURE_TRANSPORT") != ""
@@ -245,6 +254,17 @@ def bytes_text(bs: list[int]) -> str:
 # Tip denetimi (köprüsüz): hatada Zig `cmdCheck` ile aynı biçimde basıp çıkış 1.
 def type_check_or_exit(env: Env, um: UserModule, rs: Resolved, o: BuildOpts) -> None:
     deny: int = denied_mask_or_exit(env.deny_capabilities)
+    release: bool = buildopts.resolve_release(o.backend, o.profile, o.has_target, o.target, o.emit_asm, o.debug_info)
+    type_check_backend(env, um, rs, o, release, deny)
+
+
+# `buildOne` sırası: backend (`resolveRelease`) kaynak okunmadan ÖNCE seçilir; denetim o backend ile yapılır.
+def type_check_release(env: Env, um: UserModule, rs: Resolved, o: BuildOpts, release: bool) -> None:
+    deny: int = denied_mask_or_exit(env.deny_capabilities)
+    type_check_backend(env, um, rs, o, release, deny)
+
+
+def type_check_backend(env: Env, um: UserModule, rs: Resolved, o: BuildOpts, release: bool, deny: int) -> None:
     lk: TargetLookup = TargetLookup(False, qbe_target.HostedTargetInfo("", "", "", False, ""))
     if o.profile == 0 and o.has_target:  # PROFILE_HOSTED
         lk = qbe_target.hosted_target_info(o.target)
@@ -256,7 +276,7 @@ def type_check_or_exit(env: Env, um: UserModule, rs: Resolved, o: BuildOpts) -> 
     if lk.found and lk.info.wasm_freestanding:
         wasm_fs = 1
     backend: int = 0
-    if buildopts.resolve_release(o.backend, o.profile, o.has_target, o.target, o.emit_asm, o.debug_info):
+    if release:
         backend = 1
     types.nox_ty_reset()
     typecheck.nox_ck_set_config(backend, o.profile, mobile, wasm, wasm_fs, deny)

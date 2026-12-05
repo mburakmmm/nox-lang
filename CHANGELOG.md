@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.189] - 2026-12-05
+
+### Eklendi
+- `nox.process.Command.status()`: çocuğu stdio'yu miras alarak çalıştırır, çıkış kodunu döndürür (sinyalle sonlanma `-1`).
+- Selfhost Aşama 5.1b/5.1c: `noxc-nox build`, `noxc-nox run` ve tekil dosya biçimi (`noxc-nox <dosya.nox>`): köprüsüz Nox kod üreteci, iki backend, tüm hedefler (masaüstü çapraz, mobil, wasm, freestanding), `--emit-*`, `-g`, `run` önbelleği, `--sandbox`, wasm çalıştırma. `--dump/-v` ve `--host-abi`/`--export-*` sonraki partide (şimdilik açık hata).
+
+### Düzeltildi
+- Selfhost denetleyicisi: dolaylı alan yazımı (`field_effects`) Optional daraltmayı artık Zig gibi bozar. Selfhost kod üreteci: `from m import f` işlevi değer olarak ve `serve_multicore` fabrika biçimi.
+
 ## [2.2.188] - 2026-12-05
 
 ### Eklendi

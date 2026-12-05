@@ -1,0 +1,1567 @@
+# noxc-nox (selfhost Aşama 5.1b/5.1c): `compiler/main.zig` `cmdBuild`/`buildOne`/`link*`/`appendExternLinkArgs`/`cmdRun`/çalıştırma önbelleği/`runSandboxed`/`runWasi`
+# ve `pkg/run_cache.zig`, `sandbox.zig`, `wasm_link.zig` karşılığı (ELLE yazılmıştır). Köprüsüz: Nox parser → yükleyici → denetleyici → Nox kod üreteci (`cg_emit_ast`);
+# Zig'e düşüş yoktur (kod üreteci bir yapıyı kapsamazsa açık hata). Henüz taşınmayan: `--dump/-v` (Zig sahiplik raporu) ve `--host-abi`/`--export-*` (host_adapt,
+# public_api) → açık hata (sonraki parti).
+import nox.os
+import nox.fs
+import nox.path
+import nox.bytes
+import nox.time
+import build_info
+import clio
+import project
+import compile
+import buildopts
+import qbe_target
+import loader
+import codegen
+import wasm_host_js
+from compile import Env, UserModule
+from loader import Resolved, LoadError
+from buildopts import BuildOpts
+from qbe_target import TargetLookup, HostedTargetInfo
+from formatter import nox_u8list_extend_from_str
+from nox.fs import FsError, FileMetadata
+from nox.process import Command, Output, ProcessError
+
+# `buildopts`/`qbe_target` sabitlerinin yerel kopyaları (modül sabitine `mod.AD` ile erişilemez).
+BACKEND_QBE: int = 1
+BACKEND_LLVM: int = 2
+EMIT_EXE: int = 0
+EMIT_OBJ: int = 1
+EMIT_STATIC: int = 2
+EMIT_SHARED: int = 3
+EMIT_HOST_OBJ: int = 4
+PROFILE_HOSTED: int = 0
+PROFILE_FREESTANDING: int = 1
+CC_ZIG: int = 1
+MOBILE_ANDROID: int = 3
+
+
+def host_os() -> str:
+    return qbe_target.host_os()
+
+
+def host_arch() -> str:
+    return qbe_target.host_arch()
+
+
+# Zig `std.process.run` + çıkış denetimi: (başlatılamadı → `FileNotFound`).
+class ToolResult:
+    started: bool
+    status: int
+    stdout: str
+    stderr: str
+
+    def __init__(self, started: bool, status: int, out: str, err: str) -> None:
+        self.started = started
+        self.status = status
+        self.stdout = out
+        self.stderr = err
+
+
+def run_capture(argv: list[str]) -> ToolResult:
+    try:
+        o: Output = Command(argv[0]).arg_list(argv[1:len(argv)]).run()
+        return ToolResult(True, o.status, o.stdout, o.stderr)
+    except ProcessError as e:
+        return ToolResult(False, -1, "", "")
+    return ToolResult(False, -1, "", "")
+
+
+# Zig `runTool`: bulunamazsa `command not found: X`, başarısızsa `X failed:\n<stderr>`.
+def run_tool(argv: list[str]) -> None:
+    r: ToolResult = run_capture(argv)
+    if not r.started:
+        clio.fail("command not found: " + argv[0] + "\n")
+    if r.status != 0:
+        clio.fail(argv[0] + " failed:\n" + r.stderr + "\n")
+
+
+def write_text(path: str, text: str) -> None:
+    try:
+        nox.fs.write_string(path, text)
+    except FsError as e:
+        clio.die_error("AccessDenied")
+
+
+# IR baytları → bayt-tam `str` (QBE veri literalleri geçersiz UTF-8 içerebilir; `bytes.decode()` reddederdi).
+def u8_text(xs: list[u8]) -> str:
+    ys: list[int] = []
+    for i in range(len(xs)):
+        ys.append(int(xs[i]))
+    return nox.bytes.str_from_list(ys)
+
+
+def exists(p: str) -> bool:
+    return nox.fs.exists(p)
+
+
+def strip_one_ext(path: str) -> str:
+    slash: int = path.rfind("/")
+    dot: int = path.rfind(".")
+    if dot < 0:
+        return path
+    if slash >= 0 and dot < slash:
+        return path
+    return path[0:dot]
+
+
+def stem_of(path: str) -> str:
+    if path.endswith(".nox"):
+        return path[0:len(path) - 4]
+    return path
+
+
+def linker_visibility_args() -> list[str]:
+    if host_os() == "windows":
+        return ["-Wl,--gc-sections"]
+    if host_os() == "macos":
+        return ["-Wl,-dead_strip"]
+    return ["-Wl,--gc-sections"]
+
+
+# ---- extern def bağlama argümanları (Zig `appendExternLinkArgs`) ----
+def resolve_extern_path(from_lib: str, project_root: str) -> str:
+    if from_lib.startswith("/"):
+        return from_lib
+    if exists(from_lib):
+        return from_lib
+    if project_root == "":
+        return from_lib
+    cand: str = project_root + "/" + from_lib
+    if exists(cand):
+        return cand
+    return from_lib
+
+
+def extern_project_root(path_arg: str) -> str:
+    absp: str = path_arg
+    if not path_arg.startswith("/"):
+        absp = project.resolve_path(nox.os.current_dir(), path_arg)
+    d: str = project.dirname(absp)
+    if d == "":
+        return ""
+    return project.find_project_root(d)
+
+
+def clibs_archive_path(env: Env, lk: TargetLookup) -> str:
+    if lk.found:
+        name: str = lk.info.runtime_object_name
+        if not name.startswith("noxrt-"):
+            return ""
+        return env.install_root + "/lib/noxclibs-" + name[6:len(name)] + ".a"
+    return env.install_root + "/lib/noxclibs.a"
+
+
+def append_extern_link_args(argv: list[str], froms: list[str], project_root: str, clibs: str) -> None:
+    seen: dict[str, bool] = {}
+    seen["zig-out/lib/noxrt.o"] = True
+    for from_lib in froms:
+        if from_lib in seen:
+            continue
+        seen[from_lib] = True
+        if from_lib == "zig-out/lib/noxclibs.a":
+            if clibs == "":
+                clio.fail("this target has no embedded C libraries (needed by nox.lz4, nox.xxhash, nox.yyjson, nox.zstd.compress): they are available for macOS, Linux and Windows desktop targets\n")
+            if not exists(clibs):
+                clio.fail("the embedded C library archive '" + clibs + "' is missing; build it with: zig build\n")
+            argv.append(clibs)
+            continue
+        looks_like_path: bool = from_lib.find("/") >= 0 or from_lib.endswith(".o") or from_lib.endswith(".a")
+        if looks_like_path:
+            argv.append(resolve_extern_path(from_lib, project_root))
+        else:
+            argv.append("-l" + from_lib)
+
+
+# ---- `-g` yerel ad tablosu (Zig `appendScalarLocalNames`) ----
+def append_scalar_local_names(asm_path: str, qbe_arch: str, um: UserModule) -> None:
+    names: list[str] = codegen.cg_scalar_local_names(um.body_start, um.body_len)
+    if len(names) == 0:
+        return
+    extra: str = "\n"
+    if qbe_arch.find("apple") >= 0:
+        extra = extra + ".section __DWARF,__debug_str,regular,debug\n"
+    elif qbe_arch == "amd64_win":
+        extra = extra + ".section .debug_str,\"dr\"\n"
+    else:
+        extra = extra + ".section .debug_str,\"MS\",@progbits,1\n"
+    for n in names:
+        extra = extra + ".asciz \"" + n + "\"\n"
+    existing: str = nox.fs.read_to_string(asm_path)
+    write_text(asm_path, existing + extra)
+
+
+# ---- riscv64 freestanding: `lui %hi` + `addi %lo` → `lla` (Zig `rewriteRiscvAbsToPcrel`) ----
+def riscv_pair(lui_line: str, addi_line: str) -> str:
+    if not lui_line.startswith("\tlui ") or not addi_line.startswith("\taddi "):
+        return ""
+    rest: str = lui_line[5:len(lui_line)]
+    comma: int = rest.find(", %hi(")
+    if comma < 0:
+        return ""
+    reg: str = rest[0:comma]
+    sym_start: int = comma + 6
+    close: int = rest.rfind(")")
+    if close < sym_start:
+        return ""
+    sym: str = rest[sym_start:close]
+    want: str = "\taddi " + reg + ", " + reg + ", %lo(" + sym + ")"
+    if addi_line.rstrip(" \r") != want:
+        return ""
+    return "\tlla " + reg + ", " + sym
+
+
+def rewrite_riscv_abs_to_pcrel(asm_path: str) -> None:
+    text: str = nox.fs.read_to_string(asm_path)
+    lines: list[str] = text.split("\n")
+    out: list[str] = []
+    pending: str = ""
+    has_pending: bool = False
+    for idx in range(len(lines)):
+        line: str = lines[idx]
+        if has_pending:
+            has_pending = False
+            pr: str = riscv_pair(pending, line)
+            if pr != "":
+                out.append(pr + "\n")
+                continue
+            out.append(pending + "\n")
+        if line.startswith("\tlui ") and line.find("%hi(") >= 0:
+            pending = line
+            has_pending = True
+            continue
+        out.append(line)
+        if idx + 1 < len(lines):
+            out.append("\n")
+    if has_pending:
+        out.append(pending)
+    write_text(asm_path, "".join(out))
+
+
+# ---- bağlama: mobil / masaüstü kütüphane / wasm (Zig `linkMobile`/`linkDesktopLib`/`linkWasm`) ----
+def apple_sdk_path(sdk: str) -> str:
+    r: ToolResult = run_capture(["xcrun", "--sdk", sdk, "--show-sdk-path"])
+    if not r.started:
+        clio.fail("xcrun not found: an Apple SDK is required for " + sdk + "\n")
+    if r.status != 0:
+        clio.fail("xcrun --sdk " + sdk + " failed:\n" + r.stderr + "\n")
+    p: str = r.stdout.strip(" \t\r\n")
+    if p == "":
+        clio.fail("xcrun --sdk " + sdk + " returned an empty SDK path\n")
+    return p
+
+
+def command_succeeds(argv: list[str]) -> bool:
+    r: ToolResult = run_capture(argv)
+    return r.started and r.status == 0
+
+
+def env_or(name: str) -> str:
+    return compile.env_get(name)
+
+
+def find_ndk_clang() -> str:
+    hosts: list[str] = ["darwin-arm64", "darwin-x86_64", "linux-aarch64", "linux-x86_64", "windows-x86_64"]
+    roots: list[str] = []
+    if compile.env_has("ANDROID_NDK_HOME"):
+        roots.append(env_or("ANDROID_NDK_HOME"))
+    if compile.env_has("ANDROID_NDK_ROOT"):
+        roots.append(env_or("ANDROID_NDK_ROOT"))
+    if compile.env_has("HOME"):
+        parent: str = env_or("HOME") + "/Library/Android/sdk/ndk"
+        if command_succeeds(["test", "-d", parent]):
+            ls: ToolResult = run_capture(["ls", "-1", parent])
+            if ls.started:
+                last: str = ""
+                for ln in ls.stdout.split("\n"):
+                    if len(ln) > 0:
+                        last = ln
+                if last != "":
+                    roots.append(parent + "/" + last)
+    for root in roots:
+        for h in hosts:
+            p: str = root + "/toolchains/llvm/prebuilt/" + h + "/bin/clang"
+            if command_succeeds(["test", "-x", p]):
+                return p
+    return ""
+
+
+def only_undefined_symbol(stderr: str, name: str) -> bool:
+    seen: bool = False
+    for line in stderr.split("\n"):
+        at: int = line.find("undefined symbol: ")
+        if at < 0:
+            continue
+        sym: str = line[at + 18:len(line)].strip(" \r")
+        if sym != name:
+            return False
+        seen = True
+    return seen
+
+
+def link_mobile(env: Env, stem: str, ir: str, info: HostedTargetInfo, emit: int, out_override: str, has_out: bool) -> str:
+    base: str = stem
+    if has_out:
+        base = out_override
+    base = strip_one_ext(base)
+    ll_path: str = base + ".ll"
+    write_text(ll_path, ir)
+    obj_path: str = base + ".o"
+    if emit == EMIT_OBJ and has_out:
+        obj_path = out_override
+    ndk: str = ""
+    if len(info.apple_sdk) > 0:
+        sdk: str = apple_sdk_path(info.apple_sdk)
+        run_tool(["clang", "-c", "-O2", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-isysroot", sdk, "-o", obj_path, ll_path])
+    else:
+        ndk = find_ndk_clang()
+        if ndk == "":
+            clio.fail("Android target '" + info.llvm_triple_or_zig() + "' needs the NDK clang (set ANDROID_NDK_HOME)\n")
+        run_tool([ndk, "-c", "-O2", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-o", obj_path, ll_path])
+    if emit == EMIT_OBJ:
+        return obj_path
+    rt_path: str = env.install_root + "/lib/" + info.runtime_object_name + ".o"
+    if not exists(rt_path):
+        clio.fail("mobile runtime '" + rt_path + "' is missing; build it with: zig build mobile-rt\n")
+    if emit == EMIT_STATIC:
+        archive: str = base + ".a"
+        if has_out:
+            archive = out_override
+        if len(info.apple_sdk) > 0:
+            run_tool(["libtool", "-static", "-o", archive, obj_path, rt_path])
+        else:
+            run_tool(["ar", "rcs", archive, obj_path, rt_path])
+        return archive
+    shared: str = base + ".so"
+    if has_out:
+        shared = out_override
+    if ndk == "":
+        clio.fail("Android shared library needs the NDK clang (set ANDROID_NDK_HOME)\n")
+    page: str = "-Wl,-z,max-page-size=" + str(info.min_page)
+    base_argv: list[str] = [ndk, "-shared", "-fPIC", "-target", info.llvm_triple_or_zig(), page, "-o", shared, obj_path, rt_path, "-lm", "-ldl", "-llog"]
+    strict: list[str] = base_argv[0:6]
+    strict.append("-Wl,--no-undefined")
+    for x in base_argv[6:len(base_argv)]:
+        strict.append(x)
+    sr: ToolResult = run_capture(strict)
+    if not sr.started:
+        clio.exit_build_failed()
+    if sr.status == 0:
+        return shared
+    if only_undefined_symbol(sr.stderr, "__tls_get_addr"):
+        run_tool(base_argv)
+        return shared
+    clio.fail(ndk + " failed:\n" + sr.stderr + "\n")
+    return shared
+
+
+def cc_prefix(info_found: bool, info: HostedTargetInfo, driver: int) -> list[str]:
+    cc: list[str] = []
+    if driver == CC_ZIG:
+        cc = ["zig", "cc", "-O2", "-Wno-override-module"]
+        if info_found:
+            cc.append("-target")
+            cc.append(info.zig_triple)
+        elif host_os() == "windows":
+            cc.append("-target")
+            cc.append("x86_64-windows-gnu")
+    else:
+        cc = ["clang", "-O2", "-Wno-override-module"]
+        if host_os() == "windows":
+            cc.append("-target")
+            cc.append("x86_64-w64-windows-gnu")
+    return cc
+
+
+def clang_missing() -> None:
+    clio.fail("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm)\n")
+
+
+def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, out_override: str, has_out: bool, froms: list[str], extern_root: str) -> str:
+    base: str = stem
+    if has_out:
+        base = out_override
+    base = strip_one_ext(base)
+    ll_path: str = base + ".ll"
+    write_text(ll_path, ir)
+    info: HostedTargetInfo = lk.info
+    target_win: bool = host_os() == "windows"
+    target_mac: bool = host_os() == "macos"
+    if lk.found:
+        target_win = info.is_windows
+        target_mac = info.zig_triple.endswith("macos")
+    driver: int = CC_ZIG
+    if not lk.found:
+        driver = buildopts.cc_driver()
+    obj_path: str = base + ".o"
+    if emit == EMIT_OBJ and has_out:
+        obj_path = out_override
+    cc: list[str] = cc_prefix(lk.found, info, driver)
+    if not target_win:
+        cc.append("-fPIC")
+    obj_argv: list[str] = []
+    for c in cc:
+        obj_argv.append(c)
+    for c2 in ["-c", "-o", obj_path, ll_path]:
+        obj_argv.append(c2)
+    r: ToolResult = run_capture(obj_argv)
+    if not r.started:
+        clang_missing()
+    if r.status != 0:
+        clio.fail(obj_argv[0] + " failed:\n" + r.stderr + "\n")
+    if emit == EMIT_OBJ:
+        return obj_path
+    rt_path: str = env.noxrt_path
+    if lk.found:
+        rt_path = env.install_root + "/lib/" + info.runtime_object_name + ".o"
+    swap_path: str = ""
+    if target_win:
+        swap_path = env.swap_asm_path
+        if lk.found:
+            swap_path = env.install_root + "/lib/swap_asm-" + info.runtime_object_name + ".o"
+    if emit == EMIT_STATIC:
+        archive: str = base + ".a"
+        if has_out:
+            archive = out_override
+        if exists(archive):
+            try:
+                nox.fs.remove_file(archive)
+            except FsError as e:
+                pass
+        ar: list[str] = ["ar", "rcs", archive]
+        if host_os() == "macos" and target_mac:
+            ar = ["libtool", "-static", "-o", archive]
+        elif driver == CC_ZIG:
+            ar = ["zig", "ar", "rcs", archive]
+        ar.append(obj_path)
+        ar.append(rt_path)
+        if swap_path != "":
+            ar.append(swap_path)
+        run_tool(ar)
+        return archive
+    ext: str = "so"
+    if target_win:
+        ext = "dll"
+    elif target_mac:
+        ext = "dylib"
+    shared: str = base + "." + ext
+    if has_out:
+        shared = out_override
+    ld: list[str] = []
+    for c3 in cc:
+        ld.append(c3)
+    ld.append("-shared")
+    if not target_win and not target_mac:
+        ld.append("-Wl,--no-undefined")
+    for c4 in ["-o", shared, obj_path, rt_path]:
+        ld.append(c4)
+    if swap_path != "":
+        ld.append(swap_path)
+    ld.append("-lm")
+    if target_win:
+        for c5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
+            ld.append(c5)
+    append_extern_link_args(ld, froms, extern_root, clibs_archive_path(env, lk))
+    lr: ToolResult = run_capture(ld)
+    if not lr.started:
+        clang_missing()
+    if lr.status != 0:
+        name: str = "clang"
+        if driver == CC_ZIG:
+            name = "zig cc"
+        clio.fail(name + " failed:\n" + lr.stderr + "\n")
+    return shared
+
+
+def has(ir: str, needle: str) -> bool:
+    return ir.find(needle) >= 0
+
+
+# Zig `wasm_link.plan`: bağlayıcı bayrakları (sürücüden bağımsız).
+def wasm_ld_flags(info: HostedTargetInfo, ir: str) -> list[str]:
+    flags: list[str] = ["-Wl,-z,stack-size=8388608"]
+    if not info.wasm_asyncify and not info.wasm_threads:
+        flags.append("-Wl,--strip-debug")
+    if info.wasm_threads:
+        for f in ["-Wl,--shared-memory", "-Wl,--import-memory", "-Wl,--initial-memory=33554432", "-Wl,--max-memory=1073741824"]:
+            flags.append(f)
+        if not info.wasm_freestanding:
+            flags.append("-Wl,--export=wasi_thread_start")
+    if info.wasm_freestanding:
+        for f2 in ["-Wl,--no-entry", "-Wl,--export=_start", "-Wl,--export=nox_host_abi_version"]:
+            flags.append(f2)
+    if info.wasm_freestanding and info.wasm_threads:
+        flags.append("-Wl,--export=nox_host_thread_start")
+    hostfx: bool = info.wasm_freestanding and info.wasm_asyncify and not info.wasm_threads
+    if hostfx and (has(ir, "nox_http_") or has(ir, "nox_ws_") or has(ir, "nox_tls_") or has(ir, "nox_smtp_") or has(ir, "nox_pg_") or has(ir, "nox_mysql_") or has(ir, "nox_process_") or has(ir, "nox_grpc_") or has(ir, "nox_redis_") or has(ir, "nox_dns_") or has(ir, "nox_signal_")):
+        for f3 in ["-Wl,--export=nox_host_caps_set", "-Wl,--export=nox_host_alloc", "-Wl,--export=nox_host_free", "-Wl,--export=nox_host_fetch_pending", "-Wl,--export=nox_host_fetch_complete", "-Wl,--export=nox_host_status", "-Wl,--export=nox_host_resume"]:
+            flags.append(f3)
+    if hostfx and has(ir, "nox_signal_"):
+        flags.append("-Wl,--export=nox_host_signal")
+    if hostfx and has(ir, "nox_http_serve_raw"):
+        for f4 in ["-Wl,--export=nox_host_http_dispatch", "-Wl,--export=nox_host_http_take_responses", "-Wl,--export=nox_host_http_stop"]:
+            flags.append(f4)
+    if info.wasm_freestanding and (has(ir, "nox_fs_") or has(ir, "nox_sqlite_")):
+        for f5 in ["-Wl,--export=nox_vfs_host_alloc", "-Wl,--export=nox_vfs_host_free", "-Wl,--export=nox_vfs_host_put", "-Wl,--export=nox_vfs_host_mkdir", "-Wl,--export=nox_vfs_host_snapshot"]:
+            flags.append(f5)
+    return flags
+
+
+def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override: str, has_out: bool, froms: list[str], extern_root: str) -> str:
+    base: str = stem
+    if has_out:
+        base = out_override
+    base = strip_one_ext(base)
+    ll_path: str = base + ".ll"
+    write_text(ll_path, ir)
+    out_path: str = base + ".wasm"
+    if has_out:
+        out_path = out_override
+    rt_path: str = env.install_root + "/lib/" + info.runtime_object_name + ".o"
+    if not exists(rt_path):
+        clio.fail("wasm runtime '" + rt_path + "' is missing; build it with: zig build wasm-rt\n")
+    argv: list[str] = ["zig", "cc", "-target", info.zig_triple, "-O2", "-Wno-override-module", "-o", out_path, ll_path, rt_path]
+    if has(ir, "nox_sqlite_"):
+        sqlite_path: str = env.install_root + "/lib/" + info.runtime_object_name + "-sqlite3.o"
+        if not exists(sqlite_path):
+            clio.fail("wasm sqlite object '" + sqlite_path + "' is missing; build it with: zig build wasm-rt\n")
+        argv.append(sqlite_path)
+    if info.wasm_threads:
+        argv.append("-mcpu=generic+atomics+bulk_memory")
+    for f in wasm_ld_flags(info, ir):
+        argv.append(f)
+    tmp: list[str] = []
+    append_extern_link_args(tmp, froms, extern_root, "")
+    for x in tmp:
+        if info.wasm_freestanding and x == "-lm":
+            continue
+        argv.append(x)
+    r: ToolResult = run_capture(argv)
+    if not r.started:
+        clio.fail("zig not found: --target wasm32-wasi needs 'zig' on PATH\n")
+    if r.status != 0:
+        clio.print_err("zig cc failed:\n" + r.stderr + "\n")
+        if r.stderr.find("undefined symbol") >= 0:
+            clio.print_err("note: the wasm32-wasi runtime does not provide every native symbol; an `extern def` from a native library cannot be linked into a .wasm (see docs/tools/platforms.md)\n")
+        clio.exit_build_failed()
+    if info.wasm_asyncify:
+        if not buildopts.probe_ok(["wasm-opt", "--version"]):
+            clio.fail("--asyncify needs 'wasm-opt' (binaryen) on PATH (brew install binaryen, apt install binaryen)\n")
+        wo: list[str] = ["wasm-opt", out_path, "--strip-dwarf", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-mutable-globals", "--asyncify", "--pass-arg=asyncify-removelist@*nox_asyncify_run*", "--pass-arg=asyncify-ignore-imports", "-O2"]
+        if compile.env_has("NOX_WASM_NAMES"):
+            wo.append("-g")
+        wo.append("-o")
+        wo.append(out_path)
+        run_tool(wo)
+    return out_path
+
+
+def clang_extra(argv: list[str]) -> None:
+    if compile.env_has("NOX_CLANG_EXTRA"):
+        for tok in env_or("NOX_CLANG_EXTRA").split(" "):
+            if tok != "":
+                argv.append(tok)
+
+
+# ---- `buildOne` ----
+def emit_flags_input(o: BuildOpts, llvm_triple: str, path_arg: str) -> list[str]:
+    flags: int = 0
+    inp: str = ""
+    if o.debug_info:
+        flags = flags | 1
+        inp = inp + "G\t" + path_arg + "\n"
+    if o.emit != EMIT_EXE:
+        flags = flags | 2
+    if o.emit == EMIT_HOST_OBJ:
+        flags = flags | 4
+    if llvm_triple != "":
+        flags = flags | 16
+        inp = inp + "T\t" + llvm_triple + "\n"
+    return [str(flags), inp]
+
+
+def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out: bool) -> str:
+    release: bool = buildopts.resolve_release(o.backend, o.profile, o.has_target, o.target, o.emit_asm, o.debug_info)
+    lk: TargetLookup = TargetLookup(False, HostedTargetInfo("", "", "", False, ""))
+    if o.profile == PROFILE_HOSTED and o.has_target:
+        lk = qbe_target.hosted_target_info(o.target)
+    if lk.found and lk.info.is_mobile():
+        if o.emit == EMIT_EXE:
+            clio.fail("mobile target '" + o.target + "' does not emit an executable; pass --emit-obj, --emit-static-lib, or --emit-shared-lib\n")
+        if lk.info.mobile != MOBILE_ANDROID and o.emit == EMIT_SHARED:
+            clio.fail("mobile target '" + o.target + "' emits a static library; --emit-shared-lib is for Android\n")
+    if o.emit == EMIT_HOST_OBJ and ((not release) or o.has_target):
+        clio.fail("--selfhost-obj needs the native LLVM backend (clang on PATH) and no --target\n")
+    if o.emit != EMIT_EXE and o.emit != EMIT_HOST_OBJ:
+        mobile: bool = lk.found and lk.info.is_mobile()
+        desktop: bool = o.profile == PROFILE_HOSTED and ((not lk.found) or lk.info.is_desktop())
+        if not mobile and not desktop:
+            clio.fail("--emit-obj, --emit-static-lib and --emit-shared-lib require a hosted desktop or mobile --target\n")
+        if desktop and not release:
+            clio.fail("--emit-obj, --emit-static-lib and --emit-shared-lib on desktop targets need the LLVM backend (clang or zig on PATH); do not pass --backend qbe\n")
+    if release and o.profile == PROFILE_FREESTANDING:
+        clio.fail("the freestanding profile currently supports ONLY the QBE backend (it cannot be combined with --release: LLVM's own WorkerPool needs real OS threads, which do not exist in freestanding)\n")
+    if not exists(path_arg):
+        if path_arg.endswith(".nox"):
+            clio.fail("file not found: " + path_arg + "\n")
+        clio.fail("unknown command or file: '" + path_arg + "' — for commands, run: noxc --help\n")
+    src: list[u8] = compile.read_user_file(path_arg)
+    um: UserModule = compile.parse_user(src, path_arg)
+    if o.host_abi or o.export_public or o.strict_export or o.has_export_modules or o.has_export_select or len(o.specialize) > 0:
+        clio.fail("noxc-nox: --host-abi/--export-public/--export-modules/--export-select/--specialize are not implemented yet (selfhost stage 5)\n")
+    rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
+    compile.type_check_release(env, um, rs, o, release)
+    if o.verbose:
+        clio.fail("noxc-nox: --dump/-v is not implemented yet (selfhost stage 5)\n")
+    llvm_triple: str = ""
+    if lk.found and (lk.info.llvm_only() or (release and lk.info.is_desktop())):
+        llvm_triple = lk.info.llvm_triple_or_zig()
+    fi: list[str] = emit_flags_input(o, llvm_triple, path_arg)
+    st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, int(fi[0]), fi[1])
+    if st == 2:
+        clio.fail("noxc-nox: the Nox code generator does not cover this program yet (" + codegen.cg_why() + ")\n")
+    if st != 0:
+        clio.fail("noxc-nox: internal error in the Nox code generator\n")
+    ir: str = u8_text(codegen.cg_ir())
+    froms: list[str] = codegen.cg_extern_froms(rs.body_start, rs.body_len)
+    stem: str = stem_of(path_arg)
+    if has_out:
+        stem = out_override
+    if o.emit == EMIT_HOST_OBJ:
+        hb: str = strip_one_ext(stem)
+        write_text(hb + ".ll", ir)
+        obj: str = hb + ".o"
+        hargv: list[str] = ["clang", "-c", "-O2"]
+        if buildopts.cc_driver() == CC_ZIG:
+            hargv = ["zig", "cc", "-c", "-O2"]
+        if compile.env_has("NOX_FRAME_POINTERS"):
+            hargv.append("-fno-omit-frame-pointer")
+        clang_extra(hargv)
+        for x in ["-Wno-override-module", "-fPIC", "-o", obj, hb + ".ll"]:
+            hargv.append(x)
+        run_tool(hargv)
+        return obj
+    bin_path: str = stem
+    if host_os() == "windows" and not stem.endswith(".exe"):
+        bin_path = stem + ".exe"
+    extern_root: str = extern_project_root(path_arg)
+    if release:
+        if lk.found and lk.info.is_mobile():
+            return link_mobile(env, stem, ir, lk.info, o.emit, out_override, has_out)
+        if lk.found and lk.info.wasm:
+            return link_wasm(env, stem, ir, lk.info, out_override, has_out, froms, extern_root)
+        if o.emit != EMIT_EXE:
+            dl: TargetLookup = TargetLookup(False, lk.info)
+            if lk.found and lk.info.is_desktop():
+                dl = lk
+            return link_desktop_lib(env, stem, ir, dl, o.emit, out_override, has_out, froms, extern_root)
+        ll_path: str = stem + ".ll"
+        tsan: bool = compile.env_has("NOX_SANITIZE_THREAD")
+        if tsan:
+            write_text(ll_path, ir.replace(") nounwind {", ") nounwind sanitize_thread {"))
+        else:
+            write_text(ll_path, ir)
+        cross: bool = lk.found and lk.info.is_desktop()
+        target_win: bool = host_os() == "windows"
+        if cross:
+            target_win = lk.info.is_windows
+        driver: int = CC_ZIG
+        if not cross:
+            driver = buildopts.cc_driver()
+        argv: list[str] = []
+        if driver == CC_ZIG:
+            argv = ["zig", "cc", "-O2", "-Wno-override-module"]
+            if cross:
+                argv.append("-target")
+                argv.append(lk.info.zig_triple)
+                if lk.info.zig_triple.endswith("musl"):
+                    argv.append("-static")
+            elif host_os() == "windows":
+                argv.append("-target")
+                argv.append("x86_64-windows-gnu")
+        else:
+            argv = ["clang", "-O2", "-Wno-override-module"]
+            if tsan:
+                argv.append("-fsanitize=thread")
+                argv.append("-g")
+            if host_os() == "windows":
+                argv.append("-target")
+                argv.append("x86_64-w64-windows-gnu")
+        clang_extra(argv)
+        if cross:
+            if lk.info.is_windows:
+                argv.append("-Wl,--gc-sections")
+            elif lk.info.zig_triple.endswith("macos"):
+                argv.append("-Wl,-dead_strip")
+            else:
+                argv.append("-Wl,--gc-sections")
+        else:
+            for v in linker_visibility_args():
+                argv.append(v)
+        is_mac: bool = host_os() == "macos"
+        if cross:
+            is_mac = lk.info.zig_triple.endswith("macos")
+        if target_win or not is_mac:
+            argv.append("-Wl,--strip-debug")
+        rt_path: str = env.noxrt_path
+        if cross:
+            rt_path = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
+        for x2 in ["-o", bin_path, ll_path, rt_path]:
+            argv.append(x2)
+        if target_win:
+            sp: str = env.swap_asm_path
+            if cross:
+                sp = env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o"
+            argv.append(sp)
+        argv.append("-lm")
+        if target_win:
+            for x3 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
+                argv.append(x3)
+        cl: TargetLookup = TargetLookup(False, lk.info)
+        if cross:
+            cl = lk
+        append_extern_link_args(argv, froms, extern_root, clibs_archive_path(env, cl))
+        r: ToolResult = run_capture(argv)
+        if not r.started:
+            clio.fail("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm); alternative: --backend qbe\n")
+        if r.status != 0:
+            dn: str = "clang"
+            if driver == CC_ZIG:
+                dn = "zig cc"
+            clio.fail(dn + " failed:\n" + r.stderr + "\n")
+        return bin_path
+    ssa_path: str = stem + ".ssa"
+    asm_path: str = stem + ".s"
+    write_text(ssa_path, ir)
+    if o.profile == PROFILE_HOSTED and o.has_target and not lk.found:
+        clio.fail("--target: unknown hosted target '" + o.target + "' (valid values: macos-arm64, macos-x64, linux-x64, linux-arm64, linux-riscv64, windows-x64, wasm32-wasi, wasm32-freestanding, wasm32-wasi-asyncify, wasm32-freestanding-asyncify, wasm32-wasi-threads, wasm32-freestanding-threads, ios-arm64, ios-simulator-arm64, android-arm64, android-x64)\n")
+    qarch: str = ""
+    if lk.found:
+        qarch = lk.info.qbe_target
+    elif o.profile == PROFILE_FREESTANDING and o.has_target:
+        qarch = qbe_target.name_for_arch(o.target)
+        if qarch == "":
+            clio.fail("--target: unknown freestanding architecture '" + o.target + "' (valid values: x86_64, aarch64, riscv64)\n")
+    else:
+        qarch = qbe_target.name(o.profile == PROFILE_FREESTANDING)
+    if o.profile == PROFILE_FREESTANDING and o.has_target and o.target == "riscv64" and not o.emit_asm:
+        clio.fail("--target riscv64: there is no freestanding runtime yet (no boot chain) - hosted riscv64 is 'noxc build --target linux-riscv64'; freestanding can only emit a raw .s file with --emit-asm\n")
+    qr: ToolResult = run_capture(["qbe", "-t", qarch, "-o", asm_path, ssa_path])
+    if not qr.started:
+        clio.die_error("FileNotFound")
+    if qr.status != 0:
+        clio.fail("qbe failed:\n" + qr.stderr + "\n")
+    if o.profile == PROFILE_FREESTANDING and o.has_target and o.target == "riscv64":
+        rewrite_riscv_abs_to_pcrel(asm_path)
+    if o.debug_info:
+        append_scalar_local_names(asm_path, qarch, um)
+    if o.emit_asm:
+        return asm_path
+    if o.profile == PROFILE_FREESTANDING:
+        farch: str = host_arch()
+        if o.has_target:
+            farch = o.target
+        frt: str = env.noxrt_freestanding_path
+        if o.has_target:
+            frt = env.install_root + "/lib/noxrt-freestanding-generic-" + farch + ".o"
+        zargv: list[str] = ["zig", "cc", "-target", farch + "-freestanding-none", "-ffreestanding", "-nostdlib", "-static", "-o", bin_path, asm_path, frt]
+        append_extern_link_args(zargv, froms, extern_root, "")
+        zr: ToolResult = run_capture(zargv)
+        if not zr.started:
+            clio.fail("zig not found: --profile freestanding needs a 'zig' executable on PATH\n")
+        if zr.status != 0:
+            clio.fail("zig cc failed:\n" + zr.stderr + "\n")
+        return bin_path
+    target_is_windows: bool = host_os() == "windows"
+    if lk.found:
+        target_is_windows = lk.info.is_windows
+    rto: str = env.noxrt_path
+    cc: list[str] = ["cc"]
+    if lk.found:
+        rto = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
+        cc = ["zig", "cc", "-target", lk.info.zig_triple]
+        if lk.info.zig_triple.endswith("musl"):
+            cc.append("-static")
+    qmac: bool = host_os() == "macos"
+    if lk.found:
+        qmac = lk.info.zig_triple.endswith("macos")
+    if lk.found:
+        if qmac:
+            cc.append("-Wl,-dead_strip")
+        else:
+            cc.append("-Wl,--gc-sections")
+    else:
+        for v2 in linker_visibility_args():
+            cc.append(v2)
+    if not o.debug_info and not qmac:
+        cc.append("-Wl,--strip-debug")
+    for x4 in ["-o", bin_path, asm_path, rto]:
+        cc.append(x4)
+    if target_is_windows:
+        sp2: str = env.swap_asm_path
+        if lk.found:
+            sp2 = env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o"
+        cc.append(sp2)
+    cc.append("-lm")
+    if target_is_windows:
+        for x5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
+            cc.append(x5)
+    append_extern_link_args(cc, froms, extern_root, clibs_archive_path(env, lk))
+    cr: ToolResult = run_capture(cc)
+    if not cr.started:
+        clio.die_error("FileNotFound")
+    if cr.status != 0:
+        clio.print_err("cc failed:\n" + cr.stderr + "\n")
+        if target_is_windows and cr.stderr.find("invalid operand for instruction") >= 0:
+            clio.print_err("hint: this is the upstream QBE 1.3 amd64_win bug. Use the qbe bundled with Nox releases (noxc upgrade) or build the patched one with scripts/build_qbe.sh\n")
+        clio.exit_build_failed()
+    return bin_path
+
+
+# Zig `cmdBuild` (ve tekil dosya `legacy` biçimi).
+def cmd_build(env: Env, args: list[str], usage: str) -> None:
+    o: BuildOpts = buildopts.parse_build_opts(args)
+    if not o.has_path:
+        clio.eprint(usage)
+        nox.os.exit(1)
+    out: str = build_one(env, o, o.path, o.output, o.has_output)
+    clio.print_ok("built: " + out + "\n")
+
+
+# ---- çalıştırma önbelleği (Zig `run_cache.zig` + `prepareRunCache`/`commitRunCache`/`pruneRunCache`/`toolchainStamp`) ----
+# Bayt düzeyinde SHA-256 (`nox.crypto.sha256` `str` alır; uzunluk önekleri NUL bayt içerir). FIPS 180-4.
+def sha_k() -> list[int]:
+    return [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+
+
+class Sha256:
+    h: list[int]
+    buf: list[int]
+    nbuf: int
+    total: int
+    w: list[int]
+    k: list[int]
+
+    def __init__(self) -> None:
+        self.k = sha_k()
+        self.h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+        self.buf = []
+        for i in range(64):
+            self.buf.append(0)
+        self.nbuf = 0
+        self.total = 0
+        self.w = []
+        for j in range(64):
+            self.w.append(0)
+
+
+def rotr32(x: int, n: int) -> int:
+    return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF
+
+
+def sha_block(s: Sha256, src: list[int]) -> None:
+    w: list[int] = s.w
+    for i in range(16):
+        w[i] = (src[i * 4] << 24) | (src[i * 4 + 1] << 16) | (src[i * 4 + 2] << 8) | src[i * 4 + 3]
+    for t in range(16, 64):
+        x: int = w[t - 15]
+        y: int = w[t - 2]
+        s0: int = rotr32(x, 7) ^ rotr32(x, 18) ^ (x >> 3)
+        s1: int = rotr32(y, 17) ^ rotr32(y, 19) ^ (y >> 10)
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFF
+    a: int = s.h[0]
+    b: int = s.h[1]
+    c: int = s.h[2]
+    d: int = s.h[3]
+    e: int = s.h[4]
+    f: int = s.h[5]
+    g: int = s.h[6]
+    hh: int = s.h[7]
+    for r in range(64):
+        S1: int = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+        ch: int = (e & f) ^ ((e ^ 0xFFFFFFFF) & g)
+        t1: int = (hh + S1 + ch + s.k[r] + w[r]) & 0xFFFFFFFF
+        S0: int = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+        mj: int = (a & b) ^ (a & c) ^ (b & c)
+        t2: int = (S0 + mj) & 0xFFFFFFFF
+        hh = g
+        g = f
+        f = e
+        e = (d + t1) & 0xFFFFFFFF
+        d = c
+        c = b
+        b = a
+        a = (t1 + t2) & 0xFFFFFFFF
+    s.h[0] = (s.h[0] + a) & 0xFFFFFFFF
+    s.h[1] = (s.h[1] + b) & 0xFFFFFFFF
+    s.h[2] = (s.h[2] + c) & 0xFFFFFFFF
+    s.h[3] = (s.h[3] + d) & 0xFFFFFFFF
+    s.h[4] = (s.h[4] + e) & 0xFFFFFFFF
+    s.h[5] = (s.h[5] + f) & 0xFFFFFFFF
+    s.h[6] = (s.h[6] + g) & 0xFFFFFFFF
+    s.h[7] = (s.h[7] + hh) & 0xFFFFFFFF
+
+
+def sha_byte(s: Sha256, v: int) -> None:
+    s.buf[s.nbuf] = v & 255
+    s.nbuf = s.nbuf + 1
+    s.total = s.total + 1
+    if s.nbuf == 64:
+        sha_block(s, s.buf)
+        s.nbuf = 0
+
+
+def sha_update(s: Sha256, data: list[u8]) -> None:
+    for i in range(len(data)):
+        sha_byte(s, int(data[i]))
+
+
+def hex8(v: int) -> str:
+    digits: str = "0123456789abcdef"
+    out: str = ""
+    for i in range(8):
+        sh: int = 28 - i * 4
+        out = out + digits[(v >> sh) & 15]
+    return out
+
+
+def sha_hex16(s: Sha256) -> str:
+    bits: int = s.total * 8
+    sha_byte(s, 0x80)
+    while s.nbuf != 56:
+        sha_byte(s, 0)
+    for i in range(8):
+        sha_byte(s, (bits >> (56 - i * 8)) & 255)
+    return hex8(s.h[0]) + hex8(s.h[1])
+
+
+# Zig `run_cache.digest` + `hex16`: parça başına 8 baytlık LE uzunluk + baytlar; SHA-256'nın ilk 8 baytı onaltılık.
+class Parts:
+    items: list[list[u8]]
+
+    def __init__(self) -> None:
+        self.items = []
+
+    def add(self, s: str) -> None:
+        xs: list[u8] = []
+        nox_u8list_extend_from_str(xs, s)
+        self.items.append(xs)
+
+    def add_bytes(self, xs: list[u8]) -> None:
+        self.items.append(xs)
+
+
+def digest16(parts: Parts) -> str:
+    s: Sha256 = Sha256()
+    for p in parts.items:
+        n: int = len(p)
+        for i in range(8):
+            sha_byte(s, (n >> (i * 8)) & 255)
+        sha_update(s, p)
+    return sha_hex16(s)
+
+
+def digest16_str(x: str) -> str:
+    p: Parts = Parts()
+    p.add(x)
+    return digest16(p)
+
+
+def should_skip_dir(name: str) -> bool:
+    return name == ".nox" or name == ".git" or name == "zig-out" or name == "zig-cache" or name == "node_modules" or name.startswith(".")
+
+
+def path_has_skipped_component(rel: str) -> bool:
+    for part in rel.replace("\\", "/").split("/"):
+        if should_skip_dir(part):
+            return True
+    return False
+
+
+def walk_nox(root: str, rel: str, out: list[str]) -> None:
+    d: str = root
+    if rel != "":
+        d = root + "/" + rel
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        return
+    for n in names:
+        sub: str = n
+        if rel != "":
+            sub = rel + "/" + n
+        full: str = root + "/" + sub
+        if nox.fs.is_dir(full):
+            # Atlanan bileşenli yollar zaten elenir (Zig `pathHasSkippedComponent`); bu ağaçlara hiç inmemek aynı sonucu verir.
+            if not should_skip_dir(n):
+                walk_nox(root, sub, out)
+        elif n.endswith(".nox"):
+            out.append(sub)
+
+
+# Zig `appendProjectSources`: kökün altındaki `.nox` dosyaları (atlanan dizinler hariç), göreli yola göre sıralı; her biri için (yol, içerik).
+def append_project_sources(root: str, parts: Parts) -> None:
+    files: list[str] = []
+    walk_nox(root, "", files)
+    keep: list[str] = []
+    for f in files:
+        if not path_has_skipped_component(f):
+            keep.append(f)
+    keep.sort()
+    for rel in keep:
+        try:
+            data: str = nox.fs.read_to_string(root + "/" + rel)
+            parts.add(rel)
+            parts.add(data)
+        except FsError as e:
+            continue
+
+
+# Zig `appendFileStamp` (mtime: `nox.fs` milisaniye çözünürlüğü verir).
+def file_stamp(parts: Parts, path: str) -> None:
+    parts.add(path)
+    try:
+        md: FileMetadata = nox.fs.metadata(path)
+        parts.add(str(md.size) + ":" + str(md.modified_ms * 1000000))
+    except FsError as e:
+        parts.add("-")
+
+
+def toolchain_stamp(env: Env) -> str:
+    parts: Parts = Parts()
+    exe: str = nox.os.executable_path()
+    if exe == "":
+        exe = "-"
+    file_stamp(parts, exe)
+    file_stamp(parts, env.noxrt_path)
+    if host_os() == "windows":
+        file_stamp(parts, env.swap_asm_path)
+    if nox.fs.is_dir(env.stdlib_dir):
+        append_project_sources(env.stdlib_dir, parts)
+    else:
+        parts.add("-")
+    return digest16(parts)
+
+
+def touch(obj_dir: str) -> None:
+    try:
+        nox.fs.write_string(obj_dir + "/used", "")
+    except FsError as e:
+        pass
+
+
+def backend_name(b: int) -> str:
+    if b == BACKEND_QBE:
+        return "qbe"
+    if b == BACKEND_LLVM:
+        return "llvm"
+    return "auto"
+
+
+class RunSlot:
+    bin_path: str
+    obj_dir: str
+    hit: bool
+    index_path: str
+    content_hex: str
+    stale_dir: str
+
+    def __init__(self) -> None:
+        self.bin_path = ""
+        self.obj_dir = ""
+        self.hit = False
+        self.index_path = ""
+        self.content_hex = ""
+        self.stale_dir = ""
+
+
+def prepare_run_cache(env: Env, path_arg: str, o: BuildOpts, tool_stamp: str) -> RunSlot:
+    absp: str = path_arg
+    if not path_arg.startswith("/"):
+        absp = project.resolve_path(nox.os.current_dir(), path_arg)
+    pdir: str = project.dirname(absp)
+    if pdir == "":
+        pdir = absp
+    root: str = project.find_project_root(pdir)
+    target: str = "-"
+    if o.has_target:
+        target = o.target
+    prof: str = "hosted"
+    if o.profile == PROFILE_FREESTANDING:
+        prof = "freestanding"
+    g: str = "-"
+    if o.debug_info:
+        g = "g"
+    parts: Parts = Parts()
+    for x in [build_info.version(), backend_name(o.backend), prof, target, g, absp, tool_stamp]:
+        parts.add(x)
+    if root != "":
+        append_project_sources(root, parts)
+    else:
+        try:
+            parts.add(nox.fs.read_to_string(absp))
+        except FsError as e:
+            clio.die_error("FileNotFound")
+    try:
+        nox.fs.create_dir_all(env.nox_home)
+    except FsError as e2:
+        clio.die_error("AccessDenied")
+    s: RunSlot = RunSlot()
+    s.content_hex = digest16(parts)
+    path_hex: str = digest16_str(absp)
+    s.obj_dir = env.nox_home + "/cache/run/obj/" + s.content_hex
+    try:
+        nox.fs.create_dir_all(s.obj_dir)
+        nox.fs.create_dir_all(env.nox_home + "/cache/run/paths")
+    except FsError as e3:
+        clio.die_error("AccessDenied")
+    touch(s.obj_dir)
+    suffix: str = ""
+    if host_os() == "windows":
+        suffix = ".exe"
+    s.bin_path = s.obj_dir + "/bin" + suffix
+    s.index_path = env.nox_home + "/cache/run/paths/" + path_hex
+    s.hit = exists(s.bin_path)
+    if exists(s.index_path):
+        try:
+            prev: str = nox.fs.read_to_string(s.index_path).strip(" \t\r\n")
+            if prev != s.content_hex:
+                s.stale_dir = env.nox_home + "/cache/run/obj/" + prev
+        except FsError as e4:
+            pass
+    return s
+
+
+def drop_intermediates(obj_dir: str, keep: str) -> None:
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(obj_dir)
+    except FsError as e:
+        return
+    for n in names:
+        if n == keep or n == "used":
+            continue
+        p: str = obj_dir + "/" + n
+        try:
+            if nox.fs.is_dir(p):
+                nox.fs.remove_dir_all(p)
+            else:
+                nox.fs.remove_file(p)
+        except FsError as e2:
+            pass
+
+
+def commit_run_cache(s: RunSlot) -> None:
+    if s.stale_dir != "":
+        try:
+            nox.fs.remove_dir_all(s.stale_dir)
+        except FsError as e:
+            pass
+    write_text(s.index_path, s.content_hex)
+    drop_intermediates(s.obj_dir, nox.path.basename(s.bin_path))
+    touch(s.obj_dir)
+
+
+class CacheLimits:
+    max_bytes: int
+    max_age_s: int
+    grace_s: int
+
+    def __init__(self) -> None:
+        self.max_bytes = 512 * 1024 * 1024
+        self.max_age_s = 14 * 24 * 3600
+        self.grace_s = 600
+
+
+# Zig `limitsFromEnv(NOX_RUN_CACHE_MAX_MB)`: geçersiz değer varsayılanı bırakır.
+def limits_from_env() -> CacheLimits:
+    l: CacheLimits = CacheLimits()
+    if compile.env_has("NOX_RUN_CACHE_MAX_MB"):
+        v: str = env_or("NOX_RUN_CACHE_MAX_MB").strip(" \t")
+        ok: bool = len(v) > 0
+        for i in range(len(v)):
+            o: int = ord(v[i])
+            if o < 48 or o > 57:
+                ok = False
+        if ok:
+            l.max_bytes = int(v) * 1048576
+    return l
+
+
+def mtime_s(path: str) -> int:
+    try:
+        return nox.fs.metadata(path).modified_ms // 1000
+    except FsError as e:
+        return 0
+    return 0
+
+
+class PruneEntry:
+    name: str
+    last_used_s: int
+    nbytes: int
+    has_bin: bool
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.last_used_s = 0
+        self.nbytes = 0
+        self.has_bin = False
+
+
+# Zig `run_cache.prune` (kuru çalıştırma `cache prune` 5.2'de).
+def prune_run_cache(env: Env, limits: CacheLimits, now_s: int) -> None:
+    obj_path: str = env.nox_home + "/cache/run/obj"
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(obj_path)
+    except FsError as e:
+        return
+    entries: list[PruneEntry] = []
+    for n in names:
+        d: str = obj_path + "/" + n
+        if not nox.fs.is_dir(d):
+            continue
+        e2: PruneEntry = PruneEntry(n)
+        newest: int = 0
+        marker: int = -1
+        files: list[str] = []
+        try:
+            files = nox.fs.read_dir(d)
+        except FsError as e3:
+            continue
+        for f in files:
+            fp: str = d + "/" + f
+            try:
+                md: nox.fs.FileMetadata = nox.fs.metadata(fp)
+                e2.nbytes = e2.nbytes + md.size
+                m: int = md.modified_ms // 1000
+                if f == "bin" or f == "bin.exe":
+                    e2.has_bin = True
+                if f == "used":
+                    marker = m
+                elif m > newest:
+                    newest = m
+            except FsError as e4:
+                continue
+        e2.last_used_s = newest
+        if marker >= 0:
+            e2.last_used_s = marker
+        if e2.last_used_s == 0:
+            e2.last_used_s = mtime_s(d)
+        entries.append(e2)
+    doomed: list[bool] = []
+    total: int = 0
+    for en in entries:
+        age: int = now_s - en.last_used_s
+        if age >= limits.grace_s and ((not en.has_bin) or age > limits.max_age_s):
+            doomed.append(True)
+        else:
+            doomed.append(False)
+            total = total + en.nbytes
+    if limits.max_bytes != 0 and total > limits.max_bytes:
+        order: list[int] = []
+        for i in range(len(entries)):
+            order.append(i)
+        # Kararlı ekleme sıralaması (Zig `std.mem.sort` son kullanım zamanına göre).
+        for i2 in range(1, len(order)):
+            j: int = i2
+            while j > 0 and entries[order[j - 1]].last_used_s > entries[order[j]].last_used_s:
+                tmp: int = order[j - 1]
+                order[j - 1] = order[j]
+                order[j] = tmp
+                j = j - 1
+        for idx in order:
+            if total <= limits.max_bytes:
+                break
+            if doomed[idx] or now_s - entries[idx].last_used_s < limits.grace_s:
+                continue
+            doomed[idx] = True
+            total = total - entries[idx].nbytes
+    for k in range(len(entries)):
+        if doomed[k]:
+            try:
+                nox.fs.remove_dir_all(obj_path + "/" + entries[k].name)
+            except FsError as e5:
+                pass
+    paths_dir: str = env.nox_home + "/cache/run/paths"
+    pnames: list[str] = []
+    try:
+        pnames = nox.fs.read_dir(paths_dir)
+    except FsError as e6:
+        return
+    for pn in pnames:
+        pp: str = paths_dir + "/" + pn
+        if nox.fs.is_dir(pp):
+            continue
+        hexv: str = ""
+        try:
+            hexv = nox.fs.read_to_string(pp).strip(" \t\r\n")
+        except FsError as e7:
+            continue
+        if hexv == "" or not exists(obj_path + "/" + hexv):
+            try:
+                nox.fs.remove_file(pp)
+            except FsError as e8:
+                pass
+
+
+# ---- `noxc run` ----
+def build_flag_takes_value(arg: str) -> int:
+    for f in ["-o", "--backend", "--profile", "--target", "--module-name", "--export-modules", "--export-select", "--specialize"]:
+        if arg == f:
+            return 1
+    for f2 in ["--dump", "-v", "-g", "--release", "--strict-spawn-shared", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi", "--export-public", "--strict-export"]:
+        if arg == f2:
+            return 0
+    return -1
+
+
+def is_runnable_on_host(profile: int, target: str) -> bool:
+    if profile == PROFILE_FREESTANDING:
+        return target == host_arch()
+    hn: str = ""
+    if host_os() == "macos":
+        hn = "macos-x64"
+        if host_arch() == "aarch64":
+            hn = "macos-arm64"
+    elif host_os() == "windows":
+        hn = "windows-x64"
+    elif host_os() == "linux":
+        hn = "linux-x64"
+        if host_arch() == "aarch64":
+            hn = "linux-arm64"
+    return target == hn
+
+
+def is_wasm_target(profile: int, has_target: bool, target: str) -> bool:
+    if profile != PROFILE_HOSTED or not has_target:
+        return False
+    lk: TargetLookup = qbe_target.hosted_target_info(target)
+    return lk.found and lk.info.wasm
+
+
+def wait_status(argv: list[str], fail_msg: str) -> int:
+    try:
+        code: int = Command(argv[0]).arg_list(argv[1:len(argv)]).status()
+        if code < 0:
+            return 1
+        return code
+    except ProcessError as e:
+        if fail_msg == "":
+            clio.die_error("FileNotFound")
+        clio.fail(fail_msg)
+    return 1
+
+
+def sandbox_check_path(p: str) -> bool:
+    if len(p) == 0 or not p.startswith("/"):
+        return False
+    for c in ["\"", "\\", "\x00", "\n", ")", "("]:
+        if p.find(c) >= 0:
+            return False
+    return True
+
+
+# Zig `sandbox.macosProfile` (SBPL).
+def macos_profile(bin_dir: str, cwd: str, tmp: str, allow_net: bool, writes: list[str], reads: list[str]) -> str:
+    for p in [bin_dir, cwd, tmp]:
+        if not sandbox_check_path(p):
+            sandbox_invalid_path()
+    out: str = "(version 1)\n(deny default)\n"
+    out = out + "(allow process-exec)\n(allow process-fork)\n(allow sysctl-read)\n(allow signal (target self))\n(allow mach-lookup)\n(allow ipc-posix-shm)\n"
+    out = out + "(allow file-read* (literal \"/\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/dev\") (subpath \"/private/var/db\") (subpath \"/private/etc/localtime\") (subpath \"/var/db\"))\n"
+    out = out + "(allow file-read* (subpath \"" + bin_dir + "\") (subpath \"" + cwd + "\") (subpath \"" + tmp + "\"))\n"
+    for r in reads:
+        if not sandbox_check_path(r):
+            sandbox_invalid_path()
+        out = out + "(allow file-read* (subpath \"" + r + "\"))\n"
+    out = out + "(allow file-write* (literal \"/dev/null\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/tty\"))\n"
+    out = out + "(allow file-write* (subpath \"" + tmp + "\"))\n"
+    for w in writes:
+        if not sandbox_check_path(w):
+            sandbox_invalid_path()
+        out = out + "(allow file-read* file-write* (subpath \"" + w + "\"))\n"
+    if allow_net:
+        out = out + "(allow network*)\n(allow system-socket)\n"
+    return out
+
+
+def sandbox_invalid_path() -> None:
+    clio.fail("noxc run --sandbox: --allow-read/--allow-write paths must be absolute and contain no quotes, parentheses or backslashes\n")
+
+
+def run_sandboxed(bin_path: str, tail: list[str], allow_net: bool, writes: list[str], reads: list[str]) -> int:
+    cwd: str = nox.os.current_dir()
+    tmp_env: str = "/tmp"
+    if compile.env_has("TMPDIR"):
+        tmp_env = env_or("TMPDIR")
+    tmp_path: str = tmp_env.rstrip("/")
+    if tmp_path == "":
+        tmp_path = "/tmp"
+    if host_os() != "windows":
+        try:
+            tmp_path = nox.path.canonicalize(tmp_path)
+        except Exception as e:
+            pass
+    argv: list[str] = []
+    if host_os() == "macos":
+        bd: str = project.dirname(bin_path)
+        if bd == "":
+            sandbox_invalid_path()
+        argv = ["sandbox-exec", "-p", macos_profile(bd, cwd, tmp_path, allow_net, writes, reads)]
+        if not allow_net:
+            argv.append("/usr/bin/env")
+            argv.append("NOX_SANDBOX_NO_NET=1")
+        argv.append(bin_path)
+    elif host_os() == "linux":
+        argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent", "--new-session"]
+        if not allow_net:
+            for x in ["--unshare-net", "--setenv", "NOX_SANDBOX_NO_NET", "1"]:
+                argv.append(x)
+        for w in writes:
+            if not sandbox_check_path(w):
+                sandbox_invalid_path()
+            argv.append("--bind")
+            argv.append(w)
+            argv.append(w)
+        argv.append("--")
+        argv.append(bin_path)
+    else:
+        clio.fail("noxc run --sandbox: not supported on this operating system (macOS and Linux with bubblewrap only)\n")
+    for t in tail:
+        argv.append(t)
+    return wait_status(argv, "noxc run --sandbox: could not start '" + argv[0] + "' (install it: macOS has sandbox-exec built in, Linux needs bubblewrap)\n")
+
+
+def run_wasi(wasm_path: str, freestanding: bool, allow_net: bool, allow_process: bool, allow_serve: bool, process_allow: str, net_allow: str, tail: list[str], vfs_dir: str) -> int:
+    argv: list[str] = []
+    if allow_net and not freestanding:
+        clio.print_err("note: --allow-net only applies to wasm32-freestanding --asyncify (WASI has no network); ignored\n")
+    if len(vfs_dir) > 0 and not freestanding:
+        clio.print_err("note: --vfs-dir only applies to wasm32-freestanding (wasm32-wasi uses the real file system through WASI preopens); ignored\n")
+    if not freestanding and buildopts.probe_ok(["wasmtime", "--version"]):
+        argv = ["wasmtime", "run", "--dir", ".", "--dir", "/tmp", wasm_path, "--"]
+    elif not freestanding and buildopts.probe_ok(["wasmer", "--version"]):
+        argv = ["wasmer", "run", "--dir", ".", wasm_path, "--"]
+    elif buildopts.probe_ok(["node", "--version"]):
+        runner: str = wasm_path + ".run.mjs"
+        write_text(runner, wasm_host_js.text())
+        argv = ["node", "--no-warnings", runner, wasm_path]
+        if len(vfs_dir) > 0 and freestanding:
+            argv.append("--vfs-dir=" + vfs_dir)
+        if allow_net and freestanding:
+            argv.append("--allow-net")
+        if allow_process and freestanding:
+            if len(process_allow) > 0:
+                argv.append("--allow-process=" + process_allow)
+            else:
+                argv.append("--allow-process")
+        if len(net_allow) > 0 and freestanding:
+            argv.append("--net-allow=" + net_allow)
+        if allow_serve and freestanding:
+            argv.append("--allow-serve")
+    else:
+        what: str = "install wasmtime, wasmer or node"
+        if freestanding:
+            what = "install node"
+        clio.fail("noxc run --target wasm32-*: no runtime found on PATH (" + what + "), or use 'noxc build' and run the .wasm yourself\n")
+    for t in tail:
+        argv.append(t)
+    return wait_status(argv, "noxc run: could not start '" + argv[0] + "'\n")
+
+
+# Zig `cmdRun`.
+def cmd_run(env: Env, args: list[str], vfs_dir: str) -> None:
+    sandboxed: bool = False
+    allow_net: bool = False
+    w_allow_process: bool = False
+    w_allow_serve: bool = False
+    w_process_allow: str = ""
+    w_net_allow: str = ""
+    kept: list[str] = []
+    writes: list[str] = []
+    reads: list[str] = []
+    prog_args: list[str] = []
+    path_seen: bool = False
+    dd: bool = False
+    ai: int = 0
+    while ai < len(args):
+        arg: str = args[ai]
+        if path_seen:
+            if not dd and arg == "--":
+                dd = True
+            else:
+                prog_args.append(arg)
+            ai = ai + 1
+            continue
+        if arg == "--":
+            for r in args[ai + 1:len(args)]:
+                prog_args.append(r)
+            break
+        elif arg == "--sandbox":
+            sandboxed = True
+        elif arg == "--allow-net":
+            allow_net = True
+        elif arg == "--allow-process":
+            w_allow_process = True
+        elif arg == "--allow-serve":
+            w_allow_serve = True
+        elif arg.startswith("--allow-process="):
+            w_allow_process = True
+            w_process_allow = arg[16:len(arg)]
+        elif arg.startswith("--net-allow="):
+            w_net_allow = arg[12:len(arg)]
+        elif arg.startswith("--allow-write="):
+            writes.append(arg[14:len(arg)])
+        elif arg.startswith("--allow-read="):
+            reads.append(arg[13:len(arg)])
+        else:
+            tv: int = build_flag_takes_value(arg)
+            if tv >= 0:
+                kept.append(arg)
+                if tv == 1 and ai + 1 < len(args):
+                    ai = ai + 1
+                    kept.append(args[ai])
+            else:
+                kept.append(arg)
+                path_seen = True
+        ai = ai + 1
+    o: BuildOpts = buildopts.parse_build_opts(kept)
+    wasm_run: bool = is_wasm_target(o.profile, o.has_target, o.target)
+    if (w_allow_process or w_allow_serve) and not wasm_run:
+        clio.fail("noxc run: --allow-process/--allow-serve only apply to --target wasm32-freestanding-asyncify\n")
+    if not sandboxed and ((allow_net and not wasm_run) or len(writes) > 0 or len(reads) > 0):
+        clio.fail("noxc run: --allow-net/--allow-write/--allow-read only apply together with --sandbox (--allow-net also applies to --target wasm32-freestanding)\n")
+    if not o.has_path:
+        clio.eprint("usage: noxc run [--dump|-v] <file.nox> [argv...]\n")
+        nox.os.exit(1)
+    if o.emit_asm or o.emit != EMIT_EXE:
+        clio.fail("noxc run: cannot run with --emit-asm or a library emit (use 'noxc build')\n")
+    if o.has_target:
+        if not is_runnable_on_host(o.profile, o.target) and not is_wasm_target(o.profile, True, o.target):
+            clio.fail("noxc run: --target " + o.target + " cannot run on this machine (it is a cross-compiled binary) - use 'noxc build'\n")
+    stamp: str = toolchain_stamp(env)
+    slot: RunSlot = prepare_run_cache(env, o.path, o, stamp)
+    bin_path: str = slot.bin_path
+    if not slot.hit:
+        bin_path = build_one(env, o, o.path, slot.bin_path, True)
+        commit_run_cache(slot)
+        prune_run_cache(env, limits_from_env(), nox.time.now_ms() // 1000)
+    else:
+        touch(slot.obj_dir)
+    if wasm_run:
+        if sandboxed:
+            clio.fail("noxc run --sandbox: not supported with --target wasm32-wasi (the WASI runtime is the sandbox)\n")
+        lk: TargetLookup = qbe_target.hosted_target_info(o.target)
+        is_free: bool = lk.found and (lk.info.wasm_freestanding or lk.info.wasm_threads)
+        nox.os.exit(run_wasi(bin_path, is_free, allow_net, w_allow_process, w_allow_serve, w_process_allow, w_net_allow, prog_args, vfs_dir))
+    if sandboxed:
+        nox.os.exit(run_sandboxed(bin_path, prog_args, allow_net, writes, reads))
+    argv: list[str] = [bin_path]
+    for pa in prog_args:
+        argv.append(pa)
+    nox.os.exit(wait_status(argv, ""))
