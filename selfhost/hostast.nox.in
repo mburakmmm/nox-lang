@@ -1,0 +1,462 @@
+# noxc-nox (selfhost Aşama 5.1d-2): `--host-abi`/`--export-*`/`expand`/`public-api` için düz AST erişimi. `host_adapt.zig`/`public_api.zig`/`main.zig`
+# (`writeExportMetadataJson`, `PublicApiCtx`) mantığı `hostabi.nox`tadır ve yalnızca buradaki AST'den bağımsız özetlerle (`TE`, `Fn`, `Cls`, `Top`) çalışır:
+# Zig'de tip ifadeleri işaretçiyle paylaşılır (ör. `--specialize` argümanları ayrı bir ayrıştırmadan gelir); Nox'ta özetler farklı `Ast`lerden gelen tipleri karıştırabilir.
+# `te_node`/`ret_node` alanları özetin çıkarıldığı `Ast`teki düğümlerdir (denetleyiciyle kanonik tip çözümü için).
+{{FROM_AST}}
+import nox.bytes
+import loader
+import typecheck
+import codegen
+from loader import sget, fstr, snew, sl_put
+from parser import pk, pkx, pky
+from typecheck import Ck
+
+TE_SIMPLE: int = 0
+TE_OPT: int = 1
+TE_GEN: int = 2
+TE_QUAL: int = 3
+TE_OTHER: int = 4
+
+
+class TE:
+    k: int
+    name: str
+    args: list[TE]
+
+    def __init__(self, k: int, name: str) -> None:
+        self.k = k
+        self.name = name
+        self.args = []
+
+
+def te_simple(name: str) -> TE:
+    return TE(TE_SIMPLE, name)
+
+
+def te_of(a: Ast, te: int) -> TE:
+    tag: int = a.n[te]
+    if tag == {{T:TypeExpr.simple}}:
+        return TE(TE_SIMPLE, sget(a, a.n[te + 1], a.n[te + 2]))
+    if tag == {{T:TypeExpr.optional}}:
+        o: TE = TE(TE_OPT, "")
+        o.args.append(te_of(a, a.n[te + 1]))
+        return o
+    if tag == {{T:TypeExpr.generic}}:
+        g: int = a.n[te + 1]
+        r: TE = TE(TE_GEN, fstr(a, g, {{O:Generic.name}}))
+        gst: int = a.n[g + {{O:Generic.args}}]
+        gn: int = a.n[g + {{O:Generic.args}} + 1]
+        for i in range(gn):
+            r.args.append(te_of(a, a.l[gst + i]))
+        return r
+    if tag == {{T:TypeExpr.qualified}}:
+        q: TE = TE(TE_QUAL, "")
+        qst: int = a.n[te + 1]
+        qn: int = a.n[te + 2]
+        for i in range(qn):
+            q.args.append(te_simple(sget(a, a.l[qst + 2 * i], a.l[qst + 2 * i + 1])))
+        return q
+    return TE(TE_OTHER, "")
+
+
+# Varsayılan değer: `k` -1 yok, 0 int, 1 float, 2 bool, 3 None, 4 str, 5 bytes, 6 tekli(int), 7 tekli(float), 8 diğer ifade.
+class Lit:
+    k: int
+    iv: int
+    sv: str
+    bv: list[int]
+
+    def __init__(self, k: int) -> None:
+        self.k = k
+        self.iv = 0
+        self.sv = ""
+        self.bv = []
+
+
+def sbytes(a: Ast, x: int, y: int) -> list[int]:
+    bs: list[int] = []
+    if x >= 0:
+        for i in range(y - x):
+            bs.append(at(a.src, x + i))
+    else:
+        b: int = -x - 1
+        for i in range(y):
+            bs.append(a.sb[b + i])
+    return bs
+
+
+def lit_of(a: Ast, e: int) -> Lit:
+    if e < 0:
+        return Lit(-1)
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}}:
+        l0: Lit = Lit(0)
+        l0.iv = a.n[e + 1]
+        return l0
+    if tag == {{T:Expr.float_lit}}:
+        l1: Lit = Lit(1)
+        l1.iv = a.n[e + 1]
+        return l1
+    if tag == {{T:Expr.bool_lit}}:
+        l2: Lit = Lit(2)
+        l2.iv = a.n[e + 1]
+        return l2
+    if tag == {{T:Expr.none_lit}}:
+        return Lit(3)
+    if tag == {{T:Expr.string_lit}}:
+        l4: Lit = Lit(4)
+        l4.sv = sget(a, a.n[e + 1], a.n[e + 2])
+        return l4
+    if tag == {{T:Expr.bytes_lit}}:
+        l5: Lit = Lit(5)
+        l5.bv = sbytes(a, a.n[e + 1], a.n[e + 2])
+        return l5
+    if tag == {{T:Expr.unary}}:
+        u: int = a.n[e + 1]
+        op: int = a.n[u + {{O:Unary.operand}}]
+        if a.n[op] == {{T:Expr.int_lit}}:
+            l6: Lit = Lit(6)
+            l6.iv = a.n[op + 1]
+            return l6
+        if a.n[op] == {{T:Expr.float_lit}}:
+            l7: Lit = Lit(7)
+            l7.iv = a.n[op + 1]
+            return l7
+    return Lit(8)
+
+
+# Zig `{d}` biçimi (int ve f64 bitleri).
+def float_dec(bits: int) -> str:
+    return codegen.zig_dec_float(bits)
+
+
+def neg_float_bits(bits: int) -> int:
+    return bits ^ (1 << 63)
+
+
+class Dec:
+    name: str
+    nargs: int
+    arg0_str: bool
+    arg0: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.nargs = 0
+        self.arg0_str = False
+        self.arg0 = ""
+
+
+class Prm:
+    name: str
+    te: TE
+    te_node: int
+    variadic: bool
+    var_kw: bool
+    kw_only: bool
+    pos_only: bool
+    dflt: Lit
+
+    def __init__(self, name: str, te: TE, te_node: int) -> None:
+        self.name = name
+        self.te = te
+        self.te_node = te_node
+        self.variadic = False
+        self.var_kw = False
+        self.kw_only = False
+        self.pos_only = False
+        self.dflt = Lit(-1)
+
+
+class Fn:
+    name: str
+    tps: list[str]
+    params: list[Prm]
+    ret: TE
+    ret_node: int
+    is_async: bool
+    decs: list[Dec]
+    line: int
+    has_doc: bool
+    doc: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.tps = []
+        self.params = []
+        self.ret = te_simple("None")
+        self.ret_node = -1
+        self.is_async = False
+        self.decs = []
+        self.line = 0
+        self.has_doc = False
+        self.doc = ""
+
+
+class Cls:
+    name: str
+    line: int
+    decs: list[Dec]
+    tps: list[str]
+    n_enum: int
+    methods: list[Fn]
+    has_base: bool
+    base: str
+    has_doc: bool
+    doc: str
+    fields: list[Prm]
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.line = 0
+        self.decs = []
+        self.tps = []
+        self.n_enum = 0
+        self.methods = []
+        self.has_base = False
+        self.base = ""
+        self.has_doc = False
+        self.doc = ""
+        self.fields = []
+
+
+TOP_FN: int = 0
+TOP_CLS: int = 1
+TOP_ALIAS: int = 2
+TOP_IMPORT: int = 3
+TOP_EXTERN: int = 4
+TOP_OTHER: int = 5
+
+
+class Top:
+    k: int
+    line: int
+    fn: Fn
+    cls: Cls
+    name: str
+    te: TE
+    segs: list[str]
+
+    def __init__(self, k: int, line: int) -> None:
+        self.k = k
+        self.line = line
+        self.fn = Fn("")
+        self.cls = Cls("")
+        self.name = ""
+        self.te = te_simple("")
+        self.segs = []
+
+
+def decs_of(a: Ast, node: int, off: int) -> list[Dec]:
+    out: list[Dec] = []
+    st: int = a.n[node + off]
+    n: int = a.n[node + off + 1]
+    for i in range(n):
+        d: int = a.l[st + i]
+        dd: Dec = Dec(fstr(a, d, {{O:Decorator.name}}))
+        ast_: int = a.n[d + {{O:Decorator.args}}]
+        dd.nargs = a.n[d + {{O:Decorator.args}} + 1]
+        if dd.nargs > 0:
+            e0: int = a.l[ast_]
+            if a.n[e0] == {{T:Expr.string_lit}}:
+                dd.arg0_str = True
+                dd.arg0 = sget(a, a.n[e0 + 1], a.n[e0 + 2])
+        out.append(dd)
+    return out
+
+
+def fn_of(a: Ast, fd: int) -> Fn:
+    f: Fn = Fn(fstr(a, fd, {{O:FuncDef.name}}))
+    f.tps = loader.strs_at(a, fd, {{O:FuncDef.type_params}})
+    pst: int = a.n[fd + {{O:FuncDef.params}}]
+    pn: int = a.n[fd + {{O:FuncDef.params}} + 1]
+    for i in range(pn):
+        p: int = a.l[pst + i]
+        ten: int = a.n[p + {{O:Param.type_expr}}]
+        pr: Prm = Prm(fstr(a, p, {{O:Param.name}}), te_of(a, ten), ten)
+        pr.variadic = a.n[p + {{O:Param.variadic}}] != 0
+        pr.var_kw = a.n[p + {{O:Param.var_kw}}] != 0
+        pr.kw_only = a.n[p + {{O:Param.kw_only}}] != 0
+        pr.pos_only = a.n[p + {{O:Param.pos_only}}] != 0
+        pr.dflt = lit_of(a, a.n[p + {{O:Param.default}}])
+        f.params.append(pr)
+    f.ret_node = a.n[fd + {{O:FuncDef.return_type}}]
+    f.ret = te_of(a, f.ret_node)
+    f.is_async = a.n[fd + {{O:FuncDef.is_async}}] != 0
+    f.decs = decs_of(a, fd, {{O:FuncDef.decorators}})
+    f.line = a.n[fd + {{O:FuncDef.line}}]
+    bst: int = a.n[fd + {{O:FuncDef.body}}]
+    bn: int = a.n[fd + {{O:FuncDef.body}} + 1]
+    if bn > 0:
+        kn: int = a.n[a.l[bst] + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.expr_stmt}}:
+            e: int = a.n[kn + 1]
+            if a.n[e] == {{T:Expr.string_lit}}:
+                f.has_doc = True
+                f.doc = sget(a, a.n[e + 1], a.n[e + 2])
+    return f
+
+
+def cls_of(a: Ast, cd: int, line: int) -> Cls:
+    c: Cls = Cls(fstr(a, cd, {{O:ClassDef.name}}))
+    c.line = line
+    c.decs = decs_of(a, cd, {{O:ClassDef.decorators}})
+    c.tps = loader.strs_at(a, cd, {{O:ClassDef.type_params}})
+    c.n_enum = a.n[cd + {{O:ClassDef.enum_variants}} + 1]
+    mst: int = a.n[cd + {{O:ClassDef.methods}}]
+    mn: int = a.n[cd + {{O:ClassDef.methods}} + 1]
+    for i in range(mn):
+        c.methods.append(fn_of(a, a.l[mst + i]))
+    if loader.has_opt(a, cd, {{O:ClassDef.base}}):
+        c.has_base = True
+        c.base = fstr(a, cd, {{O:ClassDef.base}})
+    if loader.has_opt(a, cd, {{O:ClassDef.doc}}):
+        c.has_doc = True
+        c.doc = fstr(a, cd, {{O:ClassDef.doc}})
+    fst: int = a.n[cd + {{O:ClassDef.fields}}]
+    fnn: int = a.n[cd + {{O:ClassDef.fields}} + 1]
+    for i in range(fnn):
+        fd: int = a.l[fst + i]
+        ten: int = a.n[fd + {{O:FieldDecl.type_expr}}]
+        c.fields.append(Prm(fstr(a, fd, {{O:FieldDecl.name}}), te_of(a, ten), ten))
+    return c
+
+
+# Modül gövdesinin (body_start, body_len) üst-düzey özeti.
+def module_tops(a: Ast, body_start: int, body_len: int) -> list[Top]:
+    out: list[Top] = []
+    for i in range(body_len):
+        st: int = a.l[body_start + i]
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        line: int = a.n[st + {{O:Stmt.line}}]
+        if tag == {{T:StmtKind.func_def}}:
+            t0: Top = Top(TOP_FN, line)
+            t0.fn = fn_of(a, a.n[kn + 1])
+            t0.name = t0.fn.name
+            out.append(t0)
+        elif tag == {{T:StmtKind.class_def}}:
+            t1: Top = Top(TOP_CLS, line)
+            t1.cls = cls_of(a, a.n[kn + 1], line)
+            t1.name = t1.cls.name
+            out.append(t1)
+        elif tag == {{T:StmtKind.type_alias}}:
+            t2: Top = Top(TOP_ALIAS, line)
+            ta: int = a.n[kn + 1]
+            t2.name = fstr(a, ta, {{O:TypeAliasStmt.name}})
+            t2.te = te_of(a, a.n[ta + {{O:TypeAliasStmt.target}}])
+            out.append(t2)
+        elif tag == {{T:StmtKind.import_stmt}}:
+            t3: Top = Top(TOP_IMPORT, line)
+            t3.segs = loader.strs_at(a, a.n[kn + 1], {{O:ImportStmt.segments}})
+            out.append(t3)
+        elif tag == {{T:StmtKind.from_import_stmt}}:
+            t4: Top = Top(TOP_IMPORT, line)
+            t4.segs = loader.strs_at(a, a.n[kn + 1], {{O:FromImportStmt.segments}})
+            out.append(t4)
+        elif tag == {{T:StmtKind.extern_def}}:
+            t5: Top = Top(TOP_EXTERN, line)
+            t5.name = fstr(a, a.n[kn + 1], {{O:ExternDef.name}})
+            out.append(t5)
+        else:
+            out.append(Top(TOP_OTHER, line))
+    return out
+
+
+# `public_api.applyMarks`: `idx`inci üst-düzey deyime (işlev ya da sınıf) sentetik `@export` (sınıfta `@export("instance_locked")`) ekler.
+def add_export_mark(a: Ast, body_start: int, idx: int, is_class: bool) -> None:
+    st: int = a.l[body_start + idx]
+    kn: int = a.n[st + {{O:Stmt.kind}}]
+    node: int = a.n[kn + 1]
+    off: int = {{O:FuncDef.decorators}}
+    if is_class:
+        off = {{O:ClassDef.decorators}}
+    ost: int = a.n[node + off]
+    on: int = a.n[node + off + 1]
+    xs: list[int] = []
+    for i in range(on):
+        xs.append(a.l[ost + i])
+    nr: int = snew(a, "export")
+    args: list[int] = []
+    if is_class:
+        sr: int = snew(a, "instance_locked")
+        args.append(mk_Expr_string_lit(a, pkx(sr), pky(sr)))
+    ast_: int = sl_put(a, args)
+    xs.append(mk_Decorator(a, pkx(nr), pky(nr), ast_, len(args), 0))
+    a.n[node + off] = sl_put(a, xs)
+    a.n[node + off + 1] = len(xs)
+
+
+# ---- denetleyici (denetim SONRASI) ----
+HOST_OBJECT_CLASS: str = "nox_host_HostObject"
+
+
+# `formatCanonicalType`: sentezlenmiş tuple sınıfı `tuple[...]`, `nox.host.HostObject` `HostObject`; diğerleri `types.format`.
+def canon(ck: Ck, t: int) -> str:
+    tg: int = ck.tt.tag[t]
+    if tg == 6:
+        nm: str = typecheck.sym_to_str(ck, ck.tt.xa[t])
+        if nm == HOST_OBJECT_CLASS:
+            return "HostObject"
+        ci: int = typecheck.class_idx(ck, ck.tt.xa[t])
+        if typecheck.is_tuple_cls(ck, ci):
+            s: str = "tuple["
+            for i in range(ck.tup_n[ci]):
+                if i > 0:
+                    s = s + ", "
+                s = s + canon(ck, ck.tup_e[ck.tup_s[ci] + i])
+            return s + "]"
+        return nm
+    if tg == 5:
+        return "list[" + canon(ck, ck.tt.xa[t]) + "]"
+    if tg == 13:
+        return "dict[" + canon(ck, ck.tt.xa[t]) + ", " + canon(ck, ck.tt.xb[t]) + "]"
+    if tg == 15:
+        return canon(ck, ck.tt.xa[t]) + " | None"
+    return typecheck.ty_str(ck, t)
+
+
+# `marshalOf`.
+def marshal(ck: Ck, t: int) -> str:
+    tg: int = ck.tt.tag[t]
+    if tg == 0 or tg == 1 or tg == 2 or tg == 16:
+        return "scalar"
+    if tg == 3 or tg == 18:
+        return "span"
+    if tg == 4:
+        return "none"
+    if tg == 5 or tg == 13 or tg == 15:
+        return "value"
+    if tg == 6:
+        if typecheck.sym_to_str(ck, ck.tt.xa[t]) == HOST_OBJECT_CLASS:
+            return "external_ref"
+        if typecheck.is_tuple_cls(ck, typecheck.class_idx(ck, ck.tt.xa[t])):
+            return "value"
+        return "handle"
+    return "unsupported"
+
+
+# `Checker.resolveTypeExpr`; çözülemezse -1.
+def resolve_te(ck: Ck, a: Ast, te: int) -> int:
+    if te < 0:
+        return -1
+    try:
+        return typecheck.type_expr_to_type(ck, a, te)
+    except Exception as e:
+        return -1
+
+
+# `ty_init_scalars`: None tip kimliği 4.
+def none_type(ck: Ck) -> int:
+    return 4
+
+
+# `Checker.functions.get(ad)`: parametre tipleri `ps`e, dönüş tipi (yoksa -1).
+def fn_sig(ck: Ck, nm: str, ps: list[int]) -> int:
+    fe: int = typecheck.m2_get(ck.fmap, 0, typecheck.sym_lit(ck, nm))
+    if fe < 0:
+        return -1
+    fi: int = ck.fmap.vv[fe]
+    for i in range(ck.fpn[fi]):
+        ps.append(ck.fpar[ck.fps[fi] + i])
+    return ck.fret[fi]

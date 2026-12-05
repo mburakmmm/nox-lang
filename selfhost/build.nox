@@ -16,6 +16,7 @@ import qbe_target
 import loader
 import codegen
 import wasm_host_js
+import hostabi
 from compile import Env, UserModule
 from loader import Resolved, LoadError
 from buildopts import BuildOpts
@@ -379,7 +380,7 @@ def clang_missing() -> None:
     clio.fail("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm)\n")
 
 
-def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, out_override: str, has_out: bool, froms: list[str], extern_root: str) -> str:
+def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, out_override: str, has_out: bool, froms: list[str], extern_root: str, host_abi: bool) -> str:
     base: str = stem
     if has_out:
         base = out_override
@@ -455,8 +456,16 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
     ld.append("-shared")
     if not target_win and not target_mac:
         ld.append("-Wl,--no-undefined")
+    # UR-003/UR-013: `--host-abi` ile yalnız `nox_host_*` dışa açılır (macOS/ELF dışa aktarım listesi, Windows `.def`).
+    def_path: str = ""
+    if host_abi and not target_win:
+        hostabi.host_export_list(base, target_win, target_mac, ld)
+    if host_abi and target_win:
+        def_path = hostabi.host_def_file(base, obj_path, rt_path)
     for c4 in ["-o", shared, obj_path, rt_path]:
         ld.append(c4)
+    if def_path != "":
+        ld.append(def_path)
     if swap_path != "":
         ld.append(swap_path)
     ld.append("-lm")
@@ -609,18 +618,33 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         clio.fail("unknown command or file: '" + path_arg + "' — for commands, run: noxc --help\n")
     src: list[u8] = compile.read_user_file(path_arg)
     um: UserModule = compile.parse_user(src, path_arg)
-    if o.host_abi or o.export_public or o.strict_export or o.has_export_modules or o.has_export_select or len(o.specialize) > 0:
-        clio.fail("noxc-nox: --host-abi/--export-public/--export-modules/--export-select/--specialize are not implemented yet (selfhost stage 5)\n")
+    hostabi.host_prepare(env, o, um, path_arg)
     rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
     compile.type_check_release(env, um, rs, o, release)
     if o.verbose:
         codegen.cg_dump_ast(um.ast, rs.body_start, rs.body_len)
         nox.os.write_stdout(u8_text(codegen.cg_ir()))
+    hmod: str = ""
+    if o.host_abi:
+        if o.emit == EMIT_EXE or o.emit == EMIT_HOST_OBJ:
+            clio.fail("--host-abi requires --emit-obj, --emit-static-lib or --emit-shared-lib\n")
+        if lk.found and not lk.info.is_desktop():
+            clio.fail("--host-abi supports desktop targets only\n")
+        hmod = hostabi.host_module_name(o, path_arg)
+        hostabi.validate_module_name(hmod)
     llvm_triple: str = ""
     if lk.found and (lk.info.llvm_only() or (release and lk.info.is_desktop())):
         llvm_triple = lk.info.llvm_triple_or_zig()
     fi: list[str] = emit_flags_input(o, llvm_triple, path_arg)
-    st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, int(fi[0]), fi[1])
+    fl: int = int(fi[0])
+    inp: str = fi[1]
+    if o.host_abi:
+        fl = fl | 12
+        inp = inp + "H\t" + hmod + "\t" + str(um.body_len) + "\n"
+    st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, fl, inp)
+    if st == 2 and codegen.cg_why().startswith("!"):
+        w: str = codegen.cg_why()
+        clio.fail(w[1:len(w)])
     if st == 2:
         clio.fail("noxc-nox: the Nox code generator does not cover this program yet (" + codegen.cg_why() + ")\n")
     if st != 0:
@@ -657,7 +681,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
             dl: TargetLookup = TargetLookup(False, lk.info)
             if lk.found and lk.info.is_desktop():
                 dl = lk
-            return link_desktop_lib(env, stem, ir, dl, o.emit, out_override, has_out, froms, extern_root)
+            return link_desktop_lib(env, stem, ir, dl, o.emit, out_override, has_out, froms, extern_root, o.host_abi)
         ll_path: str = stem + ".ll"
         tsan: bool = compile.env_has("NOX_SANITIZE_THREAD")
         if tsan:

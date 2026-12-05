@@ -13,7 +13,7 @@ from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list
-from typecheck import Ck, Map2, ck_current, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
+from typecheck import Ck, Map2, ck_current, ty_str, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, float_from_bits
 
@@ -20516,7 +20516,12 @@ def host_sig(cg: Cg, nm: str, ps: list[int]) -> int:
     return ck.fret[fi]
 
 # `collectHostExports` (main.zig): kullanıcı modülündeki `@export def`ler -> `HX` (async başlatma ve UR-008 adaptörleri dahil) + UR-009 sınıf kısayolları.
-# Sınırı geçemeyen tip / generic `@export` kapsam dışıdır: Zig yolu tanılamayı verir.
+# Sınırı geçemeyen tip / generic `@export`: neden `!` + Zig'in kullanıcı iletisidir (sürücü `!`ı atıp iletiyi basar ve 1 ile çıkar).
+def fd_param_name(cg: Cg, fps: int, i: int) -> str:
+    if i < pky(fps):
+        return ast_name(cg, stmt_at(cg.a, fps, i), 0)
+    return "?"
+
 def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
     a: Ast = cg.a
     lo: int = pky(body) - user_n
@@ -20540,13 +20545,13 @@ def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
         if sret < 0:
             continue
         if pky(sl_at(a, fd, 2)) > 0:
-            raise unsup(cg, "host:generic-export")
+            raise unsup(cg, "!--host-abi: '@export def " + nm + "' cannot be generic\n")
         fps: int = sl_at(a, fd, 4)
         if a.n[fd + 10] != 0:
             sn: str = "nox_host_astart_" + nm
             aps: list[int] = []
             if host_sig(cg, sn, aps) < 0:
-                raise unsup(cg, "host:async-adapter")
+                raise unsup(cg, "!--host-abi: '@export async def " + nm + "': the async start adapter could not be generated\n")
             xa: HX = HX(sn)
             for i in range(len(aps)):
                 k: int = -1
@@ -20555,7 +20560,7 @@ def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
                 else:
                     k = host_kind_of(cg, aps[i], False)
                 if k < 0:
-                    raise unsup(cg, "host:param-type")
+                    raise unsup(cg, "!--host-abi: '@export async def " + nm + "': parameter " + str(i + 1) + " has type '" + ty_str(cg.ck, aps[i]) + "' which cannot cross the host ABI\n")
                 xa.params.append(k)
             xa.ret = HOK_NONE
             xa.ename = host_export_name(nm)
@@ -20571,11 +20576,11 @@ def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
             for i in range(len(adps)):
                 kd: int = host_kind_of(cg, adps[i], False)
                 if kd < 0:
-                    raise unsup(cg, "host:param-type")
+                    raise unsup(cg, "!--host-abi: '@export def " + nm + "': parameter " + str(i + 1) + " has type '" + ty_str(cg.ck, adps[i]) + "' which cannot cross the host ABI\n")
                 xd.params.append(kd)
             rkd: int = host_kind_of(cg, adr, True)
             if rkd < 0:
-                raise unsup(cg, "host:ret-type")
+                raise unsup(cg, "!--host-abi: '@export def " + nm + "': return type '" + ty_str(cg.ck, adr) + "' cannot cross the host ABI\n")
             xd.ret = rkd
             xd.ename = host_export_name(nm)
             cg.hx.append(xd)
@@ -20584,11 +20589,11 @@ def collect_host_exports(cg: Cg, body: int, user_n: int) -> None:
         for i in range(len(sps)):
             kp: int = host_kind_of(cg, sps[i], False)
             if kp < 0:
-                raise unsup(cg, "host:param-type")
+                raise unsup(cg, "!--host-abi: '@export def " + nm + "': parameter '" + fd_param_name(cg, fps, i) + "' has type '" + ty_str(cg.ck, sps[i]) + "' which cannot cross the host ABI (supported: int, float, bool, str, bytes, class instances as handles)\n")
             x.params.append(kp)
         rk: int = host_kind_of(cg, sret, True)
         if rk < 0:
-            raise unsup(cg, "host:ret-type")
+            raise unsup(cg, "!--host-abi: '@export def " + nm + "': return type '" + ty_str(cg.ck, sret) + "' cannot cross the host ABI (supported: int, float, bool, str, bytes, class instances as handles, None)\n")
         x.ret = rk
         if host_export_name(nm) != nm:
             x.ename = host_export_name(nm)

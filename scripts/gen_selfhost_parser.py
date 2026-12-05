@@ -34,6 +34,8 @@ TEMPLATES = [
     (os.path.join(ROOT, "selfhost/loader.nox.in"), os.path.join(ROOT, "selfhost/loader.nox")),
     # Aşama 5.1a-2: sözdizimi tanısı (compiler/syntax_report.zig portu).
     (os.path.join(ROOT, "selfhost/syntax_report.nox.in"), os.path.join(ROOT, "selfhost/syntax_report.nox")),
+    # Aşama 5.1d-2: --host-abi/--export-*/expand/public-api için düz AST erişimi (host_adapt.zig/public_api.zig karşılığı hostabi.nox).
+    (os.path.join(ROOT, "selfhost/hostast.nox.in"), os.path.join(ROOT, "selfhost/hostast.nox")),
 ]
 
 HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).

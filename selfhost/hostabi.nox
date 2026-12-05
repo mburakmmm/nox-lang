@@ -1,0 +1,2807 @@
+# noxc-nox (selfhost Aşama 5.1d-2, ELLE yazılmıştır): `--host-abi` / `--export-public` / `--export-modules` / `--export-select` / `--specialize` /
+# `--strict-export` / `--module-name`, `expand` (`--json`, `--public-api`, `--host-abi`) ve `expand --public-api` raporu.
+# Zig karşılıkları: `compiler/host_adapt.zig` (UR-008/009/011 sentezi), `compiler/public_api.zig` (UR-016), `compiler/main.zig` (`exportSpecFromFlags`,
+# `applyExportSpec`, `validateHostModuleName`, `writeExportMetadataJson`, `cmdPublicApi`, `cmdExpand`). Mantık `hostast.nox`teki AST'den bağımsız özetler
+# (`TE`, `Fn`, `Cls`, `Top`) üzerinde çalışır; `--specialize` tip argümanları ayrı bir ayrıştırmadan gelir.
+import nox.os
+import nox.fs
+import nox.json
+import nox.strings
+import nox.bytes
+import build_info
+import clio
+import project
+import compile
+import buildopts
+import loader
+import parser
+import typecheck
+import hostast
+from compile import Env, UserModule
+from loader import Resolved
+from buildopts import BuildOpts
+from typecheck import Ck
+from hostast import TE, Lit, Dec, Prm, Fn, Cls, Top
+from project import ManifestError, Lockfile, LockedPackage, Manifest
+from ast_schema import Ast
+from nox.json import JsonValue, JsonError
+from nox.fs import FsError, FileReader
+
+TE_SIMPLE: int = 0
+TE_OPT: int = 1
+TE_GEN: int = 2
+TE_QUAL: int = 3
+TOP_FN: int = 0
+TOP_CLS: int = 1
+TOP_ALIAS: int = 2
+TOP_IMPORT: int = 3
+TOP_EXTERN: int = 4
+
+MK_INSTANCE: int = 0
+MK_STATIC: int = 1
+MK_CLASSM: int = 2
+MK_PGET: int = 3
+MK_PSET: int = 4
+MK_DUNDER: int = 5
+
+ST_OK: int = 0
+ST_SPEC: int = 1
+ST_UNSUP: int = 2
+
+CLASS_WRAPPER_PREFIX: str = "nox_hcls_"
+
+
+class SpecError(Exception):
+    pass
+
+
+# ---- küçük yardımcılar ----
+def has(xs: list[str], s: str) -> bool:
+    for x in xs:
+        if x == s:
+            return True
+    return False
+
+
+def remove_str(xs: list[str], s: str) -> list[str]:
+    out: list[str] = []
+    for x in xs:
+        if x != s:
+            out.append(x)
+    return out
+
+
+def bstr(bs: list[int]) -> str:
+    return nox.bytes.str_from_list(bs)
+
+
+def bl(s: str) -> int:
+    return nox.strings.byte_len(s)
+
+
+def bat(s: str, i: int) -> int:
+    return nox.strings.byte_at(s, i)
+
+
+# `std.mem.trim(u8, s, " ")`.
+def trim_sp(s: str) -> str:
+    n: int = bl(s)
+    lo: int = 0
+    while lo < n and bat(s, lo) == 32:
+        lo = lo + 1
+    hi: int = n
+    while hi > lo and bat(s, hi - 1) == 32:
+        hi = hi - 1
+    return byte_slice(s, lo, hi)
+
+
+def byte_slice(s: str, lo: int, hi: int) -> str:
+    bs: list[int] = []
+    for i in range(lo, hi):
+        bs.append(bat(s, i))
+    return bstr(bs)
+
+
+def last_byte(s: str, c: int) -> int:
+    i: int = bl(s) - 1
+    while i >= 0:
+        if bat(s, i) == c:
+            return i
+        i = i - 1
+    return -1
+
+
+def first_byte(s: str, c: int) -> int:
+    for i in range(bl(s)):
+        if bat(s, i) == c:
+            return i
+    return -1
+
+
+def is_alnum(c: int) -> bool:
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+
+def bytes_lt(x: str, y: str) -> bool:
+    nx: int = bl(x)
+    ny: int = bl(y)
+    i: int = 0
+    while i < nx and i < ny:
+        a: int = bat(x, i)
+        b: int = bat(y, i)
+        if a != b:
+            return a < b
+        i = i + 1
+    return nx < ny
+
+
+def sort_strs(xs: list[str]) -> None:
+    for i in range(1, len(xs)):
+        j: int = i
+        while j > 0 and bytes_lt(xs[j], xs[j - 1]):
+            t: str = xs[j]
+            xs[j] = xs[j - 1]
+            xs[j - 1] = t
+            j = j - 1
+
+
+def basename(p: str) -> str:
+    i: int = last_byte(p, 47)
+    if i < 0:
+        return p
+    return byte_slice(p, i + 1, bl(p))
+
+
+# Zig `moduleNameFromPath`.
+def module_name_from_path(p: str) -> str:
+    b: str = basename(p)
+    if b.endswith(".nox"):
+        return byte_slice(b, 0, bl(b) - 4)
+    return b
+
+
+def underscored(dotted: str) -> str:
+    return dotted.replace(".", "_")
+
+
+HEXD: str = "0123456789abcdef"
+
+
+def hex2(c: int) -> str:
+    return HEXD[c // 16] + HEXD[c % 16]
+
+
+# Zig `writeJsonString` / `public_api.jsonStr`.
+def jstr(s: str) -> str:
+    out: list[int] = [34]
+    for i in range(bl(s)):
+        c: int = bat(s, i)
+        if c == 34:
+            out.append(92)
+            out.append(34)
+        elif c == 92:
+            out.append(92)
+            out.append(92)
+        elif c == 10:
+            out.append(92)
+            out.append(110)
+        elif c == 13:
+            out.append(92)
+            out.append(114)
+        elif c == 9:
+            out.append(92)
+            out.append(116)
+        elif c < 32:
+            for x in [92, 117, 48, 48]:
+                out.append(x)
+            out.append(ord(HEXD[c // 16]))
+            out.append(ord(HEXD[c % 16]))
+        else:
+            out.append(c)
+    out.append(34)
+    return bstr(out)
+
+
+def jbool(b: bool) -> str:
+    if b:
+        return "true"
+    return "false"
+
+
+# ---- Zig `std.StringHashMapUnmanaged` gezinme sırası (Wyhash, doğrusal yoklama) ----
+# `applyExportSpec`in `wanted` kümesi bu sırayla gezilir (diğer modüllerin sentez ve tanı sırası); u64 aritmetiği i64 bit desenleriyle (sarmalı) yapılır.
+M32: int = 4294967295
+
+
+def shr(x: int, k: int) -> int:
+    return (x >> k) & ((1 << (64 - k)) - 1)
+
+
+def u64c(hi: int, lo: int) -> int:
+    return (hi << 32) | lo
+
+
+def wy_secret(i: int) -> int:
+    if i == 0:
+        return u64c(2692095332, 2025677871)
+    if i == 1:
+        return u64c(3875765969, 2696161499)
+    if i == 2:
+        return u64c(2394712816, 2626209507)
+    return u64c(1486448076, 1966558403)
+
+
+class Mum:
+    a: int
+    b: int
+
+    def __init__(self, a: int, b: int) -> None:
+        self.a = a
+        self.b = b
+
+
+def mum(a: int, b: int) -> Mum:
+    al: int = a & M32
+    ah: int = shr(a, 32)
+    bl_: int = b & M32
+    bh: int = shr(b, 32)
+    ll: int = al * bl_
+    lh: int = al * bh
+    hl: int = ah * bl_
+    hh: int = ah * bh
+    mid: int = shr(ll, 32) + (lh & M32) + (hl & M32)
+    lo: int = (mid << 32) | (ll & M32)
+    hi: int = hh + shr(lh, 32) + shr(hl, 32) + shr(mid, 32)
+    return Mum(lo, hi)
+
+
+def wy_mix(a: int, b: int) -> int:
+    m: Mum = mum(a, b)
+    return m.a ^ m.b
+
+
+def rd(s: str, off: int, n: int) -> int:
+    v: int = 0
+    for i in range(n):
+        v = v | (bat(s, off + i) << (8 * i))
+    return v
+
+
+def wyhash(s: str) -> int:
+    n: int = bl(s)
+    st0: int = 0 ^ wy_mix(0 ^ wy_secret(0), wy_secret(1))
+    st1: int = st0
+    st2: int = st0
+    a: int = 0
+    b: int = 0
+    if n <= 16:
+        if n >= 4:
+            end: int = n - 4
+            quarter: int = (n >> 3) << 2
+            a = (rd(s, 0, 4) << 32) | rd(s, quarter, 4)
+            b = (rd(s, end, 4) << 32) | rd(s, end - quarter, 4)
+        elif n > 0:
+            a = (bat(s, 0) << 16) | (bat(s, n >> 1) << 8) | bat(s, n - 1)
+            b = 0
+    else:
+        i: int = 0
+        if n >= 48:
+            while i + 48 < n:
+                st0 = wy_mix(rd(s, i, 8) ^ wy_secret(1), rd(s, i + 8, 8) ^ st0)
+                st1 = wy_mix(rd(s, i + 16, 8) ^ wy_secret(2), rd(s, i + 24, 8) ^ st1)
+                st2 = wy_mix(rd(s, i + 32, 8) ^ wy_secret(3), rd(s, i + 40, 8) ^ st2)
+                i = i + 48
+            st0 = st0 ^ st1 ^ st2
+        j: int = 0
+        rem: int = n - i
+        while j + 16 < rem:
+            st0 = wy_mix(rd(s, i + j, 8) ^ wy_secret(1), rd(s, i + j + 8, 8) ^ st0)
+            j = j + 16
+        a = rd(s, n - 16, 8)
+        b = rd(s, n - 8, 8)
+    a = a ^ wy_secret(1)
+    b = b ^ st0
+    m: Mum = mum(a, b)
+    return wy_mix(m.a ^ wy_secret(0) ^ n, m.b ^ wy_secret(1))
+
+
+def cap_for_size(size: int) -> int:
+    c: int = (size * 100) // 80 + 1
+    p: int = 1
+    while p < c:
+        p = p * 2
+    return p
+
+
+def map_place(slots: list[str], used: list[bool], k: str) -> None:
+    mask: int = len(slots) - 1
+    idx: int = wyhash(k) & mask
+    while used[idx]:
+        idx = (idx + 1) & mask
+    slots[idx] = k
+    used[idx] = True
+
+
+# `put` dizisinin (tekrarlar dahil) ardından anahtar gezinme sırası (silme yalnız mezar taşı bırakır: sırayı değiştirmez).
+def zig_map_order(keys: list[str]) -> list[str]:
+    slots: list[str] = []
+    used: list[bool] = []
+    available: int = 0
+    size: int = 0
+    for k in keys:
+        if 1 > available:
+            ncap: int = cap_for_size((len(slots) * 80) // 100 - available + 1)
+            if ncap < 8:
+                ncap = 8
+            nslots: list[str] = []
+            nused: list[bool] = []
+            for i in range(ncap):
+                nslots.append("")
+                nused.append(False)
+            for i2 in range(len(slots)):
+                if used[i2]:
+                    map_place(nslots, nused, slots[i2])
+            slots = nslots
+            used = nused
+            available = (ncap * 80) // 100 - size
+        found: bool = False
+        for i3 in range(len(slots)):
+            if used[i3] and slots[i3] == k:
+                found = True
+        if not found:
+            map_place(slots, used, k)
+            available = available - 1
+            size = size + 1
+    out: list[str] = []
+    for i4 in range(len(slots)):
+        if used[i4]:
+            out.append(slots[i4])
+    return out
+
+
+# ---- tip ifadeleri (host_adapt.zig) ----
+def te_text(t: TE) -> str:
+    if t.k == TE_SIMPLE:
+        return t.name
+    if t.k == TE_OPT:
+        i: str = te_text(t.args[0])
+        if i == "":
+            return ""
+        return i + " | None"
+    if t.k == TE_GEN:
+        s: str = t.name + "["
+        for j in range(len(t.args)):
+            if j > 0:
+                s = s + ", "
+            x: str = te_text(t.args[j])
+            if x == "":
+                return ""
+            s = s + x
+        return s + "]"
+    if t.k == TE_QUAL:
+        q: str = ""
+        for j2 in range(len(t.args)):
+            if j2 > 0:
+                q = q + "."
+            q = q + t.args[j2].name
+        return q
+    return ""
+
+
+def is_containerish(t: TE) -> bool:
+    if t.k == TE_OPT:
+        return True
+    return t.k == TE_GEN and (t.name == "list" or t.name == "dict" or t.name == "tuple")
+
+
+def is_scalar_name(n: str) -> bool:
+    return n == "int" or n == "float" or n == "bool" or n == "str" or n == "bytes"
+
+
+def is_host_object(t: TE) -> bool:
+    if t.k == TE_SIMPLE:
+        return t.name == "HostObject"
+    if t.k == TE_QUAL:
+        return len(t.args) >= 1 and t.args[len(t.args) - 1].name == "HostObject"
+    return False
+
+
+def is_none_te(t: TE) -> bool:
+    return t.k == TE_SIMPLE and t.name == "None"
+
+
+def valid_elem(t: TE, nested: bool, cls: list[str]) -> bool:
+    if is_host_object(t):
+        return True
+    if t.k == TE_SIMPLE:
+        return is_scalar_name(t.name) or has(cls, t.name)
+    if t.k == TE_OPT:
+        inner: TE = t.args[0]
+        if inner.k == TE_OPT:
+            return False
+        if nested and inner.k == TE_SIMPLE and is_scalar_name(inner.name) and not (inner.name == "str" or inner.name == "bytes"):
+            return False
+        return valid_elem(inner, nested, cls)
+    if t.k == TE_GEN:
+        if t.name == "list":
+            return len(t.args) == 1 and valid_elem(t.args[0], True, cls)
+        if t.name == "dict":
+            return len(t.args) == 2 and t.args[0].k == TE_SIMPLE and is_scalar_name(t.args[0].name) and valid_elem(t.args[1], True, cls)
+        if t.name == "tuple":
+            if len(t.args) == 0:
+                return False
+            for x in t.args:
+                if not valid_elem(x, True, cls):
+                    return False
+            return True
+    return False
+
+
+def crossable(t: TE, cls: list[str], is_ret: bool) -> bool:
+    if is_none_te(t):
+        return is_ret
+    return valid_elem(t, False, cls)
+
+
+# Tip takma adları (`type Ad = Hedef`) ve `--specialize` yerine koyma tablosu; `on` False: `subst == null`.
+class Al:
+    names: list[str]
+    tes: list[TE]
+    on: bool
+
+    def __init__(self, on: bool) -> None:
+        self.names = []
+        self.tes = []
+        self.on = on
+
+
+def al_get(al: Al, n: str) -> int:
+    i: int = len(al.names) - 1
+    while i >= 0:
+        if al.names[i] == n:
+            return i
+        i = i - 1
+    return -1
+
+
+def resolve(t: TE, al: Al, sub: Al, depth: int) -> TE:
+    if depth > 32:
+        return t
+    if t.k == TE_SIMPLE:
+        if sub.on:
+            si: int = al_get(sub, t.name)
+            if si >= 0:
+                return sub.tes[si]
+        ai: int = al_get(al, t.name)
+        if ai >= 0:
+            return resolve(al.tes[ai], al, sub, depth + 1)
+        return t
+    if t.k == TE_OPT:
+        o: TE = TE(TE_OPT, "")
+        o.args.append(resolve(t.args[0], al, sub, depth + 1))
+        return o
+    if t.k == TE_GEN:
+        g: TE = TE(TE_GEN, t.name)
+        for x in t.args:
+            g.args.append(resolve(x, al, sub, depth + 1))
+        return g
+    return t
+
+
+def collect_aliases(tops: list[Top]) -> Al:
+    al: Al = Al(True)
+    for t in tops:
+        if t.k == TOP_ALIAS:
+            al.names.append(t.name)
+            al.tes.append(t.te)
+    return al
+
+
+def no_sub() -> Al:
+    return Al(False)
+
+
+# ---- UR-009: `@export class` planı (`host_adapt.planClasses`) ----
+class MPlan:
+    name: str
+    kind: int
+    fd: Fn
+    c_name: str
+    params: list[Prm]
+    has_self: bool
+
+    def __init__(self, name: str, kind: int, fd: Fn, c_name: str, params: list[Prm], has_self: bool) -> None:
+        self.name = name
+        self.kind = kind
+        self.fd = fd
+        self.c_name = c_name
+        self.params = params
+        self.has_self = has_self
+
+
+class CPlan:
+    name: str
+    line: int
+    policy: str
+    is_exc: bool
+    cls: Cls
+    has_ctor: bool
+    ctor: Fn
+    ctor_name: str
+    ctor_params: list[Prm]
+    methods: list[MPlan]
+
+    def __init__(self, c: Cls, line: int, policy: str, is_exc: bool) -> None:
+        self.name = c.name
+        self.line = line
+        self.policy = policy
+        self.is_exc = is_exc
+        self.cls = c
+        self.has_ctor = False
+        self.ctor = Fn("")
+        self.ctor_name = ""
+        self.ctor_params = []
+        self.methods = []
+
+
+class Plans:
+    ok: bool
+    err: str
+    items: list[CPlan]
+
+    def __init__(self) -> None:
+        self.ok = True
+        self.err = ""
+        self.items = []
+
+
+def plans_err(msg: str) -> Plans:
+    p: Plans = Plans()
+    p.ok = False
+    p.err = msg
+    return p
+
+
+def kind_name(k: int) -> str:
+    return ["instance", "staticmethod", "classmethod", "property_get", "property_set", "dunder"][k]
+
+
+def find_class(tops: list[Top], name: str) -> int:
+    for i in range(len(tops)):
+        if tops[i].k == TOP_CLS and tops[i].cls.name == name:
+            return i
+    return -1
+
+
+BUILTIN_EXC: list[str] = ["Exception", "ValueError", "IndexError", "RuntimeError", "AssertionError", "ZeroDivisionError", "KeyError", "StopIteration", "GeneratorExit", "CancelledError"]
+
+
+def is_exception_class(tops: list[Top], c: Cls) -> bool:
+    has_cur: bool = c.has_base
+    cur: str = c.base
+    guard: int = 0
+    while has_cur:
+        if guard > 64:
+            return False
+        if has(BUILTIN_EXC, cur):
+            return True
+        ni: int = find_class(tops, cur)
+        if ni < 0:
+            return False
+        has_cur = tops[ni].cls.has_base
+        cur = tops[ni].cls.base
+        guard = guard + 1
+    return False
+
+
+def dec_index(decs: list[Dec], name: str) -> int:
+    for i in range(len(decs)):
+        if decs[i].name == name:
+            return i
+    return -1
+
+
+def has_dec(decs: list[Dec], name: str) -> bool:
+    return dec_index(decs, name) >= 0
+
+
+def is_allowed_dunder(n: str) -> bool:
+    return has(["__repr__", "__str__", "__eq__", "__len__", "__iter__", "__next__", "__enter__", "__exit__"], n)
+
+
+def strip_params(ps: list[Prm], drop: int) -> list[Prm]:
+    if len(ps) >= drop:
+        return ps[drop:len(ps)]
+    return ps
+
+
+def is_dunder(n: str) -> bool:
+    return n.startswith("__") and n.endswith("__")
+
+
+# `mark`: bu sınıf sonuna `@export("instance_locked")` eklenmiş gibi planlanır (`classCompat`/`classPlanFor` kopyası; boş: yok).
+def plan_classes(tops: list[Top], mark: str) -> Plans:
+    out: Plans = Plans()
+    taken: list[str] = []
+    for t in tops:
+        if t.k == TOP_FN:
+            taken.append(t.fn.name)
+    for t2 in tops:
+        if t2.k != TOP_CLS:
+            continue
+        cd: Cls = t2.cls
+        di: int = dec_index(cd.decs, "export")
+        synthetic: bool = di < 0 and mark != "" and cd.name == mark
+        if di < 0 and not synthetic:
+            continue
+        if len(cd.tps) > 0 or cd.n_enum > 0:
+            return plans_err("--host-abi: '@export class " + cd.name + "': generic classes and enums cannot be exported\n")
+        for d in cd.decs:
+            if d.name == "dataclass" or d.name == "derive":
+                return plans_err("--host-abi: '@export class " + cd.name + "': '@" + d.name + "' classes are not supported yet (write an explicit __init__)\n")
+        policy: str = "parallel"
+        if di >= 0:
+            if cd.decs[di].nargs > 0 and cd.decs[di].arg0_str:
+                policy = cd.decs[di].arg0
+        else:
+            policy = "instance_locked"
+        if is_exception_class(tops, cd):
+            out.items.append(CPlan(cd, t2.line, policy, True))
+            continue
+        cp: CPlan = CPlan(cd, t2.line, policy, False)
+        cp.ctor_name = cd.name + "___new__"
+        if has(taken, cp.ctor_name):
+            return plans_err("--host-abi: '@export class " + cd.name + "': the C export name '" + cp.ctor_name + "' collides with another function\n")
+        taken.append(cp.ctor_name)
+        for m in cd.methods:
+            if m.name == "__init__":
+                cp.has_ctor = True
+                cp.ctor = m
+                continue
+            kind: int = MK_INSTANCE
+            prop: str = m.name
+            for d2 in m.decs:
+                if d2.name == "staticmethod":
+                    kind = MK_STATIC
+                elif d2.name == "classmethod":
+                    kind = MK_CLASSM
+                elif d2.name == "property":
+                    kind = MK_PGET
+                elif d2.name.endswith(".setter"):
+                    kind = MK_PSET
+                    prop = byte_slice(d2.name, 0, bl(d2.name) - 7)
+            if kind == MK_INSTANCE:
+                if is_dunder(m.name):
+                    if not is_allowed_dunder(m.name):
+                        continue
+                    kind = MK_DUNDER
+                elif m.name.startswith("_"):
+                    continue
+            elif prop.startswith("_"):
+                continue
+            if len(m.tps) > 0:
+                return plans_err("--host-abi: '@export class " + cd.name + "': method '" + m.name + "' cannot be generic\n")
+            if m.is_async and kind != MK_INSTANCE and kind != MK_DUNDER:
+                return plans_err("--host-abi: '@export class " + cd.name + "': async '" + m.name + "' methods are not supported (only plain instance methods can be async)\n")
+            c_name: str = cd.name + "_" + m.name
+            if kind == MK_PGET:
+                c_name = cd.name + "_get_" + prop
+            elif kind == MK_PSET:
+                c_name = cd.name + "_set_" + prop
+            if has(taken, c_name):
+                return plans_err("--host-abi: '@export class " + cd.name + "': the C export name '" + c_name + "' collides with another function/method\n")
+            taken.append(c_name)
+            drop: int = 1
+            if kind == MK_STATIC:
+                drop = 0
+            cp.methods.append(MPlan(prop, kind, m, c_name, strip_params(m.params, drop), kind != MK_STATIC and kind != MK_CLASSM))
+        if cp.has_ctor:
+            cp.ctor_params = strip_params(cp.ctor.params, 1)
+        out.items.append(cp)
+    return out
+
+
+# ---- UR-008 / UR-011: adaptör sentezi (`host_adapt.Synth`) ----
+class Synth:
+    classes: list[str]
+    used: list[str]
+    helpers: str
+    in_k: list[str]
+    in_v: list[str]
+    out_k: list[str]
+    out_v: list[str]
+    get_k: list[str]
+    get_v: list[str]
+    next: int
+
+    def __init__(self, classes: list[str]) -> None:
+        self.classes = classes
+        self.used = []
+        self.helpers = ""
+        self.in_k = []
+        self.in_v = []
+        self.out_k = []
+        self.out_v = []
+        self.get_k = []
+        self.get_v = []
+        self.next = 0
+
+
+def memo_get(ks: list[str], vs: list[str], k: str) -> str:
+    for i in range(len(ks)):
+        if ks[i] == k:
+            return vs[i]
+    return ""
+
+
+def fresh(s: Synth, prefix: str) -> str:
+    n: int = s.next
+    s.next = s.next + 1
+    return prefix + str(n)
+
+
+def note_class(s: Synth, n: str) -> None:
+    if not has(s.used, n):
+        s.used.append(n)
+
+
+def in_name(s: Synth, t: TE) -> str:
+    ty: str = te_text(t)
+    m: str = memo_get(s.in_k, s.in_v, ty)
+    if m != "":
+        return m
+    name: str = fresh(s, "nox_hin_")
+    s.in_k.append(ty)
+    s.in_v.append(name)
+    d: str = ""
+    if is_host_object(t):
+        s.helpers = s.helpers + "def " + name + "(h: int) -> " + ty + ":\n    nox_host_expect(h, 11, \"host object\")\n    return " + ty + "(nox_hv_ref(h))\n\n"
+        return name
+    if t.k == TE_SIMPLE:
+        n: str = t.name
+        if has(s.classes, n):
+            note_class(s, n)
+            d = "def " + name + "(h: int) -> " + n + ":\n    nox_host_expect(h, 9, \"handle\")\n    if nox_hv_class_is(h, \"" + n + "\") == 0:\n        raise ValueError(\"expected a " + n + " handle (subclass instances are not accepted inside containers)\")\n    return nox_hv_obj_" + n + "(h)\n\n"
+        elif n == "int":
+            d = "def " + name + "(h: int) -> int:\n    nox_host_expect(h, 1, \"int\")\n    return nox_hv_int(h)\n\n"
+        elif n == "float":
+            d = "def " + name + "(h: int) -> float:\n    nox_host_expect(h, 2, \"float\")\n    return nox_hv_float(h)\n\n"
+        elif n == "bool":
+            d = "def " + name + "(h: int) -> bool:\n    nox_host_expect(h, 3, \"bool\")\n    return nox_hv_int(h) != 0\n\n"
+        elif n == "str":
+            d = "def " + name + "(h: int) -> str:\n    nox_host_expect(h, 4, \"str\")\n    return nox_hv_str(h)\n\n"
+        else:
+            d = "def " + name + "(h: int) -> bytes:\n    nox_host_expect(h, 5, \"bytes\")\n    return nox_hv_bytes(h)\n\n"
+    elif t.k == TE_OPT:
+        f: str = in_name(s, t.args[0])
+        d = "def " + name + "(h: int) -> " + ty + ":\n    if nox_hv_kind(h) == 0:\n        return None\n    return " + f + "(h)\n\n"
+    elif t.name == "list":
+        get: str = get_name(s, 0, t.args[0])
+        want: int = -1
+        getter: str = ""
+        if t.args[0].k == TE_SIMPLE:
+            en: str = t.args[0].name
+            if en == "int":
+                want = 0
+                getter = "nox_hv_ta_int(h, i)"
+            elif en == "float":
+                want = 1
+                getter = "nox_hv_ta_float(h, i)"
+            elif en == "bool":
+                want = 2
+                getter = "nox_hv_ta_int(h, i) != 0"
+        if want >= 0:
+            d = "def " + name + "(h: int) -> " + ty + ":\n    out: " + ty + " = []\n    cnt: int = nox_hv_len(h)\n    if nox_hv_kind(h) == 10:\n        if nox_hv_ta_ok(h, " + str(want) + ") == 0:\n            raise ValueError(\"typed array dtype does not match the parameter\")\n        for i in range(cnt):\n            out.append(" + getter + ")\n        return out\n    nox_host_expect(h, 6, \"list\")\n    for i in range(cnt):\n        out.append(" + get + "(h, i))\n    return out\n\n"
+        else:
+            d = "def " + name + "(h: int) -> " + ty + ":\n    nox_host_expect(h, 6, \"list\")\n    out: " + ty + " = []\n    cnt: int = nox_hv_len(h)\n    for i in range(cnt):\n        out.append(" + get + "(h, i))\n    return out\n\n"
+    elif t.name == "dict":
+        kget: str = get_name(s, 1, t.args[0])
+        vget: str = get_name(s, 2, t.args[1])
+        d = "def " + name + "(h: int) -> " + ty + ":\n    nox_host_expect(h, 7, \"dict\")\n    out: " + ty + " = {}\n    cnt: int = nox_hv_len(h)\n    for i in range(cnt):\n        out[" + kget + "(h, i)] = " + vget + "(h, i)\n    return out\n\n"
+    else:
+        na: str = str(len(t.args))
+        d = "def " + name + "(h: int) -> " + ty + ":\n    nox_host_expect(h, 8, \"tuple\")\n    if nox_hv_len(h) != " + na + ":\n        raise ValueError(\"expected a tuple of " + na + " items\")\n    return ("
+        for i in range(len(t.args)):
+            g: str = get_name(s, 0, t.args[i])
+            if i > 0:
+                d = d + ", "
+            d = d + g + "(h, " + str(i) + ")"
+        if len(t.args) == 1:
+            d = d + ","
+        d = d + ")\n\n"
+    s.helpers = s.helpers + d
+    return name
+
+
+def get_name(s: Synth, which: int, t: TE) -> str:
+    ty: str = te_text(t)
+    key: str = str(which) + ":" + ty
+    m: str = memo_get(s.get_k, s.get_v, key)
+    if m != "":
+        return m
+    name: str = fresh(s, "nox_hget_")
+    s.get_k.append(key)
+    s.get_v.append(name)
+    conv: str = in_name(s, t)
+    prim: str = "nox_hv_val"
+    if which == 0:
+        prim = "nox_hv_item"
+    elif which == 1:
+        prim = "nox_hv_key"
+    s.helpers = s.helpers + "def " + name + "(h: int, i: int) -> " + ty + ":\n    c: int = " + prim + "(h, i)\n    try:\n        return " + conv + "(c)\n    finally:\n        nox_hv_release(c)\n\n"
+    return name
+
+
+def out_name(s: Synth, t: TE) -> str:
+    ty: str = te_text(t)
+    m: str = memo_get(s.out_k, s.out_v, ty)
+    if m != "":
+        return m
+    name: str = fresh(s, "nox_hout_")
+    s.out_k.append(ty)
+    s.out_v.append(name)
+    d: str = ""
+    if is_host_object(t):
+        s.helpers = s.helpers + "def " + name + "(v: " + ty + ") -> int:\n    return nox_hv_new_ref(v.ref)\n\n"
+        return name
+    if t.k == TE_SIMPLE:
+        n: str = t.name
+        if has(s.classes, n):
+            note_class(s, n)
+            s.helpers = s.helpers + "def " + name + "(v: " + n + ") -> int:\n    return nox_hv_new_obj_" + n + "(v)\n\n"
+            return name
+        body: str = "nox_hv_new_bytes(v)"
+        if n == "int":
+            body = "nox_hv_new_int(v)"
+        elif n == "float":
+            body = "nox_hv_new_float(v)"
+        elif n == "bool":
+            body = "nox_hv_new_bool(int(v))"
+        elif n == "str":
+            body = "nox_hv_new_str(v)"
+        d = "def " + name + "(v: " + ty + ") -> int:\n    return " + body + "\n\n"
+    elif t.k == TE_OPT:
+        f: str = out_name(s, t.args[0])
+        d = "def " + name + "(v: " + ty + ") -> int:\n    if v is None:\n        return nox_hv_new(0)\n    return " + f + "(v)\n\n"
+    elif t.name == "list":
+        f2: str = out_name(s, t.args[0])
+        d = "def " + name + "(v: " + ty + ") -> int:\n    h: int = nox_hv_new(6)\n    for x in v:\n        nox_host_push(h, " + f2 + "(x))\n    return h\n\n"
+    elif t.name == "dict":
+        kf: str = out_name(s, t.args[0])
+        vf: str = out_name(s, t.args[1])
+        d = "def " + name + "(v: " + ty + ") -> int:\n    h: int = nox_hv_new(7)\n    for k in v.keys():\n        nox_host_put(h, " + kf + "(k), " + vf + "(v[k]))\n    return h\n\n"
+    else:
+        d = "def " + name + "(v: " + ty + ") -> int:\n    h: int = nox_hv_new(8)\n"
+        for i in range(len(t.args)):
+            f3: str = out_name(s, t.args[i])
+            d = d + "    nox_host_push(h, " + f3 + "(v[" + str(i) + "]))\n"
+        d = d + "    return h\n\n"
+    s.helpers = s.helpers + d
+    return name
+
+
+def prelude() -> str:
+    rt: str = " from \"zig-out/lib/noxrt.o\" with_rt"
+    ex: list[str] = ["nox_hv_kind(h: int) -> int", "nox_hv_int(h: int) -> int", "nox_hv_float(h: int) -> float", "nox_hv_str(h: int) -> str", "nox_hv_bytes(h: int) -> bytes", "nox_hv_len(h: int) -> int", "nox_hv_item(h: int, i: int) -> int", "nox_hv_key(h: int, i: int) -> int", "nox_hv_val(h: int, i: int) -> int", "nox_hv_release(h: int) -> None", "nox_hv_new(kind: int) -> int", "nox_hv_new_int(v: int) -> int", "nox_hv_new_float(v: float) -> int", "nox_hv_new_bool(v: int) -> int", "nox_hv_new_str(v: str) -> int", "nox_hv_new_bytes(v: bytes) -> int", "nox_hv_append(c: int, item: int) -> int", "nox_hv_dict_set(d: int, k: int, v: int) -> int", "nox_hv_class_is(h: int, name: str) -> int", "nox_hv_ta_int(h: int, i: int) -> int", "nox_hv_ta_float(h: int, i: int) -> float", "nox_hv_ta_ok(h: int, want: int) -> int", "nox_hv_ref(h: int) -> int", "nox_hv_new_ref(ref: int) -> int"]
+    s: str = "\n# --- UR-008: --host-abi adaptörleri (compiler/host_adapt.zig tarafından sentezlendi) ---\n"
+    for e in ex:
+        s = s + "extern def " + e + rt + "\n"
+    s = s + "\ndef nox_host_expect(h: int, kind: int, what: str) -> None:\n    k: int = nox_hv_kind(h)\n    if k == -1:\n        raise ValueError(\"invalid NoxHostValue handle\")\n    if k != kind:\n        raise ValueError(\"expected a \" + what + \" host value\")\n"
+    s = s + "\ndef nox_host_push(c: int, item: int) -> None:\n    st: int = nox_hv_append(c, item)\n    nox_hv_release(item)\n    if st != 0:\n        raise ValueError(\"cannot add the value to the host container\")\n"
+    s = s + "\ndef nox_host_put(d: int, k: int, v: int) -> None:\n    st: int = nox_hv_dict_set(d, k, v)\n    nox_hv_release(k)\n    nox_hv_release(v)\n    if st != 0:\n        raise ValueError(\"cannot add the entry to the host dict\")\n"
+    return s
+
+
+# Sentez sonucu: `k` 0 yok, 1 metin, 2 hata.
+class SynRes:
+    k: int
+    text: str
+
+    def __init__(self, k: int, text: str) -> None:
+        self.k = k
+        self.text = text
+
+
+def collect_class_set(tops: list[Top]) -> list[str]:
+    out: list[str] = []
+    for t in tops:
+        if t.k == TOP_CLS and len(t.cls.tps) == 0 and t.cls.n_enum == 0:
+            out.append(t.cls.name)
+    return out
+
+
+def synth_async(s: Synth, cls: list[str], fd: Fn) -> str:
+    head: str = ""
+    pss: str = ""
+    conv: str = ""
+    cargs: str = ""
+    for i in range(len(fd.params)):
+        prm: Prm = fd.params[i]
+        if i > 0:
+            head = head + ", "
+            pss = pss + ", "
+            cargs = cargs + ", "
+        pss = pss + "a" + str(i)
+        cargs = cargs + "v" + str(i)
+        if is_containerish(prm.te):
+            if not valid_elem(prm.te, False, cls):
+                return "!--host-abi: '@export async def " + fd.name + "': parameter '" + prm.name + "' has a container/Optional type with unsupported elements\n"
+            t: str = te_text(prm.te)
+            head = head + "a" + str(i) + ": int"
+            conv = conv + "    v" + str(i) + ": " + t + " = " + in_name(s, prm.te) + "(a" + str(i) + ")\n    nox_hv_release(a" + str(i) + ")\n"
+        elif is_host_object(prm.te):
+            t2: str = te_text(prm.te)
+            head = head + "a" + str(i) + ": int"
+            conv = conv + "    v" + str(i) + ": " + t2 + " = " + t2 + "(a" + str(i) + ")\n"
+        else:
+            t3: str = te_text(prm.te)
+            if t3 == "":
+                return "!--host-abi: '@export async def " + fd.name + "': parameter '" + prm.name + "' has a type that cannot cross the host ABI\n"
+            head = head + "a" + str(i) + ": " + t3
+            conv = conv + "    v" + str(i) + ": " + t3 + " = a" + str(i) + "\n"
+    ret_none: bool = is_none_te(fd.ret)
+    rt: str = "None"
+    of: str = ""
+    if not ret_none:
+        if is_containerish(fd.ret) and not valid_elem(fd.ret, False, cls):
+            return "!--host-abi: '@export async def " + fd.name + "': return type is a container/Optional with unsupported elements\n"
+        rt = te_text(fd.ret)
+        if rt == "":
+            return "!--host-abi: '@export async def " + fd.name + "': return type cannot cross the host ABI\n"
+        of = out_name(s, fd.ret)
+    b: str = "async def nox_host_atask_" + fd.name + "(" + head + ") -> int:\n" + conv + "    t: Task[" + rt + "] = spawn " + fd.name + "(" + cargs + ")\n    try:\n"
+    if ret_none:
+        b = b + "        await t\n    except CancelledError:\n        t.cancel()\n        raise CancelledError(\"cancelled\")\n    return 0\n\n"
+    else:
+        b = b + "        r: " + rt + " = await t\n    except CancelledError:\n        t.cancel()\n        raise CancelledError(\"cancelled\")\n    return " + of + "(r)\n\n"
+    b = b + "def nox_host_astart_" + fd.name + "(" + head + ") -> Task[int]:\n    return spawn nox_host_atask_" + fd.name + "(" + pss + ")\n\n"
+    return b
+
+
+def synthesize(tops: list[Top]) -> SynRes:
+    cls: list[str] = collect_class_set(tops)
+    s: Synth = Synth(cls)
+    adapters: str = ""
+    anyx: bool = False
+    for t in tops:
+        if t.k != TOP_FN:
+            continue
+        fd: Fn = t.fn
+        if not has_dec(fd.decs, "export") or len(fd.tps) > 0:
+            continue
+        if fd.is_async:
+            r: str = synth_async(s, cls, fd)
+            if r.startswith("!"):
+                return SynRes(2, byte_slice(r, 1, bl(r)))
+            adapters = adapters + r
+            anyx = True
+            continue
+        needs: bool = is_containerish(fd.ret) or is_host_object(fd.ret)
+        for p in fd.params:
+            needs = needs or is_containerish(p.te) or is_host_object(p.te)
+        if not needs:
+            continue
+        anyx = True
+        head: str = "def nox_host_adapt_" + fd.name + "("
+        args: str = ""
+        for i in range(len(fd.params)):
+            prm: Prm = fd.params[i]
+            if i > 0:
+                head = head + ", "
+                args = args + ", "
+            if is_containerish(prm.te):
+                if not valid_elem(prm.te, False, cls):
+                    return SynRes(2, "--host-abi: '@export def " + fd.name + "': parameter '" + prm.name + "' has a container/Optional type with unsupported elements (supported: int, float, bool, str, bytes, user classes, T | None, list, dict with scalar keys, tuple; int/float/bool | None are not supported inside containers)\n")
+                head = head + "a" + str(i) + ": int"
+                args = args + in_name(s, prm.te) + "(a" + str(i) + ")"
+            elif is_host_object(prm.te):
+                head = head + "a" + str(i) + ": int"
+                args = args + te_text(prm.te) + "(a" + str(i) + ")"
+            else:
+                tt: str = te_text(prm.te)
+                if tt == "":
+                    return SynRes(2, "--host-abi: '@export def " + fd.name + "': parameter '" + prm.name + "' has a type that cannot cross the host ABI\n")
+                head = head + "a" + str(i) + ": " + tt
+                args = args + "a" + str(i)
+        call: str = fd.name + "(" + args + ")"
+        if is_none_te(fd.ret):
+            adapters = adapters + head + ") -> None:\n    " + call + "\n\n"
+        elif is_host_object(fd.ret):
+            adapters = adapters + head + ") -> int:\n    return " + call + ".export_ref()\n\n"
+        elif is_containerish(fd.ret):
+            if not valid_elem(fd.ret, False, cls):
+                return SynRes(2, "--host-abi: '@export def " + fd.name + "': return type is a container/Optional with unsupported elements (supported: int, float, bool, str, bytes, user classes, T | None, list, dict with scalar keys, tuple)\n")
+            adapters = adapters + head + ") -> int:\n    return " + out_name(s, fd.ret) + "(" + call + ")\n\n"
+        else:
+            rt: str = te_text(fd.ret)
+            if rt == "":
+                return SynRes(2, "--host-abi: '@export def " + fd.name + "': return type cannot cross the host ABI\n")
+            adapters = adapters + head + ") -> " + rt + ":\n    return " + call + "\n\n"
+    if not anyx:
+        return SynRes(0, "")
+    out: str = prelude()
+    for cn in s.used:
+        out = out + "extern def nox_hv_obj_" + cn + "(h: int) -> " + cn + " from \"zig-out/lib/noxrt.o\" with_rt\nextern def nox_hv_new_obj_" + cn + "(o: " + cn + ") -> int from \"zig-out/lib/noxrt.o\" with_rt\n"
+    return SynRes(1, out + s.helpers + adapters)
+
+
+# `appendParams`: başlık + argümanlar; desteklenmeyen parametrede `!neden`.
+class HeadArgs:
+    head: str
+    args: str
+    why: str
+
+    def __init__(self, head: str) -> None:
+        self.head = head
+        self.args = ""
+        self.why = ""
+
+
+def append_params(ha: HeadArgs, params: list[Prm], lead_comma: bool) -> None:
+    for i in range(len(params)):
+        prm: Prm = params[i]
+        if prm.variadic or prm.var_kw:
+            ha.why = "parameter '" + prm.name + "' (*args/**kwargs cannot cross the host ABI)"
+            return
+        t: str = te_text(prm.te)
+        if t == "":
+            ha.why = "parameter '" + prm.name + "' has a type that cannot cross the host ABI"
+            return
+        if lead_comma or i > 0:
+            ha.head = ha.head + ", "
+        if i > 0:
+            ha.args = ha.args + ", "
+        ha.head = ha.head + "a" + str(i) + ": " + t
+        ha.args = ha.args + "a" + str(i)
+
+
+def synthesize_classes(tops: list[Top]) -> SynRes:
+    plans: Plans = plan_classes(tops, "")
+    if not plans.ok:
+        return SynRes(2, plans.err)
+    out: str = ""
+    anyx: bool = False
+    P: str = CLASS_WRAPPER_PREFIX
+    for cp in plans.items:
+        if cp.is_exc:
+            continue
+        anyx = True
+        ha: HeadArgs = HeadArgs("")
+        append_params(ha, cp.ctor_params, False)
+        if ha.why != "":
+            return SynRes(2, "--host-abi: '@export class " + cp.name + "': constructor " + ha.why + "\n")
+        out = out + "@export\ndef " + P + cp.ctor_name + "(" + ha.head + ") -> " + cp.name + ":\n    return " + cp.name + "(" + ha.args + ")\n\n"
+        for mp in cp.methods:
+            mh: HeadArgs = HeadArgs("")
+            if mp.has_self:
+                mh.head = "obj: " + cp.name
+            append_params(mh, mp.params, mp.has_self)
+            if mh.why != "":
+                return SynRes(2, "--host-abi: '@export class " + cp.name + "': method '" + mp.name + "': " + mh.why + "\n")
+            rtt: str = "None"
+            if mp.kind != MK_PSET and not is_none_te(mp.fd.ret):
+                rtt = te_text(mp.fd.ret)
+                if rtt == "":
+                    return SynRes(2, "--host-abi: '@export class " + cp.name + "': method '" + mp.name + "': return type cannot cross the host ABI\n")
+            if mp.kind == MK_PSET:
+                out = out + "@export\ndef " + P + mp.c_name + "(" + mh.head + ") -> None:\n    obj." + mp.name + " = a0\n\n"
+                continue
+            call: str = "obj." + mp.name
+            if mp.kind == MK_INSTANCE or mp.kind == MK_DUNDER:
+                call = "obj." + mp.name + "(" + mh.args + ")"
+            elif mp.kind == MK_STATIC or mp.kind == MK_CLASSM:
+                call = cp.name + "." + mp.name + "(" + mh.args + ")"
+            if mp.fd.is_async:
+                if rtt == "None":
+                    out = out + "@export\nasync def " + P + mp.c_name + "(" + mh.head + ") -> None:\n    t: Task[None] = spawn " + call + "\n    await t\n\n"
+                else:
+                    out = out + "@export\nasync def " + P + mp.c_name + "(" + mh.head + ") -> " + rtt + ":\n    t: Task[" + rtt + "] = spawn " + call + "\n    return await t\n\n"
+            elif rtt == "None":
+                out = out + "@export\ndef " + P + mp.c_name + "(" + mh.head + ") -> None:\n    " + call + "\n\n"
+            else:
+                out = out + "@export\ndef " + P + mp.c_name + "(" + mh.head + ") -> " + rtt + ":\n    return " + call + "\n\n"
+    if not anyx:
+        return SynRes(0, "")
+    return SynRes(1, "\n# --- UR-009: @export class sarmalayicilari (compiler/host_adapt.zig tarafindan sentezlendi) ---\n" + out)
+
+
+# ---- UR-016: public API / `--export-*` (`public_api.zig`) ----
+class Specl:
+    has_module: bool
+    module: str
+    base: str
+    args: list[TE]
+    args_text: str
+    name: str
+
+    def __init__(self) -> None:
+        self.has_module = False
+        self.module = ""
+        self.base = ""
+        self.args = []
+        self.args_text = ""
+        self.name = ""
+
+
+class Spec:
+    public: bool
+    modules: list[str]
+    select: list[str]
+    strict: bool
+    specs: list[Specl]
+
+    def __init__(self) -> None:
+        self.public = False
+        self.modules = []
+        self.select = []
+        self.strict = False
+        self.specs = []
+
+
+def spec_active(sp: Spec) -> bool:
+    return sp.public or len(sp.modules) > 0 or len(sp.select) > 0 or len(sp.specs) > 0
+
+
+# Ayrıştırılan kaynaklar canlı tutulur (`Ast` kaynak baytlarına adresle başvurur).
+KEEP_SRC: list[list[u8]] = []
+
+
+def parse_type_text(text: str) -> TE:
+    src: list[u8] = ("def __nox_t(x: " + text + ") -> None:\n    pass\n").encode().to_list()
+    KEEP_SRC.append(src)
+    code: int = parser.nox_parse_run(loader.buf_addr(src), len(src))
+    if code != 0:
+        raise SpecError("InvalidType")
+    body: int = parser.parse_body()
+    tops: list[Top] = hostast.module_tops(parser.parse_ast(), parser.pkx(body), parser.pky(body))
+    if len(tops) != 1 or tops[0].k != TOP_FN:
+        raise SpecError("InvalidType")
+    if len(tops[0].fn.params) != 1:
+        raise SpecError("InvalidType")
+    return tops[0].fn.params[0].te
+
+
+def is_ident(s: str) -> bool:
+    n: int = bl(s)
+    if n == 0 or (bat(s, 0) >= 48 and bat(s, 0) <= 57):
+        return False
+    for i in range(n):
+        c: int = bat(s, i)
+        if not (is_alnum(c) or c == 95):
+            return False
+    return True
+
+
+def parse_specialization(s: str) -> Specl:
+    eq: int = last_byte(s, 61)
+    if eq < 0:
+        raise SpecError("InvalidSpecialization")
+    target: str = trim_sp(byte_slice(s, 0, eq))
+    name: str = trim_sp(byte_slice(s, eq + 1, bl(s)))
+    if bl(name) == 0 or not is_ident(name):
+        raise SpecError("InvalidSpecialization")
+    lb: int = first_byte(target, 91)
+    if lb < 0:
+        raise SpecError("InvalidSpecialization")
+    tn: int = bl(target)
+    if tn < lb + 2 or bat(target, tn - 1) != 93:
+        raise SpecError("InvalidSpecialization")
+    path: str = byte_slice(target, 0, lb)
+    inner: str = byte_slice(target, lb + 1, tn - 1)
+    sp: Specl = Specl()
+    depth: int = 0
+    start: int = 0
+    for i in range(bl(inner)):
+        c: int = bat(inner, i)
+        if c == 91:
+            depth = depth + 1
+        elif c == 93:
+            if depth > 0:
+                depth = depth - 1
+        elif c == 44 and depth == 0:
+            sp.args.append(parse_type_text(trim_sp(byte_slice(inner, start, i))))
+            start = i + 1
+    sp.args.append(parse_type_text(trim_sp(byte_slice(inner, start, bl(inner)))))
+    dot: int = last_byte(path, 46)
+    if dot >= 0:
+        sp.has_module = True
+        sp.module = byte_slice(path, 0, dot)
+        sp.base = byte_slice(path, dot + 1, bl(path))
+    else:
+        sp.base = path
+    sp.args_text = inner
+    sp.name = name
+    return sp
+
+
+# Zig `splitCommaList`.
+def split_comma_list(s: str) -> list[str]:
+    out: list[str] = []
+    for part in s.split(","):
+        t: str = trim_sp(part)
+        if bl(t) > 0:
+            out.append(t)
+    return out
+
+
+# Zig `exportSpecFromFlags` (hatalı `--specialize`: ileti + çıkış 1).
+def spec_from(public: bool, strict: bool, has_mods: bool, mods: str, has_sel: bool, sel: str, raws: list[str]) -> Spec:
+    sp: Spec = Spec()
+    sp.public = public
+    sp.strict = strict
+    if has_mods:
+        sp.modules = split_comma_list(mods)
+    if has_sel:
+        sp.select = split_comma_list(sel)
+    for raw in raws:
+        try:
+            sp.specs.append(parse_specialization(raw))
+        except SpecError as e:
+            clio.fail("--specialize '" + raw + "': expected 'Name[Type, ...]=ExportName' (e.g. \"Series[float]=FloatSeries\")\n")
+    return sp
+
+
+def spec_from_opts(o: BuildOpts) -> Spec:
+    return spec_from(o.export_public, o.strict_export, o.has_export_modules, o.export_modules, o.has_export_select, o.export_select, o.specialize)
+
+
+def is_public_name(n: str) -> bool:
+    return not (n.startswith("_") or n.startswith("nox_host_") or n.startswith("nox_hcls_") or n.startswith("nox_hv_"))
+
+
+class Compat:
+    status: int
+    reason: str
+    detail: str
+
+    def __init__(self, status: int, reason: str, detail: str) -> None:
+        self.status = status
+        self.reason = reason
+        self.detail = detail
+
+
+def ok_compat() -> Compat:
+    return Compat(ST_OK, "", "")
+
+
+def status_name(c: Compat) -> str:
+    return ["exportable", "needs_specialization", "unsupported"][c.status]
+
+
+def is_literal_default(l: Lit) -> bool:
+    return l.k >= 0 and l.k <= 7
+
+
+def func_compat(fd: Fn, al: Al, sub: Al, cls: list[str], skip_self: bool) -> Compat:
+    if len(fd.tps) > 0 and not sub.on:
+        return Compat(ST_SPEC, "GENERIC_REQUIRES_SPECIALIZATION", "")
+    ps: list[Prm] = fd.params
+    if skip_self and len(ps) > 0:
+        ps = ps[1:len(ps)]
+    for p in ps:
+        if p.variadic or p.var_kw:
+            return Compat(ST_UNSUP, "VARARGS_UNSUPPORTED", p.name)
+        if p.dflt.k >= 0 and not is_literal_default(p.dflt):
+            return Compat(ST_UNSUP, "NON_LITERAL_DEFAULT", p.name)
+        if not crossable(resolve(p.te, al, sub, 0), cls, False):
+            return Compat(ST_UNSUP, "UNSUPPORTED_PARAM_TYPE", p.name)
+    if not crossable(resolve(fd.ret, al, sub, 0), cls, True):
+        return Compat(ST_UNSUP, "UNSUPPORTED_RETURN_TYPE", "")
+    return ok_compat()
+
+
+def trim_nl(s: str) -> str:
+    n: int = bl(s)
+    while n > 0 and bat(s, n - 1) == 10:
+        n = n - 1
+    return byte_slice(s, 0, n)
+
+
+def class_compat(tops: list[Top], cd: Cls, al: Al, cls: list[str]) -> Compat:
+    if len(cd.tps) > 0:
+        return Compat(ST_SPEC, "GENERIC_REQUIRES_SPECIALIZATION", "")
+    if cd.n_enum > 0:
+        return Compat(ST_UNSUP, "ENUM_UNSUPPORTED", "")
+    if has_dec(cd.decs, "dataclass") or has_dec(cd.decs, "derive"):
+        return Compat(ST_UNSUP, "DATACLASS_UNSUPPORTED", "")
+    if is_exception_class(tops, cd):
+        return ok_compat()
+    plans: Plans = plan_classes(tops, cd.name)
+    if not plans.ok:
+        return Compat(ST_UNSUP, "UNSUPPORTED_METHOD_SIGNATURE", trim_nl(plans.err))
+    for cp in plans.items:
+        if cp.name != cd.name:
+            continue
+        if cp.has_ctor:
+            if func_compat(cp.ctor, al, no_sub(), cls, True).status != ST_OK:
+                return Compat(ST_UNSUP, "UNSUPPORTED_METHOD_SIGNATURE", "__init__")
+        for mp in cp.methods:
+            if func_compat(mp.fd, al, no_sub(), cls, mp.kind != MK_STATIC).status != ST_OK:
+                return Compat(ST_UNSUP, "UNSUPPORTED_METHOD_SIGNATURE", mp.name)
+    return ok_compat()
+
+
+def exportable_class_set(tops: list[Top], al: Al) -> list[str]:
+    cls: list[str] = []
+    for t in tops:
+        if t.k == TOP_CLS and len(t.cls.tps) == 0 and t.cls.n_enum == 0 and (has_dec(t.cls.decs, "export") or is_public_name(t.cls.name)):
+            cls.append(t.cls.name)
+    changed: bool = True
+    while changed:
+        changed = False
+        for t2 in tops:
+            if t2.k != TOP_CLS or not has(cls, t2.cls.name):
+                continue
+            if class_compat(tops, t2.cls, al, cls).status != ST_OK:
+                cls = remove_str(cls, t2.cls.name)
+                changed = True
+    return cls
+
+
+def class_plan_for(tops: list[Top], cd: Cls) -> CPlan:
+    plans: Plans = plan_classes(tops, cd.name)
+    if plans.ok:
+        for cp in plans.items:
+            if cp.name == cd.name:
+                return cp
+    return CPlan(Cls(""), -1, "", False)
+
+
+def selected(sp: Spec, mod: str, name: str, is_entry: bool) -> bool:
+    if len(sp.select) > 0:
+        for s in sp.select:
+            if is_entry and s == name:
+                return True
+            if bl(s) == bl(mod) + 1 + bl(name) and s.startswith(mod) and bat(s, bl(mod)) == 46 and s.endswith(name):
+                return True
+        return False
+    if is_entry:
+        return sp.public
+    return has(sp.modules, mod)
+
+
+# `literalText`.
+def literal_text(l: Lit) -> str:
+    if l.k == 0:
+        return str(l.iv)
+    if l.k == 1:
+        return hostast.float_dec(l.iv)
+    if l.k == 2:
+        if l.iv != 0:
+            return "True"
+        return "False"
+    if l.k == 4:
+        out: list[int] = [34]
+        for i in range(bl(l.sv)):
+            c: int = bat(l.sv, i)
+            if c == 34:
+                out.append(92)
+                out.append(34)
+            elif c == 92:
+                out.append(92)
+                out.append(92)
+            elif c == 10:
+                out.append(92)
+                out.append(110)
+            elif c == 9:
+                out.append(92)
+                out.append(116)
+            elif c == 13:
+                out.append(92)
+                out.append(114)
+            else:
+                out.append(c)
+        out.append(34)
+        return bstr(out)
+    if l.k == 5:
+        s: str = "b\""
+        for b in l.bv:
+            s = s + "\\x" + hex2(b)
+        return s + "\""
+    if l.k == 6:
+        return "-" + str(l.iv)
+    if l.k == 7:
+        return "-" + hostast.float_dec(l.iv)
+    return "None"
+
+
+def signature_text(params: list[Prm], al: Al, sub: Al, ha: HeadArgs) -> None:
+    seen_kw: bool = False
+    for i in range(len(params)):
+        p: Prm = params[i]
+        if i > 0:
+            ha.head = ha.head + ", "
+        if p.kw_only and not seen_kw:
+            ha.head = ha.head + "*, "
+            seen_kw = True
+        tt: str = te_text(resolve(p.te, al, sub, 0))
+        if tt == "":
+            tt = "int"
+        ha.head = ha.head + p.name + ": " + tt
+        if p.dflt.k >= 0:
+            ha.head = ha.head + " = " + literal_text(p.dflt)
+        if p.pos_only and (i + 1 == len(params) or not params[i + 1].pos_only):
+            ha.head = ha.head + ", /"
+        if i > 0:
+            ha.args = ha.args + ", "
+        if p.kw_only:
+            ha.args = ha.args + p.name + "=" + p.name
+        else:
+            ha.args = ha.args + p.name
+
+
+def ret_text(t: TE, al: Al, sub: Al) -> str:
+    r: str = te_text(resolve(t, al, sub, 0))
+    if r == "":
+        return "None"
+    return r
+
+
+def find_top(tops: list[Top], name: str) -> int:
+    for i in range(len(tops)):
+        t: Top = tops[i]
+        if (t.k == TOP_FN and t.fn.name == name) or (t.k == TOP_CLS and t.cls.name == name):
+            return i
+    return -1
+
+
+def emit_forwarder(wrapper: str, fd: Fn, callee: str, al: Al, sub: Al) -> str:
+    ha: HeadArgs = HeadArgs("")
+    signature_text(fd.params, al, sub, ha)
+    rt: str = ret_text(fd.ret, al, sub)
+    kw: str = "def"
+    aw: str = ""
+    if fd.is_async:
+        kw = "async def"
+        aw = "await "
+    rk: str = "return "
+    if is_none_te(resolve(fd.ret, al, sub, 0)):
+        rk = ""
+    return "@export\n" + kw + " " + CLASS_WRAPPER_PREFIX + wrapper + "(" + ha.head + ") -> " + rt + ":\n    " + rk + aw + callee + "(" + ha.args + ")\n\n"
+
+
+class Skip:
+    module: str
+    name: str
+    kind: str
+    compat: Compat
+
+    def __init__(self, module: str, name: str, kind: str, compat: Compat) -> None:
+        self.module = module
+        self.name = name
+        self.kind = kind
+        self.compat = compat
+
+
+class XPlan:
+    mark_names: list[str]
+    mark_cls: list[bool]
+    text: str
+    skipped: list[Skip]
+
+    def __init__(self) -> None:
+        self.mark_names = []
+        self.mark_cls = []
+        self.text = ""
+        self.skipped = []
+
+
+def put_mark(p: XPlan, name: str, is_class: bool) -> None:
+    for i in range(len(p.mark_names)):
+        if p.mark_names[i] == name:
+            p.mark_cls[i] = is_class
+            return
+    p.mark_names.append(name)
+    p.mark_cls.append(is_class)
+
+
+# `emitClassSpecialization`: başarısızsa "" (kurucu uyumsuz; atlama kaydı `skipped`e eklenir), aksi halde sınıf metni.
+def emit_class_spec(sp: Specl, base_ref: str, cd: Cls, al: Al, sub: Al, cls: list[str], skipped: list[Skip], label: str) -> str:
+    out: str = "@export(\"instance_locked\")\nclass " + sp.name + "(" + base_ref + "[" + sp.args_text + "]):\n"
+    anyx: bool = False
+    for m in cd.methods:
+        is_init: bool = m.name == "__init__"
+        dun: bool = is_dunder(m.name)
+        if not is_init and (m.name.startswith("_") and not dun):
+            continue
+        if not is_init and dun:
+            continue
+        if len(m.decs) > 0 or len(m.tps) > 0:
+            skipped.append(Skip(label, sp.name + "." + m.name, "method", Compat(ST_UNSUP, "DECORATED_METHOD_UNSUPPORTED", m.name)))
+            continue
+        c: Compat = func_compat(m, al, sub, cls, True)
+        if c.status != ST_OK:
+            if is_init:
+                skipped.append(Skip(label, sp.name, "class", Compat(ST_UNSUP, "UNSUPPORTED_METHOD_SIGNATURE", "__init__")))
+                return ""
+            skipped.append(Skip(label, sp.name + "." + m.name, "method", c))
+            continue
+        ha: HeadArgs = HeadArgs("self")
+        rest: list[Prm] = m.params
+        if len(rest) > 0:
+            rest = rest[1:len(rest)]
+        if len(rest) > 0:
+            ha.head = ha.head + ", "
+        signature_text(rest, al, sub, ha)
+        anyx = True
+        if is_init:
+            out = out + "    def __init__(" + ha.head + ") -> None:\n        super().__init__(" + ha.args + ")\n\n"
+            continue
+        rt: str = ret_text(m.ret, al, sub)
+        rk: str = "return "
+        if is_none_te(resolve(m.ret, al, sub, 0)):
+            rk = ""
+        kw: str = "def"
+        aw: str = ""
+        if m.is_async:
+            kw = "async def"
+            aw = "await "
+        out = out + "    " + kw + " " + m.name + "(" + ha.head + ") -> " + rt + ":\n        " + rk + aw + "super()." + m.name + "(" + ha.args + ")\n\n"
+    if not anyx:
+        out = out + "    pass\n\n"
+    return out
+
+
+class ModSrc:
+    dotted: str
+    tops: list[Top]
+
+    def __init__(self, dotted: str, tops: list[Top]) -> None:
+        self.dotted = dotted
+        self.tops = tops
+
+
+def exc_kind(tops: list[Top], c: Cls) -> str:
+    if is_exception_class(tops, c):
+        return "exception"
+    return "class"
+
+
+def spec_key(mod: str, name: str) -> str:
+    return mod + "\x00" + name
+
+
+# `public_api.plan`.
+def xplan(entry: list[Top], entry_mod: str, sp: Spec, others: list[ModSrc]) -> XPlan:
+    res: XPlan = XPlan()
+    specialized: list[str] = []
+    for s in sp.specs:
+        m0: str = entry_mod
+        if s.has_module:
+            m0 = s.module
+        specialized.append(spec_key(m0, s.base))
+    text: str = ""
+    al: Al = collect_aliases(entry)
+    cls: list[str] = []
+    taken: list[str] = []
+    for t in entry:
+        if t.k == TOP_FN:
+            taken.append(t.fn.name)
+        elif t.k == TOP_CLS:
+            cd: Cls = t.cls
+            taken.append(cd.name)
+            if len(cd.tps) == 0 and cd.n_enum == 0 and (has_dec(cd.decs, "export") or (is_public_name(cd.name) and selected(sp, entry_mod, cd.name, True))):
+                cls.append(cd.name)
+    for s2 in sp.specs:
+        if not s2.has_module:
+            fi: int = find_top(entry, s2.base)
+            if fi >= 0 and entry[fi].k == TOP_CLS:
+                cls.append(s2.name)
+    changed: bool = True
+    while changed:
+        changed = False
+        for t2 in entry:
+            if t2.k != TOP_CLS:
+                continue
+            if not has(cls, t2.cls.name) or has_dec(t2.cls.decs, "export"):
+                continue
+            if class_compat(entry, t2.cls, al, cls).status != ST_OK:
+                cls = remove_str(cls, t2.cls.name)
+                changed = True
+    # 1) giriş modülü
+    for t3 in entry:
+        if t3.k == TOP_FN:
+            fd: Fn = t3.fn
+            if not is_public_name(fd.name) or has_dec(fd.decs, "export") or not selected(sp, entry_mod, fd.name, True):
+                continue
+            c: Compat = func_compat(fd, al, no_sub(), cls, False)
+            if c.status == ST_SPEC and has(specialized, spec_key(entry_mod, fd.name)):
+                continue
+            if c.status == ST_OK:
+                put_mark(res, fd.name, False)
+            else:
+                res.skipped.append(Skip(entry_mod, fd.name, "function", c))
+        elif t3.k == TOP_CLS:
+            cd2: Cls = t3.cls
+            if not is_public_name(cd2.name) or has_dec(cd2.decs, "export") or not selected(sp, entry_mod, cd2.name, True):
+                continue
+            c2: Compat = class_compat(entry, cd2, al, cls)
+            if c2.status == ST_SPEC and has(specialized, spec_key(entry_mod, cd2.name)):
+                continue
+            if c2.status == ST_OK and has(cls, cd2.name):
+                put_mark(res, cd2.name, True)
+            else:
+                cc: Compat = c2
+                if c2.status == ST_OK:
+                    cc = Compat(ST_UNSUP, "UNSUPPORTED_METHOD_SIGNATURE", "")
+                res.skipped.append(Skip(entry_mod, cd2.name, exc_kind(entry, cd2), cc))
+    # 2) diğer modüller
+    imported: list[str] = []
+    empty_cls: list[str] = []
+    for om in others:
+        oal: Al = collect_aliases(om.tops)
+        for t4 in om.tops:
+            if t4.k == TOP_FN:
+                ofd: Fn = t4.fn
+                if not is_public_name(ofd.name) or not selected(sp, om.dotted, ofd.name, False):
+                    continue
+                oc: Compat = func_compat(ofd, oal, no_sub(), empty_cls, False)
+                if oc.status == ST_SPEC and has(specialized, spec_key(om.dotted, ofd.name)):
+                    continue
+                c_name: str = underscored(om.dotted) + "_" + ofd.name
+                if oc.status == ST_OK and has(taken, c_name):
+                    oc = Compat(ST_UNSUP, "NAME_COLLISION", c_name)
+                if oc.status != ST_OK:
+                    res.skipped.append(Skip(om.dotted, ofd.name, "function", oc))
+                    continue
+                taken.append(c_name)
+                if not has(imported, om.dotted):
+                    imported.append(om.dotted)
+                    text = text + "import " + om.dotted + "\n\n"
+                text = text + emit_forwarder(c_name, ofd, om.dotted + "." + ofd.name, oal, no_sub())
+            elif t4.k == TOP_CLS:
+                ocd: Cls = t4.cls
+                if not is_public_name(ocd.name) or not selected(sp, om.dotted, ocd.name, False):
+                    continue
+                res.skipped.append(Skip(om.dotted, ocd.name, exc_kind(om.tops, ocd), Compat(ST_UNSUP, "CLASS_OUTSIDE_ENTRY_MODULE", "")))
+    # 3) `--specialize`
+    for s3 in sp.specs:
+        label: str = entry_mod
+        if s3.has_module:
+            label = s3.module
+        sm: list[Top] = entry
+        found: bool = True
+        if s3.has_module:
+            found = False
+            for om2 in others:
+                if not found and om2.dotted == s3.module:
+                    sm = om2.tops
+                    found = True
+        if not found:
+            res.skipped.append(Skip(label, s3.name, "specialization", Compat(ST_UNSUP, "MODULE_NOT_FOUND", s3.module)))
+            continue
+        sal: Al = collect_aliases(sm)
+        si: int = find_top(sm, s3.base)
+        if si < 0:
+            res.skipped.append(Skip(label, s3.name, "specialization", Compat(ST_UNSUP, "SYMBOL_NOT_FOUND", s3.base)))
+            continue
+        if has(taken, s3.name):
+            res.skipped.append(Skip(label, s3.name, "specialization", Compat(ST_UNSUP, "NAME_COLLISION", s3.name)))
+            continue
+        st: Top = sm[si]
+        tps: list[str] = st.cls.tps
+        if st.k == TOP_FN:
+            tps = st.fn.tps
+        if len(tps) == 0 or len(tps) != len(s3.args):
+            res.skipped.append(Skip(label, s3.name, "specialization", Compat(ST_UNSUP, "TYPE_ARGUMENT_MISMATCH", s3.base)))
+            continue
+        sub: Al = Al(True)
+        for k in range(len(tps)):
+            sub.names.append(tps[k])
+            sub.tes.append(s3.args[k])
+        if s3.has_module and not has(imported, s3.module):
+            imported.append(s3.module)
+            text = text + "import " + s3.module + "\n\n"
+        ref: str = s3.base
+        if s3.has_module:
+            ref = s3.module + "." + s3.base
+        use_cls: list[str] = cls
+        if s3.has_module:
+            use_cls = empty_cls
+        if st.k == TOP_FN:
+            fc: Compat = func_compat(st.fn, sal, sub, use_cls, False)
+            if fc.status != ST_OK:
+                res.skipped.append(Skip(label, s3.name, "function", fc))
+                continue
+            taken.append(s3.name)
+            text = text + emit_forwarder(s3.name, st.fn, ref + "[" + s3.args_text + "]", sal, sub)
+        else:
+            ct: str = emit_class_spec(s3, ref, st.cls, sal, sub, use_cls, res.skipped, label)
+            if ct == "":
+                continue
+            taken.append(s3.name)
+            text = text + ct
+    if text != "":
+        res.text = "\n# --- UR-016: --export-public / --specialize sarmalayicilari (compiler/public_api.zig tarafindan sentezlendi) ---\n" + text
+    return res
+
+
+def strict_error(p: XPlan) -> str:
+    if len(p.skipped) == 0:
+        return ""
+    b: str = "--strict-export: these selected symbols cannot be exported:\n"
+    for s in p.skipped:
+        r: str = s.compat.reason
+        if r == "":
+            r = "?"
+        sep: str = ""
+        if s.compat.detail != "":
+            sep = " "
+        b = b + "  " + s.module + "." + s.name + " (" + s.kind + "): " + r + sep + s.compat.detail + "\n"
+    return b
+
+
+def jnull(s: str) -> str:
+    if s == "":
+        return "null"
+    return jstr(s)
+
+
+def skip_json(s: Skip) -> str:
+    return "{\"diagnostic\": \"export_skipped\", \"module\": " + jstr(s.module) + ", \"name\": " + jstr(s.name) + ", \"kind\": " + jstr(s.kind) + ", \"compatibility\": " + jstr(status_name(s.compat)) + ", \"reason_code\": " + jnull(s.compat.reason) + ", \"detail\": " + jnull(s.compat.detail) + "}\n"
+
+
+# ---- `applyExportSpec` + `--host-abi` kaynak dönüşümü ----
+def user_tops(um: UserModule) -> list[Top]:
+    return hostast.module_tops(um.ast, um.body_start, um.body_len)
+
+
+def reparse_with(um: UserModule, extra: str, path_arg: str) -> None:
+    src: list[u8] = []
+    for b in um.src:
+        src.append(b)
+    for b2 in ("\n" + extra).encode().to_list():
+        src.append(b2)
+    nu: UserModule = compile.parse_user(src, path_arg)
+    um.src = nu.src
+    um.ast = nu.ast
+    um.body_start = nu.body_start
+    um.body_len = nu.body_len
+
+
+def apply_marks(um: UserModule, p: XPlan) -> None:
+    tops: list[Top] = user_tops(um)
+    for i in range(len(tops)):
+        t: Top = tops[i]
+        for j in range(len(p.mark_names)):
+            if p.mark_names[j] != t.name:
+                continue
+            if t.k == TOP_FN and not p.mark_cls[j] and not has_dec(t.fn.decs, "export"):
+                hostast.add_export_mark(um.ast, um.body_start, i, False)
+            elif t.k == TOP_CLS and p.mark_cls[j] and not has_dec(t.cls.decs, "export"):
+                hostast.add_export_mark(um.ast, um.body_start, i, True)
+
+
+def path_dirname(p: str) -> str:
+    i: int = last_byte(p, 47)
+    if i < 0:
+        return "."
+    if i == 0:
+        return "/"
+    return byte_slice(p, 0, i)
+
+
+# Zig `resolveExportModuleFile` (bulunamazsa "").
+def resolve_export_module_file(env: Env, entry_path: str, dotted: str) -> str:
+    cwd_abs: str = nox.os.current_dir()
+    d: str = path_dirname(entry_path)
+    start: str = d
+    if not d.startswith("/"):
+        start = project.resolve_path(cwd_abs, d)
+    root: str = project.find_project_root(start)
+    if root == "":
+        root = start
+    rel: str = dotted.replace(".", "/")
+    c1: str = root + "/" + rel + ".nox"
+    if nox.fs.exists(c1):
+        return c1
+    c2: str = root + "/src/" + rel + ".nox"
+    if nox.fs.exists(c2):
+        return c2
+    sl: int = first_byte(rel, 47)
+    if sl >= 0:
+        try:
+            lock: Lockfile = project.load_lockfile(root)
+            li: int = project.find_locked(lock, byte_slice(rel, 0, sl))
+            if li >= 0:
+                lp: LockedPackage = lock.packages[li]
+                cache: str = project.cached_dir_for(env.nox_home, lp.repo, lp.resolved)
+                tail: str = byte_slice(rel, sl + 1, bl(rel))
+                d1: str = cache + "/" + tail + ".nox"
+                if nox.fs.exists(d1):
+                    return d1
+                d2: str = cache + "/src/" + tail + ".nox"
+                if nox.fs.exists(d2):
+                    return d2
+        except ManifestError as e:
+            return ""
+    return ""
+
+
+class Applied:
+    active: bool
+    plan: XPlan
+
+    def __init__(self) -> None:
+        self.active = False
+        self.plan = XPlan()
+
+
+def apply_export_spec(env: Env, sp: Spec, um: UserModule, path_arg: str) -> Applied:
+    ap: Applied = Applied()
+    if not spec_active(sp):
+        return ap
+    keys: list[str] = []
+    for m in sp.modules:
+        keys.append(m)
+    for s in sp.select:
+        d: int = last_byte(s, 46)
+        if d >= 0:
+            keys.append(byte_slice(s, 0, d))
+    for x in sp.specs:
+        if x.has_module:
+            keys.append(x.module)
+    entry_mod: str = module_name_from_path(path_arg)
+    wanted: list[str] = remove_str(zig_map_order(keys), entry_mod)
+    others: list[ModSrc] = []
+    for k in wanted:
+        f: str = resolve_export_module_file(env, path_arg, k)
+        if f == "":
+            clio.fail("--export-modules: module '" + k + "' not found (looked under the project root, its src/ and locked dependencies; run 'noxc fetch' first)\n")
+        txt: str = ""
+        try:
+            txt = nox.fs.read_to_string(f)
+        except FsError as e:
+            clio.fail("--export-modules: cannot read '" + f + "'\n")
+        msrc: list[u8] = txt.encode().to_list()
+        KEEP_SRC.append(msrc)
+        mu: UserModule = compile.parse_user(msrc, f)
+        others.append(ModSrc(k, user_tops(mu)))
+    p: XPlan = xplan(user_tops(um), entry_mod, sp, others)
+    if sp.strict:
+        se: str = strict_error(p)
+        if se != "":
+            clio.fail(se)
+    if len(p.skipped) > 0:
+        sk: str = ""
+        for s2 in p.skipped:
+            sk = sk + skip_json(s2)
+        clio.print_err(sk)
+    if p.text != "":
+        reparse_with(um, p.text, path_arg)
+    apply_marks(um, p)
+    ap.active = True
+    ap.plan = p
+    return ap
+
+
+# `buildOne`un `--host-abi` kaynak dönüşümü (ayrıştırmadan sonra, içe aktarma çözümünden önce): `um` yerinde güncellenir.
+def host_prepare(env: Env, o: BuildOpts, um: UserModule, path_arg: str) -> None:
+    sp: Spec = spec_from_opts(o)
+    if not o.host_abi:
+        if spec_active(sp):
+            clio.fail("--export-public/--export-modules/--export-select/--specialize require --host-abi\n")
+        return
+    ap: Applied = apply_export_spec(env, sp, um, path_arg)
+    r1: SynRes = synthesize_classes(user_tops(um))
+    if r1.k == 2:
+        clio.fail(r1.text)
+    if r1.k == 1:
+        reparse_with(um, r1.text, path_arg)
+        if ap.active:
+            apply_marks(um, ap.plan)
+    r2: SynRes = synthesize(user_tops(um))
+    if r2.k == 2:
+        clio.fail(r2.text)
+    if r2.k == 1:
+        reparse_with(um, r2.text, path_arg)
+        if ap.active:
+            apply_marks(um, ap.plan)
+
+
+# Zig `validateHostModuleName`.
+def validate_module_name(n: str) -> None:
+    for i in range(bl(n)):
+        c: int = bat(n, i)
+        if not (is_alnum(c) or c == 95):
+            clio.fail("--module-name '" + n + "': only letters, digits and '_' are allowed\n")
+
+
+def host_module_name(o: BuildOpts, path_arg: str) -> str:
+    if o.has_module_name:
+        return o.module_name
+    return module_name_from_path(path_arg)
+
+
+# ---- Windows `.def`: COFF sembol tablosundan `nox_host_*` dış tanımları (Zig `coffDefinedExterns`) ----
+def read_file_bytes(path: str) -> list[int]:
+    out: list[int] = []
+    try:
+        fr: FileReader = nox.fs.open_read(path)
+        while True:
+            ch: str = fr.read_chunk(65536)
+            n: int = bl(ch)
+            if n == 0:
+                break
+            for i in range(n):
+                out.append(bat(ch, i))
+        fr.close()
+    except FsError as e:
+        return []
+    return out
+
+
+def le(bs: list[int], off: int, n: int) -> int:
+    v: int = 0
+    for i in range(n):
+        v = v | (bs[off + i] << (8 * i))
+    return v
+
+
+def coff_defined_externs(bs: list[int], prefix: str, out: list[str]) -> None:
+    if len(bs) < 20:
+        return
+    machine: int = le(bs, 0, 2)
+    if machine != 34404 and machine != 332 and machine != 43620:
+        return
+    sym_off: int = le(bs, 8, 4)
+    nsyms: int = le(bs, 12, 4)
+    if sym_off == 0 or sym_off + nsyms * 18 > len(bs):
+        return
+    str_off: int = sym_off + nsyms * 18
+    i: int = 0
+    while i < nsyms:
+        e: int = sym_off + i * 18
+        aux: int = bs[e + 17]
+        sec: int = le(bs, e + 12, 2)
+        if sec >= 32768:
+            sec = sec - 65536
+        if bs[e + 16] == 2 and sec > 0:
+            nb: list[int] = []
+            ok: bool = True
+            if le(bs, e, 4) == 0:
+                off: int = le(bs, e + 4, 4)
+                if str_off + off >= len(bs):
+                    ok = False
+                else:
+                    j: int = str_off + off
+                    while j < len(bs) and bs[j] != 0:
+                        nb.append(bs[j])
+                        j = j + 1
+            else:
+                for k in range(8):
+                    if bs[e + k] == 0:
+                        break
+                    nb.append(bs[e + k])
+            if ok:
+                name: str = bstr(nb)
+                if name.startswith(prefix):
+                    out.append(name)
+        i = i + 1 + aux
+
+
+# `linkDesktopLib`in `--host-abi` bağlayıcı argümanları: macOS/ELF dışa aktarım listesi, Windows `.def` (yolu döner; yoksa "").
+def host_export_list(base: str, target_win: bool, target_mac: bool, ld: list[str]) -> None:
+    lp: str = base + ".exports"
+    if target_mac:
+        write_text(lp, "_nox_host_*\n")
+        ld.append("-Wl,-exported_symbols_list," + lp)
+    else:
+        write_text(lp, "{ global: nox_host_*; local: *; };\n")
+        ld.append("-Wl,--version-script=" + lp)
+
+
+def host_def_file(base: str, obj_path: str, rt_path: str) -> str:
+    names: list[str] = []
+    for f in [obj_path, rt_path]:
+        coff_defined_externs(read_file_bytes(f), "nox_host_", names)
+    sort_strs(names)
+    d: str = "EXPORTS\n"
+    prev: str = ""
+    for n in names:
+        if n == prev:
+            continue
+        prev = n
+        d = d + "    " + n + "\n"
+    dp: str = base + ".def"
+    write_text(dp, d)
+    return dp
+
+
+def write_text(path: str, s: str) -> None:
+    try:
+        nox.fs.write_string(path, s)
+    except FsError as e:
+        clio.die_error("AccessDenied")
+
+
+# ---- `expand --json` (`writeExportMetadataJson`) ----
+def default_json(l: Lit) -> str:
+    if l.k == 0:
+        return "{\"type\": \"int\", \"value\": " + str(l.iv) + "}"
+    if l.k == 1:
+        return "{\"type\": \"float\", \"value\": " + hostast.float_dec(l.iv) + "}"
+    if l.k == 2:
+        return "{\"type\": \"bool\", \"value\": " + jbool(l.iv != 0) + "}"
+    if l.k == 3:
+        return "{\"type\": \"None\", \"value\": null}"
+    if l.k == 4:
+        return "{\"type\": \"str\", \"value\": " + jstr(l.sv) + "}"
+    if l.k == 5:
+        h: str = ""
+        for b in l.bv:
+            h = h + hex2(b)
+        return "{\"type\": \"bytes\", \"hex\": \"" + h + "\"}"
+    if l.k == 6:
+        return "{\"type\": \"int\", \"value\": " + str(0 - l.iv) + "}"
+    if l.k == 7:
+        return "{\"type\": \"float\", \"value\": " + hostast.float_dec(hostast.neg_float_bits(l.iv)) + "}"
+    return "null"
+
+
+def param_kind(p: Prm) -> str:
+    if p.variadic:
+        return "var_positional"
+    if p.var_kw:
+        return "var_keyword"
+    if p.kw_only:
+        return "keyword_only"
+    if p.pos_only:
+        return "positional_only"
+    return "positional_or_keyword"
+
+
+def param_json(ck: Ck, p: Prm, ty: int) -> str:
+    ts: str = ""
+    mar: str = "unsupported"
+    if ty >= 0:
+        ts = hostast.canon(ck, ty)
+        mar = hostast.marshal(ck, ty)
+    hd: bool = p.dflt.k >= 0
+    return "{\"name\": " + jstr(p.name) + ", \"type\": " + jstr(ts) + ", \"marshal\": \"" + mar + "\", \"kind\": \"" + param_kind(p) + "\", \"has_default\": " + jbool(hd) + ", \"default\": " + default_json(p.dflt) + "}"
+
+
+def params_list_json(ck: Ck, a: Ast, ps: list[Prm]) -> str:
+    s: str = "["
+    for i in range(len(ps)):
+        if i > 0:
+            s = s + ", "
+        s = s + param_json(ck, ps[i], hostast.resolve_te(ck, a, ps[i].te_node))
+    return s + "]"
+
+
+def jopt(has_v: bool, v: str) -> str:
+    if has_v:
+        return jstr(v)
+    return "null"
+
+
+def class_json(ck: Ck, a: Ast, cp: CPlan, path_arg: str, mod: str) -> str:
+    kind: str = "class"
+    if cp.is_exc:
+        kind = "exception"
+    w: str = "\n    {\"kind\": " + jstr(kind) + ", \"id\": " + jstr(mod + "::" + cp.name) + ", \"name\": " + jstr(cp.name)
+    if cp.is_exc:
+        w = w + ", \"base\": " + jopt(cp.cls.has_base, cp.cls.base)
+    w = w + ", \"doc\": " + jopt(cp.cls.has_doc, cp.cls.doc) + ", \"thread_policy\": " + jstr(cp.policy) + ", \"span\": {\"file\": " + jstr(path_arg) + ", \"line\": " + str(cp.line) + ", \"column\": 1}"
+    if cp.is_exc:
+        return w + "}"
+    w = w + ", \"constructor\": {\"c_symbol\": " + jstr("nox_host_export_" + mod + "_" + cp.ctor_name) + ", \"params\": " + params_list_json(ck, a, cp.ctor_params) + ", \"doc\": "
+    if cp.has_ctor:
+        w = w + jopt(cp.ctor.has_doc, cp.ctor.doc)
+    else:
+        w = w + "null"
+    w = w + "}, \"methods\": ["
+    for i in range(len(cp.methods)):
+        mp: MPlan = cp.methods[i]
+        if i > 0:
+            w = w + ","
+        w = w + "\n      {\"name\": " + jstr(mp.name) + ", \"method_kind\": \"" + kind_name(mp.kind) + "\", \"has_self\": " + jbool(mp.has_self) + ", \"c_symbol\": " + jstr("nox_host_export_" + mod + "_" + mp.c_name)
+        w = w + ", \"thread_policy\": " + jstr(cp.policy) + ", \"is_async\": " + jbool(mp.fd.is_async) + ", \"params\": " + params_list_json(ck, a, mp.params)
+        rt: int = 4
+        if mp.kind != MK_PSET:
+            rt = hostast.resolve_te(ck, a, mp.fd.ret_node)
+            if rt < 0:
+                rt = 4
+        w = w + ", \"return_marshal\": \"" + hostast.marshal(ck, rt) + "\", \"return_type\": " + jstr(hostast.canon(ck, rt)) + ", \"doc\": " + jopt(mp.fd.has_doc, mp.fd.doc)
+        w = w + ", \"span\": {\"file\": " + jstr(path_arg) + ", \"line\": " + str(mp.fd.line) + ", \"column\": 1}}"
+    if len(cp.methods) == 0:
+        return w + "]}"
+    return w + "\n    ]}"
+
+
+def export_name_of(n: str) -> str:
+    if n.startswith(CLASS_WRAPPER_PREFIX):
+        return byte_slice(n, bl(CLASS_WRAPPER_PREFIX), bl(n))
+    return n
+
+
+def export_metadata_json(ck: Ck, um: UserModule, tops: list[Top], plans: list[CPlan], path_arg: str, mod: str) -> str:
+    w: str = "{\n  \"schema_version\": 1,\n  \"compiler\": {\"name\": \"noxc\", \"version\": " + jstr(build_info.version()) + ", \"commit\": " + jstr(build_info.commit()) + "},\n  \"module\": {\"name\": " + jstr(mod) + ", \"source\": " + jstr(path_arg) + "},\n  \"exports\": ["
+    first: bool = True
+    for t in tops:
+        if t.k == TOP_CLS:
+            for cp in plans:
+                if cp.name != t.cls.name:
+                    continue
+                if not first:
+                    w = w + ","
+                first = False
+                if cp.line == 0:
+                    cp.line = t.line
+                w = w + class_json(ck, um.ast, cp, path_arg, mod)
+            continue
+        if t.k != TOP_FN:
+            continue
+        fd: Fn = t.fn
+        di: int = -1
+        for i in range(len(fd.decs)):
+            if fd.decs[i].name == "export":
+                di = i
+        if di < 0:
+            continue
+        sps: list[int] = []
+        sret: int = hostast.fn_sig(ck, fd.name, sps)
+        if sret < 0:
+            continue
+        policy: str = "parallel"
+        if fd.decs[di].nargs > 0 and fd.decs[di].arg0_str:
+            policy = fd.decs[di].arg0
+        if not first:
+            w = w + ","
+        first = False
+        en: str = export_name_of(fd.name)
+        line: int = fd.line
+        if line == 0:
+            line = t.line
+        w = w + "\n    {\"kind\": \"function\", \"id\": " + jstr(mod + "::" + en) + ", \"name\": " + jstr(en) + ", \"c_symbol\": " + jstr("nox_host_export_" + mod + "_" + en) + ", \"doc\": " + jopt(fd.has_doc, fd.doc)
+        w = w + ", \"thread_policy\": " + jstr(policy) + ", \"is_async\": " + jbool(fd.is_async) + ", \"span\": {\"file\": " + jstr(path_arg) + ", \"line\": " + str(line) + ", \"column\": 1}, \"params\": ["
+        for i2 in range(len(fd.params)):
+            if i2 > 0:
+                w = w + ", "
+            ty: int = -1
+            if i2 < len(sps):
+                ty = sps[i2]
+            w = w + param_json(ck, fd.params[i2], ty)
+        w = w + "], \"return_marshal\": \"" + hostast.marshal(ck, sret) + "\", \"return_type\": " + jstr(hostast.canon(ck, sret)) + "}"
+    if first:
+        return w + "]\n}\n"
+    return w + "\n  ]\n}\n"
+
+
+# ---- `expand --public-api --json` (`cmdPublicApi`) ----
+UNSAFE_STDLIB: list[str] = ["nox.http", "nox.tls", "nox.sqlite", "nox.postgres", "nox.terminal", "nox.signal"]
+TOOL_DIRS: list[str] = ["tests", "test", "examples", "example", "benchmarks", "bench", "docs", "scripts", ".nox", ".git", "node_modules", "zig-out", "vendor"]
+
+
+def is_test_or_tool_path(rel: str) -> bool:
+    for part in rel.replace("\\", "/").split("/"):
+        if has(TOOL_DIRS, part):
+            return True
+    b: str = basename(rel.replace("\\", "/"))
+    return b.startswith("test_") or b.endswith("_test.nox")
+
+
+def dotted_module_name(rel: str) -> str:
+    r: str = rel
+    if r.startswith("src/"):
+        r = byte_slice(r, 4, bl(r))
+    if r.endswith(".nox"):
+        r = byte_slice(r, 0, bl(r) - 4)
+    return r.replace("/", ".").replace("\\", ".")
+
+
+def walk_files(root: str, rel: str, out: list[str]) -> None:
+    d: str = root
+    if rel != "":
+        d = root + "/" + rel
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        return
+    for n in names:
+        sub: str = n
+        if rel != "":
+            sub = rel + "/" + n
+        full: str = root + "/" + sub
+        if nox.fs.is_dir(full):
+            walk_files(root, sub, out)
+        elif n.endswith(".nox") and not is_test_or_tool_path(sub):
+            out.append(full)
+
+
+class Demangle:
+    us: list[str]
+    dt: list[str]
+
+    def __init__(self) -> None:
+        self.us = []
+        self.dt = []
+
+
+def demangle_build(tops: list[Top]) -> Demangle:
+    d: Demangle = Demangle()
+    for t in tops:
+        if t.k != TOP_IMPORT or len(t.segs) == 0:
+            continue
+        u: str = ""
+        x: str = ""
+        for i in range(len(t.segs)):
+            if i > 0:
+                x = x + "."
+            u = u + t.segs[i] + "_"
+            x = x + t.segs[i]
+        x = x + "."
+        if has(d.us, u):
+            continue
+        d.us.append(u)
+        d.dt.append(x)
+    # en uzun önek önce (Zig `std.mem.sort` kararsızdır; eşit uzunluklu önekler birbirinin öneki olamaz, sıra sonucu değiştirmez)
+    for i2 in range(1, len(d.us)):
+        j: int = i2
+        while j > 0 and bl(d.us[j]) > bl(d.us[j - 1]):
+            tu: str = d.us[j]
+            d.us[j] = d.us[j - 1]
+            d.us[j - 1] = tu
+            td: str = d.dt[j]
+            d.dt[j] = d.dt[j - 1]
+            d.dt[j - 1] = td
+            j = j - 1
+    return d
+
+
+def is_alpha_(c: int) -> bool:
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+
+
+def demangle_apply(d: Demangle, s: str) -> str:
+    out: str = ""
+    n: int = bl(s)
+    i: int = 0
+    while i < n:
+        if is_alpha_(bat(s, i)):
+            j: int = i
+            while j < n and (is_alnum(bat(s, j)) or bat(s, j) == 95):
+                j = j + 1
+            tok: str = byte_slice(s, i, j)
+            done: bool = False
+            for k in range(len(d.us)):
+                if not done and bl(tok) > bl(d.us[k]) and tok.startswith(d.us[k]):
+                    out = out + d.dt[k] + byte_slice(tok, bl(d.us[k]), bl(tok))
+                    done = True
+            if not done:
+                out = out + tok
+            i = j
+        else:
+            out = out + byte_slice(s, i, i + 1)
+            i = i + 1
+    return out
+
+
+class PCtx:
+    ck: Ck
+    dm: Demangle
+    al: Al
+    cls: list[str]
+    orig: list[Top]
+    oast: Ast
+    merged: list[Top]
+    mast: Ast
+    prefix: str
+    module: str
+    has_pkg: bool
+    package: str
+    file: str
+    first: bool
+    out: str
+
+    def __init__(self, ck: Ck, orig: list[Top], oast: Ast, merged: list[Top], mast: Ast) -> None:
+        self.ck = ck
+        self.dm = Demangle()
+        self.al = Al(True)
+        self.cls = []
+        self.orig = orig
+        self.oast = oast
+        self.merged = merged
+        self.mast = mast
+        self.prefix = ""
+        self.module = ""
+        self.has_pkg = False
+        self.package = ""
+        self.file = ""
+        self.first = True
+        self.out = ""
+
+
+def p_sep(c: PCtx) -> None:
+    if not c.first:
+        c.out = c.out + ","
+    c.first = False
+    c.out = c.out + "\n    "
+
+
+# `typeStr2`: `mnode` birleşik modüldeki (yeniden adlandırılmış) tip düğümü (-1: yok), `onode` kaynak düğümü.
+def type_str2(c: PCtx, te: TE, onode: int, mnode: int, sub: Al) -> str:
+    if not sub.on:
+        t: int = -1
+        if mnode >= 0:
+            t = hostast.resolve_te(c.ck, c.mast, mnode)
+        else:
+            t = hostast.resolve_te(c.ck, c.oast, onode)
+        if t >= 0:
+            return demangle_apply(c.dm, hostast.canon(c.ck, t))
+    r: str = te_text(resolve(te, c.al, sub, 0))
+    if r == "":
+        return "?"
+    return r
+
+
+def merged_top(c: PCtx, name: str) -> int:
+    full: str = c.prefix + name
+    for i in range(len(c.merged)):
+        t: Top = c.merged[i]
+        if (t.k == TOP_FN and t.fn.name == full) or (t.k == TOP_CLS and t.cls.name == full):
+            return i
+    return -1
+
+
+def merged_method(c: PCtx, class_name: str, m: Fn) -> Fn:
+    mi: int = merged_top(c, class_name)
+    if mi < 0 or c.merged[mi].k != TOP_CLS:
+        return Fn("")
+    for mm in c.merged[mi].cls.methods:
+        if mm.name == m.name and len(mm.params) == len(m.params):
+            return mm
+    return Fn("")
+
+
+def qualified(c: PCtx, name: str) -> str:
+    if c.has_pkg:
+        return c.package + "." + c.module + "." + name
+    return c.module + "." + name
+
+
+# `mps`: birleşik tanımın parametreleri (`mok` False: yok).
+def p_params(c: PCtx, ps: list[Prm], mps: list[Prm], mok: bool, sub: Al) -> None:
+    c.out = c.out + "["
+    for i in range(len(ps)):
+        p: Prm = ps[i]
+        if i > 0:
+            c.out = c.out + ", "
+        mn: int = -1
+        if mok and i < len(mps):
+            mn = mps[i].te_node
+        c.out = c.out + "{\"name\": " + jstr(p.name) + ", \"type\": " + jstr(type_str2(c, p.te, p.te_node, mn, sub)) + ", \"kind\": \"" + param_kind(p) + "\", \"default\": " + default_json(p.dflt) + "}"
+    c.out = c.out + "]"
+
+
+def p_compat(c: PCtx, x: Compat) -> None:
+    c.out = c.out + ", \"compatibility\": \"" + status_name(x) + "\", \"reason_code\": " + jnull(x.reason) + ", \"reason_detail\": " + jnull(x.detail)
+
+
+def p_span(c: PCtx, line: int) -> None:
+    c.out = c.out + ", \"span\": {\"file\": " + jstr(c.file) + ", \"line\": " + str(line) + ", \"column\": 1}"
+
+
+def p_function(c: PCtx, fd: Fn, line: int, name: str, sub: Al, has_spec: bool, spec_of: str) -> None:
+    p_sep(c)
+    c.out = c.out + "{\"kind\": \"function\", \"module\": " + jstr(c.module) + ", \"name\": " + jstr(name) + ", \"qualified_name\": " + jstr(qualified(c, name))
+    if has_spec:
+        c.out = c.out + ", \"specialization_of\": " + jstr(spec_of)
+    generic: bool = len(fd.tps) > 0 and not sub.on
+    c.out = c.out + ", \"is_async\": " + jbool(fd.is_async) + ", \"is_generic\": " + jbool(generic) + ", \"type_params\": ["
+    if generic:
+        for i in range(len(fd.tps)):
+            if i > 0:
+                c.out = c.out + ", "
+            c.out = c.out + jstr(fd.tps[i])
+    c.out = c.out + "], \"params\": "
+    mi: int = merged_top(c, fd.name)
+    mok: bool = mi >= 0 and c.merged[mi].k == TOP_FN
+    mfd: Fn = Fn("")
+    if mok:
+        mfd = c.merged[mi].fn
+    p_params(c, fd.params, mfd.params, mok, sub)
+    mret: int = -1
+    if mok:
+        mret = mfd.ret_node
+    c.out = c.out + ", \"return_type\": " + jstr(type_str2(c, fd.ret, fd.ret_node, mret, sub))
+    p_compat(c, func_compat(fd, c.al, sub, c.cls, False))
+    c.out = c.out + ", \"doc\": " + jopt(fd.has_doc, fd.doc)
+    p_span(c, line)
+    c.out = c.out + "}"
+
+
+def p_class(c: PCtx, cd: Cls, line: int) -> None:
+    p_sep(c)
+    is_exc: bool = is_exception_class(c.orig, cd)
+    kind: str = "class"
+    if is_exc:
+        kind = "exception"
+    c.out = c.out + "{\"kind\": " + jstr(kind) + ", \"module\": " + jstr(c.module) + ", \"name\": " + jstr(cd.name) + ", \"qualified_name\": " + jstr(qualified(c, cd.name))
+    c.out = c.out + ", \"is_generic\": " + jbool(len(cd.tps) > 0) + ", \"type_params\": ["
+    for i in range(len(cd.tps)):
+        if i > 0:
+            c.out = c.out + ", "
+        c.out = c.out + jstr(cd.tps[i])
+    c.out = c.out + "], \"is_exception\": " + jbool(is_exc) + ", \"base\": " + jopt(cd.has_base, cd.base)
+    policy: str = "instance_locked"
+    for d in cd.decs:
+        if d.name == "export" and d.nargs > 0 and d.arg0_str:
+            policy = d.arg0
+    c.out = c.out + ", \"thread_policy\": " + jstr(policy) + ", \"fields\": ["
+    mi: int = merged_top(c, cd.name)
+    mok: bool = mi >= 0 and c.merged[mi].k == TOP_CLS
+    for i2 in range(len(cd.fields)):
+        f: Prm = cd.fields[i2]
+        if i2 > 0:
+            c.out = c.out + ", "
+        mn: int = -1
+        if mok and i2 < len(c.merged[mi].cls.fields):
+            mn = c.merged[mi].cls.fields[i2].te_node
+        c.out = c.out + "{\"name\": " + jstr(f.name) + ", \"type\": " + jstr(type_str2(c, f.te, f.te_node, mn, no_sub())) + "}"
+    c.out = c.out + "]"
+    has_plan: bool = False
+    cp: CPlan = CPlan(Cls(""), -1, "", False)
+    if not (is_exc or len(cd.tps) > 0 or cd.n_enum > 0):
+        cp = class_plan_for(c.orig, cd)
+        has_plan = cp.line >= 0
+    c.out = c.out + ", \"constructor\": "
+    if has_plan:
+        c.out = c.out + "{\"params\": "
+        mctor: Fn = Fn("")
+        cok: bool = False
+        if cp.has_ctor:
+            mctor = merged_method(c, cd.name, cp.ctor)
+            cok = mctor.name != ""
+        p_params(c, cp.ctor_params, strip_params(mctor.params, 1), cok, no_sub())
+        c.out = c.out + "}, \"methods\": ["
+        for k in range(len(cp.methods)):
+            mp: MPlan = cp.methods[k]
+            if k > 0:
+                c.out = c.out + ", "
+            c.out = c.out + "{\"name\": " + jstr(mp.name) + ", \"method_kind\": \"" + kind_name(mp.kind) + "\", \"is_async\": " + jbool(mp.fd.is_async) + ", \"params\": "
+            mm: Fn = merged_method(c, cd.name, mp.fd)
+            drop: int = 1
+            if mp.kind == MK_STATIC:
+                drop = 0
+            p_params(c, mp.params, strip_params(mm.params, drop), mm.name != "", no_sub())
+            rts: str = "None"
+            if mp.kind != MK_PSET:
+                mr: int = -1
+                if mm.name != "":
+                    mr = mm.ret_node
+                rts = type_str2(c, mp.fd.ret, mp.fd.ret_node, mr, no_sub())
+            c.out = c.out + ", \"return_type\": " + jstr(rts)
+            p_compat(c, func_compat(mp.fd, c.al, no_sub(), c.cls, mp.kind != MK_STATIC))
+            c.out = c.out + "}"
+        c.out = c.out + "]"
+    else:
+        c.out = c.out + "null, \"methods\": []"
+    p_compat(c, class_compat(c.orig, cd, c.al, c.cls))
+    c.out = c.out + ", \"doc\": " + jopt(cd.has_doc, cd.doc)
+    p_span(c, line)
+    c.out = c.out + "}"
+
+
+def default_opts() -> BuildOpts:
+    return buildopts.parse_build_opts([])
+
+
+def read_src_or(path: str, msg: str) -> list[u8]:
+    txt: str = ""
+    try:
+        txt = nox.fs.read_to_string(path)
+    except FsError as e:
+        clio.fail(msg)
+    bs: list[u8] = txt.encode().to_list()
+    KEEP_SRC.append(bs)
+    return bs
+
+
+def read_pkg_version(root: str) -> str:
+    try:
+        txt: str = nox.fs.read_to_string(root + "/nox.json")
+        v: JsonValue = nox.json.parse(txt)
+        if nox.json.is_object(v):
+            r: str = ""
+            for i in range(nox.json.object_len(v)):
+                if nox.json.object_key(v, i) == "version":
+                    x: JsonValue = nox.json.object_value(v, i)
+                    if nox.json.is_string(x):
+                        r = nox.json.as_string(x)
+                    else:
+                        r = ""
+            return r
+    except FsError as e:
+        return ""
+    except JsonError as e2:
+        return ""
+    return ""
+
+
+def cmd_public_api(env: Env, target: str, has_pkg_dir: bool, pkg_dir: str, has_filter: bool, filt: str, sp: Spec) -> None:
+    cwd_abs: str = nox.os.current_dir()
+    abs_target: str = target
+    if not target.startswith("/"):
+        abs_target = project.resolve_path(cwd_abs, target)
+    is_dir: bool = nox.fs.is_dir(abs_target)
+    root: str = ""
+    if has_pkg_dir:
+        root = pkg_dir
+        if not pkg_dir.startswith("/"):
+            root = project.resolve_path(cwd_abs, pkg_dir)
+    elif is_dir:
+        root = abs_target
+    else:
+        sd: str = project.dirname(abs_target)
+        if sd == "":
+            sd = cwd_abs
+        root = project.find_project_root(sd)
+    files: list[str] = []
+    if is_dir:
+        walk_files(abs_target, "", files)
+        sort_strs(files)
+    else:
+        files.append(abs_target)
+    fl: list[str] = []
+    if has_filter:
+        fl = split_comma_list(filt)
+    pkg_name: str = ""
+    pkg_version: str = ""
+    if root != "":
+        try:
+            m: Manifest = project.load_manifest(root)
+            pkg_name = m.name
+        except ManifestError as e:
+            pkg_name = ""
+        pkg_version = read_pkg_version(root)
+    w: str = "{\n  \"schema_version\": 2,\n  \"compiler\": " + jstr("noxc " + build_info.version()) + ",\n  \"package\": " + jnull(pkg_name) + ",\n  \"version\": " + jnull(pkg_version)
+    mod_names: list[str] = []
+    unsafe: list[str] = []
+    syms: str = ""
+    first: bool = True
+    deny: int = compile.denied_mask_or_exit(env.deny_capabilities)
+    for file in files:
+        rel: str = basename(file)
+        if root != "" and file.startswith(root) and bl(file) > bl(root) + 1:
+            rel = byte_slice(file, bl(root) + 1, bl(file))
+        dotted: str = dotted_module_name(rel)
+        if len(fl) > 0 and not has(fl, dotted):
+            continue
+        src: list[u8] = read_src_or(file, "expand --public-api: cannot read '" + file + "'\n")
+        oum: UserModule = compile.parse_user(src, file)
+        prefix: str = ""
+        mum_: UserModule = oum
+        rs: Resolved = Resolved(0, 0, 0, 0)
+        if root != "":
+            vpath: str = root + "/__nox_public_api__.nox"
+            vsrc: list[u8] = ("import " + dotted + "\n").encode().to_list()
+            KEEP_SRC.append(vsrc)
+            mum_ = compile.parse_user(vsrc, vpath)
+            prefix = underscored(dotted) + "_"
+            rs = compile.resolve_imports_for_build(env, mum_, vpath)
+        else:
+            src2: list[u8] = []
+            for b in src:
+                src2.append(b)
+            KEEP_SRC.append(src2)
+            mum_ = compile.parse_user(src2, file)
+            rs = compile.resolve_imports_for_build(env, mum_, file)
+        compile.type_check_pfx(env, mum_, rs, default_opts(), False, deny, rel + ": ")
+        ck: Ck = typecheck.ck_current()
+        mod_names.append(dotted)
+        merged: list[Top] = hostast.module_tops(mum_.ast, rs.body_start, rs.body_len)
+        for t in merged:
+            if t.k != TOP_IMPORT:
+                continue
+            j: str = ".".join(t.segs)
+            for um2 in UNSAFE_STDLIB:
+                if (j == um2 or (bl(j) > bl(um2) and j.startswith(um2) and bat(j, bl(um2)) == 46)) and not has(unsafe, um2):
+                    unsafe.append(um2)
+        orig: list[Top] = user_tops(oum)
+        c: PCtx = PCtx(ck, orig, oum.ast, merged, mum_.ast)
+        c.dm = demangle_build(merged)
+        c.al = collect_aliases(orig)
+        c.cls = exportable_class_set(orig, c.al)
+        c.prefix = prefix
+        c.module = dotted
+        c.has_pkg = pkg_name != ""
+        c.package = pkg_name
+        c.file = rel
+        c.first = first
+        enum_pfx: list[str] = []
+        for t2 in orig:
+            if t2.k == TOP_CLS and t2.cls.n_enum > 0:
+                enum_pfx.append(t2.cls.name + "__")
+        for t3 in orig:
+            if t3.k == TOP_FN and is_public_name(t3.fn.name):
+                synth: bool = False
+                for ep in enum_pfx:
+                    if t3.fn.name.startswith(ep):
+                        synth = True
+                if not synth:
+                    ln: int = t3.fn.line
+                    if ln == 0:
+                        ln = t3.line
+                    p_function(c, t3.fn, ln, t3.fn.name, no_sub(), False, "")
+            elif t3.k == TOP_CLS and is_public_name(t3.cls.name):
+                p_class(c, t3.cls, t3.line)
+        for s in sp.specs:
+            sm: str = dotted
+            if s.has_module:
+                sm = s.module
+            if sm != dotted:
+                continue
+            for t4 in orig:
+                if t4.k == TOP_FN and t4.fn.name == s.base and len(t4.fn.tps) == len(s.args):
+                    sub: Al = Al(True)
+                    for k in range(len(t4.fn.tps)):
+                        sub.names.append(t4.fn.tps[k])
+                        sub.tes.append(s.args[k])
+                    ln2: int = t4.fn.line
+                    if ln2 == 0:
+                        ln2 = t4.line
+                    p_function(c, t4.fn, ln2, s.name, sub, True, s.base + "[" + s.args_text + "]")
+        syms = syms + c.out
+        first = c.first
+    w = w + ",\n  \"modules\": ["
+    for i in range(len(mod_names)):
+        if i > 0:
+            w = w + ", "
+        w = w + jstr(mod_names[i])
+    w = w + "],\n  \"subinterpreter_safe\": " + jbool(len(unsafe) == 0) + ",\n  \"unsafe_stdlib_imports\": ["
+    for i2 in range(len(unsafe)):
+        if i2 > 0:
+            w = w + ", "
+        w = w + jstr(unsafe[i2])
+    w = w + "],\n  \"symbols\": [" + syms
+    if first:
+        w = w + "]\n}\n"
+    else:
+        w = w + "\n  ]\n}\n"
+    nox.os.write_stdout(w)
+
+
+# Zig `cmdExpand`.
+def cmd_expand(env: Env, args: list[str]) -> None:
+    json: bool = False
+    pub: bool = False
+    hman: bool = False
+    has_pkg: bool = False
+    pkg_dir: str = ""
+    has_filter: bool = False
+    filt: str = ""
+    has_mod: bool = False
+    mod_opt: str = ""
+    has_path: bool = False
+    path_arg: str = ""
+    x_public: bool = False
+    x_strict: bool = False
+    has_xm: bool = False
+    xm: str = ""
+    has_xs: bool = False
+    xs: str = ""
+    specs: list[str] = []
+    ai: int = 0
+    n: int = len(args)
+    while ai < n:
+        arg: str = args[ai]
+        if arg == "--json":
+            json = True
+        elif arg == "--public-api":
+            pub = True
+        elif arg == "--host-abi":
+            hman = True
+        elif arg == "--export-public":
+            x_public = True
+        elif arg == "--strict-export":
+            x_strict = True
+        elif ai + 1 < n and (arg == "--module" or arg == "--module-name"):
+            ai = ai + 1
+            has_mod = True
+            mod_opt = args[ai]
+        elif ai + 1 < n and arg == "--package":
+            ai = ai + 1
+            has_pkg = True
+            pkg_dir = args[ai]
+        elif ai + 1 < n and arg == "--modules":
+            ai = ai + 1
+            has_filter = True
+            filt = args[ai]
+        elif ai + 1 < n and arg == "--export-modules":
+            ai = ai + 1
+            has_xm = True
+            xm = args[ai]
+        elif ai + 1 < n and arg == "--export-select":
+            ai = ai + 1
+            has_xs = True
+            xs = args[ai]
+        elif ai + 1 < n and arg == "--specialize":
+            ai = ai + 1
+            if len(specs) == 64:
+                clio.print_err("--specialize: at most 64 specializations\n")
+                nox.os.exit(1)
+            specs.append(args[ai])
+        elif not has_path:
+            if arg.startswith("--"):
+                clio.print_err("expand: unknown option '" + arg + "'\n")
+                nox.os.exit(1)
+            has_path = True
+            path_arg = arg
+        ai = ai + 1
+    if pub and not hman:
+        if not json:
+            clio.print_err("expand --public-api requires --json\n")
+            nox.os.exit(1)
+        target: str = path_arg
+        if not has_path:
+            if not has_pkg:
+                clio.print_err("usage: noxc expand --public-api --json [--package <dir>] [--modules m1,m2] [--specialize \"G[T]=Name\"] <file.nox|package-dir>\n")
+                nox.os.exit(1)
+            target = pkg_dir
+        sp0: Spec = spec_from(x_public, x_strict, has_xm, xm, has_xs, xs, specs)
+        cmd_public_api(env, target, has_pkg, pkg_dir, has_filter, filt, sp0)
+        return
+    if not has_path:
+        clio.eprint("usage: noxc expand [--json [--module <name>]] <file.nox>\n")
+        nox.os.exit(1)
+    src: list[u8] = compile.read_user_file(path_arg)
+    um: UserModule = compile.parse_user(src, path_arg)
+    if hman:
+        if not json:
+            clio.print_err("expand --host-abi requires --json\n")
+            nox.os.exit(1)
+        if pub and not has_xs:
+            x_public = True
+        sp: Spec = spec_from(x_public, x_strict, has_xm, xm, has_xs, xs, specs)
+        apply_export_spec(env, sp, um, path_arg)
+    tops: list[Top] = user_tops(um)
+    plans: list[CPlan] = []
+    if json:
+        pl: Plans = plan_classes(tops, "")
+        if not pl.ok:
+            clio.fail(pl.err)
+        plans = pl.items
+    rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
+    deny: int = compile.denied_mask_or_exit(env.deny_capabilities)
+    compile.type_check_pfx(env, um, rs, default_opts(), False, deny, "")
+    ck: Ck = typecheck.ck_current()
+    if json:
+        mn: str = module_name_from_path(path_arg)
+        if has_mod:
+            mn = mod_opt
+        nox.os.write_stdout(export_metadata_json(ck, um, tops, plans, path_arg, mn))
+        return
+    nd: int = len(ck.dec_fn)
+    if nd == 0:
+        nox.os.write_stdout("decorator not found: " + path_arg + "\n")
+        return
+    w: str = str(nd) + " decorator(s) found:\n"
+    for i in range(nd):
+        w = w + "  @" + ck.dec_nm[i] + "("
+        for j in range(ck.dec_an[i]):
+            k: int = ck.dec_as[i] + j
+            if j > 0:
+                w = w + ", "
+            tg: int = ck.dec_atag[k]
+            if tg == 0:
+                w = w + "\"" + ck.dec_astr[k] + "\""
+            elif tg == 1:
+                w = w + str(ck.dec_aint[k])
+            elif tg == 2:
+                w = w + jbool(ck.dec_aint[k] != 0)
+            else:
+                w = w + "["
+                for q in range(ck.dec_aln[k]):
+                    if q > 0:
+                        w = w + ", "
+                    w = w + "\"" + ck.dec_alpool[ck.dec_als[k] + q] + "\""
+                w = w + "]"
+        w = w + ") -> " + ck.dec_fn[i]
+        if ck.dec_hdl[i] != 0:
+            w = w + "  [handler: (Context) -> HttpResponse]\n"
+        else:
+            w = w + "\n"
+    nox.os.write_stdout(w)

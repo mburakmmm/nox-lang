@@ -172,7 +172,6 @@ missing
 @tree=tests/cli/tools run -v {tmp}/explain.nox
 @tree=tests/cli/tools -v {tmp}/own.nox
 @tree=tests/cli/build build -v {tmp}/typeerr.nox
-@tree=tests/cli/build @nox-only rc=1 err~"--host-abi" :: build --host-abi --emit-obj {tmp}/lib.nox
 run
 @tree=tests/cli/build run {tmp}/hello.nox a b
 @tree=tests/cli/build run --backend qbe {tmp}/hello.nox -- x -- y
@@ -248,3 +247,89 @@ init a/b
 @tree=tests/cli/tools test suite zzz
 @tree=tests/cli/tools/suite/sub test
 @tree=tests/cli/build test
+
+# 5.1d-2: --host-abi / --export-* / expand / expand --public-api
+expand
+expand --bogus
+expand {tmp}/missing.nox
+@tree=tests/cli/hostabi expand {tmp}/deco.nox
+@tree=tests/cli/hostabi expand {tmp}/plain.nox
+@tree=tests/cli/hostabi expand --json {tmp}/cls_full.nox
+@tree=tests/cli/hostabi expand --json --module mymod {tmp}/cls_full.nox
+@tree=tests/cli/hostabi expand --json --module-name m2 {tmp}/deco.nox
+@tree=tests/cli/hostabi expand --json {tmp}/cls_gen.nox
+@tree=tests/cli/hostabi expand --json {tmp}/cls_dc.nox
+@tree=tests/cli/hostabi expand --json --module
+@tree=tests/compat/host_abi expand --json {tmp}/classes.nox
+@tree=tests/compat/host_abi expand --json {tmp}/containers.nox
+@tree=tests/compat/host_abi expand --json {tmp}/tasks.nox
+@tree=tests/compat/host_abi expand --json {tmp}/callbacks.nox
+@tree=tests/compat/host_abi expand --json {tmp}/buffers.nox
+@tree=tests/compat/host_abi expand --json {tmp}/bytes_default.nox
+@tree=tests/compat/host_abi expand --json {tmp}/fm.nox
+@tree=tests/compat/host_abi expand --json {tmp}/traps.nox
+@tree=tests/compat/host_abi expand --json {tmp}/oom.nox
+expand --public-api {repo}/tests/compat/host_abi/public
+expand --public-api --json
+expand --host-abi {repo}/tests/compat/host_abi/public/lib.nox
+@tree=tests/compat/host_abi/public expand --public-api --json {tmp}
+@tree=tests/compat/host_abi/public expand --public-api --json {tmp}/lib.nox
+@tree=tests/compat/host_abi/public expand --public-api --json --package {tmp}
+@tree=tests/compat/host_abi/public expand --public-api --json --modules errors {tmp}
+@tree=tests/compat/host_abi/public expand --public-api --json --specialize first_of[float]=first_f --specialize errors.pick[int]=pick_i {tmp}
+@tree=tests/compat/host_abi/public expand --public-api --json --specialize bad {tmp}
+@tree=tests/compat/host_abi/public expand --public-api --host-abi --json --export-modules errors --specialize Box[float]=FloatBox --module-name pub {tmp}/lib.nox
+@tree=tests/compat/host_abi/public expand --public-api --host-abi --json --export-select add,errors.tag {tmp}/lib.nox
+@tree=tests/compat/host_abi/public expand --public-api --host-abi --json --strict-export {tmp}/lib.nox
+@tree=tests/compat/host_abi/public expand --host-abi --json --export-public --export-modules nosuch {tmp}/lib.nox
+@tree=tests/cli/hostabi/mm expand --public-api --json {tmp}
+@tree=tests/cli/hostabi/mm expand --public-api --json --modules gamma,alpha,main {tmp}
+@tree=tests/cli/hostabi/mm expand --public-api --host-abi --json --export-modules alpha,beta,gamma,delta,epsilon,zeta {tmp}/main.nox
+@tree=tests/cli/hostabi/mm expand --public-api --host-abi --json --export-modules zeta,epsilon,delta,gamma,beta,alpha --specialize first_of[str]=first_s --specialize Box[int]=IntBox --specialize gamma.gamma_pick[float]=gp {tmp}/main.nox
+@tree=tests/cli/hostabi/mm expand --host-abi --json --export-select main_fn,delta.delta_add,beta.beta_name,zeta.zeta_add,alpha.alpha_many {tmp}/main.nox
+@tree=tests/cli/hostabi/mm build --emit-obj --host-abi --export-public --export-modules alpha,beta,gamma,delta,epsilon,zeta {tmp}/main.nox
+@tree=tests/cli/hostabi/mm build --emit-obj --host-abi --export-public --strict-export {tmp}/main.nox
+@tree=tests/cli/hostabi/mm build --emit-obj --host-abi --specialize Box[str]=SBox --specialize nosuch.f[int]=x --specialize first_of[int, str]=y --specialize Holder[int]=z --specialize first_of[int]=main_fn {tmp}/main.nox
+# build --host-abi: kod üreteci girdisi, dışa aktarım listesi, hata iletileri (çapraz paylaşımlı kitaplık: zig önbellek yolu ikiliye gömülür, sabit dizin; Windows .dll PE zaman damgası taşır, .def kapsamı host_abi_test'te)
+@tree=tests/compat/host_abi ZIG_GLOBAL_CACHE_DIR={repo}/.zig-cache/clidiff build --emit-shared-lib --host-abi --target linux-x64 classes.nox
+@tree=tests/compat/host_abi build --emit-static-lib --host-abi --target windows-x64 containers.nox
+@tree=tests/cli/hostabi/pbad expand --public-api --json {tmp}
+@tree=tests/cli/hostabi/pbad expand --public-api --json --modules good {tmp}
+@tree=tests/cli/hostabi expand --json {tmp}/bad_ret.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/containers.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/tasks.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/callbacks.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/buffers.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/fm.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi {tmp}/traps.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi --module-name okname {tmp}/oom.nox
+@tree=tests/compat/host_abi build --emit-shared-lib --host-abi -o {tmp}/libc.dylib {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-static-lib --host-abi {tmp}/containers.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi --module-name bad-name {tmp}/classes.nox
+@tree=tests/compat/host_abi build --host-abi {tmp}/classes.nox
+@tree=tests/compat/host_abi build --host-abi --selfhost-obj {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi --target ios-arm64 {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-obj --export-public {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-obj --specialize bad {tmp}/classes.nox
+@tree=tests/compat/host_abi build --emit-obj --host-abi --specialize X[int]=1x {tmp}/classes.nox
+@tree=tests/compat/host_abi/public build --emit-obj --host-abi --export-public --export-modules errors --specialize first_of[float]=first_f --specialize Box[float]=FloatBox --specialize errors.pick[int]=pick_i --module-name pub {tmp}/lib.nox
+@tree=tests/compat/host_abi/public build --emit-obj --host-abi --export-select add,errors.tag --strict-export --module-name pub {tmp}/lib.nox
+@tree=tests/compat/host_abi/public build --emit-obj --host-abi --export-select add,errors.scale --module-name pub {tmp}/lib.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/gen_export.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/bad_param.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/bad_ret.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/async_bad.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cont_bad.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cont_ret_bad.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cls_gen.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cls_dc.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cls_coll.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cls_async.nox
+@tree=tests/cli/hostabi build --emit-obj --host-abi {tmp}/cls_full.nox
+@tree=tests/cli/hostabi build --emit-shared-lib --host-abi {tmp}/cls_full.nox
+# 5.1d-2 mutant kapsamı: uzun modül adı (Wyhash >48 bayt), __hash__ sınıfı, negatif varsayılan, nox.http, tests/ atlama, seçim noktası, --specialize boşluk
+@tree=tests/cli/hostabi/mm expand --host-abi --json --export-public --export-modules omega_module_name_that_is_definitely_longer_than_48by,alpha,beta,gamma,delta {tmp}/hx.nox
+@tree=tests/cli/hostabi/mm build --emit-obj --host-abi --export-public --export-modules delta,gamma,omega_module_name_that_is_definitely_longer_than_48by,beta,alpha {tmp}/hx.nox
+@tree=tests/cli/hostabi/mm expand --host-abi --json --export-select alphaxalpha_add,alpha.alpha_name {tmp}/main.nox
+@tree=tests/cli/hostabi/mm expand --host-abi --json --specialize 'Box[int] = IntBox' --specialize ' first_of[str] =fs' {tmp}/main.nox

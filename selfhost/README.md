@@ -56,4 +56,6 @@ build/run (5.1b/5.1c): `build.nox` elle yazılmıştır; `wasm_host_js.nox` ÜRE
 
 Araç komutları (5.1d-1): `tools.nox` elle yazılmıştır (`explain`/`fmt`/`init`/`test`); `test` çok dosya turu `clio.set_catch(True)` ile derleme hatasını `BuildAbort` olarak yakalar. `--dump/-v` dökümü `codegen.cg_dump_ast` (sahiplik raporu `ow_*`, kısa AST `ad_*`).
 
+Host ABI (5.1d-2): `hostabi.nox` elle yazılmıştır — Zig `host_adapt.zig` (sınıf/async adaptör sentezi) + `public_api.zig` (`--export-*`/`--specialize`, `public-api`, `expand --json/--public-api/--host-abi`) portu; AST'den bağımsız özetler `hostast.nox` (`hostast.nox.in` + `gen_selfhost_parser.py`). Çok modüllü sıra Zig `StringHashMap` yinelemesini (`zig_map_order`, Wyhash tohum 0) birebir taklit eder; kod üretici hataları `!` önekiyle Zig iletisini taşır.
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

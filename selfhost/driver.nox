@@ -9,6 +9,7 @@ import clio
 import compile
 import build
 import tools
+import hostabi
 from compile import Env
 from nox.os import OsError
 
@@ -344,6 +345,12 @@ def run_cli() -> None:
             tools.cmd_explain(tenv, rest)
         else:
             tools.cmd_test(tenv, rest)
+        return
+    if sub == "expand":
+        xenv: Env = Env()
+        xenv.deny_capabilities = cli.deny_capabilities
+        xenv.progress_live = detect_live_progress()
+        hostabi.cmd_expand(xenv, rest)
         return
     if sub == "fmt":
         tools.cmd_fmt(rest)

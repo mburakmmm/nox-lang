@@ -61,7 +61,7 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
 - **5.1c Hedefler:** [x] v2.2.189 (`--host-abi`/`host_adapt` hariç → 5.1d). `qt-android-mask` yeniden değerlendirildi: KALICI eşdeğer (maskeyi ayıran tüketici yok).
   - `--target` (masaüstü/mobil/wasm/freestanding), `--lib`/`--lib-split`/`--host-abi`, `-g`, sandbox (`sandbox.zig`), `wasm_link`/`wasm_compiler`, `host_adapt`, `qbe_target`.
   - Kapı: `mobile_target_test`, `freestanding_build_test`, `host_abi_test`, `desktop_lib_emit_test`, `wasm*` testleri `NOXC_BIN=noxc-nox` ile.
-- **5.1d Araç komutları:** 5.1d-1 [x] v2.2.190 (`explain`/`fmt`/`init`/`test` + `--dump/-v`); 5.1d-2 [ ] (`--host-abi`/`--export-*`/`--specialize`, `public-api`, `expand`). Açık: Nox codegen `checkNoLowlevelEscape` portu (spec §3.622).
+- **5.1d Araç komutları:** 5.1d-1 [x] v2.2.190 (`explain`/`fmt`/`init`/`test` + `--dump/-v`); 5.1d-2 [x] v2.2.192 (`--host-abi`/`--export-*`/`--specialize`/`--strict-export`/`--module-name`, `public-api`, `expand`; `selfhost/hostabi.nox` + `hostast.nox`). Açık: Nox codegen `checkNoLowlevelEscape` portu (spec §3.622).
   - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
   - Kapı: ilgili `tests/cli/*_test.zig`.
 - **5.2 Paket sistemi:** (mutant notu: `pj-lock-empty` (`delete` sonrası boş `nox.lock`) burada geri eklenir — `check`te erişilemezdi)
