@@ -1,0 +1,1005 @@
+# noxc-nox (selfhost Aşama 5.2a): paket komutları — Zig `main.zig`nin `cmdSearch`/`cmdAdd`/`cmdDelete`/`cmdFetch`/`cmdUpdate`/`cmdInstall`/
+# `cmdUninstall`/`cmdListInstalled`/`cmdRefresh`/`cmdCache` (+ `resolveDependencies`, `installOrUpdatePackage`, `autoPruneCache`), `pkg/index.zig`,
+# `pkg/registry.findByAlias`, `pkg/install.zig` ve `pkg/cache_prune.zig`nin Nox karşılığı (ELLE yazılmıştır). Zig'e düşüş yoktur.
+# Hata adları Zig hata adlarıdır (`{t}`). Dizin URL'si `NOX_INDEX_URL` (yoksa `noxpkg` varsayılanı); ağ hatası ayrıntısı Nox `nox.http`te
+# tür ayrımı taşımadığından `ConnectionRefused` olarak adlandırılır (Zig `std.http.Client` hata adı).
+import nox.os
+import nox.fs
+import nox.json
+import nox.http
+import nox.time
+import build_info
+import clio
+import project
+import fetch
+import progress
+import compile
+import build
+from compile import Env
+from project import Manifest, ManifestError, Requirement, Lockfile, LockedPackage, InstalledPackage
+from fetch import FetchError, FetchResult, SigDiag, EmbeddedRef
+from progress import Reporter, Step
+from buildopts import BuildOpts
+from build import CacheLimits, RunPruneReport
+from clio import BuildAbort
+from nox.fs import FsError
+from nox.json import JsonValue
+from nox.http import HttpResponse, HttpError
+from nox.process import Command, Output, ProcessError
+
+DEFAULT_INDEX_URL: str = "https://noxpkg.noxlang.com/index.json"
+
+
+class PkgFail(Exception):
+    pass
+
+
+def index_url() -> str:
+    if compile.env_has("NOX_INDEX_URL"):
+        return compile.env_get("NOX_INDEX_URL")
+    return DEFAULT_INDEX_URL
+
+
+def die(msg: str) -> None:
+    clio.print_err(msg)
+    nox.os.exit(1)
+
+
+def usage(msg: str) -> None:
+    clio.eprint(msg)
+    nox.os.exit(1)
+
+
+def short_sha(sha: str, n: int) -> str:
+    if len(sha) > n:
+        return sha[0:n]
+    return sha
+
+
+# ---- Paket dizini (`pkg/index.zig`) ----
+class PackageEntry:
+    name: str
+    repo: str
+    description: str
+    tags: list[str]
+    source: str
+    version: str
+
+    def __init__(self) -> None:
+        self.name = ""
+        self.repo = ""
+        self.description = ""
+        self.tags = []
+        self.source = ""
+        self.version = ""
+
+
+def idx_str(v: JsonValue) -> str:
+    return project.req_str(v, "InvalidIndex")
+
+
+def parse_entry(v: JsonValue) -> PackageEntry:
+    if not nox.json.is_object(v):
+        raise ManifestError("InvalidIndex")
+    e: PackageEntry = PackageEntry()
+    seen: list[str] = []
+    has_name: bool = False
+    has_repo: bool = False
+    for i in range(nox.json.object_len(v)):
+        k: str = nox.json.object_key(v, i)
+        val: JsonValue = nox.json.object_value(v, i)
+        if k == "name":
+            project.check_dup(seen, k, "InvalidIndex")
+            e.name = idx_str(val)
+            has_name = True
+        elif k == "repo":
+            project.check_dup(seen, k, "InvalidIndex")
+            e.repo = idx_str(val)
+            has_repo = True
+        elif k == "description":
+            project.check_dup(seen, k, "InvalidIndex")
+            e.description = idx_str(val)
+        elif k == "source":
+            project.check_dup(seen, k, "InvalidIndex")
+            e.source = idx_str(val)
+        elif k == "version":
+            project.check_dup(seen, k, "InvalidIndex")
+            e.version = idx_str(val)
+        elif k == "tags":
+            project.check_dup(seen, k, "InvalidIndex")
+            if not nox.json.is_array(val):
+                raise ManifestError("InvalidIndex")
+            tg: list[str] = []
+            for j in range(nox.json.array_len(val)):
+                tg.append(idx_str(nox.json.array_get(val, j)))
+            e.tags = tg
+    if not (has_name and has_repo):
+        raise ManifestError("InvalidIndex")
+    return e
+
+
+# Zig `parseIndexJson` (`parseFromSlice(Index, .{ .ignore_unknown_fields = true })`).
+def parse_index(text: str) -> list[PackageEntry]:
+    root: JsonValue = project.parse_json(text, "InvalidIndex")
+    if not nox.json.is_object(root):
+        raise ManifestError("InvalidIndex")
+    out: list[PackageEntry] = []
+    seen: list[str] = []
+    for i in range(nox.json.object_len(root)):
+        k: str = nox.json.object_key(root, i)
+        v: JsonValue = nox.json.object_value(root, i)
+        if k == "packages":
+            project.check_dup(seen, k, "InvalidIndex")
+            if not nox.json.is_array(v):
+                raise ManifestError("InvalidIndex")
+            pk: list[PackageEntry] = []
+            for j in range(nox.json.array_len(v)):
+                pk.append(parse_entry(nox.json.array_get(v, j)))
+            out = pk
+    return out
+
+
+# Zig `loadIndexReported` + `loadIndexFromUrl`: adım satırı şema denetiminden önce açılır; 200 dışı yanıt `IndexFetchFailed`.
+def load_index_url(env: Env, url: str) -> list[PackageEntry]:
+    step: Step = env.reporter().begin("Fetching the package index")
+    if not (url.startswith("https://") or (url.startswith("http://") and env.allow_insecure_transport)):
+        step.fail()
+        raise ManifestError("InsecureIndexUrlRejected")
+    hdrs: dict[str, str] = {}
+    resp: HttpResponse = HttpResponse(0, "", hdrs)
+    try:
+        resp = nox.http.get(url, hdrs)
+    except HttpError as he:
+        step.fail()
+        raise ManifestError("ConnectionRefused")
+    if resp.status != 200:
+        step.fail()
+        raise ManifestError("IndexFetchFailed")
+    out: list[PackageEntry] = []
+    try:
+        out = parse_index(resp.body)
+    except ManifestError as pe:
+        step.fail()
+        raise ManifestError(pe.message)
+    step.done()
+    return out
+
+
+# `cmdSearch`/`cmdAdd`/`cmdInstall`in ortak dizin yükleme dalı (URL ya da yerel dosya).
+def load_index(env: Env, arg: str, cmd: str) -> list[PackageEntry]:
+    is_url: bool = arg.startswith("http://") or arg.startswith("https://")
+    try:
+        if is_url:
+            return load_index_url(env, arg)
+        return parse_index(project.read_limited(arg))
+    except ManifestError as e:
+        if is_url:
+            die(cmd + ": could not fetch/parse the index (" + e.message + "): " + arg + "\n")
+        die(cmd + ": could not read/parse the index (" + e.message + "): " + arg + "\n")
+    return []
+
+
+def find_by_alias(idx: list[PackageEntry], alias: str) -> int:
+    for i in range(len(idx)):
+        if idx[i].name == alias:
+            return i
+    return -1
+
+
+# Zig `index.matches`: ad ya da açıklamada alt dizge, ya da etiketle tam eşleşme; boş sorgu her şeyle eşleşir.
+def matches(e: PackageEntry, q: str) -> bool:
+    if len(q) == 0:
+        return True
+    if e.name.find(q) >= 0 or e.description.find(q) >= 0:
+        return True
+    for t in e.tags:
+        if t == q:
+            return True
+    return False
+
+
+def cmd_search(env: Env, args: list[str]) -> None:
+    if len(args) == 0:
+        usage("usage: noxc search <query> | noxc search <index-file.json|https://...> <query>\n")
+    index_arg: str = index_url()
+    query: str = args[0]
+    if len(args) > 1:
+        index_arg = args[0]
+        query = args[1]
+    idx: list[PackageEntry] = load_index(env, index_arg, "search")
+    out: str = ""
+    found: int = 0
+    for p in idx:
+        if not matches(p, query):
+            continue
+        found = found + 1
+        if len(p.version) > 0:
+            out = out + p.name + " " + p.version + " — " + p.repo + "\n"
+        else:
+            out = out + p.name + " — " + p.repo + "\n"
+        if len(p.description) > 0:
+            out = out + "    " + p.description + "\n"
+        if len(p.source) > 0:
+            out = out + "    source: " + p.source + " (declared by the publisher)\n"
+        if len(p.tags) > 0:
+            out = out + "    tags: " + ", ".join(p.tags) + "\n"
+    if found == 0:
+        out = out + "no matching packages found\n"
+    nox.os.write_stdout(out)
+
+
+# ---- Proje bağımlılıkları (`add`/`delete`/`fetch`/`update`) ----
+def find_root_or_exit(cmd: str) -> str:
+    root: str = project.find_project_root(nox.os.current_dir())
+    if root == "":
+        die(cmd + ": nox.json not found (you must be in the project root or one of its subdirectories)\n")
+    return root
+
+
+def load_manifest_or_exit(root: str) -> Manifest:
+    try:
+        return project.load_manifest(root)
+    except ManifestError as e:
+        die("nox.json could not be read or is invalid (" + root + "): " + e.message + "\n")
+    return Manifest()
+
+
+def load_lockfile_or_exit(root: str) -> Lockfile:
+    try:
+        return project.load_lockfile(root)
+    except ManifestError as e:
+        die("nox.lock could not be read or is invalid (" + root + "): " + e.message + "\n")
+    return Lockfile()
+
+
+# Zig `cmdAdd`/`cmdDelete` yeni manifesti `source` olmadan kurar (`null` yazılır).
+def copy_manifest(m: Manifest, reqs: list[Requirement]) -> Manifest:
+    n: Manifest = Manifest()
+    n.name = m.name
+    n.entry = m.entry
+    n.has_bin = m.has_bin
+    n.bin_name = m.bin_name
+    n.bin_path = m.bin_path
+    n.requires = reqs
+    return n
+
+
+def save_manifest_or_die(root: str, m: Manifest) -> None:
+    try:
+        project.save_manifest(root, m)
+    except ManifestError as e:
+        clio.die_error(e.message)
+
+
+def save_lockfile_or_die(root: str, pk: list[LockedPackage]) -> None:
+    lf: Lockfile = Lockfile()
+    lf.packages = pk
+    try:
+        project.save_lockfile(root, lf)
+    except ManifestError as e:
+        clio.die_error(e.message)
+
+
+def cmd_add(env: Env, args: list[str]) -> None:
+    positionals: list[str] = []
+    ref: str = "main"
+    ref_explicit: bool = False
+    i: int = 0
+    while i < len(args):
+        if args[i] == "--ref":
+            i = i + 1
+            if i >= len(args):
+                die("add: --ref expects a value\n")
+            ref = args[i]
+            ref_explicit = True
+        else:
+            positionals.append(args[i])
+        i = i + 1
+    if len(positionals) == 0:
+        usage("usage: noxc add <alias> [repo] [--ref <ref>]\n")
+    alias: str = positionals[0]
+    repo: str = ""
+    if len(positionals) > 1:
+        repo = positionals[1]
+    else:
+        index_arg: str = index_url()
+        idx: list[PackageEntry] = load_index(env, index_arg, "add")
+        k: int = find_by_alias(idx, alias)
+        if k < 0:
+            die("add: '" + alias + "' not found in the index (" + index_arg + ") — give the repo explicitly: noxc add " + alias + " <repo>\n")
+        repo = idx[k].repo
+    if not ref_explicit:
+        try:
+            ref = fetch.resolve_default_ref(repo, env.allow_insecure_transport)
+        except FetchError as fe:
+            pass
+    root: str = find_root_or_exit("add")
+    man: Manifest = load_manifest_or_exit(root)
+    reqs: list[Requirement] = []
+    existing: int = -1
+    for r in man.requires:
+        if existing < 0 and r.alias == alias:
+            existing = len(reqs)
+        reqs.append(r)
+    nr: Requirement = Requirement(alias, repo, ref, False)
+    if existing >= 0:
+        reqs[existing] = nr
+    else:
+        reqs.append(nr)
+    nm: Manifest = copy_manifest(man, reqs)
+    try:
+        project.validate_manifest(nm)
+    except ManifestError as ve:
+        die("add: invalid alias '" + alias + "' (" + ve.message + ")\n")
+    save_manifest_or_die(root, nm)
+    if existing >= 0:
+        clio.print_ok("updated: " + alias + " -> " + repo + "@" + ref + "\n")
+    else:
+        clio.print_ok("added: " + alias + " -> " + repo + "@" + ref + "\n")
+    clio.eprint("next step: run 'noxc fetch'\n")
+
+
+def cmd_delete(env: Env, args: list[str]) -> None:
+    if len(args) == 0:
+        usage("usage: noxc delete <alias>\n")
+    alias: str = args[0]
+    root: str = find_root_or_exit("delete")
+    man: Manifest = load_manifest_or_exit(root)
+    reqs: list[Requirement] = []
+    found: bool = False
+    for r in man.requires:
+        if r.alias == alias:
+            found = True
+            continue
+        reqs.append(r)
+    if not found:
+        die("delete: '" + alias + "' not found in requires[]\n")
+    save_manifest_or_die(root, copy_manifest(man, reqs))
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(root)
+    except ManifestError as le:
+        lock = Lockfile()
+    pk: list[LockedPackage] = []
+    changed: bool = False
+    for p in lock.packages:
+        if p.alias == alias:
+            changed = True
+            continue
+        pk.append(p)
+    if changed:
+        save_lockfile_or_die(root, pk)
+    clio.print_ok("removed: " + alias + "\n")
+
+
+ACT_CACHED: int = 0
+ACT_FETCHED: int = 1
+ACT_RECACHED: int = 2
+ACT_UPDATED: int = 3
+ACT_UNCHANGED: int = 4
+
+
+class DepOutcome:
+    alias: str
+    repo: str
+    action: int
+    resolved: str
+    previous: str
+
+    def __init__(self, alias: str, repo: str, action: int, resolved: str, previous: str) -> None:
+        self.alias = alias
+        self.repo = repo
+        self.action = action
+        self.resolved = resolved
+        self.previous = previous
+
+
+class DepResult:
+    packages: list[LockedPackage]
+    outcomes: list[DepOutcome]
+    changed: bool
+
+    def __init__(self) -> None:
+        self.packages = []
+        self.outcomes = []
+        self.changed = False
+
+
+# Zig `resolveDependencies`.
+def resolve_dependencies(env: Env, man: Manifest, lock: Lockfile, force_refetch: bool) -> DepResult:
+    res: DepResult = DepResult()
+    for lp in lock.packages:
+        res.packages.append(lp)
+    for req in man.requires:
+        li: int = project.find_locked(lock, req.alias)
+        if not force_refetch and li >= 0:
+            locked: LockedPackage = lock.packages[li]
+            cache_dir: str = ""
+            try:
+                cache_dir = project.cached_dir_for(env.nox_home, locked.repo, locked.resolved)
+            except ManifestError as ce:
+                clio.die_error(ce.message)
+            if nox.fs.exists(cache_dir):
+                res.outcomes.append(DepOutcome(req.alias, req.repo, ACT_CACHED, locked.resolved, ""))
+                continue
+        recache: bool = not force_refetch and li >= 0 and lock.packages[li].repo == req.repo
+        fetch_ref: str = req.ref
+        if recache:
+            fetch_ref = lock.packages[li].resolved
+        previous: str = ""
+        if li >= 0:
+            previous = lock.packages[li].resolved
+        diag: SigDiag = SigDiag()
+        step: Step = env.reporter().begin("Fetching " + req.alias + " (" + req.repo + "@" + fetch_ref + ")")
+        fr: FetchResult = FetchResult("", "")
+        try:
+            fr = fetch.fetch_to_cache(env.nox_home, req.repo, fetch_ref, req.require_signed_commit, diag, env.allow_insecure_transport)
+        except FetchError as fe:
+            step.fail()
+            if fe.message == "CommitSignatureRejected":
+                die("could not fetch the package (alias=" + req.alias + ", repo=" + req.repo + "): commit signature verification failed:\n" + diag.text + "\n")
+            die("could not fetch the package (alias=" + req.alias + ", repo=" + req.repo + "): " + fe.message + "\n")
+        step.done()
+        found: int = -1
+        for k in range(len(res.packages)):
+            if found < 0 and res.packages[k].alias == req.alias:
+                found = k
+        entry: LockedPackage = LockedPackage(req.alias, req.repo, req.ref, fr.resolved_sha)
+        if found >= 0:
+            res.packages[found] = entry
+        else:
+            res.packages.append(entry)
+        same: bool = li >= 0 and previous == fr.resolved_sha
+        if not same:
+            res.changed = True
+        action: int = ACT_UPDATED
+        if recache:
+            action = ACT_RECACHED
+        elif li < 0:
+            action = ACT_FETCHED
+        elif same:
+            action = ACT_UNCHANGED
+        res.outcomes.append(DepOutcome(req.alias, req.repo, action, fr.resolved_sha, previous))
+    return res
+
+
+def cmd_fetch(env: Env, args: list[str]) -> None:
+    root: str = find_root_or_exit("fetch")
+    man: Manifest = load_manifest_or_exit(root)
+    lock: Lockfile = load_lockfile_or_exit(root)
+    if len(man.requires) == 0:
+        clio.eprint("fetch: nox.json has no dependencies ('requires' is empty)\n")
+        return
+    res: DepResult = resolve_dependencies(env, man, lock, False)
+    if res.changed:
+        save_lockfile_or_die(root, res.packages)
+    fetched: int = 0
+    cached: int = 0
+    recached: int = 0
+    for o in res.outcomes:
+        if o.action == ACT_FETCHED:
+            fetched = fetched + 1
+            clio.eprint("fetched: " + o.alias + " (" + o.repo + "@" + short_sha(o.resolved, 7) + ")\n")
+        elif o.action == ACT_CACHED:
+            cached = cached + 1
+            clio.eprint("already up to date: " + o.alias + " (" + short_sha(o.resolved, 7) + ")\n")
+        else:
+            recached = recached + 1
+            clio.eprint("cache rebuilt (from the locked SHA): " + o.alias + " (" + short_sha(o.resolved, 7) + ")\n")
+    clio.eprint("fetch complete: " + str(fetched) + " fetched, " + str(cached) + " already up to date, " + str(recached) + " re-cached\n")
+
+
+def cmd_update(env: Env, args: list[str]) -> None:
+    root: str = find_root_or_exit("update")
+    man: Manifest = load_manifest_or_exit(root)
+    lock: Lockfile = load_lockfile_or_exit(root)
+    if len(man.requires) == 0:
+        clio.eprint("update: nox.json has no dependencies ('requires' is empty)\n")
+        return
+    res: DepResult = resolve_dependencies(env, man, lock, True)
+    save_lockfile_or_die(root, res.packages)
+    updated: int = 0
+    unchanged: int = 0
+    for o in res.outcomes:
+        if o.action == ACT_UPDATED:
+            updated = updated + 1
+            clio.eprint("updated: " + o.alias + " " + short_sha(o.previous, 7) + " -> " + short_sha(o.resolved, 7) + "\n")
+        elif o.action == ACT_UNCHANGED:
+            unchanged = unchanged + 1
+            clio.eprint("unchanged: " + o.alias + " (" + short_sha(o.resolved, 7) + ")\n")
+        else:
+            updated = updated + 1
+            clio.eprint("newly locked: " + o.alias + " (" + o.repo + "@" + short_sha(o.resolved, 7) + ")\n")
+    clio.eprint("update complete: " + str(updated) + " updated, " + str(unchanged) + " unchanged\n")
+
+
+# ---- Önbellek budama (`pkg/cache_prune.zig`) ----
+class PruneReport:
+    removed: list[str]
+    freed_bytes: int
+    kept: int
+    tmp_removed: int
+
+    def __init__(self) -> None:
+        self.removed = []
+        self.freed_bytes = 0
+        self.kept = 0
+        self.tmp_removed = 0
+
+
+class KeepEntry:
+    repo: str
+    sha: str
+
+    def __init__(self, repo: str, sha: str) -> None:
+        self.repo = repo
+        self.sha = sha
+
+
+def is_sha_dir_name(name: str) -> bool:
+    if len(name) != 40 and len(name) != 64:
+        return False
+    for i in range(len(name)):
+        o: int = ord(name[i])
+        if not ((o >= 48 and o <= 57) or (o >= 97 and o <= 102)):
+            return False
+    return True
+
+
+# Zig `collectGroups`: SHA adlı alt dizinleri olan her dizin bir grup; diğer alt dizinlere özyinelenir (girdi sırası readdir sırası).
+def collect_groups(dir_path: str, rel: str, g_dirs: list[str], g_rels: list[str], g_shas: list[list[str]]) -> None:
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(dir_path)
+    except FsError as e:
+        return
+    shas: list[str] = []
+    subdirs: list[str] = []
+    for n in names:
+        if not nox.fs.is_dir(dir_path + "/" + n):
+            continue
+        if is_sha_dir_name(n):
+            shas.append(n)
+        else:
+            subdirs.append(n)
+    if len(shas) > 0:
+        g_dirs.append(dir_path)
+        g_rels.append(rel)
+        g_shas.append(shas)
+    for s in subdirs:
+        child_rel: str = s
+        if len(rel) > 0:
+            child_rel = rel + "/" + s
+        collect_groups(dir_path + "/" + s, child_rel, g_dirs, g_rels, g_shas)
+
+
+# Zig `dirSizeBytes`: dizin ağacındaki düzenli dosyaların toplam boyutu (okunamayan girdi 0).
+def dir_size_bytes(path: str) -> int:
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(path)
+    except FsError as e:
+        return 0
+    total: int = 0
+    for n in names:
+        p: str = path + "/" + n
+        if nox.fs.is_dir(p):
+            total = total + dir_size_bytes(p)
+        elif nox.fs.is_file(p):
+            try:
+                total = total + nox.fs.metadata(p).size
+            except FsError as e2:
+                pass
+    return total
+
+
+def mtime_ms(path: str) -> int:
+    try:
+        return nox.fs.metadata(path).modified_ms
+    except FsError as e:
+        return 0
+    return 0
+
+
+# Zig `cache_prune.prune` (zaman çözünürlüğü milisaniye: `nox.fs.metadata`).
+def cache_prune(env: Env, keep: list[KeepEntry], dry_run: bool, keep_newest: bool, only_repo: str, has_only: bool) -> PruneReport:
+    keep_paths: list[str] = []
+    for k in keep:
+        try:
+            keep_paths.append(project.cached_dir_for(env.nox_home, k.repo, k.sha))
+        except ManifestError as e:
+            continue
+    only_rel: str = ""
+    if has_only:
+        only_rel = project.sanitize_repo_for_cache_path(only_repo)
+    rep: PruneReport = PruneReport()
+    g_dirs: list[str] = []
+    g_rels: list[str] = []
+    g_shas: list[list[str]] = []
+    collect_groups(env.nox_home + "/pkg/mod", "", g_dirs, g_rels, g_shas)
+    for gi in range(len(g_dirs)):
+        if has_only and g_rels[gi] != only_rel:
+            continue
+        shas: list[str] = g_shas[gi]
+        newest: int = -1
+        if keep_newest:
+            newest_ms: int = 0
+            for i in range(len(shas)):
+                ms: int = mtime_ms(g_dirs[gi] + "/" + shas[i])
+                if newest < 0 or ms > newest_ms:
+                    newest_ms = ms
+                    newest = i
+        for i2 in range(len(shas)):
+            full: str = g_dirs[gi] + "/" + shas[i2]
+            kept: bool = i2 == newest
+            for kp in keep_paths:
+                if kp == full:
+                    kept = True
+            if kept:
+                rep.kept = rep.kept + 1
+                continue
+            rep.freed_bytes = rep.freed_bytes + dir_size_bytes(full)
+            if not dry_run:
+                try:
+                    nox.fs.remove_dir_all(full)
+                except FsError as de:
+                    continue
+            rep.removed.append(full)
+    if not has_only:
+        tmp_root: str = env.nox_home + "/pkg/tmp"
+        tnames: list[str] = []
+        ok: bool = True
+        try:
+            tnames = nox.fs.read_dir(tmp_root)
+        except FsError as te:
+            ok = False
+        if ok:
+            now: int = nox.time.now_ms()
+            for tn in tnames:
+                tfull: str = tmp_root + "/" + tn
+                if now - mtime_ms(tfull) < 3600000:
+                    continue
+                if nox.fs.is_dir(tfull):
+                    rep.freed_bytes = rep.freed_bytes + dir_size_bytes(tfull)
+                if not dry_run:
+                    try:
+                        if nox.fs.is_dir(tfull):
+                            nox.fs.remove_dir_all(tfull)
+                        else:
+                            nox.fs.remove_file(tfull)
+                    except FsError as re:
+                        continue
+                rep.tmp_removed = rep.tmp_removed + 1
+    return rep
+
+
+# Zig `installedKeepEntries`.
+def installed_keep(env: Env) -> list[KeepEntry]:
+    out: list[KeepEntry] = []
+    for p in project.load_installed(env.nox_home):
+        out.append(KeepEntry(p.repo, p.resolved_sha))
+    return out
+
+
+# Zig `autoPruneCache`: en-iyi-çaba, her hata yutulur.
+def auto_prune(env: Env, only_repo: str, has_only: bool) -> None:
+    keep: list[KeepEntry] = []
+    try:
+        keep = installed_keep(env)
+    except ManifestError as e:
+        return
+    rep: PruneReport = cache_prune(env, keep, False, not has_only, only_repo, has_only)
+    n: int = len(rep.removed) + rep.tmp_removed
+    if n == 0:
+        return
+    clio.print_ok("pruned old cache entries: " + str(n) + ", " + progress.format_bytes(rep.freed_bytes) + "\n")
+
+
+def cmd_cache(env: Env, args: list[str]) -> None:
+    if len(args) == 0 or args[0] != "prune":
+        usage("usage: noxc cache prune [--dry-run] [--all]\n")
+    dry_run: bool = False
+    keep_newest: bool = True
+    for a in args[1:len(args)]:
+        if a == "--dry-run":
+            dry_run = True
+        elif a == "--all":
+            keep_newest = False
+        else:
+            die("cache prune: unknown option: " + a + "\n")
+    keep: list[KeepEntry] = []
+    try:
+        keep = installed_keep(env)
+    except ManifestError as e:
+        die("cache prune: could not read the installed-package record: " + e.message + "\n")
+    rep: PruneReport = cache_prune(env, keep, dry_run, keep_newest, "", False)
+    out: str = ""
+    for p in rep.removed:
+        if dry_run:
+            out = out + "would remove: " + p + "\n"
+        else:
+            out = out + "removed: " + p + "\n"
+    verb: str = "pruned"
+    if dry_run:
+        verb = "dry-run"
+    out = out + verb + ": " + str(len(rep.removed)) + " cache entries + " + str(rep.tmp_removed) + " temporary leftovers, " + progress.format_bytes(rep.freed_bytes) + "; kept: " + str(rep.kept) + "\n"
+    limits: CacheLimits = build.limits_from_env()
+    if not keep_newest:
+        limits = CacheLimits()
+        limits.max_bytes = 0
+        limits.max_age_s = -1
+        limits.grace_s = 0
+    rr: RunPruneReport = build.prune_run_cache_report(env, limits, nox.time.now_ms() // 1000, dry_run)
+    out = out + verb + ": " + str(rr.removed) + " run-cache binaries, " + progress.format_bytes(rr.freed_bytes) + "; kept: " + str(rr.kept) + "\n"
+    nox.os.write_stdout(out)
+
+
+# ---- Global kurulum (`install`/`uninstall`/`list`/`refresh`) ----
+OUT_INSTALLED: int = 0
+OUT_UPDATED: int = 1
+OUT_UP_TO_DATE: int = 2
+
+
+def is_dir_on_path(path_env: str, dir_path: str) -> bool:
+    for ent in path_env.split(":"):
+        if ent == dir_path:
+            return True
+    return False
+
+
+def remove_tree_quiet(p: str) -> None:
+    try:
+        nox.fs.remove_dir_all(p)
+    except FsError as e:
+        pass
+
+
+# Zig `placeBinary`: hedefin üzerine yazar; çalıştırma izni korunur (taşıma, olmazsa `cp`).
+def place_binary(src: str, dest: str) -> None:
+    try:
+        nox.fs.rename(src, dest)
+        return
+    except FsError as e:
+        pass
+    out: Output = Output(0, "", "")
+    try:
+        out = Command("cp").arg(src).arg(dest).run()
+    except ProcessError as pe:
+        raise PkgFail("FileNotFound")
+    if out.status != 0:
+        raise PkgFail("AccessDenied")
+
+
+# Zig `installOrUpdatePackage`: her başarısızlık kendi iletisini basar ve `PkgFail` yükseltir (çağıran çıkışa ya da sonraki pakete çevirir).
+def install_or_update(env: Env, repo: str, ref: str, force: bool) -> int:
+    r: Reporter = env.reporter()
+    ver: str = build_info.version()
+    bin_dir: str = env.nox_home + "/bin"
+    if not force:
+        state: list[InstalledPackage] = []
+        ok: bool = True
+        try:
+            state = project.load_installed(env.nox_home)
+        except ManifestError as le:
+            ok = False
+        rec: int = -1
+        if ok:
+            for i in range(len(state)):
+                if rec < 0 and state[i].repo == repo and state[i].ref == ref:
+                    rec = i
+        if rec >= 0 and state[rec].resolved_sha != "" and nox.fs.exists(bin_dir + "/" + state[rec].command_name):
+            have: InstalledPackage = state[rec]
+            check: Step = r.begin("Checking " + repo + "@" + ref + " for updates")
+            remote: str = fetch.resolve_remote_sha(repo, ref, env.allow_insecure_transport)
+            if remote == "":
+                check.done_as("could not check, fetching")
+            elif remote != have.resolved_sha:
+                check.done_as("new version found")
+            elif have.compiler_version != ver:
+                check.done_as("source unchanged")
+                old: str = have.compiler_version
+                if old == "":
+                    old = "unknown"
+                r.info("noxc changed (" + old + " -> " + ver + "): rebuilding " + have.command_name)
+            else:
+                check.done_as("up to date")
+                clio.print_ok("up to date: " + have.command_name + " (" + repo + "@" + short_sha(have.resolved_sha, 8) + ")\n")
+                return OUT_UP_TO_DATE
+    fstep: Step = r.begin("Fetching " + repo + "@" + ref)
+    diag: SigDiag = SigDiag()
+    fr: FetchResult = FetchResult("", "")
+    try:
+        fr = fetch.fetch_to_cache(env.nox_home, repo, ref, False, diag, env.allow_insecure_transport)
+    except FetchError as fe:
+        fstep.fail()
+        clio.print_err("install: could not fetch (" + fe.message + "): " + repo + "@" + ref + "\n")
+        raise PkgFail(fe.message)
+    fstep.done()
+    pm: Manifest = Manifest()
+    try:
+        pm = project.load_manifest(fr.cache_dir)
+    except ManifestError as me:
+        clio.print_err("install: the package's nox.json could not be read or is invalid (" + fr.cache_dir + "): " + me.message + "\n")
+        raise PkgFail(me.message)
+    if not pm.has_bin:
+        clio.print_err("install: '" + repo + "' does not define a 'bin' entry point for global installation\n")
+        raise PkgFail("NoBinEntryPoint")
+    bin_source: str = fr.cache_dir + "/" + pm.bin_path
+    scratch: str = env.nox_home + "/pkg/tmp/install-scratch-" + fetch.random_suffix()
+    try:
+        nox.fs.create_dir_all(scratch)
+    except FsError as ce:
+        raise PkgFail("AccessDenied")
+    r.info("Building " + pm.bin_name)
+    t0: int = progress.now_ns()
+    compiled: str = ""
+    clio.set_catch(True)
+    try:
+        compiled = build.build_one(env, BuildOpts(), bin_source, scratch + "/" + pm.bin_name, True)
+    except BuildAbort as be:
+        clio.set_catch(False)
+        remove_tree_quiet(scratch)
+        raise PkgFail(be.message)
+    clio.set_catch(False)
+    r.info("Built " + pm.bin_name + " in " + progress.format_duration(progress.now_ns() - t0))
+    try:
+        nox.fs.create_dir_all(bin_dir)
+        place_binary(compiled, bin_dir + "/" + pm.bin_name)
+    except FsError as pe2:
+        remove_tree_quiet(scratch)
+        raise PkgFail("AccessDenied")
+    except PkgFail as pf:
+        remove_tree_quiet(scratch)
+        raise PkgFail(pf.message)
+    state2: list[InstalledPackage] = []
+    try:
+        state2 = project.load_installed(env.nox_home)
+    except ManifestError as le2:
+        state2 = []
+    was: bool = project.find_installed(state2, pm.bin_name) >= 0
+    entry: InstalledPackage = InstalledPackage(pm.bin_name, repo, ref, fr.resolved_sha, pm.bin_path, str(nox.time.now_ms() // 1000), ver)
+    try:
+        project.save_installed(env.nox_home, project.upsert_installed(state2, entry))
+    except ManifestError as se:
+        remove_tree_quiet(scratch)
+        raise PkgFail(se.message)
+    if was:
+        clio.print_ok("updated: " + pm.bin_name + " (" + repo + "@" + short_sha(fr.resolved_sha, 8) + ")\n")
+    else:
+        clio.print_ok("installed: " + pm.bin_name + " (" + repo + "@" + short_sha(fr.resolved_sha, 8) + ")\n")
+    auto_prune(env, repo, True)
+    if not is_dir_on_path(compile.env_get("PATH"), bin_dir):
+        clio.eprint("note: '" + bin_dir + "' is not on your PATH — add this to your shell profile:\n  export PATH=\"" + bin_dir + ":$PATH\"\n")
+    remove_tree_quiet(scratch)
+    if was:
+        return OUT_UPDATED
+    return OUT_INSTALLED
+
+
+def cmd_install(env: Env, args: list[str]) -> None:
+    ref: str = "main"
+    ref_explicit: bool = False
+    force: bool = False
+    pkg: str = ""
+    has_pkg: bool = False
+    i: int = 0
+    while i < len(args):
+        if args[i] == "--ref":
+            i = i + 1
+            if i >= len(args):
+                die("install: --ref expects a value\n")
+            ref = args[i]
+            ref_explicit = True
+        elif args[i] == "--force":
+            force = True
+        elif not has_pkg:
+            pkg = args[i]
+            has_pkg = True
+        i = i + 1
+    if not has_pkg:
+        usage("usage: noxc install <package-name|repo[@ref]> [--ref <ref>] [--force]\n")
+    emb: EmbeddedRef = fetch.split_embedded_ref(pkg)
+    pkg_repo: str = emb.repo
+    if not ref_explicit and emb.has_ref:
+        ref = emb.ref
+        ref_explicit = True
+    looks_like_repo: bool = pkg_repo.find("/") >= 0 or pkg_repo.find("\\") >= 0 or pkg_repo.startswith("git@") or (len(pkg_repo) >= 3 and pkg_repo[1] == ":")
+    repo: str = pkg_repo
+    if not looks_like_repo:
+        index_arg: str = index_url()
+        idx: list[PackageEntry] = load_index(env, index_arg, "install")
+        k: int = find_by_alias(idx, pkg)
+        if k < 0:
+            die("install: '" + pkg + "' not found in the index (" + index_arg + ") — give the repo explicitly: noxc install <repo>\n")
+        repo = idx[k].repo
+    if not ref_explicit:
+        try:
+            ref = fetch.resolve_default_ref(repo, env.allow_insecure_transport)
+        except FetchError as fe:
+            pass
+    try:
+        install_or_update(env, repo, ref, force)
+    except PkgFail as e:
+        nox.os.exit(1)
+
+
+def load_installed_or_die(env: Env, cmd: str) -> list[InstalledPackage]:
+    try:
+        return project.load_installed(env.nox_home)
+    except ManifestError as e:
+        die(cmd + ": could not read the installed-package record: " + e.message + "\n")
+    return []
+
+
+def cmd_uninstall(env: Env, args: list[str]) -> None:
+    if len(args) == 0:
+        usage("usage: noxc uninstall <command-name>\n")
+    name: str = args[0]
+    state: list[InstalledPackage] = load_installed_or_die(env, "uninstall")
+    if project.find_installed(state, name) < 0:
+        die("uninstall: '" + name + "' is not installed globally\n")
+    rest: list[InstalledPackage] = []
+    for p in state:
+        if p.command_name != name:
+            rest.append(p)
+    try:
+        nox.fs.remove_file(env.nox_home + "/bin/" + name)
+    except FsError as e:
+        pass
+    try:
+        project.save_installed(env.nox_home, rest)
+    except ManifestError as se:
+        clio.die_error(se.message)
+    clio.print_ok("uninstalled: " + name + "\n")
+
+
+def cmd_list(env: Env) -> None:
+    state: list[InstalledPackage] = load_installed_or_die(env, "list")
+    if len(state) == 0:
+        nox.os.write_stdout("no package is installed globally (see 'noxc install --help')\n")
+        return
+    out: str = ""
+    for p in state:
+        out = out + p.command_name + "\t" + p.repo + "@" + p.ref + " (" + short_sha(p.resolved_sha, 8) + ")\n"
+    nox.os.write_stdout(out)
+
+
+def cmd_refresh(env: Env, args: list[str]) -> None:
+    force: bool = False
+    name: str = ""
+    has_name: bool = False
+    for a in args:
+        if a == "--force":
+            force = True
+        elif not has_name:
+            name = a
+            has_name = True
+    state: list[InstalledPackage] = load_installed_or_die(env, "refresh")
+    if has_name:
+        k: int = project.find_installed(state, name)
+        if k < 0:
+            die("refresh: '" + name + "' is not installed globally\n")
+        try:
+            install_or_update(env, state[k].repo, state[k].ref, force)
+        except PkgFail as e:
+            nox.os.exit(1)
+        return
+    if len(state) == 0:
+        clio.eprint("refresh: no package is installed globally\n")
+        return
+    fails: int = 0
+    updated: int = 0
+    current: int = 0
+    for i in range(len(state)):
+        env.reporter().info("[" + str(i + 1) + "/" + str(len(state)) + "] " + state[i].command_name)
+        try:
+            outcome: int = install_or_update(env, state[i].repo, state[i].ref, force)
+            if outcome == OUT_UP_TO_DATE:
+                current = current + 1
+            else:
+                updated = updated + 1
+        except PkgFail as e2:
+            fails = fails + 1
+    if fails > 0:
+        die("refresh: " + str(updated) + " updated, " + str(current) + " up to date, " + str(fails) + " failed\n")
+    clio.print_ok("refresh: " + str(updated) + " updated, " + str(current) + " up to date\n")

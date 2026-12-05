@@ -10,7 +10,7 @@ Korpus (`tests/cli/cli_corpus.txt`), satır başına bir çağrı:
   - Satır `@nox-only rc=N [err~METİN] [out~METİN] ::` ile başlarsa çağrı yalnız `noxc-nox` ile çalışır ve bu beklentilere göre denetlenir
     (bilinçli farklar, matris §1: ör. `--frontend zig`). `METİN` tek kelime ya da tırnaklı olabilir.
   - Satır `@pty` ile başlarsa stderr bir sözde terminale bağlanır (renkli `printErr` yolu); ardından `@nox-only` gelebilir.
-  - Satır başında `@tree=<depo-göreli-dizin>` dizini geçici çalışma dizinine kopyalar; `@gitrepo=<ad>:<dizin>[:<etiket>]` oradan sabit yazar/tarihli
+  - Satır başında `@tree=<depo-göreli-dizin>` dizini geçici çalışma dizinine kopyalar; `@gitrepo=<ad>:<dizin>[:<etiket>[:<dal>]]` (etiket `^` önekliyse açıklamalı; dal varsayılanı `main`) oradan sabit yazar/tarihli
     (deterministik SHA) bir git deposu kurar. Kopyalanan metinlerde `{tmp}` geçici dizinle değişir. İlerleme süreleri (`done (0.4s)`) ` done`a normalleşir.
   - Argümanlarda `{tmp}` geçici çalışma dizini, `{repo}` depo kökü ile değiştirilir.
 
@@ -80,7 +80,7 @@ def parse_corpus(path):
                     setup.append(("tree", tok[len("@tree="):]))
                 else:
                     parts = tok[len("@gitrepo="):].split(":")
-                    setup.append(("gitrepo", parts[0], parts[1], parts[2] if len(parts) > 2 else ""))
+                    setup.append(("gitrepo", parts[0], parts[1], parts[2] if len(parts) > 2 else "", parts[3] if len(parts) > 3 else "main"))
                 line = rest.strip()
 
             if line.startswith("@nox-only"):
@@ -107,6 +107,9 @@ def parse_corpus(path):
                 env[k] = v
             cases.append(Case(i, env, toks, nox_only, use_pty, setup))
     return cases
+
+
+INSTALLED_AT_RE = re.compile(rb'"installed_at": "\d+"')
 
 
 def normalize_artifact(data):
@@ -145,7 +148,8 @@ def normalize_artifact(data):
                 break
             off += size
         return bytes(b)
-    return data
+    # `installed.json`daki kurulum zamanı (saniye) koşuya bağlıdır.
+    return INSTALLED_AT_RE.sub(b'"installed_at": "0"', data)
 
 
 def snapshot(d, tmp=None):
@@ -155,6 +159,10 @@ def snapshot(d, tmp=None):
         for fn in files:
             p = os.path.join(base, fn)
             rel = os.path.relpath(p, d)
+            if tmp:
+                # Paket önbelleği yolu (`pkg/mod/<temiz repo>/...`) geçici dizinin adını içerir.
+                for t in (os.path.realpath(tmp), tmp):
+                    rel = rel.replace(t.lstrip("/"), "{tmp}")
             try:
                 with open(p, "rb") as fh:
                     data = normalize_artifact(fh.read())
@@ -203,7 +211,8 @@ GIT_FIXED = {"GIT_AUTHOR_NAME": "nox", "GIT_AUTHOR_EMAIL": "nox@example.invalid"
 def copy_tree(src, dst, tmp):
     """`src` içeriğini `dst`ye kopyalar; metin dosyalarında `{tmp}` geçici dizinle değiştirilir."""
     for base, dirs, files in os.walk(src):
-        rel = os.path.relpath(base, src)
+        # `@tmp@` yol bileşeni geçici dizinin (baştaki `/` olmadan) yoluna açılır (`pkg/mod/<temiz repo>` önbellek fikstürleri).
+        rel = os.path.relpath(base, src).replace("@tmp@", tmp.lstrip("/"))
         os.makedirs(os.path.join(dst, rel), exist_ok=True)
         for fn in files:
             with open(os.path.join(base, fn), "rb") as fh:
@@ -217,19 +226,23 @@ def apply_setup(case, tmp):
         if st[0] == "tree":
             copy_tree(os.path.join(ROOT, st[1]), tmp, tmp)
         else:
-            _, name, src, tag = st
+            _, name, src, tag, branch = st
             d = os.path.join(tmp, name)
             copy_tree(os.path.join(ROOT, src), d, tmp)
             genv = dict(os.environ)
             genv.update(GIT_FIXED)
-            for argv in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "fixture"]):
+            for argv in (["git", "init", "-q", "-b", branch], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "fixture"]):
                 subprocess.run(argv, cwd=d, env=genv, check=True, capture_output=True)
-            if tag:
+            if tag.startswith("^"):  # açıklamalı etiket
+                subprocess.run(["git", "tag", "-a", "-m", "fixture", tag[1:]], cwd=d, env=genv, check=True, capture_output=True)
+            elif tag:
                 subprocess.run(["git", "tag", tag], cwd=d, env=genv, check=True, capture_output=True)
 
 
 # İlerleme satırlarının süresi (`done (0.4s)`) zamanlamaya bağlıdır: karşılaştırmadan önce ` done` olarak normalleştirilir (100 ms eşiği dahil).
 DURATION_RE = re.compile(rb" done \((?:\d+\.\d+s|\d+m \d\ds)\)")
+# `noxc install` derleme süresi (`==> Built foo in 1.2s`).
+BUILT_RE = re.compile(rb"(==> Built \S+ in )(?:\d+\.\d+s|\d+m \d\ds|\d+ms|\d+s)")
 # `run` önbellek girdisinin adı derleyici ikilisinin damgasını içerir (iki ikilide doğası gereği farklı): `cache/run/obj/{hex}`.
 RUNCACHE_RE = re.compile(rb"cache/run/obj/[0-9a-f]{16}")
 
@@ -256,7 +269,7 @@ def run_one(binary, case):
         files = snapshot(tmp, tmp)
 
         def norm(b):
-            b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", DURATION_RE.sub(b" done", b))
+            b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", BUILT_RE.sub(rb"\1{dur}", DURATION_RE.sub(b" done", b)))
             return b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}

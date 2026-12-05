@@ -146,3 +146,107 @@ def fetch_to_cache(nox_home: str, repo: str, ref: str, require_signed_commit: bo
         except FsError as e3:
             raise FetchError("RenameAcrossMountPoints")
     return FetchResult(resolved, cache_dir)
+
+
+# Zig `EmbeddedRef`/`splitEmbeddedRef`: `repo@etiket` (`git@host:yol` içindeki ilk `@` SSH kullanıcısıdır; `https://`/`http://` bölünmez).
+class EmbeddedRef:
+    repo: str
+    ref: str
+    has_ref: bool
+
+    def __init__(self, repo: str, ref: str, has_ref: bool) -> None:
+        self.repo = repo
+        self.ref = ref
+        self.has_ref = has_ref
+
+
+def last_at(s: str) -> int:
+    i: int = len(s) - 1
+    while i >= 0:
+        if s[i] == "@":
+            return i
+        i = i - 1
+    return -1
+
+
+def split_embedded_ref(spec: str) -> EmbeddedRef:
+    whole: EmbeddedRef = EmbeddedRef(spec, "", False)
+    if spec.startswith("https://") or spec.startswith("http://"):
+        return whole
+    at: int = last_at(spec)
+    if at < 0:
+        return whole
+    if spec.startswith("git@") and at == 3:
+        return whole
+    repo: str = spec[0:at]
+    ref: str = spec[at + 1:len(spec)]
+    if len(repo) == 0 or len(ref) == 0:
+        return whole
+    if ref.find("/") >= 0 or ref.find(":") >= 0:
+        return whole
+    if repo.find("/") < 0 and repo.find(":") < 0:
+        return whole
+    return EmbeddedRef(repo, ref, True)
+
+
+# Zig `pickRemoteSha`: `git ls-remote` satırlarından soyulmuş etiket > dal > etiket; bulunamazsa "".
+def pick_remote_sha(out: str, ref: str) -> str:
+    head_sha: str = ""
+    tag_sha: str = ""
+    peeled_sha: str = ""
+    for raw in out.split("\n"):
+        line: str = raw.strip(" \t\r")
+        tab: int = line.find("\t")
+        if tab < 0:
+            continue
+        sha: str = line[0:tab]
+        name: str = line[tab + 1:len(line)]
+        if len(sha) != 40 or not is_all_hex(sha):
+            continue
+        if name.startswith("refs/heads/") and name[11:len(name)] == ref:
+            head_sha = sha
+        if name.startswith("refs/tags/"):
+            rest: str = name[10:len(name)]
+            if rest.endswith("^{}"):
+                if rest[0:len(rest) - 3] == ref:
+                    peeled_sha = sha
+            elif rest == ref:
+                tag_sha = sha
+    if peeled_sha != "":
+        return peeled_sha
+    if head_sha != "":
+        return head_sha
+    return tag_sha
+
+
+# Zig `resolveRemoteSha`: klonsuz uzak SHA (yalnızca atlama ipucu); tam SHA aynen, kısaltılmış SHA ya da her hata "".
+def resolve_remote_sha(repo: str, ref: str, allow_insecure: bool) -> str:
+    if len(ref) == 40 and is_all_hex(ref):
+        return ref
+    if len(ref) >= 7 and is_all_hex(ref):
+        return ""
+    try:
+        clone_url: str = resolve_clone_url(repo, allow_insecure)
+        out: str = run_git(["ls-remote", clone_url, "refs/heads/" + ref, "refs/tags/" + ref, "refs/tags/" + ref + "^{}"], "")
+        return pick_remote_sha(out, ref)
+    except FetchError as e:
+        return ""
+    return ""
+
+
+# Zig `resolveDefaultRef`: `git ls-remote --symref <url> HEAD` → `ref: refs/heads/<dal>`; bulunamazsa `DefaultRefNotFound`.
+def resolve_default_ref(repo: str, allow_insecure: bool) -> str:
+    clone_url: str = resolve_clone_url(repo, allow_insecure)
+    out: str = run_git(["ls-remote", "--symref", clone_url, "HEAD"], "")
+    prefix: str = "ref: refs/heads/"
+    start: int = out.find(prefix)
+    if start < 0:
+        raise FetchError("DefaultRefNotFound")
+    rest: str = out[start + len(prefix):len(out)]
+    end: int = -1
+    for i in range(len(rest)):
+        if end < 0 and (rest[i] == "\t" or rest[i] == "\r" or rest[i] == "\n"):
+            end = i
+    if end <= 0:
+        raise FetchError("DefaultRefNotFound")
+    return rest[0:end]

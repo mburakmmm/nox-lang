@@ -1240,14 +1240,30 @@ class PruneEntry:
         self.has_bin = False
 
 
-# Zig `run_cache.prune` (kuru çalıştırma `cache prune` 5.2'de).
+class RunPruneReport:
+    removed: int
+    freed_bytes: int
+    kept: int
+
+    def __init__(self) -> None:
+        self.removed = 0
+        self.freed_bytes = 0
+        self.kept = 0
+
+
 def prune_run_cache(env: Env, limits: CacheLimits, now_s: int) -> None:
+    prune_run_cache_report(env, limits, now_s, False)
+
+
+# Zig `run_cache.prune` (`dry_run`: hiçbir şey silinmez, yalnız rapor).
+def prune_run_cache_report(env: Env, limits: CacheLimits, now_s: int, dry_run: bool) -> RunPruneReport:
+    rep: RunPruneReport = RunPruneReport()
     obj_path: str = env.nox_home + "/cache/run/obj"
     names: list[str] = []
     try:
         names = nox.fs.read_dir(obj_path)
     except FsError as e:
-        return
+        return rep
     entries: list[PruneEntry] = []
     for n in names:
         d: str = obj_path + "/" + n
@@ -1310,17 +1326,24 @@ def prune_run_cache(env: Env, limits: CacheLimits, now_s: int) -> None:
             doomed[idx] = True
             total = total - entries[idx].nbytes
     for k in range(len(entries)):
-        if doomed[k]:
+        if not doomed[k]:
+            rep.kept = rep.kept + 1
+            continue
+        rep.removed = rep.removed + 1
+        rep.freed_bytes = rep.freed_bytes + entries[k].nbytes
+        if not dry_run:
             try:
                 nox.fs.remove_dir_all(obj_path + "/" + entries[k].name)
             except FsError as e5:
                 pass
+    if dry_run:
+        return rep
     paths_dir: str = env.nox_home + "/cache/run/paths"
     pnames: list[str] = []
     try:
         pnames = nox.fs.read_dir(paths_dir)
     except FsError as e6:
-        return
+        return rep
     for pn in pnames:
         pp: str = paths_dir + "/" + pn
         if nox.fs.is_dir(pp):
@@ -1335,6 +1358,7 @@ def prune_run_cache(env: Env, limits: CacheLimits, now_s: int) -> None:
                 nox.fs.remove_file(pp)
             except FsError as e8:
                 pass
+    return rep
 
 
 # ---- `noxc run` ----

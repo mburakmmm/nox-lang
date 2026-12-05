@@ -10,6 +10,7 @@ import compile
 import build
 import tools
 import hostabi
+import pkg
 from compile import Env
 from nox.os import OsError
 
@@ -357,6 +358,31 @@ def run_cli() -> None:
         return
     if sub == "init":
         tools.cmd_init(rest)
+        return
+    if sub == "search" or sub == "add" or sub == "delete" or sub == "fetch" or sub == "update" or sub == "install" or sub == "uninstall" or sub == "list" or sub == "refresh" or sub == "cache":
+        penv: Env = Env()
+        penv.deny_capabilities = cli.deny_capabilities
+        penv.progress_live = detect_live_progress()
+        if sub == "search":
+            pkg.cmd_search(penv, rest)
+        elif sub == "add":
+            pkg.cmd_add(penv, rest)
+        elif sub == "delete":
+            pkg.cmd_delete(penv, rest)
+        elif sub == "fetch":
+            pkg.cmd_fetch(penv, rest)
+        elif sub == "update":
+            pkg.cmd_update(penv, rest)
+        elif sub == "install":
+            pkg.cmd_install(penv, rest)
+        elif sub == "uninstall":
+            pkg.cmd_uninstall(penv, rest)
+        elif sub == "list":
+            pkg.cmd_list(penv)
+        elif sub == "refresh":
+            pkg.cmd_refresh(penv, rest)
+        else:
+            pkg.cmd_cache(penv, rest)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")

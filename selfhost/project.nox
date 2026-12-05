@@ -442,3 +442,157 @@ def save_lockfile(dir_path: str, lf: Lockfile) -> None:
         nox.fs.write_string(dir_path + "/nox.lock", lockfile_json(lf))
     except FsError as e:
         raise ManifestError("AccessDenied")
+
+
+def json_opt(has: bool, s: str) -> str:
+    if has:
+        return json_string(s)
+    return "null"
+
+
+# Zig `saveManifest`: `Stringify(Manifest, indent_2)` (alan sırası name, entry, bin, requires, source; sonda satır sonu yok).
+def manifest_json(m: Manifest) -> str:
+    out: str = "{\n  \"name\": " + json_string(m.name) + ",\n  \"entry\": " + json_string(m.entry) + ",\n  \"bin\": "
+    if m.has_bin:
+        out = out + "{\n    \"name\": " + json_string(m.bin_name) + ",\n    \"path\": " + json_string(m.bin_path) + "\n  }"
+    else:
+        out = out + "null"
+    out = out + ",\n  \"requires\": "
+    if len(m.requires) == 0:
+        out = out + "[]"
+    else:
+        out = out + "[\n"
+        for i in range(len(m.requires)):
+            r: Requirement = m.requires[i]
+            out = out + "    {\n      \"alias\": " + json_string(r.alias) + ",\n      \"repo\": " + json_string(r.repo) + ",\n      \"ref\": " + json_string(r.ref) + ",\n      \"require_signed_commit\": "
+            if r.require_signed_commit:
+                out = out + "true"
+            else:
+                out = out + "false"
+            out = out + "\n    }"
+            if i + 1 < len(m.requires):
+                out = out + ","
+            out = out + "\n"
+        out = out + "  ]"
+    return out + ",\n  \"source\": " + json_opt(m.has_source, m.source) + "\n}"
+
+
+def save_manifest(dir_path: str, m: Manifest) -> None:
+    try:
+        nox.fs.write_string(dir_path + "/nox.json", manifest_json(m))
+    except FsError as e:
+        raise ManifestError("AccessDenied")
+
+
+# ---- Global kurulu paket kaydı (Zig `InstalledPackage`/`InstalledRegistry`, `{nox_home}/pkg/installed.json`) ----
+class InstalledPackage:
+    command_name: str
+    repo: str
+    ref: str
+    resolved_sha: str
+    bin_path: str
+    installed_at: str
+    compiler_version: str
+
+    def __init__(self, command_name: str, repo: str, ref: str, resolved_sha: str, bin_path: str, installed_at: str, compiler_version: str) -> None:
+        self.command_name = command_name
+        self.repo = repo
+        self.ref = ref
+        self.resolved_sha = resolved_sha
+        self.bin_path = bin_path
+        self.installed_at = installed_at
+        self.compiler_version = compiler_version
+
+
+INSTALLED_FIELDS: list[str] = ["command_name", "repo", "ref", "resolved_sha", "bin_path", "installed_at", "compiler_version"]
+
+
+# `parseFromSlice(InstalledRegistry, .{ .ignore_unknown_fields = true })`: `compiler_version` dışındaki alanlar zorunlu.
+def parse_installed(text: str) -> list[InstalledPackage]:
+    err: str = "InvalidInstalledRegistry"
+    root: JsonValue = parse_json(text, err)
+    if not nox.json.is_object(root):
+        raise ManifestError(err)
+    out: list[InstalledPackage] = []
+    seen: list[str] = []
+    for i in range(nox.json.object_len(root)):
+        k: str = nox.json.object_key(root, i)
+        v: JsonValue = nox.json.object_value(root, i)
+        if k == "packages":
+            check_dup(seen, k, err)
+            if not nox.json.is_array(v):
+                raise ManifestError(err)
+            pk: list[InstalledPackage] = []
+            for j in range(nox.json.array_len(v)):
+                e: JsonValue = nox.json.array_get(v, j)
+                if not nox.json.is_object(e):
+                    raise ManifestError(err)
+                pseen: list[str] = []
+                vals: list[str] = ["", "", "", "", "", "", ""]
+                has: list[bool] = [False, False, False, False, False, False, True]
+                for q in range(nox.json.object_len(e)):
+                    pkey: str = nox.json.object_key(e, q)
+                    for w in range(7):
+                        if pkey == INSTALLED_FIELDS[w]:
+                            check_dup(pseen, pkey, err)
+                            vals[w] = req_str(nox.json.object_value(e, q), err)
+                            has[w] = True
+                for w2 in range(7):
+                    if not has[w2]:
+                        raise ManifestError(err)
+                pk.append(InstalledPackage(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]))
+            out = pk
+    return out
+
+
+# Zig `loadInstalledRegistry`: dosya yoksa boş kayıt.
+def load_installed(nox_home: str) -> list[InstalledPackage]:
+    path: str = nox_home + "/pkg/installed.json"
+    if not nox.fs.exists(path):
+        return []
+    return parse_installed(read_limited(path))
+
+
+# Zig `saveInstalledRegistry` (`Stringify(indent_2)`, sonda satır sonu yok).
+def installed_json(pk: list[InstalledPackage]) -> str:
+    if len(pk) == 0:
+        return "{\n  \"packages\": []\n}"
+    out: str = "{\n  \"packages\": [\n"
+    for i in range(len(pk)):
+        p: InstalledPackage = pk[i]
+        vals: list[str] = [p.command_name, p.repo, p.ref, p.resolved_sha, p.bin_path, p.installed_at, p.compiler_version]
+        out = out + "    {\n"
+        for w in range(7):
+            out = out + "      \"" + INSTALLED_FIELDS[w] + "\": " + json_string(vals[w])
+            if w < 6:
+                out = out + ","
+            out = out + "\n"
+        out = out + "    }"
+        if i + 1 < len(pk):
+            out = out + ","
+        out = out + "\n"
+    return out + "  ]\n}"
+
+
+def save_installed(nox_home: str, pk: list[InstalledPackage]) -> None:
+    try:
+        nox.fs.write_string(nox_home + "/pkg/installed.json", installed_json(pk))
+    except FsError as e:
+        raise ManifestError("FileNotFound")
+
+
+def find_installed(pk: list[InstalledPackage], command_name: str) -> int:
+    for i in range(len(pk)):
+        if pk[i].command_name == command_name:
+            return i
+    return -1
+
+
+# Zig `upsertInstalled`: aynı adlı girdi çıkarılır, yenisi sona eklenir.
+def upsert_installed(pk: list[InstalledPackage], entry: InstalledPackage) -> list[InstalledPackage]:
+    out: list[InstalledPackage] = []
+    for p in pk:
+        if p.command_name != entry.command_name:
+            out.append(p)
+    out.append(entry)
+    return out

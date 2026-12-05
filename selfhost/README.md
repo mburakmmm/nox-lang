@@ -58,4 +58,6 @@ Araç komutları (5.1d-1): `tools.nox` elle yazılmıştır (`explain`/`fmt`/`in
 
 Host ABI (5.1d-2): `hostabi.nox` elle yazılmıştır — Zig `host_adapt.zig` (sınıf/async adaptör sentezi) + `public_api.zig` (`--export-*`/`--specialize`, `public-api`, `expand --json/--public-api/--host-abi`) portu; AST'den bağımsız özetler `hostast.nox` (`hostast.nox.in` + `gen_selfhost_parser.py`). Çok modüllü sıra Zig `StringHashMap` yinelemesini (`zig_map_order`, Wyhash tohum 0) birebir taklit eder; kod üretici hataları `!` önekiyle Zig iletisini taşır.
 
+Paket komutları (5.2a): `pkg.nox` elle yazılmıştır — `search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache prune` (Zig `main.zig` + `pkg/index.zig`/`install.zig`/`cache_prune.zig`); manifest ve `installed.json` yazımı `project.nox`, uzak ref çözümü `fetch.nox`. `install` derlemesi `clio.set_catch(True)` ile `BuildAbort`u yakalar (Zig `buildOne` hata döndürür).
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

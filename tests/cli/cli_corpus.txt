@@ -386,3 +386,120 @@ expand --host-abi {repo}/tests/compat/host_abi/public/lib.nox
 @tree=tests/cli/lowlevel build --emit-obj {tmp}/ternary.nox
 @tree=tests/cli/lowlevel run {tmp}/rejected_lowlevel_escape.nox
 @tree=tests/cli/lowlevel run {tmp}/print_str.nox
+# --- 5.2a paket komutları (search/add/delete/fetch/update/install/uninstall/list/refresh/cache) ---
+search
+@tree=tests/cli/pkg/idx search {tmp}/index.json nox
+@tree=tests/cli/pkg/idx search {tmp}/index.json web
+@tree=tests/cli/pkg/idx search {tmp}/index.json tui
+@tree=tests/cli/pkg/idx search {tmp}/index.json zzz
+@tree=tests/cli/pkg/idx search {tmp}/index.json ""
+@tree=tests/cli/pkg/idx search {tmp}/empty.json x
+@tree=tests/cli/pkg/idx NOX_INDEX_URL={tmp}/index.json search plain
+@tree=tests/cli/pkg/idx NOX_INDEX_URL={tmp}/index.json search
+search {tmp}/missing.json x
+@tree=tests/cli/pkg/idx search {tmp} x
+@tree=tests/cli/pkg/idx search {tmp}/bad_dup.json x
+@tree=tests/cli/pkg/idx search {tmp}/bad_type.json x
+@tree=tests/cli/pkg/idx search {tmp}/bad_missing.json x
+@tree=tests/cli/pkg/idx search {tmp}/bad_root.json x
+@tree=tests/cli/pkg/idx search {tmp}/bad_null.json x
+@tree=tests/cli/pkg/idx search {tmp}/bad_syntax.json x
+search http://127.0.0.1:1/index.json x
+search ftp://127.0.0.1:1/index.json x
+NOX_INDEX_URL=http://127.0.0.1:1/index.json search x
+NOX_ALLOW_INSECURE_TRANSPORT=1 search http://127.0.0.1:1/index.json x
+search https://127.0.0.1:1/index.json x
+add
+add x --ref
+add x y --ref
+add dep9 {tmp}/dep1 --ref main
+@tree=tests/cli/pkg/proj_bad add dep9 {tmp}/dep1 --ref main
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj add dep9 {tmp}/dep1
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj add dep1 {tmp}/dep1 --ref v1
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj add nox {tmp}/dep1 --ref main
+@tree=tests/cli/pkg/proj add gone {tmp}/nothere
+@tree=tests/cli/pkg/proj_empty add d {tmp}/x --ref "a\"b"
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/idx @tree=tests/cli/pkg/proj_empty NOX_INDEX_URL={tmp}/index.json add webkit
+@tree=tests/cli/pkg/idx @tree=tests/cli/pkg/proj_empty NOX_INDEX_URL={tmp}/index.json add nyx --ref v3
+@tree=tests/cli/pkg/idx @tree=tests/cli/pkg/proj_empty NOX_INDEX_URL={tmp}/index.json add missing
+@tree=tests/cli/pkg/proj_empty NOX_INDEX_URL={tmp}/nope.json add missing
+@tree=tests/cli/pkg/proj_empty NOX_INDEX_URL=http://127.0.0.1:1/i.json add missing
+delete
+delete dep1
+@tree=tests/cli/pkg/proj delete nope
+@tree=tests/cli/pkg/proj delete web
+@tree=tests/cli/pkg/proj_one delete dep1
+@tree=tests/cli/pkg/proj_empty delete dep1
+@tree=tests/cli/pkg/proj_bad delete dep1
+@tree=tests/cli/pkg/proj_badlock delete dep1
+fetch
+update
+@tree=tests/cli/pkg/proj_empty fetch
+@tree=tests/cli/pkg/proj_empty update
+@tree=tests/cli/pkg/proj_bad fetch
+@tree=tests/cli/pkg/proj_badlock fetch
+@tree=tests/cli/pkg/proj_badlock update
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_branch fetch
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_branch update
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_locked fetch
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_locked update
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_badref fetch
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/fetch/proj_signed fetch
+@tree=tests/cli/fetch/proj_insecure fetch
+@gitrepo=dep1:tests/cli/fetch/dep1:v1 @tree=tests/cli/pkg/proj_two fetch
+@gitrepo=dep1:tests/cli/fetch/dep1:v1 @tree=tests/cli/pkg/proj_two update
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj_stale fetch
+@gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj_stale update
+@tree=tests/cli/pkg/proj_cached NOX_HOME={tmp}/nh fetch
+@pty @gitrepo=dep1:tests/cli/fetch/dep1 @tree=tests/cli/pkg/proj_stale update
+install
+install --ref
+install x --ref
+@tree=tests/cli/pkg/idx NOX_INDEX_URL={tmp}/index.json install missing
+NOX_INDEX_URL={tmp}/nope.json install missing
+@gitrepo=tool1:tests/cli/pkg/tool1 NOX_HOME={tmp}/nh install {tmp}/tool1
+@gitrepo=tool1:tests/cli/pkg/tool1:v1 NOX_HOME={tmp}/nh install {tmp}/tool1@v1
+@gitrepo=tool1:tests/cli/pkg/tool1:v1 NOX_HOME={tmp}/nh install {tmp}/tool1@v1 --ref main --force
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/idx NOX_HOME={tmp}/nh NOX_INDEX_URL={tmp}/index.json install tool1
+@gitrepo=tool1:tests/cli/pkg/tool1 NOX_HOME={tmp}/nh PATH={tmp}/nh/bin:/usr/bin:/bin install {tmp}/tool1
+@gitrepo=tool:tests/cli/pkg/toolbad NOX_HOME={tmp}/nh install {tmp}/tool
+@gitrepo=tool:tests/cli/pkg/toolnobin NOX_HOME={tmp}/nh install {tmp}/tool
+@gitrepo=dep1:tests/cli/fetch/dep1 NOX_HOME={tmp}/nh install {tmp}/dep1 --ref nosuch
+NOX_HOME={tmp}/nh install {tmp}/nothere
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_stale NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_oldver NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_nover NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_oldver NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main --force
+@tree=tests/cli/pkg/home_bad NOX_HOME={tmp}/nh install {tmp}/nothere --ref main
+list
+@tree=tests/cli/pkg/home_list NOX_HOME={tmp}/nh list
+@tree=tests/cli/pkg/home_bad NOX_HOME={tmp}/nh list
+uninstall
+uninstall tool1
+@tree=tests/cli/pkg/home_list NOX_HOME={tmp}/nh uninstall tool1
+@tree=tests/cli/pkg/home_list NOX_HOME={tmp}/nh uninstall other
+@tree=tests/cli/pkg/home_list NOX_HOME={tmp}/nh uninstall nope
+@tree=tests/cli/pkg/home_bad NOX_HOME={tmp}/nh uninstall x
+refresh
+refresh nope
+@tree=tests/cli/pkg/home_bad NOX_HOME={tmp}/nh refresh
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_stale NOX_HOME={tmp}/nh refresh
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_stale NOX_HOME={tmp}/nh refresh tool1
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_oldver NOX_HOME={tmp}/nh refresh --force
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_fail NOX_HOME={tmp}/nh refresh
+@tree=tests/cli/pkg/home_fail NOX_HOME={tmp}/nh refresh gone
+cache
+cache list
+cache prune --bogus
+cache prune
+cache prune --dry-run
+@tree=tests/cli/pkg/home_cache NOX_HOME={tmp}/nh cache prune --all --dry-run
+@tree=tests/cli/pkg/home_cache NOX_HOME={tmp}/nh cache prune --all
+@tree=tests/cli/pkg/home_keep NOX_HOME={tmp}/nh cache prune
+@tree=tests/cli/pkg/home_keep NOX_HOME={tmp}/nh cache prune --dry-run
+@tree=tests/cli/pkg/home_keep NOX_HOME={tmp}/nh NOX_RUN_CACHE_MAX_MB=0 cache prune
+@tree=tests/cli/pkg/home_bad NOX_HOME={tmp}/nh cache prune
+@gitrepo=dt:tests/cli/fetch/dep1::trunk @tree=tests/cli/pkg/proj_empty add dt {tmp}/dt
+NOX_HOME={tmp}/nh install https://127.0.0.1:1/x@v1
+@gitrepo=tool1:tests/cli/pkg/tool1:^v1 @tree=tests/cli/pkg/home_tag NOX_HOME={tmp}/nh install {tmp}/tool1 --ref v1
+@gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_prune NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main --force
