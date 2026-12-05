@@ -116,6 +116,19 @@ MUTANTS = [
     ("cg-hf-refcount", "codegen.nox", "        fl = fl | 2\n", "        fl = fl | 0\n"),
     ("cg-hf-ctx-rt", "codegen.nox", '    if cm:\n        load_l(cg, "%rt", "%ctx")', '    if False:\n        load_l(cg, "%rt", "%ctx")'),
     ("cg-hf-release", "codegen.nox", '        release_value_if_set(cg, clo, TI(QT_L, HK_CLOSURE))\n', '        pass\n'),
+    # 5.1d-1: `-v/--dump` sahiplik raporu + AST dökümü (codegen.nox), explain/fmt/init/test (tools.nox)
+    ("cg-ow-memo", "codegen.nox", "        w.memo[mk] = 2\n", "        w.memo[mk] = 1\n"),
+    ("cg-ow-param-free", "codegen.nox", '        b.frees.append("end of scope")\n        ow_add_binding(s, b)\n', '        ow_add_binding(s, b)\n'),
+    ("cg-ow-ext-retains", "codegen.nox", "            retained = i < len(arr) and arr[i]\n", "            retained = True\n"),
+    ("cg-ad-float-small", "codegen.nox", 'return sign + "0." + ("0" * (0 - point)) + digits', 'return sign + "0." + digits'),
+    ("tl-test-skipdir", "tools.nox", "            if not build.should_skip_dir(n):\n", "            if True:\n"),
+    ("tl-test-pathq", "tools.nox", "        return path.find(query) >= 0\n", "        return False\n"),
+    ("tl-test-catch", "tools.nox", "        clio.set_catch(True)\n        ts2", "        clio.set_catch(False)\n        ts2"),
+    ("tl-test-filter-walk", "tools.nox", "    if len(sels) == 0 or (len(filters) > 0 and not walked and len(files) == 0):\n", "    if len(sels) == 0:\n"),
+    ("tl-fmt-stdout", "tools.nox", "        if arg == \"--stdout\":\n            to_stdout = True\n", "        if arg == \"--stdout\":\n            to_stdout = False\n"),
+    ("tl-init-exists", "tools.nox", "    if nox.fs.exists(manifest_path):\n", "    if False:\n"),
+    ("tl-explain-path", "tools.nox", '.replace("<file>", path_arg)', '.replace("<file>", "<file>")'),
+    ("cl-catch-exit", "clio.nox", '        raise BuildAbort("BuildFailed")\n', '        nox.os.exit(1)\n'),
     # 5.1a-3: paket getirme dalı
     ("fe-insecure", "fetch.nox", 'raise FetchError("InsecureRepoSchemeRejected")', 'raise FetchError("UnsupportedRepoScheme")'),
     ("fe-unsupported", "fetch.nox", '        raise FetchError("UnsupportedRepoScheme")\n', '        raise FetchError("GitCommandFailed")\n'),
@@ -171,6 +184,7 @@ PREFER = {
     "build.nox": "build,run,file", "buildopts.nox": "build,run,file", "codegen.nox": "build,run,file",
     "compile.nox": "check,build,run,file", "typecheck.nox": "check,build", "syntax_report.nox": "check,build",
     "fetch.nox": "check", "project.nox": "check", "progress.nox": "check",
+    "tools.nox": "explain,fmt,init,test", "clio.nox": "test,build",
 }
 
 

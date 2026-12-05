@@ -13,7 +13,7 @@ from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_by
 from types import sym_intern_list
 from typecheck import Ck, Map2, ck_current, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
-from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes
+from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, float_from_bits
 
 # QBE tipleri (`abi.QbeType` alt kümesi): yok / w / l / d.
 QT_NONE: int = 0
@@ -23750,6 +23750,1290 @@ def cg_explain(cg: Cg, body: int, user_len: int) -> int:
     cg.out = out
     return 0
 
+# ---- Aşama 5.1d: `--dump/-v` (Zig `ownership/analysis.zig` + `parser/ast_dump.zig`): birleşik modülün sahiplik raporu ve kısa AST dökümü ----
+OPT_NONE_X: int = -4611686018427387904
+UNARY_NAMES: list[str] = ["neg", "not_", "invert"]
+BINARY_NAMES: list[str] = ["add", "sub", "mul", "div", "floordiv", "mod", "pow", "eq", "ne", "lt", "le", "gt", "ge", "and_", "or_", "bit_and", "bit_or", "bit_xor", "shl", "shr", "in_", "not_in"]
+
+# Dilimdeki i. dize (`slice(str)`: `a.l`de çift).
+def lstr(cg: Cg, sl_node: int, off: int, i: int) -> str:
+    a: Ast = cg.a
+    s: int = a.n[sl_node + off]
+    return sym_str(cg, sym_of(cg.ck, a, pk(a.l[s + i * 2], a.l[s + i * 2 + 1])))
+
+def opt_str_none(cg: Cg, node: int, off: int) -> bool:
+    return cg.a.n[node + off] == OPT_NONE_X
+
+def kind_of(cg: Cg, st: int) -> int:
+    return cg.a.n[st + {{O:Stmt.kind}}]
+
+# Zig `{d}` (f64): Nox `str(float)` en kısa gidiş-dönüş basamaklarını verir; üssüz ondalık gösterime çevrilir (`1` / `0.00000015` / `-0` / `nan` / `inf`).
+def zig_dec_float(bits: int) -> str:
+    s: str = str(float_from_bits(bits))
+    if s == "nan" or s == "-nan":
+        return "nan"
+    if s == "inf":
+        return "inf"
+    if s == "-inf":
+        return "-inf"
+    neg: bool = s.startswith("-")
+    if neg:
+        s = s[1:len(s)]
+    ex: int = 0
+    ep: int = s.find("e")
+    if ep >= 0:
+        ex = int(s[ep + 1:len(s)])
+        s = s[0:ep]
+    dp: int = s.find(".")
+    ip: str = s
+    fp: str = ""
+    if dp >= 0:
+        ip = s[0:dp]
+        fp = s[dp + 1:len(s)]
+    digits: str = ip + fp
+    point: int = len(ip) + ex
+    while len(digits) > 0 and digits[0] == "0":
+        digits = digits[1:len(digits)]
+        point = point - 1
+    while len(digits) > 0 and digits[len(digits) - 1] == "0":
+        digits = digits[0:len(digits) - 1]
+    sign: str = ""
+    if neg:
+        sign = "-"
+    if digits == "":
+        return sign + "0"
+    if point <= 0:
+        return sign + "0." + ("0" * (0 - point)) + digits
+    if point >= len(digits):
+        return sign + digits + ("0" * (point - len(digits)))
+    return sign + digits[0:point] + "." + digits[point:len(digits)]
+
+# -- kısa AST dökümü (`ast_dump.zig`) --
+def ad_indent(o: list[str], depth: int) -> None:
+    o.append("  " * depth)
+
+def ad_type(cg: Cg, o: list[str], te: int) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[te]
+    if tag == {{T:TypeExpr.simple}}:
+        o.append(ast_name(cg, te, 1))
+    elif tag == {{T:TypeExpr.generic}}:
+        g: int = a.n[te + 1]
+        o.append(ast_name(cg, g, {{O:Generic.name}}) + "[")
+        gs: int = sl_at(a, g, {{O:Generic.args}})
+        for i in range(pky(gs)):
+            if i != 0:
+                o.append(", ")
+            ad_type(cg, o, stmt_at(a, gs, i))
+        o.append("]")
+    elif tag == {{T:TypeExpr.func_type}}:
+        ft: int = a.n[te + 1]
+        o.append("(")
+        ps: int = sl_at(a, ft, {{O:FuncTypeExpr.params}})
+        for i in range(pky(ps)):
+            if i != 0:
+                o.append(", ")
+            ad_type(cg, o, stmt_at(a, ps, i))
+        o.append(") -> ")
+        ad_type(cg, o, a.n[ft + {{O:FuncTypeExpr.return_type}}])
+    elif tag == {{T:TypeExpr.optional}}:
+        ad_type(cg, o, a.n[te + 1])
+        o.append(" | None")
+    else:
+        n: int = a.n[te + 2]
+        for i in range(n):
+            if i != 0:
+                o.append(".")
+            o.append(lstr(cg, te, 1, i))
+
+def ad_call(cg: Cg, o: list[str], c: int) -> None:
+    a: Ast = cg.a
+    o.append("(call ")
+    ad_expr(cg, o, a.n[c + {{O:Call.callee}}])
+    args: int = sl_at(a, c, {{O:Call.args}})
+    for i in range(pky(args)):
+        o.append(" ")
+        ad_expr(cg, o, stmt_at(a, args, i))
+    o.append(")")
+
+def ad_clauses(cg: Cg, o: list[str], cls: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        o.append(" ")
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            fc: int = a.n[cl + 1]
+            o.append("(for " + ast_name(cg, fc, {{O:CompForClause.var_name}}) + " ")
+            ad_expr(cg, o, a.n[fc + {{O:CompForClause.iterable}}])
+            o.append(")")
+        else:
+            o.append("(if ")
+            ad_expr(cg, o, a.n[cl + 1])
+            o.append(")")
+
+def ad_expr_list(cg: Cg, o: list[str], head: str, e: int) -> None:
+    a: Ast = cg.a
+    o.append(head)
+    s: int = a.n[e + 1]
+    for i in range(a.n[e + 2]):
+        o.append(" ")
+        ad_expr(cg, o, a.l[s + i])
+    o.append(")")
+
+def ad_opt_expr(cg: Cg, o: list[str], v: int) -> None:
+    if v < 0:
+        o.append("_")
+    else:
+        ad_expr(cg, o, v)
+
+def ad_expr(cg: Cg, o: list[str], e: int) -> None:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}}:
+        o.append("(int_lit " + str(a.n[e + 1]) + ")")
+    elif tag == {{T:Expr.float_lit}}:
+        o.append("(float_lit " + zig_dec_float(a.n[e + 1]) + ")")
+    elif tag == {{T:Expr.bool_lit}}:
+        if a.n[e + 1] != 0:
+            o.append("(bool_lit true)")
+        else:
+            o.append("(bool_lit false)")
+    elif tag == {{T:Expr.string_lit}}:
+        o.append("(string_lit \"" + ast_name(cg, e, 1) + "\")")
+    elif tag == {{T:Expr.bytes_lit}}:
+        o.append("(bytes_lit \"" + ast_name(cg, e, 1) + "\")")
+    elif tag == {{T:Expr.none_lit}}:
+        o.append("(none_lit)")
+    elif tag == {{T:Expr.identifier}}:
+        o.append("(identifier " + ast_name(cg, e, 1) + ")")
+    elif tag == {{T:Expr.unary}}:
+        u: int = a.n[e + 1]
+        o.append("(unary " + UNARY_NAMES[a.n[u + {{O:Unary.op}}]] + " ")
+        ad_expr(cg, o, a.n[u + {{O:Unary.operand}}])
+        o.append(")")
+    elif tag == {{T:Expr.kwarg}}:
+        k: int = a.n[e + 1]
+        o.append("(kwarg " + ast_name(cg, k, {{O:Kwarg.name}}) + " ")
+        ad_expr(cg, o, a.n[k + {{O:Kwarg.value}}])
+        o.append(")")
+    elif tag == {{T:Expr.ternary}}:
+        t: int = a.n[e + 1]
+        o.append("(ternary ")
+        ad_expr(cg, o, a.n[t + {{O:Ternary.cond}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[t + {{O:Ternary.then_expr}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[t + {{O:Ternary.else_expr}}])
+        o.append(")")
+    elif tag == {{T:Expr.binary}}:
+        b: int = a.n[e + 1]
+        o.append("(binary " + BINARY_NAMES[a.n[b + {{O:Binary.op}}]] + " ")
+        ad_expr(cg, o, a.n[b + {{O:Binary.left}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[b + {{O:Binary.right}}])
+        o.append(")")
+    elif tag == {{T:Expr.call}}:
+        ad_call(cg, o, a.n[e + 1])
+    elif tag == {{T:Expr.attribute}}:
+        at_: int = a.n[e + 1]
+        o.append("(attribute ")
+        ad_expr(cg, o, a.n[at_ + {{O:Attribute.obj}}])
+        o.append(" " + ast_name(cg, at_, {{O:Attribute.attr}}) + ")")
+    elif tag == {{T:Expr.list_comp}}:
+        lc: int = a.n[e + 1]
+        o.append("(list_comp ")
+        ad_expr(cg, o, a.n[lc + {{O:ListComp.elem}}])
+        ad_clauses(cg, o, sl_at(a, lc, {{O:ListComp.clauses}}))
+        o.append(")")
+    elif tag == {{T:Expr.dict_comp}}:
+        dc: int = a.n[e + 1]
+        o.append("(dict_comp ")
+        ad_expr(cg, o, a.n[dc + {{O:DictComp.key}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[dc + {{O:DictComp.value}}])
+        ad_clauses(cg, o, sl_at(a, dc, {{O:DictComp.clauses}}))
+        o.append(")")
+    elif tag == {{T:Expr.lambda}}:
+        lm: int = a.n[e + 1]
+        o.append("(lambda")
+        for i in range(a.n[lm + {{O:Lambda.params}} + 1]):
+            o.append(" " + lstr(cg, lm, {{O:Lambda.params}}, i))
+        o.append(" ")
+        ad_expr(cg, o, a.n[lm + {{O:Lambda.body}}])
+        o.append(")")
+    elif tag == {{T:Expr.slice}}:
+        sl: int = a.n[e + 1]
+        o.append("(slice ")
+        ad_expr(cg, o, a.n[sl + {{O:Slice.obj}}])
+        o.append(" ")
+        ad_opt_expr(cg, o, a.n[sl + {{O:Slice.lo}}])
+        o.append(" ")
+        ad_opt_expr(cg, o, a.n[sl + {{O:Slice.hi}}])
+        o.append(" ")
+        ad_opt_expr(cg, o, a.n[sl + {{O:Slice.step}}])
+        o.append(")")
+    elif tag == {{T:Expr.index}}:
+        ix: int = a.n[e + 1]
+        o.append("(index ")
+        ad_expr(cg, o, a.n[ix + {{O:Index.obj}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[ix + {{O:Index.index}}])
+        o.append(")")
+    elif tag == {{T:Expr.list_lit}}:
+        ad_expr_list(cg, o, "(list", e)
+    elif tag == {{T:Expr.tuple_lit}}:
+        ad_expr_list(cg, o, "(tuple", e)
+    elif tag == {{T:Expr.dict_lit}}:
+        o.append("(dict")
+        s: int = a.n[e + 1]
+        for i in range(a.n[e + 2]):
+            dp: int = a.l[s + i]
+            o.append(" (")
+            ad_expr(cg, o, a.n[dp + {{O:DictPair.key}}])
+            o.append(" ")
+            ad_expr(cg, o, a.n[dp + {{O:DictPair.value}}])
+            o.append(")")
+        o.append(")")
+    elif tag == {{T:Expr.await_expr}}:
+        o.append("(await ")
+        ad_expr(cg, o, a.n[e + 1])
+        o.append(")")
+    elif tag == {{T:Expr.spawn_expr}}:
+        o.append("(spawn ")
+        ad_expr(cg, o, a.n[e + 1])
+        o.append(")")
+    else:
+        g: int = a.n[e + 1]
+        o.append("(generic_construct " + ast_name(cg, g, {{O:GenericConstruct.name}}) + "[")
+        tas: int = sl_at(a, g, {{O:GenericConstruct.type_args}})
+        for i in range(pky(tas)):
+            if i != 0:
+                o.append(", ")
+            ad_type(cg, o, stmt_at(a, tas, i))
+        o.append("]")
+        gargs: int = sl_at(a, g, {{O:GenericConstruct.args}})
+        for i in range(pky(gargs)):
+            o.append(" ")
+            ad_expr(cg, o, stmt_at(a, gargs, i))
+        o.append(")")
+
+def ad_body(cg: Cg, o: list[str], body: int, depth: int) -> None:
+    for i in range(pky(body)):
+        ad_stmt(cg, o, stmt_at(cg.a, body, i), depth)
+
+def ad_params(cg: Cg, o: list[str], ps: int, sep: str) -> None:
+    a: Ast = cg.a
+    for i in range(pky(ps)):
+        p: int = stmt_at(a, ps, i)
+        if i != 0:
+            o.append(sep)
+        o.append(ast_name(cg, p, {{O:Param.name}}) + ":")
+        ad_type(cg, o, a.n[p + {{O:Param.type_expr}}])
+
+def ad_funcdef(cg: Cg, o: list[str], fd: int, depth: int) -> None:
+    a: Ast = cg.a
+    ad_indent(o, depth)
+    if a.n[fd + {{O:FuncDef.is_async}}] != 0:
+        o.append("(async-def ")
+    else:
+        o.append("(def ")
+    o.append(ast_name(cg, fd, {{O:FuncDef.name}}))
+    ntp: int = a.n[fd + {{O:FuncDef.type_params}} + 1]
+    if ntp > 0:
+        o.append("[")
+        for i in range(ntp):
+            if i != 0:
+                o.append(" ")
+            o.append(lstr(cg, fd, {{O:FuncDef.type_params}}, i))
+        o.append("]")
+    o.append(" (")
+    ad_params(cg, o, sl_at(a, fd, {{O:FuncDef.params}}), " ")
+    o.append(") ")
+    ad_type(cg, o, a.n[fd + {{O:FuncDef.return_type}}])
+    o.append("\n")
+    ad_body(cg, o, sl_at(a, fd, {{O:FuncDef.body}}), depth + 1)
+    ad_indent(o, depth)
+    o.append(")\n")
+
+def ad_opt_body(cg: Cg, node: int, off: int) -> int:
+    if cg.a.n[node + off] == OPT_NONE_X:
+        return -1
+    return sl_at(cg.a, node, off)
+
+def ad_stmt(cg: Cg, o: list[str], st: int, depth: int) -> None:
+    a: Ast = cg.a
+    kn: int = kind_of(cg, st)
+    tag: int = a.n[kn]
+    p: int = a.n[kn + 1]
+    if tag == {{T:StmtKind.func_def}}:
+        ad_funcdef(cg, o, p, depth)
+        return
+    ad_indent(o, depth)
+    if tag == {{T:StmtKind.expr_stmt}}:
+        o.append("(expr_stmt ")
+        ad_expr(cg, o, p)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.var_decl}}:
+        o.append("(var_decl " + ast_name(cg, p, {{O:VarDecl.name}}) + " ")
+        ad_type(cg, o, a.n[p + {{O:VarDecl.type_expr}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[p + {{O:VarDecl.value}}])
+        o.append(")\n")
+    elif tag == {{T:StmtKind.assign}}:
+        o.append("(assign ")
+        ad_expr(cg, o, a.n[p + {{O:Assign.target}}])
+        o.append(" ")
+        ad_expr(cg, o, a.n[p + {{O:Assign.value}}])
+        o.append(")\n")
+    elif tag == {{T:StmtKind.if_stmt}}:
+        o.append("(if ")
+        ad_expr(cg, o, a.n[p + {{O:IfStmt.cond}}])
+        o.append("\n")
+        ad_indent(o, depth + 1)
+        o.append("(then\n")
+        ad_body(cg, o, sl_at(a, p, {{O:IfStmt.then_body}}), depth + 2)
+        ad_indent(o, depth + 1)
+        o.append(")\n")
+        ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+        for i in range(pky(ecs)):
+            ec: int = stmt_at(a, ecs, i)
+            ad_indent(o, depth + 1)
+            o.append("(elif ")
+            ad_expr(cg, o, a.n[ec + {{O:ElifClause.cond}}])
+            o.append("\n")
+            ad_body(cg, o, sl_at(a, ec, {{O:ElifClause.body}}), depth + 2)
+            ad_indent(o, depth + 1)
+            o.append(")\n")
+        eb: int = ad_opt_body(cg, p, {{O:IfStmt.else_body}})
+        if eb >= 0:
+            ad_indent(o, depth + 1)
+            o.append("(else\n")
+            ad_body(cg, o, eb, depth + 2)
+            ad_indent(o, depth + 1)
+            o.append(")\n")
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.while_stmt}}:
+        o.append("(while ")
+        ad_expr(cg, o, a.n[p + {{O:WhileStmt.cond}}])
+        o.append("\n")
+        ad_body(cg, o, sl_at(a, p, {{O:WhileStmt.body}}), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.for_stmt}}:
+        o.append("(for " + ast_name(cg, p, {{O:ForStmt.var_name}}) + " ")
+        ad_expr(cg, o, a.n[p + {{O:ForStmt.iterable}}])
+        o.append("\n")
+        ad_body(cg, o, sl_at(a, p, {{O:ForStmt.body}}), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.class_def}}:
+        if opt_str_none(cg, p, {{O:ClassDef.base}}):
+            o.append("(class " + ast_name(cg, p, {{O:ClassDef.name}}) + "\n")
+        else:
+            o.append("(class " + ast_name(cg, p, {{O:ClassDef.name}}) + "(" + ast_name(cg, p, {{O:ClassDef.base}}) + ")\n")
+        fs: int = sl_at(a, p, {{O:ClassDef.fields}})
+        for i in range(pky(fs)):
+            fdl: int = stmt_at(a, fs, i)
+            ad_indent(o, depth + 1)
+            o.append("(field " + ast_name(cg, fdl, {{O:FieldDecl.name}}) + ":")
+            ad_type(cg, o, a.n[fdl + {{O:FieldDecl.type_expr}}])
+            o.append(")\n")
+        ms: int = sl_at(a, p, {{O:ClassDef.methods}})
+        for i in range(pky(ms)):
+            ad_funcdef(cg, o, stmt_at(a, ms, i), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.protocol_def}}:
+        o.append("(protocol " + ast_name(cg, p, {{O:ProtocolDef.name}}) + "\n")
+        pms: int = sl_at(a, p, {{O:ProtocolDef.methods}})
+        for i in range(pky(pms)):
+            ad_funcdef(cg, o, stmt_at(a, pms, i), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.extern_def}}:
+        o.append("(extern " + ast_name(cg, p, {{O:ExternDef.name}}) + " (")
+        ad_params(cg, o, sl_at(a, p, {{O:ExternDef.params}}), " ")
+        o.append(") ")
+        ad_type(cg, o, a.n[p + {{O:ExternDef.return_type}}])
+        o.append(" from \"" + ast_name(cg, p, {{O:ExternDef.from_lib}}) + "\"")
+        if a.n[p + {{O:ExternDef.needs_rt}}] != 0:
+            o.append(" with_rt")
+        nr: int = a.n[p + {{O:ExternDef.retains}} + 1]
+        if nr > 0:
+            o.append(" retains(")
+            for i in range(nr):
+                if i != 0:
+                    o.append(" ")
+                o.append(lstr(cg, p, {{O:ExternDef.retains}}, i))
+            o.append(")")
+        o.append(")\n")
+    elif tag == {{T:StmtKind.return_stmt}}:
+        if p >= 0:
+            o.append("(return ")
+            ad_expr(cg, o, p)
+            o.append(")\n")
+        else:
+            o.append("(return)\n")
+    elif tag == {{T:StmtKind.raise_stmt}}:
+        o.append("(raise ")
+        ad_expr(cg, o, p)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.try_stmt}}:
+        o.append("(try\n")
+        ad_body(cg, o, sl_at(a, p, {{O:TryStmt.try_body}}), depth + 1)
+        ecl: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+        for i in range(pky(ecl)):
+            ex: int = stmt_at(a, ecl, i)
+            ad_indent(o, depth)
+            if opt_str_none(cg, ex, {{O:ExceptClause.class_name}}):
+                o.append("(except\n")
+            elif opt_str_none(cg, ex, {{O:ExceptClause.bind_name}}):
+                o.append("(except " + ast_name(cg, ex, {{O:ExceptClause.class_name}}) + "\n")
+            else:
+                o.append("(except " + ast_name(cg, ex, {{O:ExceptClause.class_name}}) + " as " + ast_name(cg, ex, {{O:ExceptClause.bind_name}}) + "\n")
+            ad_body(cg, o, sl_at(a, ex, {{O:ExceptClause.body}}), depth + 1)
+            ad_indent(o, depth)
+            o.append(")\n")
+        fb: int = ad_opt_body(cg, p, {{O:TryStmt.finally_body}})
+        if fb >= 0:
+            ad_indent(o, depth)
+            o.append("(finally\n")
+            ad_body(cg, o, fb, depth + 1)
+            ad_indent(o, depth)
+            o.append(")\n")
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.lowlevel_stmt}}:
+        o.append("(lowlevel\n")
+        ad_body(cg, o, sl_at(a, p, {{O:LowLevelStmt.body}}), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.pass_stmt}}:
+        o.append("(pass)\n")
+    elif tag == {{T:StmtKind.del_stmt}}:
+        o.append("(del ")
+        ad_expr(cg, o, p)
+        o.append(")\n")
+    elif tag == {{T:StmtKind.break_stmt}}:
+        o.append("(break)\n")
+    elif tag == {{T:StmtKind.continue_stmt}}:
+        o.append("(continue)\n")
+    elif tag == {{T:StmtKind.import_stmt}}:
+        o.append("(import")
+        for i in range(a.n[p + {{O:ImportStmt.segments}} + 1]):
+            o.append(" " + lstr(cg, p, {{O:ImportStmt.segments}}, i))
+        if not opt_str_none(cg, p, {{O:ImportStmt.alias}}):
+            o.append(" as " + ast_name(cg, p, {{O:ImportStmt.alias}}))
+        o.append(")\n")
+    elif tag == {{T:StmtKind.type_alias}}:
+        o.append("(type-alias " + ast_name(cg, p, {{O:TypeAliasStmt.name}}) + ")\n")
+    elif tag == {{T:StmtKind.from_import_stmt}}:
+        o.append("(from-import")
+        for i in range(a.n[p + {{O:FromImportStmt.segments}} + 1]):
+            o.append(" " + lstr(cg, p, {{O:FromImportStmt.segments}}, i))
+        o.append(" import")
+        nms: int = sl_at(a, p, {{O:FromImportStmt.names}})
+        for i in range(pky(nms)):
+            nm: int = stmt_at(a, nms, i)
+            o.append(" " + ast_name(cg, nm, {{O:FromImportName.name}}))
+            if not opt_str_none(cg, nm, {{O:FromImportName.alias}}):
+                o.append(" as " + ast_name(cg, nm, {{O:FromImportName.alias}}))
+        o.append(")\n")
+    elif tag == {{T:StmtKind.with_stmt}}:
+        o.append("(with ")
+        ad_expr(cg, o, a.n[p + {{O:WithStmt.ctx_expr}}])
+        if not opt_str_none(cg, p, {{O:WithStmt.binding}}):
+            o.append(" as " + ast_name(cg, p, {{O:WithStmt.binding}}))
+        o.append("\n")
+        ad_body(cg, o, sl_at(a, p, {{O:WithStmt.body}}), depth + 1)
+        ad_indent(o, depth)
+        o.append(")\n")
+    else:
+        o.append("(defer ")
+        ad_call(cg, o, a.n[p + {{O:DeferStmt.call}}])
+        o.append(")\n")
+
+# -- sahiplik analizi (`ownership/analysis.zig`) --
+class OwB:
+    name: str
+    type_name: str
+    is_param: bool
+    arc: bool
+    reason: str
+    alloc_desc: str
+    frees: list[str]
+
+    def __init__(self, name: str, tn: str, is_param: bool, arc: bool, reason: str, ad: str) -> None:
+        self.name = name
+        self.type_name = tn
+        self.is_param = is_param
+        self.arc = arc
+        self.reason = reason
+        self.alloc_desc = ad
+        self.frees = []
+
+class OwS:
+    label: str
+    bs: list[OwB]
+    idx: dict[str, int]
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.bs = []
+        self.idx = {}
+
+class OwA:
+    cg: Cg
+    ext: dict[str, list[bool]]
+    kf_params: dict[str, int]
+    kf_body: dict[str, int]
+    targets: dict[str, str]
+    memo: dict[str, int]
+    scope_params: int
+
+    def __init__(self, cg: Cg) -> None:
+        self.cg = cg
+        self.ext = {}
+        self.kf_params = {}
+        self.kf_body = {}
+        self.targets = {}
+        self.memo = {}
+        self.scope_params = pk(0, 0)
+
+def ow_heap_type(cg: Cg, te: int) -> bool:
+    if cg.a.n[te] != {{T:TypeExpr.simple}}:
+        return True
+    n: str = ast_name(cg, te, 1)
+    return not (n == "int" or n == "float" or n == "bool" or n == "None")
+
+def ow_type_name(cg: Cg, te: int) -> str:
+    a: Ast = cg.a
+    tag: int = a.n[te]
+    if tag == {{T:TypeExpr.simple}}:
+        return ast_name(cg, te, 1)
+    if tag == {{T:TypeExpr.generic}}:
+        g: int = a.n[te + 1]
+        gs: int = sl_at(a, g, {{O:Generic.args}})
+        if pky(gs) == 0:
+            return ast_name(cg, g, {{O:Generic.name}}) + "[]"
+        return ast_name(cg, g, {{O:Generic.name}}) + "[" + ow_type_name(cg, stmt_at(a, gs, 0)) + "]"
+    if tag == {{T:TypeExpr.func_type}}:
+        return "func"
+    if tag == {{T:TypeExpr.optional}}:
+        return ow_type_name(cg, a.n[te + 1]) + "|None"
+    parts: list[str] = []
+    for i in range(a.n[te + 2]):
+        parts.append(lstr(cg, te, 1, i))
+    return ".".join(parts)
+
+def ow_is_ident(cg: Cg, e: int) -> bool:
+    return e >= 0 and cg.a.n[e] == {{T:Expr.identifier}}
+
+def ow_ident_is(cg: Cg, e: int, name: str) -> bool:
+    return ow_is_ident(cg, e) and ast_name(cg, e, 1) == name
+
+def ow_mark(s: OwS, name: str, reason: str) -> None:
+    if name not in s.idx:
+        return
+    b: OwB = s.bs[s.idx[name]]
+    if b.is_param:
+        return
+    b.arc = True
+    b.reason = reason
+
+def ow_mark_ident(w: OwA, s: OwS, e: int, reason: str) -> None:
+    if ow_is_ident(w.cg, e):
+        ow_mark(s, ast_name(w.cg, e, 1), reason)
+
+def ow_index_func(w: OwA, key: str, params: int, body: int) -> None:
+    w.kf_params[key] = params
+    w.kf_body[key] = body
+    ow_index_nested(w, body)
+
+def ow_index_nested(w: OwA, stmts: int) -> None:
+    a: Ast = w.cg.a
+    for i in range(pky(stmts)):
+        kn: int = kind_of(w.cg, stmt_at(a, stmts, i))
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.func_def}}:
+            ow_index_func(w, "nested@" + str(p), sl_at(a, p, {{O:FuncDef.params}}), sl_at(a, p, {{O:FuncDef.body}}))
+        else:
+            for b in ow_child_bodies(w.cg, tag, p, False):
+                ow_index_nested(w, b)
+
+# if/while/for/try/with/lowlevel alt gövdeleri (Zig `indexNested`/`collectFuncWrites` sırası). `no_ll`: lowlevel hariç.
+def ow_child_bodies(cg: Cg, tag: int, p: int, no_ll: bool) -> list[int]:
+    a: Ast = cg.a
+    out: list[int] = []
+    if tag == {{T:StmtKind.if_stmt}}:
+        out.append(sl_at(a, p, {{O:IfStmt.then_body}}))
+        ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+        for i in range(pky(ecs)):
+            out.append(sl_at(a, stmt_at(a, ecs, i), {{O:ElifClause.body}}))
+        eb: int = ad_opt_body(cg, p, {{O:IfStmt.else_body}})
+        if eb >= 0:
+            out.append(eb)
+    elif tag == {{T:StmtKind.while_stmt}}:
+        out.append(sl_at(a, p, {{O:WhileStmt.body}}))
+    elif tag == {{T:StmtKind.for_stmt}}:
+        out.append(sl_at(a, p, {{O:ForStmt.body}}))
+    elif tag == {{T:StmtKind.try_stmt}}:
+        out.append(sl_at(a, p, {{O:TryStmt.try_body}}))
+        ecl: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+        for i in range(pky(ecl)):
+            out.append(sl_at(a, stmt_at(a, ecl, i), {{O:ExceptClause.body}}))
+        fb: int = ad_opt_body(cg, p, {{O:TryStmt.finally_body}})
+        if fb >= 0:
+            out.append(fb)
+    elif tag == {{T:StmtKind.with_stmt}}:
+        out.append(sl_at(a, p, {{O:WithStmt.body}}))
+    elif tag == {{T:StmtKind.lowlevel_stmt}} and not no_ll:
+        out.append(sl_at(a, p, {{O:LowLevelStmt.body}}))
+    return out
+
+def ow_is_scope_param(w: OwA, name: str) -> bool:
+    a: Ast = w.cg.a
+    for i in range(pky(w.scope_params)):
+        if ast_name(w.cg, stmt_at(a, w.scope_params, i), {{O:Param.name}}) == name:
+            return True
+    return False
+
+class OwW:
+    count: dict[str, int]
+    direct: dict[str, str]
+    pend: dict[str, str]
+
+    def __init__(self) -> None:
+        self.count = {}
+        self.direct = {}
+        self.pend = {}
+
+def ow_bump(ws: OwW, name: str, direct: str, pend: str) -> None:
+    c: int = 0
+    if name in ws.count:
+        c = ws.count[name]
+    c = c + 1
+    ws.count[name] = c
+    if c == 1:
+        ws.direct[name] = direct
+        ws.pend[name] = pend
+    else:
+        ws.direct[name] = ""
+        ws.pend[name] = ""
+
+def ow_collect_writes(w: OwA, stmts: int, ws: OwW) -> None:
+    a: Ast = w.cg.a
+    for i in range(pky(stmts)):
+        kn: int = kind_of(w.cg, stmt_at(a, stmts, i))
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            v: int = a.n[p + {{O:VarDecl.value}}]
+            pend: str = ""
+            if ow_is_ident(w.cg, v):
+                pend = ast_name(w.cg, v, 1)
+            ow_bump(ws, ast_name(w.cg, p, {{O:VarDecl.name}}), "", pend)
+        elif tag == {{T:StmtKind.assign}}:
+            t: int = a.n[p + {{O:Assign.target}}]
+            if ow_is_ident(w.cg, t):
+                v2: int = a.n[p + {{O:Assign.value}}]
+                pend2: str = ""
+                if ow_is_ident(w.cg, v2):
+                    pend2 = ast_name(w.cg, v2, 1)
+                ow_bump(ws, ast_name(w.cg, t, 1), "", pend2)
+        elif tag == {{T:StmtKind.func_def}}:
+            ow_bump(ws, ast_name(w.cg, p, {{O:FuncDef.name}}), "nested@" + str(p), "")
+        else:
+            for b in ow_child_bodies(w.cg, tag, p, False):
+                ow_collect_writes(w, b, ws)
+
+def ow_resolve_direct(w: OwA, ws: OwW, id: str) -> str:
+    if ow_is_scope_param(w, id):
+        return ""
+    if id in ws.count:
+        if ws.count[id] == 1:
+            return ws.direct[id]
+        return ""
+    if id in w.kf_body:
+        return id
+    return ""
+
+def ow_build_targets(w: OwA, body: int) -> None:
+    w.targets = {}
+    ws: OwW = OwW()
+    ow_collect_writes(w, body, ws)
+    for name in ws.count:
+        if ws.count[name] != 1:
+            continue
+        if ow_is_scope_param(w, name):
+            continue
+        if ws.direct[name] != "":
+            w.targets[name] = ws.direct[name]
+            continue
+        if ws.pend[name] != "":
+            d: str = ow_resolve_direct(w, ws, ws.pend[name])
+            if d != "":
+                w.targets[name] = d
+
+def ow_param_escapes(w: OwA, key: str, ai: int) -> bool:
+    if key not in w.kf_body:
+        return True
+    ps: int = w.kf_params[key]
+    if ai >= pky(ps):
+        return True
+    mk: str = key + "#" + str(ai)
+    if mk in w.memo:
+        m: int = w.memo[mk]
+        if m == 0:
+            return True
+        return m == 1
+    w.memo[mk] = 0
+    st: dict[str, str] = w.targets
+    sp: int = w.scope_params
+    w.targets = {}
+    w.scope_params = ps
+    ow_build_targets(w, w.kf_body[key])
+    esc: bool = ow_name_esc_stmts(w, w.kf_body[key], ast_name(w.cg, stmt_at(w.cg.a, ps, ai), {{O:Param.name}}))
+    w.targets = st
+    w.scope_params = sp
+    if esc:
+        w.memo[mk] = 1
+    else:
+        w.memo[mk] = 2
+    return esc
+
+# `.call` dalının argüman kuralı: `print` hariç; extern'de `retains`; tek hedefli yerel/bilinen işlev gövdesi argümanı kaçırmıyorsa kaçış değil.
+def ow_arg_retained(w: OwA, callee: int, i: int) -> bool:
+    cg: Cg = w.cg
+    retained: bool = True
+    if ow_is_ident(cg, callee):
+        cn: str = ast_name(cg, callee, 1)
+        if cn in w.ext:
+            arr: list[bool] = w.ext[cn]
+            retained = i < len(arr) and arr[i]
+        if retained and cn in w.targets:
+            if not ow_param_escapes(w, w.targets[cn], i):
+                retained = False
+    return retained
+
+def ow_scan_call(w: OwA, s: OwS, c: int) -> None:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    callee: int = a.n[c + {{O:Call.callee}}]
+    is_print: bool = ow_ident_is(cg, callee, "print")
+    args: int = sl_at(a, c, {{O:Call.args}})
+    for i in range(pky(args)):
+        ae: int = stmt_at(a, args, i)
+        if not is_print and ow_arg_retained(w, callee, i):
+            ow_mark_ident(w, s, ae, "because it is passed as an argument to a call")
+        ow_scan_expr(w, s, ae)
+    if a.n[callee] == {{T:Expr.attribute}}:
+        ob: int = a.n[a.n[callee + 1] + {{O:Attribute.obj}}]
+        ow_mark_ident(w, s, ob, "because it is the receiver of a method call")
+        ow_scan_expr(w, s, ob)
+    else:
+        ow_scan_expr(w, s, callee)
+
+def ow_scan_clauses(w: OwA, s: OwS, cls: int) -> None:
+    a: Ast = w.cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            ow_scan_expr(w, s, a.n[a.n[cl + 1] + {{O:CompForClause.iterable}}])
+        else:
+            ow_scan_expr(w, s, a.n[cl + 1])
+
+def ow_scan_expr(w: OwA, s: OwS, e: int) -> None:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.list_lit}} or tag == {{T:Expr.tuple_lit}}:
+        st: int = a.n[e + 1]
+        for i in range(a.n[e + 2]):
+            el: int = a.l[st + i]
+            ow_mark_ident(w, s, el, "because it is added to a list literal")
+            ow_scan_expr(w, s, el)
+    elif tag == {{T:Expr.dict_lit}}:
+        st2: int = a.n[e + 1]
+        for i in range(a.n[e + 2]):
+            dp: int = a.l[st2 + i]
+            k: int = a.n[dp + {{O:DictPair.key}}]
+            v: int = a.n[dp + {{O:DictPair.value}}]
+            ow_mark_ident(w, s, k, "because it is added to a dict literal as a key")
+            ow_scan_expr(w, s, k)
+            ow_mark_ident(w, s, v, "because it is added to a dict literal as a value")
+            ow_scan_expr(w, s, v)
+    elif tag == {{T:Expr.call}}:
+        ow_scan_call(w, s, a.n[e + 1])
+    elif tag == {{T:Expr.kwarg}}:
+        ow_scan_expr(w, s, a.n[a.n[e + 1] + {{O:Kwarg.value}}])
+    elif tag == {{T:Expr.ternary}}:
+        t: int = a.n[e + 1]
+        ow_mark_ident(w, s, a.n[t + {{O:Ternary.then_expr}}], "because it is a branch of a ternary expression")
+        ow_mark_ident(w, s, a.n[t + {{O:Ternary.else_expr}}], "because it is a branch of a ternary expression")
+        ow_scan_expr(w, s, a.n[t + {{O:Ternary.cond}}])
+        ow_scan_expr(w, s, a.n[t + {{O:Ternary.then_expr}}])
+        ow_scan_expr(w, s, a.n[t + {{O:Ternary.else_expr}}])
+    elif tag == {{T:Expr.binary}}:
+        b: int = a.n[e + 1]
+        ow_scan_expr(w, s, a.n[b + {{O:Binary.left}}])
+        ow_scan_expr(w, s, a.n[b + {{O:Binary.right}}])
+    elif tag == {{T:Expr.unary}}:
+        ow_scan_expr(w, s, a.n[a.n[e + 1] + {{O:Unary.operand}}])
+    elif tag == {{T:Expr.attribute}}:
+        ow_scan_expr(w, s, a.n[a.n[e + 1] + {{O:Attribute.obj}}])
+    elif tag == {{T:Expr.list_comp}}:
+        lc: int = a.n[e + 1]
+        ow_scan_expr(w, s, a.n[lc + {{O:ListComp.elem}}])
+        ow_scan_clauses(w, s, sl_at(a, lc, {{O:ListComp.clauses}}))
+    elif tag == {{T:Expr.dict_comp}}:
+        dc: int = a.n[e + 1]
+        ow_scan_expr(w, s, a.n[dc + {{O:DictComp.key}}])
+        ow_scan_expr(w, s, a.n[dc + {{O:DictComp.value}}])
+        ow_scan_clauses(w, s, sl_at(a, dc, {{O:DictComp.clauses}}))
+    elif tag == {{T:Expr.lambda}}:
+        ow_scan_expr(w, s, a.n[a.n[e + 1] + {{O:Lambda.body}}])
+    elif tag == {{T:Expr.slice}}:
+        sl: int = a.n[e + 1]
+        ow_scan_expr(w, s, a.n[sl + {{O:Slice.obj}}])
+        for off in [{{O:Slice.lo}}, {{O:Slice.hi}}, {{O:Slice.step}}]:
+            if a.n[sl + off] >= 0:
+                ow_scan_expr(w, s, a.n[sl + off])
+    elif tag == {{T:Expr.index}}:
+        ix: int = a.n[e + 1]
+        ow_scan_expr(w, s, a.n[ix + {{O:Index.obj}}])
+        ow_scan_expr(w, s, a.n[ix + {{O:Index.index}}])
+    elif tag == {{T:Expr.await_expr}}:
+        ow_scan_expr(w, s, a.n[e + 1])
+    elif tag == {{T:Expr.spawn_expr}}:
+        op: int = a.n[e + 1]
+        if a.n[op] == {{T:Expr.call}}:
+            cargs: int = sl_at(a, a.n[op + 1], {{O:Call.args}})
+            for i in range(pky(cargs)):
+                ow_mark_ident(w, s, stmt_at(a, cargs, i), "because it is passed as an argument to a call")
+        ow_scan_expr(w, s, op)
+    elif tag == {{T:Expr.generic_construct}}:
+        gargs: int = sl_at(a, a.n[e + 1], {{O:GenericConstruct.args}})
+        for i in range(pky(gargs)):
+            ow_scan_expr(w, s, stmt_at(a, gargs, i))
+
+def ow_add_binding(s: OwS, b: OwB) -> None:
+    s.bs.append(b)
+    s.idx[b.name] = len(s.bs) - 1
+
+def ow_collect_decls(w: OwA, s: OwS, stmts: int) -> None:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    for i in range(pky(stmts)):
+        kn: int = kind_of(cg, stmt_at(a, stmts, i))
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            te: int = a.n[p + {{O:VarDecl.type_expr}}]
+            if not ow_heap_type(cg, te):
+                continue
+            nm: str = ast_name(cg, p, {{O:VarDecl.name}})
+            if nm in s.idx:
+                rb: OwB = s.bs[s.idx[nm]]
+                rb.frees.append("redefinition (var_decl)")
+                continue
+            ow_add_binding(s, OwB(nm, ow_type_name(cg, te), False, False, "stays in scope (no escape detected)", "var_decl"))
+        elif tag == {{T:StmtKind.try_stmt}}:
+            ow_collect_decls(w, s, sl_at(a, p, {{O:TryStmt.try_body}}))
+            ecl: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for j in range(pky(ecl)):
+                ex: int = stmt_at(a, ecl, j)
+                if not opt_str_none(cg, ex, {{O:ExceptClause.bind_name}}):
+                    bn: str = ast_name(cg, ex, {{O:ExceptClause.bind_name}})
+                    if bn not in s.idx:
+                        ow_add_binding(s, OwB(bn, ast_name(cg, ex, {{O:ExceptClause.class_name}}), False, False, "stays in scope (no escape detected)", "except ... as"))
+                ow_collect_decls(w, s, sl_at(a, ex, {{O:ExceptClause.body}}))
+            fb: int = ad_opt_body(cg, p, {{O:TryStmt.finally_body}})
+            if fb >= 0:
+                ow_collect_decls(w, s, fb)
+        elif tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}}:
+            for b in ow_child_bodies(cg, tag, p, True):
+                ow_collect_decls(w, s, b)
+
+def ow_scan_stmts(w: OwA, s: OwS, stmts: int) -> None:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    for i in range(pky(stmts)):
+        kn: int = kind_of(cg, stmt_at(a, stmts, i))
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            v: int = a.n[p + {{O:VarDecl.value}}]
+            ow_mark_ident(w, s, v, "because it is assigned to another variable by name (alias)")
+            ow_scan_expr(w, s, v)
+        elif tag == {{T:StmtKind.assign}}:
+            t: int = a.n[p + {{O:Assign.target}}]
+            v2: int = a.n[p + {{O:Assign.value}}]
+            if ow_is_ident(cg, t):
+                tn: str = ast_name(cg, t, 1)
+                if tn in s.idx:
+                    ab: OwB = s.bs[s.idx[tn]]
+                    ab.frees.append("reassignment")
+                ow_mark_ident(w, s, v2, "because it is assigned to another variable by name (alias)")
+            elif a.n[t] == {{T:Expr.attribute}}:
+                if ow_ident_is(cg, a.n[a.n[t + 1] + {{O:Attribute.obj}}], "self"):
+                    ow_mark_ident(w, s, v2, "because it is assigned to a class field (self.<field>)")
+            ow_scan_expr(w, s, v2)
+        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+            ow_scan_expr(w, s, p)
+        elif tag == {{T:StmtKind.if_stmt}}:
+            ow_scan_expr(w, s, a.n[p + {{O:IfStmt.cond}}])
+            ow_scan_stmts(w, s, sl_at(a, p, {{O:IfStmt.then_body}}))
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                ow_scan_expr(w, s, a.n[ec + {{O:ElifClause.cond}}])
+                ow_scan_stmts(w, s, sl_at(a, ec, {{O:ElifClause.body}}))
+            eb: int = ad_opt_body(cg, p, {{O:IfStmt.else_body}})
+            if eb >= 0:
+                ow_scan_stmts(w, s, eb)
+        elif tag == {{T:StmtKind.while_stmt}}:
+            ow_scan_expr(w, s, a.n[p + {{O:WhileStmt.cond}}])
+            ow_scan_stmts(w, s, sl_at(a, p, {{O:WhileStmt.body}}))
+        elif tag == {{T:StmtKind.for_stmt}}:
+            ow_scan_expr(w, s, a.n[p + {{O:ForStmt.iterable}}])
+            ow_scan_stmts(w, s, sl_at(a, p, {{O:ForStmt.body}}))
+        elif tag == {{T:StmtKind.return_stmt}}:
+            if p >= 0:
+                ow_mark_ident(w, s, p, "because it is returned from the function")
+                ow_scan_expr(w, s, p)
+        elif tag == {{T:StmtKind.raise_stmt}}:
+            ow_mark_ident(w, s, p, "because it is thrown with raise")
+            ow_scan_expr(w, s, p)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            for b in ow_child_bodies(cg, tag, p, True):
+                ow_scan_stmts(w, s, b)
+        elif tag == {{T:StmtKind.with_stmt}}:
+            ce: int = a.n[p + {{O:WithStmt.ctx_expr}}]
+            ow_mark_ident(w, s, ce, "because it is used as the context of a with block")
+            ow_scan_expr(w, s, ce)
+            ow_scan_stmts(w, s, sl_at(a, p, {{O:WithStmt.body}}))
+        elif tag == {{T:StmtKind.defer_stmt}}:
+            ow_scan_call(w, s, a.n[p + {{O:DeferStmt.call}}])
+
+def ow_name_esc_call(w: OwA, c: int, name: str) -> bool:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    callee: int = a.n[c + {{O:Call.callee}}]
+    is_print: bool = ow_ident_is(cg, callee, "print")
+    args: int = sl_at(a, c, {{O:Call.args}})
+    for i in range(pky(args)):
+        ae: int = stmt_at(a, args, i)
+        if ow_ident_is(cg, ae, name):
+            if not is_print and ow_arg_retained(w, callee, i):
+                return True
+        elif ow_name_esc_expr(w, ae, name):
+            return True
+    if a.n[callee] == {{T:Expr.attribute}}:
+        ob: int = a.n[a.n[callee + 1] + {{O:Attribute.obj}}]
+        if ow_ident_is(cg, ob, name):
+            return True
+        return ow_name_esc_expr(w, ob, name)
+    return ow_name_esc_expr(w, callee, name)
+
+def ow_name_esc_clauses(w: OwA, cls: int, name: str) -> bool:
+    a: Ast = w.cg.a
+    for i in range(pky(cls)):
+        cl: int = stmt_at(a, cls, i)
+        if a.n[cl] == {{T:CompClause.for_clause}}:
+            if ow_name_esc_expr(w, a.n[a.n[cl + 1] + {{O:CompForClause.iterable}}], name):
+                return True
+        elif ow_name_esc_expr(w, a.n[cl + 1], name):
+            return True
+    return False
+
+def ow_name_esc_expr(w: OwA, e: int, name: str) -> bool:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.list_lit}} or tag == {{T:Expr.tuple_lit}}:
+        st: int = a.n[e + 1]
+        for i in range(a.n[e + 2]):
+            el: int = a.l[st + i]
+            if ow_ident_is(cg, el, name) or ow_name_esc_expr(w, el, name):
+                return True
+        return False
+    if tag == {{T:Expr.dict_lit}}:
+        st2: int = a.n[e + 1]
+        for i in range(a.n[e + 2]):
+            dp: int = a.l[st2 + i]
+            k: int = a.n[dp + {{O:DictPair.key}}]
+            v: int = a.n[dp + {{O:DictPair.value}}]
+            if ow_ident_is(cg, k, name) or ow_ident_is(cg, v, name):
+                return True
+            if ow_name_esc_expr(w, k, name) or ow_name_esc_expr(w, v, name):
+                return True
+        return False
+    if tag == {{T:Expr.call}}:
+        return ow_name_esc_call(w, a.n[e + 1], name)
+    if tag == {{T:Expr.kwarg}}:
+        return ow_name_esc_expr(w, a.n[a.n[e + 1] + {{O:Kwarg.value}}], name)
+    if tag == {{T:Expr.ternary}}:
+        t: int = a.n[e + 1]
+        return ow_name_esc_expr(w, a.n[t + {{O:Ternary.cond}}], name) or ow_name_esc_expr(w, a.n[t + {{O:Ternary.then_expr}}], name) or ow_name_esc_expr(w, a.n[t + {{O:Ternary.else_expr}}], name)
+    if tag == {{T:Expr.binary}}:
+        b: int = a.n[e + 1]
+        return ow_name_esc_expr(w, a.n[b + {{O:Binary.left}}], name) or ow_name_esc_expr(w, a.n[b + {{O:Binary.right}}], name)
+    if tag == {{T:Expr.unary}}:
+        return ow_name_esc_expr(w, a.n[a.n[e + 1] + {{O:Unary.operand}}], name)
+    if tag == {{T:Expr.attribute}}:
+        return ow_name_esc_expr(w, a.n[a.n[e + 1] + {{O:Attribute.obj}}], name)
+    if tag == {{T:Expr.list_comp}}:
+        lc: int = a.n[e + 1]
+        if ow_name_esc_expr(w, a.n[lc + {{O:ListComp.elem}}], name):
+            return True
+        return ow_name_esc_clauses(w, sl_at(a, lc, {{O:ListComp.clauses}}), name)
+    if tag == {{T:Expr.dict_comp}}:
+        dc: int = a.n[e + 1]
+        if ow_name_esc_expr(w, a.n[dc + {{O:DictComp.key}}], name) or ow_name_esc_expr(w, a.n[dc + {{O:DictComp.value}}], name):
+            return True
+        return ow_name_esc_clauses(w, sl_at(a, dc, {{O:DictComp.clauses}}), name)
+    if tag == {{T:Expr.lambda}}:
+        return ow_name_esc_expr(w, a.n[a.n[e + 1] + {{O:Lambda.body}}], name)
+    if tag == {{T:Expr.slice}}:
+        sl: int = a.n[e + 1]
+        if ow_name_esc_expr(w, a.n[sl + {{O:Slice.obj}}], name):
+            return True
+        for off in [{{O:Slice.lo}}, {{O:Slice.hi}}, {{O:Slice.step}}]:
+            if a.n[sl + off] >= 0 and ow_name_esc_expr(w, a.n[sl + off], name):
+                return True
+        return False
+    if tag == {{T:Expr.index}}:
+        ix: int = a.n[e + 1]
+        return ow_name_esc_expr(w, a.n[ix + {{O:Index.obj}}], name) or ow_name_esc_expr(w, a.n[ix + {{O:Index.index}}], name)
+    if tag == {{T:Expr.await_expr}}:
+        return ow_name_esc_expr(w, a.n[e + 1], name)
+    if tag == {{T:Expr.spawn_expr}}:
+        op: int = a.n[e + 1]
+        if a.n[op] == {{T:Expr.call}}:
+            c: int = a.n[op + 1]
+            cargs: int = sl_at(a, c, {{O:Call.args}})
+            for i in range(pky(cargs)):
+                ae: int = stmt_at(a, cargs, i)
+                if ow_ident_is(cg, ae, name) or ow_name_esc_expr(w, ae, name):
+                    return True
+            return ow_name_esc_expr(w, a.n[c + {{O:Call.callee}}], name)
+        return ow_name_esc_expr(w, op, name)
+    if tag == {{T:Expr.generic_construct}}:
+        gargs: int = sl_at(a, a.n[e + 1], {{O:GenericConstruct.args}})
+        for i in range(pky(gargs)):
+            if ow_name_esc_expr(w, stmt_at(a, gargs, i), name):
+                return True
+        return False
+    return False
+
+def ow_name_esc_stmts(w: OwA, stmts: int, name: str) -> bool:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    for i in range(pky(stmts)):
+        kn: int = kind_of(cg, stmt_at(a, stmts, i))
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            v: int = a.n[p + {{O:VarDecl.value}}]
+            if ow_ident_is(cg, v, name) or ow_name_esc_expr(w, v, name):
+                return True
+        elif tag == {{T:StmtKind.assign}}:
+            t: int = a.n[p + {{O:Assign.target}}]
+            v2: int = a.n[p + {{O:Assign.value}}]
+            if ow_ident_is(cg, v2, name):
+                return True
+            if ow_name_esc_expr(w, t, name) or ow_name_esc_expr(w, v2, name):
+                return True
+        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+            if ow_name_esc_expr(w, p, name):
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if ow_name_esc_expr(w, a.n[p + {{O:IfStmt.cond}}], name):
+                return True
+            if ow_name_esc_stmts(w, sl_at(a, p, {{O:IfStmt.then_body}}), name):
+                return True
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                if ow_name_esc_expr(w, a.n[ec + {{O:ElifClause.cond}}], name) or ow_name_esc_stmts(w, sl_at(a, ec, {{O:ElifClause.body}}), name):
+                    return True
+            eb: int = ad_opt_body(cg, p, {{O:IfStmt.else_body}})
+            if eb >= 0 and ow_name_esc_stmts(w, eb, name):
+                return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if ow_name_esc_expr(w, a.n[p + {{O:WhileStmt.cond}}], name) or ow_name_esc_stmts(w, sl_at(a, p, {{O:WhileStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if ow_name_esc_expr(w, a.n[p + {{O:ForStmt.iterable}}], name) or ow_name_esc_stmts(w, sl_at(a, p, {{O:ForStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.return_stmt}}:
+            if p >= 0 and (ow_ident_is(cg, p, name) or ow_name_esc_expr(w, p, name)):
+                return True
+        elif tag == {{T:StmtKind.raise_stmt}}:
+            if ow_ident_is(cg, p, name) or ow_name_esc_expr(w, p, name):
+                return True
+        elif tag == {{T:StmtKind.try_stmt}}:
+            for b in ow_child_bodies(cg, tag, p, True):
+                if ow_name_esc_stmts(w, b, name):
+                    return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            ce: int = a.n[p + {{O:WithStmt.ctx_expr}}]
+            if ow_ident_is(cg, ce, name) or ow_name_esc_expr(w, ce, name) or ow_name_esc_stmts(w, sl_at(a, p, {{O:WithStmt.body}}), name):
+                return True
+        elif tag == {{T:StmtKind.defer_stmt}}:
+            if ow_name_esc_call(w, a.n[p + {{O:DeferStmt.call}}], name):
+                return True
+        elif tag == {{T:StmtKind.func_def}}:
+            if ow_name_esc_stmts(w, sl_at(a, p, {{O:FuncDef.body}}), name):
+                return True
+    return False
+
+def ow_scope(w: OwA, label: str, params: int, body: int) -> OwS:
+    cg: Cg = w.cg
+    a: Ast = cg.a
+    s: OwS = OwS(label)
+    for i in range(pky(params)):
+        pr: int = stmt_at(a, params, i)
+        te: int = a.n[pr + {{O:Param.type_expr}}]
+        if not ow_heap_type(cg, te):
+            continue
+        b: OwB = OwB(ast_name(cg, pr, {{O:Param.name}}), ow_type_name(cg, te), True, True, "parameter: it already crossed the function boundary", "parameter")
+        b.frees.append("end of scope")
+        ow_add_binding(s, b)
+    st: dict[str, str] = w.targets
+    sp: int = w.scope_params
+    w.targets = {}
+    w.scope_params = params
+    ow_build_targets(w, body)
+    ow_collect_decls(w, s, body)
+    ow_scan_stmts(w, s, body)
+    for b2 in s.bs:
+        if not b2.is_param:
+            b2.frees.append("end of scope")
+    w.targets = st
+    w.scope_params = sp
+    return s
+
+def ow_dump_scope(o: list[str], s: OwS) -> None:
+    o.append("[" + s.label + "]\n")
+    if len(s.bs) == 0:
+        o.append("  (no heap-typed binding)\n")
+    for b in s.bs:
+        pm: str = ""
+        if b.is_param:
+            pm = " (parameter)"
+        dec: str = "ASAP"
+        if b.arc:
+            dec = "ARC"
+        o.append("  " + b.name + ": " + b.type_name + pm + " -> " + dec + " (" + b.reason + ")\n")
+        o.append("    allocation: " + b.alloc_desc + "\n")
+        for fe in b.frees:
+            o.append("    free: " + fe + "\n")
+
+def ow_report(cg: Cg, body: int, o: list[str]) -> None:
+    a: Ast = cg.a
+    ck: Ck = cg.ck
+    w: OwA = OwA(cg)
+    for i in range(pky(body)):
+        kn: int = kind_of(cg, stmt_at(a, body, i))
+        if a.n[kn] != {{T:StmtKind.extern_def}}:
+            continue
+        ed: int = a.n[kn + 1]
+        ps: int = sl_at(a, ed, {{O:ExternDef.params}})
+        arr: list[bool] = []
+        for j in range(pky(ps)):
+            arr.append(False)
+        for r in range(a.n[ed + {{O:ExternDef.retains}} + 1]):
+            rn: str = lstr(cg, ed, {{O:ExternDef.retains}}, r)
+            for j in range(pky(ps)):
+                if ast_name(cg, stmt_at(a, ps, j), {{O:Param.name}}) == rn:
+                    arr[j] = True
+                    break
+        decs: int = sl_at(a, ed, {{O:ExternDef.decorators}})
+        for d in range(pky(decs)):
+            dn: int = stmt_at(a, decs, d)
+            if ast_name(cg, dn, {{O:Decorator.name}}) != "ffi.escape":
+                continue
+            das: int = sl_at(a, dn, {{O:Decorator.args}})
+            for q in range(pky(das)):
+                ae: int = stmt_at(a, das, q)
+                if a.n[ae] != {{T:Expr.string_lit}}:
+                    continue
+                sv: str = ast_name(cg, ae, 1)
+                for j in range(pky(ps)):
+                    if ast_name(cg, stmt_at(a, ps, j), {{O:Param.name}}) == sv:
+                        arr[j] = True
+                        break
+        w.ext[ast_name(cg, ed, {{O:ExternDef.name}})] = arr
+    for i in range(pky(body)):
+        kn2: int = kind_of(cg, stmt_at(a, body, i))
+        p: int = a.n[kn2 + 1]
+        if a.n[kn2] == {{T:StmtKind.func_def}}:
+            ow_index_func(w, fd_name(cg, p), sl_at(a, p, {{O:FuncDef.params}}), sl_at(a, p, {{O:FuncDef.body}}))
+        elif a.n[kn2] == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, p, {{O:ClassDef.methods}})
+            for m in range(pky(ms)):
+                ow_index_nested(w, sl_at(a, stmt_at(a, ms, m), {{O:FuncDef.body}}))
+    for fd in ck.inst_fds:
+        ow_index_func(w, fd_name(cg, fd), sl_at(a, fd, {{O:FuncDef.params}}), sl_at(a, fd, {{O:FuncDef.body}}))
+    for cd in ck.inst_cds:
+        ms2: int = sl_at(a, cd, {{O:ClassDef.methods}})
+        for m2 in range(pky(ms2)):
+            ow_index_nested(w, sl_at(a, stmt_at(a, ms2, m2), {{O:FuncDef.body}}))
+    # Gevşek (üst düzey) deyimler: tanım olmayanlar, sırayla ayrı bir dilime.
+    loose: list[int] = []
+    for i in range(pky(body)):
+        st: int = stmt_at(a, body, i)
+        t: int = a.n[kind_of(cg, st)]
+        if t != {{T:StmtKind.func_def}} and t != {{T:StmtKind.class_def}} and t != {{T:StmtKind.protocol_def}} and t != {{T:StmtKind.extern_def}}:
+            loose.append(st)
+    lb: int = len(a.l)
+    for st2 in loose:
+        a.l.append(st2)
+    ow_dump_scope(o, ow_scope(w, "module", pk(0, 0), pk(lb, len(loose))))
+    for i in range(pky(body)):
+        kn3: int = kind_of(cg, stmt_at(a, body, i))
+        p3: int = a.n[kn3 + 1]
+        if a.n[kn3] == {{T:StmtKind.func_def}}:
+            if is_generic_fn(cg, p3):
+                continue
+            ow_dump_scope(o, ow_scope(w, "function " + fd_name(cg, p3), sl_at(a, p3, {{O:FuncDef.params}}), sl_at(a, p3, {{O:FuncDef.body}})))
+        elif a.n[kn3] == {{T:StmtKind.class_def}}:
+            cn: str = cd_name(cg, p3)
+            if pky(sl_at(a, p3, {{O:ClassDef.type_params}})) > 0 or m2_get(ck.gcls, 0, str_sym(cg, cn)) >= 0:
+                continue
+            ms3: int = sl_at(a, p3, {{O:ClassDef.methods}})
+            for m3 in range(pky(ms3)):
+                mf: int = stmt_at(a, ms3, m3)
+                ow_dump_scope(o, ow_scope(w, "method " + cn + "." + fd_name(cg, mf), sl_at(a, mf, {{O:FuncDef.params}}), sl_at(a, mf, {{O:FuncDef.body}})))
+    for fd2 in ck.inst_fds:
+        ow_dump_scope(o, ow_scope(w, "function " + fd_name(cg, fd2), sl_at(a, fd2, {{O:FuncDef.params}}), sl_at(a, fd2, {{O:FuncDef.body}})))
+    for cd2 in ck.inst_cds:
+        cn2: str = cd_name(cg, cd2)
+        ms4: int = sl_at(a, cd2, {{O:ClassDef.methods}})
+        for m4 in range(pky(ms4)):
+            mf2: int = stmt_at(a, ms4, m4)
+            ow_dump_scope(o, ow_scope(w, "method " + cn2 + "." + fd_name(cg, mf2), sl_at(a, mf2, {{O:FuncDef.params}}), sl_at(a, mf2, {{O:FuncDef.body}})))
+
+# noxc-nox `build -v/--dump` (Zig `buildOne` `verbose`): denetlenmiş birleşik modülün sahiplik raporu + kısa AST dökümü; metin `cg_ir()`de.
+def cg_dump_ast(a: Ast, body_start: int, body_len: int) -> int:
+    global G_CG
+    ck: Ck = ck_current()
+    G_CG = Cg(a, ck, ck.cfg_backend, 0)
+    body: int = pk(body_start, body_len)
+    o: list[str] = ["--- sahiplik analizi ---\n"]
+    ow_report(G_CG, body, o)
+    o.append("--- AST ---\n(module\n")
+    ad_body(G_CG, o, body, 1)
+    o.append(")\n")
+    out: list[u8] = []
+    nox_u8list_extend_from_str(out, "".join(o))
+    G_CG.out = out
+    return 0
+
 # ---- Zig köprüsü (`compiler/selfhost_cg_bridge.zig`) ----
 G_CG: Cg = Cg(loaded_ast(), ck_current(), 0, 0)
 G_TXT: list[u8] = []
@@ -23809,6 +25093,18 @@ def cg_emit_ast(a: Ast, body_start: int, body_len: int, flags: int, input: str) 
     G_CG = Cg(a, ck, ck.cfg_backend, 0)
     try:
         return cg_module(G_CG, pk(body_start, body_len), flags)
+    except CgUnsupported:
+        return 2
+    except Exception:
+        return -1
+
+# noxc-nox `explain` (Zig `cmdExplain`: explain sink'li kod üretimi): `user_len` kullanıcı deyim sayısı; metin `cg_ir()`de (`<file>` etiketiyle).
+def cg_explain_ast(a: Ast, body_start: int, body_len: int, user_len: int) -> int:
+    global G_CG
+    ck: Ck = ck_current()
+    G_CG = Cg(a, ck, ck.cfg_backend, 3)
+    try:
+        return cg_explain(G_CG, pk(body_start, body_len), user_len)
     except CgUnsupported:
         return 2
     except Exception:

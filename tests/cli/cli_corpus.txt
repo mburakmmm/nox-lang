@@ -166,7 +166,12 @@ missing
 @tree=tests/cli/build build --profile freestanding --target sparc {tmp}/lib.nox
 @tree=tests/cli/build build --profile freestanding --target riscv64 --emit-asm {tmp}/lib.nox
 @tree=tests/cli/build build --profile freestanding --emit-asm {tmp}/lib.nox
-@tree=tests/cli/build @nox-only rc=1 err~"--dump/-v is not implemented yet" :: build --dump {tmp}/hello.nox
+@tree=tests/cli/build build --dump {tmp}/hello.nox
+@tree=tests/cli/tools build -v --emit-asm --backend qbe {tmp}/own.nox
+@tree=tests/cli/tools build --dump --backend qbe -o {tmp}/ex {tmp}/explain.nox
+@tree=tests/cli/tools run -v {tmp}/explain.nox
+@tree=tests/cli/tools -v {tmp}/own.nox
+@tree=tests/cli/build build -v {tmp}/typeerr.nox
 @tree=tests/cli/build @nox-only rc=1 err~"--host-abi" :: build --host-abi --emit-obj {tmp}/lib.nox
 run
 @tree=tests/cli/build run {tmp}/hello.nox a b
@@ -214,3 +219,32 @@ build --backend llvm -o {tmp}/hfl {repo}/tests/cli/build/http_factory.nox
 --dump
 @tree=tests/cli/build build --target wasm32-wasi {tmp}/d.d/prog
 @tree=tests/cli/build build -g --emit-asm --backend qbe {tmp}/gdup.nox
+explain
+@tree=tests/cli/tools explain {tmp}/explain.nox
+@tree=tests/cli/tools explain --release {tmp}/explain.nox
+@tree=tests/cli/tools explain --backend qbe {tmp}/explain.nox
+@tree=tests/cli/build explain {tmp}/hello.nox
+@tree=tests/cli/build explain {tmp}/typeerr.nox
+@tree=tests/cli/build explain {tmp}/syntaxerr.nox
+explain {tmp}/missing.nox
+fmt
+@tree=tests/cli/tools fmt --stdout {tmp}/messy.nox
+@tree=tests/cli/tools fmt {tmp}/messy.nox
+@tree=tests/cli/tools fmt {tmp}/badfmt.nox
+fmt {tmp}/missing.nox
+init proj
+init a/b
+@tree=tests/cli/tools init hasproj
+@tree=tests/cli/tools/hasproj init
+@tree=tests/cli/tools test
+@tree=tests/cli/tools test suite
+@tree=tests/cli/tools test --backend qbe suite/sub
+@tree=tests/cli/tools test suite/a_test.nox
+@tree=tests/cli/tools test exit3_test.nox
+@tree=tests/cli/tools test a_test
+@tree=tests/cli/tools test suite/sub/
+@tree=tests/cli/tools test sub/d_t
+@tree=tests/cli/tools test zzz
+@tree=tests/cli/tools test suite zzz
+@tree=tests/cli/tools/suite/sub test
+@tree=tests/cli/build test

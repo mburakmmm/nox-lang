@@ -1,7 +1,7 @@
 # noxc-nox (selfhost Aşama 5.1b/5.1c): `compiler/main.zig` `cmdBuild`/`buildOne`/`link*`/`appendExternLinkArgs`/`cmdRun`/çalıştırma önbelleği/`runSandboxed`/`runWasi`
 # ve `pkg/run_cache.zig`, `sandbox.zig`, `wasm_link.zig` karşılığı (ELLE yazılmıştır). Köprüsüz: Nox parser → yükleyici → denetleyici → Nox kod üreteci (`cg_emit_ast`);
-# Zig'e düşüş yoktur (kod üreteci bir yapıyı kapsamazsa açık hata). Henüz taşınmayan: `--dump/-v` (Zig sahiplik raporu) ve `--host-abi`/`--export-*` (host_adapt,
-# public_api) → açık hata (sonraki parti).
+# Zig'e düşüş yoktur (kod üreteci bir yapıyı kapsamazsa açık hata). `--dump/-v`: `codegen.cg_dump_ast` (sahiplik raporu + AST). Henüz taşınmayan:
+# `--host-abi`/`--export-*` (host_adapt, public_api) → açık hata (5.1d-2).
 import nox.os
 import nox.fs
 import nox.path
@@ -614,7 +614,8 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
     compile.type_check_release(env, um, rs, o, release)
     if o.verbose:
-        clio.fail("noxc-nox: --dump/-v is not implemented yet (selfhost stage 5)\n")
+        codegen.cg_dump_ast(um.ast, rs.body_start, rs.body_len)
+        nox.os.write_stdout(u8_text(codegen.cg_ir()))
     llvm_triple: str = ""
     if lk.found and (lk.info.llvm_only() or (release and lk.info.is_desktop())):
         llvm_triple = lk.info.llvm_triple_or_zig()
@@ -1078,7 +1079,8 @@ class RunSlot:
         self.stale_dir = ""
 
 
-def prepare_run_cache(env: Env, path_arg: str, o: BuildOpts, tool_stamp: str) -> RunSlot:
+# `src_stamp`: Zig `source_stamp` (boş = yok; `noxc test` proje kökü özeti).
+def prepare_run_cache(env: Env, path_arg: str, o: BuildOpts, src_stamp: str, tool_stamp: str) -> RunSlot:
     absp: str = path_arg
     if not path_arg.startswith("/"):
         absp = project.resolve_path(nox.os.current_dir(), path_arg)
@@ -1098,7 +1100,9 @@ def prepare_run_cache(env: Env, path_arg: str, o: BuildOpts, tool_stamp: str) ->
     parts: Parts = Parts()
     for x in [build_info.version(), backend_name(o.backend), prof, target, g, absp, tool_stamp]:
         parts.add(x)
-    if root != "":
+    if src_stamp != "":
+        parts.add(src_stamp)
+    elif root != "":
         append_project_sources(root, parts)
     else:
         try:
@@ -1545,7 +1549,7 @@ def cmd_run(env: Env, args: list[str], vfs_dir: str) -> None:
         if not is_runnable_on_host(o.profile, o.target) and not is_wasm_target(o.profile, True, o.target):
             clio.fail("noxc run: --target " + o.target + " cannot run on this machine (it is a cross-compiled binary) - use 'noxc build'\n")
     stamp: str = toolchain_stamp(env)
-    slot: RunSlot = prepare_run_cache(env, o.path, o, stamp)
+    slot: RunSlot = prepare_run_cache(env, o.path, o, "", stamp)
     bin_path: str = slot.bin_path
     if not slot.hit:
         bin_path = build_one(env, o, o.path, slot.bin_path, True)

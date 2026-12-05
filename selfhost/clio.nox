@@ -4,6 +4,17 @@ import nox.os
 import nox.bytes
 
 CLIO_USE_COLOR: bool = False
+# `noxc test` çok dosya döngüsü (Zig `buildOne` hata DÖNDÜRÜR, süreci bitirmez): açıkken derleme hatası `BuildAbort(<Zig hata adı>)` fırlatır.
+CLIO_CATCH: bool = False
+
+
+class BuildAbort(Exception):
+    pass
+
+
+def set_catch(v: bool) -> None:
+    global CLIO_CATCH
+    CLIO_CATCH = v
 
 
 def set_use_color(v: bool) -> None:
@@ -41,15 +52,19 @@ def eprint_bytes(bs: list[int]) -> None:
 
 # Zig `main`den dönen hata (`error: <Ad>`; ReleaseFast'ta yığın izi yok), çıkış 1.
 def die_error(name: str) -> None:
+    if CLIO_CATCH:
+        raise BuildAbort(name)
     nox.os.write_stderr("error: " + name + "\n")
     nox.os.exit(1)
 
 
 def fail(msg: str) -> None:
     print_err(msg)
-    nox.os.exit(1)
+    exit_build_failed()
 
 
 # Zig `error.BuildFailed` (`main`: ileti yok, çıkış 1; tanı önceden basılmıştır).
 def exit_build_failed() -> None:
+    if CLIO_CATCH:
+        raise BuildAbort("BuildFailed")
     nox.os.exit(1)

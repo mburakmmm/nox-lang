@@ -54,4 +54,6 @@ Modül yükleyici (5.1a-1): `loader.nox` ÜRETİLMİŞTİR (`loader.nox.in` + `s
 
 build/run (5.1b/5.1c): `build.nox` elle yazılmıştır; `wasm_host_js.nox` ÜRETİLMİŞTİR (`compiler/wasm_host.mjs`, `gen_selfhost_parser.py`). Kod üreteci girişi `codegen.cg_emit_ast` (+ `cg_extern_froms`, `cg_scalar_local_names`). Doğrulama: `cli_diff.py`, `CG_E2E_DRIVER=nox CG_E2E_BACKEND=qbe|llvm python3 scripts/cg_e2e.py`, `NOXC_BIN=zig-out/bin/noxc-nox zig test -lc tests/cli/<ad>_test.zig`.
 
+Araç komutları (5.1d-1): `tools.nox` elle yazılmıştır (`explain`/`fmt`/`init`/`test`); `test` çok dosya turu `clio.set_catch(True)` ile derleme hatasını `BuildAbort` olarak yakalar. `--dump/-v` dökümü `codegen.cg_dump_ast` (sahiplik raporu `ow_*`, kısa AST `ad_*`).
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

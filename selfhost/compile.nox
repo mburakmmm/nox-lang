@@ -100,7 +100,7 @@ def parse_user(src: list[u8], label: str) -> UserModule:
     code: int = parser.nox_parse_run(loader.buf_addr(src), len(src))
     if code != 0:
         clio.eprint_bytes(syntax_report.format_parse_error(src, label, code))
-        nox.os.exit(1)
+        clio.exit_build_failed()
     body: int = parser.parse_body()
     return UserModule(src, parser.parse_ast(), parser.pkx(body), parser.pky(body))
 
@@ -110,7 +110,7 @@ def report_import_syntax(L: Ld) -> None:
     src: list[u8] = L.srcs[len(L.srcs) - 1]
     code: int = parser.nox_parse_run(loader.buf_addr(src), len(src))
     clio.eprint_bytes(syntax_report.format_parse_error(src, L.err_path, code))
-    nox.os.exit(1)
+    clio.exit_build_failed()
 
 
 # Zig `resolveImportsForBuild`. `build`/`check`/`run`/... aynı birleştirmeyi kullanır.
@@ -291,10 +291,10 @@ def type_check_backend(env: Env, um: UserModule, rs: Resolved, o: BuildOpts, rel
     n: int = typecheck.ck_diag_count()
     if typecheck.ck_result_thrown():
         clio.print_err("type error (" + typecheck.ck_result_code() + "): " + bytes_text(typecheck.ck_result_msg()) + "\n")
-        nox.os.exit(1)
+        clio.exit_build_failed()
     for i in range(n):
         clio.print_err("type error (" + typecheck.ck_diag_code(i) + "): " + bytes_text(typecheck.ck_diag_msg(i)) + "\n")
-    nox.os.exit(1)
+    clio.exit_build_failed()
 
 
 # Zig `cmdCheck`.

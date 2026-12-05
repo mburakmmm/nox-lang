@@ -1,0 +1,281 @@
+# noxc-nox (selfhost Aşama 5.1d): `compiler/main.zig` `cmdExplain`/`cmdFmt`/`cmdInit`/`cmdTest` (+ `pkg/test_runner.zig`, `run_cache.matchesTestName`) karşılığı (ELLE yazılmıştır).
+# `explain` Nox kod üretecinin explain kipini (`codegen.cg_explain_ast`) kullanır; `fmt` Nox biçimlendiricisini (`formatter.nox_fmt_run`). `test` çok dosya döngüsünde derleme
+# hatası turu kesmez (Zig `buildOne` hata döndürür): `clio.set_catch(True)` ile `BuildAbort` yakalanır, dosya FAILED sayılır.
+import nox.os
+import nox.fs
+import nox.path
+import nox.time
+import clio
+import project
+import compile
+import buildopts
+import loader
+import codegen
+import formatter
+import build
+from compile import Env, UserModule
+from loader import Resolved
+from buildopts import BuildOpts
+from build import RunSlot, Parts
+from clio import BuildAbort
+from nox.fs import FsError
+
+PROFILE_HOSTED: int = 0
+
+
+# ---- explain ----
+def cmd_explain(env: Env, args: list[str]) -> None:
+    o: BuildOpts = buildopts.parse_build_opts(args)
+    if not o.has_path:
+        clio.eprint("usage: noxc explain [--release] <file.nox>\n")
+        nox.os.exit(1)
+    path_arg: str = o.path
+    src: list[u8] = compile.read_user_file(path_arg)
+    um: UserModule = compile.parse_user(src, path_arg)
+    rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
+    release: bool = buildopts.resolve_release(o.backend, o.profile, o.has_target, o.target, o.emit_asm, o.debug_info)
+    # Zig `cmdExplain` denetleyiciye yalnız backend/yasaklı yetenek/sıkı-spawn verir (profil/hedef maskesi yok).
+    prof: int = o.profile
+    ht: bool = o.has_target
+    o.profile = PROFILE_HOSTED
+    o.has_target = False
+    compile.type_check_release(env, um, rs, o, release)
+    o.profile = prof
+    o.has_target = ht
+    st: int = codegen.cg_explain_ast(um.ast, rs.body_start, rs.body_len, um.body_len)
+    if st == 2:
+        clio.fail("noxc-nox: the Nox code generator does not cover this program yet (" + codegen.cg_why() + ")\n")
+    if st != 0:
+        clio.fail("noxc-nox: internal error in the Nox code generator\n")
+    nox.os.write_stdout(build.u8_text(codegen.cg_ir()).replace("<file>", path_arg))
+
+
+# ---- fmt ----
+LEX_NAMES: list[str] = ["UnexpectedCharacter", "UnterminatedString", "InconsistentIndentation", "TabsNotAllowed"]
+
+
+def cmd_fmt(args: list[str]) -> None:
+    path: str = ""
+    has_path: bool = False
+    to_stdout: bool = False
+    for arg in args:
+        if arg == "--stdout":
+            to_stdout = True
+        elif not has_path:
+            path = arg
+            has_path = True
+    if not has_path:
+        clio.eprint("usage: noxc fmt [--stdout] <file.nox>\n")
+        nox.os.exit(1)
+    src: list[u8] = compile.read_user_file(path)
+    code: int = formatter.nox_fmt_run(loader.buf_addr(src), len(src))
+    if code >= 1 and code <= 4:
+        clio.fail("fmt: lexer error (" + LEX_NAMES[code - 1] + ")\n")
+    if code != 0:
+        nm: str = "RecursionLimitExceeded"
+        if code == 10:
+            nm = "UnexpectedToken"
+        elif code == 11:
+            nm = "InvalidNumberLiteral"
+        clio.fail("fmt: parse error (" + nm + ")\n")
+    text: str = build.u8_text(formatter.fmt_out())
+    if to_stdout:
+        nox.os.write_stdout(text)
+        return
+    build.write_text(path, text)
+
+
+# ---- init ----
+def join_if_needed(d: str, name: str) -> str:
+    if d == ".":
+        return name
+    return d + "/" + name
+
+
+def cmd_init(args: list[str]) -> None:
+    has_name: bool = len(args) > 0 and args[0] != ""
+    target_dir: str = "."
+    name: str = ""
+    if has_name:
+        target_dir = args[0]
+        name = args[0]
+    else:
+        name = nox.path.basename(nox.os.current_dir())
+    if has_name:
+        try:
+            nox.fs.create_dir_all(target_dir)
+        except FsError as e:
+            clio.fail("init: could not create the directory (" + target_dir + "): " + e.message + "\n")
+    manifest_path: str = join_if_needed(target_dir, "nox.json")
+    if nox.fs.exists(manifest_path):
+        clio.fail("init: '" + manifest_path + "' already exists, not overwriting\n")
+    build.write_text(manifest_path, "{\n  \"name\": \"" + name + "\",\n  \"entry\": \"main.nox\"\n}\n")
+    main_path: str = join_if_needed(target_dir, "main.nox")
+    build.write_text(main_path, "print(\"merhaba, nox!\")\n")
+    gi: str = join_if_needed(target_dir, ".gitignore")
+    if not nox.fs.exists(gi):
+        build.write_text(gi, ".nox/\nmain\n")
+    clio.print_ok("created: " + manifest_path + ", " + main_path + "\n")
+
+
+# ---- test ----
+def test_selectors(args: list[str]) -> list[str]:
+    out: list[str] = []
+    i: int = 0
+    while i < len(args):
+        arg: str = args[i]
+        if arg == "--backend" or arg == "-o" or arg == "--profile" or arg == "--target":
+            i = i + 2
+            continue
+        if not arg.startswith("-"):
+            out.append(arg)
+        i = i + 1
+    return out
+
+
+# `run_cache.matchesTestName`: dosya adında aranır; `/` ya da `\` içeren sorgu tam yolda.
+def matches_test_name(path: str, query: str) -> bool:
+    if query == "":
+        return False
+    if nox.path.basename(path).find(query) >= 0:
+        return True
+    if query.find("/") >= 0 or query.find("\\") >= 0:
+        return path.find(query) >= 0
+    return False
+
+
+# `test_runner.discoverTestFiles`: `root` altındaki `*_test.nox` (atlanan dizinler hariç), mutlak yollar.
+def discover_tests(root: str, rel: str, out: list[str]) -> None:
+    d: str = root
+    if rel != "":
+        d = root + "/" + rel
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        return
+    for n in names:
+        sub: str = n
+        if rel != "":
+            sub = rel + "/" + n
+        full: str = root + "/" + sub
+        if nox.fs.is_dir(full):
+            if not build.should_skip_dir(n):
+                discover_tests(root, sub, out)
+        elif n.endswith("_test.nox"):
+            out.append(full)
+
+
+def is_dir(p: str) -> bool:
+    return nox.fs.exists(p) and nox.fs.is_dir(p)
+
+
+# Zig `sourceStamp`: dosyanın proje kökü varsa kök kaynaklarının özeti (kök başına bir kez), yoksa "".
+def source_stamp(stamps: dict[str, str], path_arg: str) -> str:
+    absp: str = path_arg
+    if not path_arg.startswith("/"):
+        absp = project.resolve_path(nox.os.current_dir(), path_arg)
+    pdir: str = project.dirname(absp)
+    if pdir == "":
+        pdir = absp
+    root: str = project.find_project_root(pdir)
+    if root == "":
+        return ""
+    if root in stamps:
+        return stamps[root]
+    parts: Parts = Parts()
+    build.append_project_sources(root, parts)
+    h: str = build.digest16(parts)
+    stamps[root] = h
+    return h
+
+
+def cmd_test(env: Env, args: list[str]) -> None:
+    o: BuildOpts = buildopts.parse_build_opts(args)
+    sels: list[str] = test_selectors(args)
+    cwd: str = nox.os.current_dir()
+    if len(sels) == 1 and sels[0].endswith(".nox"):
+        ts: str = build.toolchain_stamp(env)
+        slot: RunSlot = build.prepare_run_cache(env, sels[0], o, "", ts)
+        bin_path: str = slot.bin_path
+        if not slot.hit:
+            bin_path = build.build_one(env, o, sels[0], slot.bin_path, True)
+            build.commit_run_cache(slot)
+            build.prune_run_cache(env, build.limits_from_env(), nox.time.now_ms() // 1000)
+        else:
+            build.touch(slot.obj_dir)
+        nox.os.exit(build.wait_status([bin_path], ""))
+    files: list[str] = []
+    filters: list[str] = []
+    walked: bool = False
+    for sel in sels:
+        absp: str = sel
+        if not sel.startswith("/"):
+            absp = project.resolve_path(cwd, sel)
+        if is_dir(absp):
+            discover_tests(absp, "", files)
+            walked = True
+        elif sel.endswith(".nox"):
+            files.append(absp)
+        else:
+            filters.append(sel)
+    if len(sels) == 0 or (len(filters) > 0 and not walked and len(files) == 0):
+        discover_tests(cwd, "", files)
+    if len(filters) > 0:
+        matched: list[str] = []
+        for f in files:
+            for q in filters:
+                if matches_test_name(f, q):
+                    matched.append(f)
+                    break
+        files = matched
+    if len(files) == 0:
+        if len(filters) == 0:
+            clio.eprint("found 0 test files (looking for *_test.nox under " + cwd + ")\n")
+            return
+        clio.fail("no test files matched\n")
+    files = sorted(files)
+    passed: int = 0
+    failed: int = 0
+    stamps: dict[str, str] = {}
+    ts2: str = "-"
+    try:
+        clio.set_catch(True)
+        ts2 = build.toolchain_stamp(env)
+    except BuildAbort as e0:
+        ts2 = "-"
+    built_any: bool = False
+    for f in files:
+        ok: bool = False
+        try:
+            stamp: str = source_stamp(stamps, f)
+            slot2: RunSlot = build.prepare_run_cache(env, f, o, stamp, ts2)
+            bp: str = slot2.bin_path
+            if slot2.hit:
+                build.touch(slot2.obj_dir)
+            else:
+                bp = build.build_one(env, o, f, slot2.bin_path, True)
+                build.commit_run_cache(slot2)
+                built_any = True
+            code: int = 1
+            try:
+                code = build.wait_status([bp], "")
+            except BuildAbort as e1:
+                code = 1
+            ok = code == 0
+        except BuildAbort as e2:
+            ok = False
+        if ok:
+            clio.print_ok("PASSED: " + f + "\n")
+            passed = passed + 1
+        else:
+            clio.print_err("FAILED: " + f + "\n")
+            failed = failed + 1
+    clio.set_catch(False)
+    if built_any:
+        build.prune_run_cache(env, build.limits_from_env(), nox.time.now_ms() // 1000)
+    summary: str = "\n" + str(passed) + " passed, " + str(failed) + " failed (" + str(len(files)) + " total)\n"
+    if failed > 0:
+        clio.print_err(summary)
+        nox.os.exit(1)
+    clio.print_ok(summary)

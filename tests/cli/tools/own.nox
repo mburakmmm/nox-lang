@@ -1,0 +1,122 @@
+from nox.strings import upper
+import nox.math as m
+
+type IntList = list[int]
+
+
+class Holder:
+    items: list[int]
+    tag: str
+
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+        self.tag = "h"
+
+    def grab(self, xs: list[int]) -> None:
+        self.items = xs
+
+
+class Ctx:
+    def __enter__(self) -> Ctx:
+        return self
+
+    def __exit__(self) -> None:
+        pass
+
+
+protocol Shape:
+    def area(self) -> float: ...
+
+
+def sink(xs: list[int]) -> int:
+    return len(xs)
+
+
+def keeps(xs: list[int]) -> list[int]:
+    return xs
+
+
+def worker(xs: list[int]) -> int:
+    return len(xs)
+
+
+async def aw(n: int) -> int:
+    return n * 2
+
+
+def scopes(flag: bool, n: int) -> list[int]:
+    a: list[int] = [1, 2]
+    b: list[int] = [3]
+    c: list[int] = a
+    d: list[int] = []
+    d = b
+    e: list[int] = [4]
+    f: list[int] = [5]
+    g: dict[str, int] = {"k": 1}
+    h: str = "x"
+    i: list[int] = [6]
+    j: list[int] = [7]
+    k: list[int] = [8]
+    lst: list[list[int]] = [e]
+    dd: dict[str, list[int]] = {h: f}
+    print(sink(i), keeps(j), len(lst), len(dd), len(g))
+    def local(ys: list[int]) -> int:
+        return len(ys)
+    loc: list[int] = [9]
+    print(local(loc))
+    hd: Holder = Holder(k)
+    hd.grab([1])
+    t: list[int] = a if flag else b
+    try:
+        if n > 3:
+            raise ValueError("big")
+    except ValueError as err:
+        print(str(err))
+    finally:
+        print("fin")
+    with Ctx() as cx:
+        print(1)
+    sq: list[int] = [x * x for x in range(n) if x % 2 == 0]
+    mp: dict[int, int] = {x: x + 1 for x in range(3)}
+    fn: (int) -> int = lambda q: q + 1
+    print(fn(2), len(sq), len(mp), len(t), len(c))
+    while n > 0:
+        n = n - 1
+        if n == 1:
+            break
+        elif n == 2:
+            continue
+        else:
+            pass
+    z: list[int] = [1, 2, 3, 4]
+    print(z[1:], z[:2], z[::2], -n, not flag, ~n)
+    print(1.5, 0.1, 1e21, 2.5e-7, 3.0, 123456789.125, True, None, b"by")
+    print(n + 1, n - 1, n * 2, n / 2, n // 2, n % 2, n ** 2, n == 1, n != 1, n < 1, n <= 1, n > 1, n >= 1, flag and flag, flag or flag, n & 1, n | 1, n ^ 1, n << 1, n >> 1, 1 in z, 1 not in z)
+    del z[0]
+    print(upper("a"), m.pi(), sorted(z, reverse=True))
+    return d
+
+
+def first[T](xs: list[T]) -> T:
+    return xs[0]
+
+
+print(len(scopes(True, 5)), first([1, 2]), first(["a"]))
+
+nul_s: str = "a\x00b\r\n"
+print(len(nul_s))
+
+extern def ext_take(xs: list[int], ys: list[int]) -> None from "fake_ffi_own.o" retains(xs)
+
+
+
+def twice() -> int:
+    p: list[int] = [1, 2]
+    q: list[int] = [3]
+    ext_take(p, q)
+    r: list[int] = [4]
+
+    def pk(xs: list[int]) -> int:
+        return xs[0]
+
+    return pk(r) + pk(r)

@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.190] - 2026-12-05
+
+### Eklendi
+- Selfhost Aşama 5.1d-1: `noxc-nox explain`, `fmt`, `init`, `test` ve `build`/`run`/tekil dosya `--dump`/`-v` (sahiplik raporu + AST dökümü) Zig sürücüsüyle bayt-aynı.
+
+### Düzeltildi
+- `str.join`: gömülü NUL baytı içeren parçalarda sonuç kısa çıkıyor ve tampon dışına yazılıyordu (bellek taşması).
+
 ## [2.2.189] - 2026-12-05
 
 ### Eklendi

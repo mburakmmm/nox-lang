@@ -8,6 +8,7 @@ import build_info
 import clio
 import compile
 import build
+import tools
 from compile import Env
 from nox.os import OsError
 
@@ -334,6 +335,21 @@ def run_cli() -> None:
             build.cmd_build(benv, rest, "usage: noxc [--dump|-v] <file.nox>  (for commands: noxc --help)\n")
         else:
             build.cmd_run(benv, rest, cli.vfs_dir)
+        return
+    if sub == "explain" or sub == "test":
+        tenv: Env = Env()
+        tenv.deny_capabilities = cli.deny_capabilities
+        tenv.progress_live = detect_live_progress()
+        if sub == "explain":
+            tools.cmd_explain(tenv, rest)
+        else:
+            tools.cmd_test(tenv, rest)
+        return
+    if sub == "fmt":
+        tools.cmd_fmt(rest)
+        return
+    if sub == "init":
+        tools.cmd_init(rest)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")

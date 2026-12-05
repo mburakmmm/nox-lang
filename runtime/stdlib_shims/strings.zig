@@ -392,7 +392,8 @@ export fn nox_strings_join_raw(rt: ?*anyopaque, parts: ?*anyopaque, sep: ?[*:0]c
     while (i < count) : (i += 1) {
         const addr: usize = @intCast(@as(u64, @bitCast(@as(*align(1) i64, @ptrCast(abi_layout.listData(bytes) + FIELD_SLOT_SIZE * i)).*)));
         const p: [*:0]const u8 = @ptrFromInt(addr);
-        total_len += std.mem.len(p);
+        // Gömülü NUL içeren parçalar: uzunluk `strlen` değil başlıktaki bayt uzunluğu (kopya döngüsüyle aynı; aksi halde taşma).
+        total_len += str_mod.nox_str_slice(p).len;
         if (i + 1 < count) total_len += sep_slice.len;
     }
 
@@ -545,6 +546,32 @@ test "nox_strings_split_raw temel bolme" {
         if (i == 2) try std.testing.expectEqualStrings("c", std.mem.sliceTo(p, 0));
     }
     arc.nox_list_release_raw(rt, list_ptr, FIELD_SLOT_SIZE);
+}
+
+test "nox_strings_join_raw gömülü NUL içeren parçaları tam uzunlukla birleştirir" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+
+    const s_in = makeTestStr(rt, "a\x00b,c\x00");
+    defer str_mod.nox_str_release(rt, s_in);
+    const sep_in = makeTestStr(rt, ",");
+    defer str_mod.nox_str_release(rt, sep_in);
+    const list_ptr = nox_strings_split_raw(rt, s_in, sep_in) orelse return error.SplitFailed;
+    defer {
+        const bytes: [*]u8 = @ptrCast(list_ptr);
+        var i: usize = 0;
+        while (i < 2) : (i += 1) {
+            const addr: usize = @intCast(@as(u64, @bitCast(@as(*align(1) i64, @ptrCast(abi_layout.listData(bytes) + FIELD_SLOT_SIZE * i)).*)));
+            str_mod.nox_str_release(rt, @ptrFromInt(addr));
+        }
+        arc.nox_list_release_raw(rt, list_ptr, FIELD_SLOT_SIZE);
+    }
+    const sep2 = makeTestStr(rt, "--");
+    defer str_mod.nox_str_release(rt, sep2);
+    const joined = nox_strings_join_raw(rt, list_ptr, sep2) orelse return error.JoinFailed;
+    defer str_mod.nox_str_release(rt, joined);
+    try std.testing.expectEqualSlices(u8, "a\x00b--c\x00", str_mod.nox_str_slice(joined));
 }
 
 test "nox_strings_trim/upper/lower/replace_raw dogru calisir" {
