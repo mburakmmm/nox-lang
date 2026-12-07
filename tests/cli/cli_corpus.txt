@@ -503,3 +503,146 @@ cache prune --dry-run
 NOX_HOME={tmp}/nh install https://127.0.0.1:1/x@v1
 @gitrepo=tool1:tests/cli/pkg/tool1:^v1 @tree=tests/cli/pkg/home_tag NOX_HOME={tmp}/nh install {tmp}/tool1 --ref v1
 @gitrepo=tool1:tests/cli/pkg/tool1 @tree=tests/cli/pkg/home_prune NOX_HOME={tmp}/nh install {tmp}/tool1 --ref main --force
+
+# --- 5.2b kayıt defteri kimliği, yayın, imza, SBOM (sbom/sign/publish/login/logout/whoami) ---
+@tree=tests/cli/sign/proj NOX_HOME={tmp}/nh sbom proj
+@tree=tests/cli/sign/proj @tree=tests/cli/sign/nh_cache NOX_HOME={tmp}/nh sbom proj
+@tree=tests/cli/sign/proj @tree=tests/cli/sign/nh_cache NOX_HOME={tmp}/nh sbom {tmp}/proj -o out.json
+@tree=tests/cli/sign/proj NOX_HOME={tmp}/nh sbom proj -o nodir/out.json
+@tree=tests/cli/sign/plain NOX_HOME={tmp}/nh sbom plain
+NOX_HOME={tmp}/nh sbom
+NOX_HOME={tmp}/nh sbom yok/dizin
+NOX_HOME={tmp}/nh sbom --json
+NOX_HOME={tmp}/nh sbom -o
+@tree=tests/cli/sign/proj NOX_HOME={tmp}/nh sbom -o a.json proj -o b.json
+NOX_HOME={tmp}/nh sign
+NOX_HOME={tmp}/nh sign bogus
+NOX_HOME={tmp}/nh sign keygen
+NOX_HOME={tmp}/nh sign keygen 'bad!name'
+@normhex NOX_HOME={tmp}/nh sign keygen k-2_x
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign keygen k1
+@tree=tests/cli/sign/nh_key @normhex NOX_HOME={tmp}/nh sign keygen k3
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock lk
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock --key k1 lk
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock lk --key {tmp}/nh/keys/k1.key
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock --key k1
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock --key k1 yok
+@tree=tests/cli/sign/lk NOX_HOME={tmp}/nh sign lock --key k1 lk
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_badkey NOX_HOME={tmp}/nh sign lock --key k1 lk
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_shortkey NOX_HOME={tmp}/nh sign lock --key k1 lk
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock --key
+@tree=tests/cli/sign/proj @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign lock --key k1 proj
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign trust {tmp}/nh/keys/k1.pub
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign trust nh/keys/k1.key
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign trust
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh sign trust yok.pub
+@tree=tests/cli/sign/nh_badkey NOX_HOME={tmp}/nh sign trust nh/keys/k1.key
+NOX_HOME={tmp}/nh sign revoke
+NOX_HOME={tmp}/nh sign revoke abc
+NOX_HOME={tmp}/nh sign revoke 21fe31dfa154a261626bf854046fd227
+@tree=tests/cli/sign/nh_revoked NOX_HOME={tmp}/nh sign revoke 21fe31dfa154a261626bf854046fd227
+NOX_HOME={tmp}/nh sign verify
+@tree=tests/cli/sign/lk NOX_HOME={tmp}/nh sign verify lk
+@tree=tests/cli/sign/sig_ok NOX_HOME={tmp}/nh sign verify sig_ok
+@tree=tests/cli/sign/sig_ok @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_ok
+@tree=tests/cli/sign/sig_ok @tree=tests/cli/sign/nh_trust @tree=tests/cli/sign/nh_revoked NOX_HOME={tmp}/nh sign verify sig_ok
+@tree=tests/cli/sign/sig_ok @tree=tests/cli/sign/nh_trust @tree=tests/cli/sign/nh_revoked2 NOX_HOME={tmp}/nh sign verify sig_ok
+@tree=tests/cli/sign/sig_tampered @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_tampered
+@tree=tests/cli/sign/sig_badhdr @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_badhdr
+@tree=tests/cli/sign/sig_nosigner @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_nosigner
+@tree=tests/cli/sign/sig_short @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_short
+@tree=tests/cli/sign/sig_badhex @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_badhex
+@tree=tests/cli/sign/sig_ff @tree=tests/cli/sign/nh_trustff NOX_HOME={tmp}/nh sign verify sig_ff
+@tree=tests/cli/sign/sig_upper @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_upper
+@tree=tests/cli/sign/sig_ok @tree=tests/cli/sign/nh_trust @tree=tests/cli/sign/nh_trustjunk NOX_HOME={tmp}/nh sign verify sig_ok
+NOX_HOME={tmp}/nh sign register
+@tree=tests/cli/sign/nh_keys2 NOX_HOME={tmp}/nh sign register
+@tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register
+@tree=tests/cli/sign/nh_keys2 @tree=tests/cli/sign/nh_credother NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register --key k2
+@fakereg=tests/cli/sign/reg/reg_ok.json @tree=tests/cli/sign/nh_key @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register --label 'my "laptop"'
+@fakereg=tests/cli/sign/reg/reg_exists.json @tree=tests/cli/sign/nh_keys2 @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register --key k2 --label
+@fakereg=tests/cli/sign/reg/reg_rej.json @tree=tests/cli/sign/nh_key @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register --key k1
+@fakereg=tests/cli/sign/reg/reg_raw.json @tree=tests/cli/sign/nh_key @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign register
+@fakereg=tests/cli/sign/reg/reg_ok.json @tree=tests/cli/sign/nh_key @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} sign register
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_all NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_all @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk --require
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_ag NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_ag NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check --require chk
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_a @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk --require
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_bad NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk
+@fakereg=tests/cli/sign/reg/check.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check
+@tree=tests/cli/sign/chk_a NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:1 NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk --require
+NOX_HOME={tmp}/nh whoami
+@tree=tests/cli/sign/nh_credbad NOX_HOME={tmp}/nh whoami
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_credother NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_401.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_401b.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_noerr.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_raw.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_type.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} whoami
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_credtype NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+NOX_HOME={tmp}/nh logout
+@tree=tests/cli/sign/nh_credbad NOX_HOME={tmp}/nh logout
+@fakereg=tests/cli/sign/reg/logout_ok.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 logout
+@fakereg=tests/cli/sign/reg/logout_500.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 logout
+@tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:1/ NOX_ALLOW_INSECURE_TRANSPORT=1 logout
+@fakereg=tests/cli/sign/reg/logout_ok.json @tree=tests/cli/sign/nh_credother NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 logout
+NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:1 NOX_ALLOW_INSECURE_TRANSPORT=1 login --no-browser
+NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:1 login
+@fakereg=tests/cli/sign/reg/login_ok.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_ok.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 NOX_NO_BROWSER= login --no-browser
+@fakereg=tests/cli/sign/reg/login_denied.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_expired.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_expired2.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_fail.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_fail2.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_garbage.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_garbage4.json @tree=tests/cli/sign/nh_credbad NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_refused.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_refused2.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_startraw.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@fakereg=tests/cli/sign/reg/login_startbad.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+NOX_HOME={tmp}/nh publish
+NOX_HOME={tmp}/nh publish --ref v1
+NOX_HOME={tmp}/nh publish r --bogus
+NOX_HOME={tmp}/nh publish -
+NOX_HOME={tmp}/nh publish github.com/a/b
+@tree=tests/cli/sign/pub_noname NOX_HOME={tmp}/nh publish github.com/a/b
+@tree=tests/cli/sign/pub NOX_HOME={tmp}/nh publish github.com/a/b --source java
+@tree=tests/cli/sign/pub NOX_HOME={tmp}/nh publish github.com/a/b --source abcdefghijklmnopq
+@tree=tests/cli/sign/pub NOX_HOME={tmp}/nh publish github.com/a/b --source rust
+@tree=tests/cli/sign/pub_c NOX_HOME={tmp}/nh publish github.com/a/b
+@tree=tests/cli/sign/pub_c NOX_HOME={tmp}/nh publish github.com/a/b --source C++
+@tree=tests/cli/sign/pub_mixed NOX_HOME={tmp}/nh publish github.com/a/b --source go
+@tree=tests/cli/sign/pub_deep NOX_HOME={tmp}/nh publish github.com/a/b
+@tree=tests/cli/sign/pub NOX_HOME={tmp}/nh publish github.com/a/b
+@tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_credbad NOX_HOME={tmp}/nh publish github.com/a/b
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest --ref v2 --description 'd "x"' --tags a,,b
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub_c @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest --source c --tags
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub_mixed @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b x y --no-attest --tags ''
+@fakereg=tests/cli/sign/reg/pub_published.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest --source PURE-NOX
+@fakereg=tests/cli/sign/reg/pub_rej.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest
+@fakereg=tests/cli/sign/reg/pub_nook.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest
+@fakereg=tests/cli/sign/reg/pub_raw.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --no-attest
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} publish github.com/a/b --no-attest
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_keys2 NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b
+@fakereg=tests/cli/sign/reg/pub_attest.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish {tmp}/nope --ref v1
+@normhex @fakereg=tests/cli/sign/reg/pub_attest.json @gitrepo=r:tests/cli/sign/pubrepo:v1 @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish {tmp}/r --ref v1
+@normhex @fakereg=tests/cli/sign/reg/pub_attest.json @gitrepo=r:tests/cli/sign/pubrepo:v1 @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_keys2 @tree=tests/cli/sign/proj @tree=tests/cli/sign/nh_cache NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish {tmp}/r --ref v1 --key k2
+@normhex @fakereg=tests/cli/sign/reg/pub_attest_rej.json @gitrepo=r:tests/cli/sign/pubrepo @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish {tmp}/r
+@normhex @fakereg=tests/cli/sign/reg/pub_attest_raw.json @gitrepo=r:tests/cli/sign/pubrepo @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_key NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish {tmp}/r --key {tmp}/nh/keys/k1.key
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred @tree=tests/cli/sign/nh_badkey NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --key k1
+@fakereg=tests/cli/sign/reg/login_interval.json NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 login
+@tree=tests/cli/sign/lk @tree=tests/cli/sign/nh_longkey NOX_HOME={tmp}/nh sign lock --key k1 lk
+@tree=tests/cli/sign/pub_deep NOX_HOME={tmp}/nh publish r --source ZIG
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_crednotoken NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@fakereg=tests/cli/sign/reg/whoami_ok.json @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port}// NOX_ALLOW_INSECURE_TRANSPORT=1 whoami
+@tree=tests/cli/sign/sig_trim @tree=tests/cli/sign/nh_trust NOX_HOME={tmp}/nh sign verify sig_trim
+@fakereg=tests/cli/sign/reg/pub_ok.json @tree=tests/cli/sign/pub @tree=tests/cli/sign/nh_cred NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 publish github.com/a/b --key {tmp}/nokey.key
+NOX_HOME={tmp}/nh publish r -x
+@fakereg=tests/cli/sign/reg/check.json @tree=tests/cli/sign/chk_a @tree=tests/cli/sign/nh_trustlong NOX_HOME={tmp}/nh NOX_PUBLISH_API_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 sign check chk
+@tree=tests/cli/sign/nh_keys2 NOX_HOME={tmp}/nh sign trust nh/keys/k2.key
+NOX_HOME={tmp}/nh sign revoke 21fe31dfa154a261626bf854046fd2270

@@ -13,6 +13,11 @@ Korpus (`tests/cli/cli_corpus.txt`), satır başına bir çağrı:
   - Satır başında `@tree=<depo-göreli-dizin>` dizini geçici çalışma dizinine kopyalar; `@gitrepo=<ad>:<dizin>[:<etiket>[:<dal>]]` (etiket `^` önekliyse açıklamalı; dal varsayılanı `main`) oradan sabit yazar/tarihli
     (deterministik SHA) bir git deposu kurar. Kopyalanan metinlerde `{tmp}` geçici dizinle değişir. İlerleme süreleri (`done (0.4s)`) ` done`a normalleşir.
   - Argümanlarda `{tmp}` geçici çalışma dizini, `{repo}` depo kökü ile değiştirilir.
+  - `@fakereg=<depo-göreli JSON>` her ikili için ayrı, yerel bir sahte kayıt defteri HTTP sunucusu açar (`{port}` argüman/ortamda kapısıyla
+    değişir; çıktı ve dosyalarda `127.0.0.1:{port}`e normalleşir). JSON: `{"YÖNTEM /yol": [{"status": N, "json": {...}} | {"raw": "..."}, ...]}`;
+    aynı yolun ardışık istekleri sıradaki yanıtı alır (sonuncusu tekrarlanır), bilinmeyen yol 404. Her istek (yöntem, yol, `authorization`,
+    `content-type`, gövde) `{tmp}/fakereg.log`a yazılır: dosya anlık görüntüsüyle istek gövdeleri de karşılaştırılır.
+  - `@normhex` çıktı ve dosyalarda 32+ karakterlik küçük harf onaltılık dizileri `{hex}`e normalleştirir (rastgele anahtar üreten `sign keygen`).
 
 Kullanım:
   scripts/cli_diff.py [--only <komut>[,<komut>]] [--ref BIN] [--new BIN] [--corpus DOSYA] [-v]
@@ -74,10 +79,14 @@ def parse_corpus(path):
             if line.startswith("@pty"):
                 use_pty = True
                 line = line[len("@pty"):].strip()
-            while line.startswith("@tree=") or line.startswith("@gitrepo="):
+            while line.startswith("@tree=") or line.startswith("@gitrepo=") or line.startswith("@fakereg=") or line.startswith("@normhex"):
                 tok, _, rest = line.partition(" ")
                 if tok.startswith("@tree="):
                     setup.append(("tree", tok[len("@tree="):]))
+                elif tok.startswith("@fakereg="):
+                    setup.append(("fakereg", tok[len("@fakereg="):]))
+                elif tok == "@normhex":
+                    setup.append(("normhex",))
                 else:
                     parts = tok[len("@gitrepo="):].split(":")
                     setup.append(("gitrepo", parts[0], parts[1], parts[2] if len(parts) > 2 else "", parts[3] if len(parts) > 3 else "main"))
@@ -152,7 +161,7 @@ def normalize_artifact(data):
     return INSTALLED_AT_RE.sub(b'"installed_at": "0"', data)
 
 
-def snapshot(d, tmp=None):
+def snapshot(d, tmp=None, norm=None):
     out = {}
     for base, dirs, files in os.walk(d):
         dirs[:] = [x for x in dirs if x not in (".home", ".git")]
@@ -168,6 +177,8 @@ def snapshot(d, tmp=None):
                     data = normalize_artifact(fh.read())
                 if tmp:
                     data = data.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
+                if norm:
+                    data = norm(data)
                 out[rel] = hashlib.sha256(data).hexdigest()
             except OSError:
                 out[rel] = "?"
@@ -208,8 +219,8 @@ GIT_FIXED = {"GIT_AUTHOR_NAME": "nox", "GIT_AUTHOR_EMAIL": "nox@example.invalid"
              "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+0000", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+0000", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 
 
-def copy_tree(src, dst, tmp):
-    """`src` içeriğini `dst`ye kopyalar; metin dosyalarında `{tmp}` geçici dizinle değiştirilir."""
+def copy_tree(src, dst, tmp, port=None):
+    """`src` içeriğini `dst`ye kopyalar; metin dosyalarında `{tmp}` geçici dizinle (`@fakereg` varsa `{port}` sunucu kapısıyla) değiştirilir."""
     for base, dirs, files in os.walk(src):
         # `@tmp@` yol bileşeni geçici dizinin (baştaki `/` olmadan) yoluna açılır (`pkg/mod/<temiz repo>` önbellek fikstürleri).
         rel = os.path.relpath(base, src).replace("@tmp@", tmp.lstrip("/"))
@@ -218,13 +229,65 @@ def copy_tree(src, dst, tmp):
             with open(os.path.join(base, fn), "rb") as fh:
                 data = fh.read()
             with open(os.path.join(dst, rel, fn), "wb") as fh:
-                fh.write(data.replace(b"{tmp}", tmp.encode()))
+                data = data.replace(b"{tmp}", tmp.encode())
+                fh.write(data.replace(b"{port}", str(port).encode()) if port else data)
 
 
-def apply_setup(case, tmp):
+def start_fakereg(spec, tmp):
+    """`@fakereg` sunucusu (bkz. modül notu); `(sunucu, port)` döner."""
+    import http.server
+    import json
+    with open(os.path.join(ROOT, spec), encoding="utf-8") as fh:
+        routes = json.load(fh)
+    counters = {}
+    lock = threading.Lock()
+    log_path = os.path.join(tmp, "fakereg.log")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def handle_any(self):
+            n = int(self.headers.get("content-length") or 0)
+            body = self.rfile.read(n) if n else b""
+            key = f"{self.command} {self.path}"
+            with lock:
+                i = counters.get(key, 0)
+                counters[key] = i + 1
+                with open(log_path, "ab") as fh:
+                    fh.write(f"{key} auth={self.headers.get('authorization', '')} ct={self.headers.get('content-type', '')}\n".encode() + body + b"\n")
+            seq = routes.get(key)
+            if not seq:
+                status, out = 404, b'{"ok": false, "error": "no route"}'
+            else:
+                r = seq[min(i, len(seq) - 1)]
+                status = r.get("status", 200)
+                out = r["raw"].encode() if "raw" in r else json.dumps(r.get("json", {})).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        do_GET = handle_any
+        do_POST = handle_any
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
+
+
+HEX_RE = re.compile(rb"[0-9a-f]{32,}")
+
+
+def apply_setup(case, tmp, port=None):
     for st in case.setup:
+        if st[0] in ("fakereg", "normhex"):
+            continue
         if st[0] == "tree":
-            copy_tree(os.path.join(ROOT, st[1]), tmp, tmp)
+            copy_tree(os.path.join(ROOT, st[1]), tmp, tmp, port)
         else:
             _, name, src, tag, branch = st
             d = os.path.join(tmp, name)
@@ -250,14 +313,29 @@ RUNCACHE_RE = re.compile(rb"cache/run/obj/[0-9a-f]{16}")
 def run_one(binary, case):
     tmp = tempfile.mkdtemp(prefix="nox-clidiff-")
     try:
-        apply_setup(case, tmp)
+        srv, port = None, None
+        for st in case.setup:
+            if st[0] == "fakereg":
+                srv, port = start_fakereg(st[1], tmp)
+        apply_setup(case, tmp, port)
+        normhex = any(st[0] == "normhex" for st in case.setup)
+
+        def subst(v):
+            v = v.replace("{tmp}", tmp).replace("{repo}", ROOT)
+            return v.replace("{port}", str(port)) if port else v
+
+        def norm_data(b):
+            if port:
+                b = b.replace(f"127.0.0.1:{port}".encode(), b"127.0.0.1:{port}")
+            return HEX_RE.sub(b"{hex}", b) if normhex else b
+
         home = os.path.join(tmp, ".home")
         os.makedirs(home)
         env = {k: os.environ[k] for k in INHERIT if k in os.environ}
         env.update({"HOME": home, "NOX_HOME": os.path.join(home, ".nox"), "LANG": "C"})
         for k, v in case.env.items():
-            env[k] = v.replace("{tmp}", tmp).replace("{repo}", ROOT)
-        argv = [binary] + [a.replace("{tmp}", tmp).replace("{repo}", ROOT) for a in case.argv]
+            env[k] = subst(v)
+        argv = [binary] + [subst(a) for a in case.argv]
         try:
             if case.pty:
                 rc, so, se = run_with_pty_stderr(argv, tmp, env)
@@ -266,11 +344,14 @@ def run_one(binary, case):
                 rc, so, se = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
             rc, so, se = "timeout", b"", b""
-        files = snapshot(tmp, tmp)
+        if srv:
+            srv.shutdown()
+            srv.server_close()
+        files = snapshot(tmp, tmp, norm_data)
 
         def norm(b):
             b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", BUILT_RE.sub(rb"\1{dur}", DURATION_RE.sub(b" done", b)))
-            return b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
+            return norm_data(b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}"))
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}
     finally:

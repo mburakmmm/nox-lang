@@ -478,6 +478,42 @@ export fn nox_ed25519_fingerprint_raw(rt: ?*anyopaque, pub_hex: ?[*:0]const u8) 
     return dupeToNoxStr(rt, &hex);
 }
 
+/// v2.2.195 (selfhost Aşama 5.2b): 32 baytlık tohumdan (`seed_hex`, 64 hex) Ed25519 açık anahtarı (64 küçük harf hex) — `noxc sign keygen`/`publish` için,
+/// Zig `KeyPair.generateDeterministic` ile aynı. Geçersiz girdi: boş dize. Yeni algoritma yok; `std.crypto.sign.Ed25519`e sarar.
+export fn nox_ed25519_public_raw(rt: ?*anyopaque, seed_hex: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
+    const kp = keyPairFromHex(seed_hex) orelse return dupeToNoxStr(rt, "");
+    const hex = std.fmt.bytesToHex(kp.public_key.toBytes(), .lower);
+    return dupeToNoxStr(rt, &hex);
+}
+
+/// v2.2.195: `seed_hex` tohumlu anahtarla `msg` (ham baytlar, NUL içerebilir) üzerine deterministik Ed25519 imzası (128 küçük harf hex). Geçersiz girdi: boş dize.
+export fn nox_ed25519_sign_raw(rt: ?*anyopaque, seed_hex: ?[*:0]const u8, msg: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
+    const kp = keyPairFromHex(seed_hex) orelse return dupeToNoxStr(rt, "");
+    const mm = str_mod.nox_str_slice(msg orelse return dupeToNoxStr(rt, ""));
+    const sig = kp.sign(mm, null) catch return dupeToNoxStr(rt, "");
+    const hex = std.fmt.bytesToHex(sig.toBytes(), .lower);
+    return dupeToNoxStr(rt, &hex);
+}
+
+/// v2.2.195: `pub_hex` (64 hex) geçerli bir Ed25519 açık anahtarı mı (Zig `PublicKey.fromBytes` kabul ediyor mu: kanonik, eğri üzerinde) — 1/0.
+/// `noxc sign verify` güvenilen anahtar bozuksa `malformed` der (imza uyuşmazlığından ayrı); bu ayrım için.
+export fn nox_ed25519_public_valid_raw(pub_hex: ?[*:0]const u8) callconv(.c) i32 {
+    const ph = str_mod.nox_str_slice(pub_hex orelse return 0);
+    if (ph.len != 64) return 0;
+    var pk_bytes: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&pk_bytes, ph) catch return 0;
+    _ = std.crypto.sign.Ed25519.PublicKey.fromBytes(pk_bytes) catch return 0;
+    return 1;
+}
+
+fn keyPairFromHex(seed_hex: ?[*:0]const u8) ?std.crypto.sign.Ed25519.KeyPair {
+    const sh = str_mod.nox_str_slice(seed_hex orelse return null);
+    if (sh.len != 64) return null;
+    var seed: [32]u8 = undefined;
+    _ = std.fmt.hexToBytes(&seed, sh) catch return null;
+    return std.crypto.sign.Ed25519.KeyPair.generateDeterministic(seed) catch null;
+}
+
 test "nox_ed25519_verify_raw: geçerli imza 1, bozuk/yanlış girdi 0; parmak izi noxc sign ile aynı" {
     const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
@@ -960,4 +996,44 @@ test "nox_crypto_aead_raw: AES-256-GCM McGrew-Viega test case 16 (AAD'li, 60 bay
     defer str.nox_str_release(rt, sealed);
     try std.testing.expectEqual(@as(i64, 0), nox_crypto_aead_status_raw());
     try std.testing.expectEqualStrings("522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b", std.mem.span(sealed));
+}
+
+test "nox_ed25519_public_raw/sign_raw: Zig KeyPair ile birebir; NUL içeren ileti; bozuk tohum boş dize" {
+    const asap = @import("../alloc/asap.zig");
+    const str = @import("../str.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const Ed25519 = std.crypto.sign.Ed25519;
+    const seed = [_]u8{9} ** 32;
+    const kp = try Ed25519.KeyPair.generateDeterministic(seed);
+    const seed_hex = std.fmt.bytesToHex(seed, .lower);
+    const sp = makeTestStr(rt, &seed_hex);
+    defer str.nox_str_release(rt, sp);
+    const pub_s = nox_ed25519_public_raw(rt, sp) orelse return error.NoPub;
+    defer str.nox_str_release(rt, pub_s);
+    try std.testing.expectEqualStrings(&std.fmt.bytesToHex(kp.public_key.toBytes(), .lower), str.nox_str_slice(pub_s));
+    const msg = "nox-lock-v1\n\x00\x01\x00tail";
+    const mp = makeTestStr(rt, msg);
+    defer str.nox_str_release(rt, mp);
+    const sig_s = nox_ed25519_sign_raw(rt, sp, mp) orelse return error.NoSig;
+    defer str.nox_str_release(rt, sig_s);
+    const want = try kp.sign(msg, null);
+    try std.testing.expectEqualStrings(&std.fmt.bytesToHex(want.toBytes(), .lower), str.nox_str_slice(sig_s));
+    try std.testing.expectEqual(@as(i32, 1), nox_ed25519_verify_raw(pub_s, mp, sig_s));
+    const bad = makeTestStr(rt, "zz");
+    defer str.nox_str_release(rt, bad);
+    const e1 = nox_ed25519_public_raw(rt, bad) orelse return error.NoPub;
+    defer str.nox_str_release(rt, e1);
+    try std.testing.expectEqual(@as(usize, 0), str.nox_str_slice(e1).len);
+    const e2 = nox_ed25519_sign_raw(rt, bad, mp) orelse return error.NoSig;
+    defer str.nox_str_release(rt, e2);
+    try std.testing.expectEqual(@as(usize, 0), str.nox_str_slice(e2).len);
+    try std.testing.expectEqual(@as(i32, 1), nox_ed25519_public_valid_raw(pub_s));
+    const ff_hex = "f" ** 64;
+    const ffp = makeTestStr(rt, ff_hex);
+    defer str.nox_str_release(rt, ffp);
+    const ff_ok: i32 = if (Ed25519.PublicKey.fromBytes([_]u8{0xff} ** 32)) |_| 1 else |_| 0;
+    try std.testing.expectEqual(@as(i32, 0), ff_ok);
+    try std.testing.expectEqual(ff_ok, nox_ed25519_public_valid_raw(ffp));
+    try std.testing.expectEqual(@as(i32, 0), nox_ed25519_public_valid_raw(bad));
 }

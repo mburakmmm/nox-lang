@@ -11,6 +11,7 @@ import build
 import tools
 import hostabi
 import pkg
+import sign
 from compile import Env
 from nox.os import OsError
 
@@ -383,6 +384,23 @@ def run_cli() -> None:
             pkg.cmd_refresh(penv, rest)
         else:
             pkg.cmd_cache(penv, rest)
+        return
+    if sub == "sbom" or sub == "sign" or sub == "publish" or sub == "login" or sub == "logout" or sub == "whoami":
+        senv: Env = Env()
+        senv.deny_capabilities = cli.deny_capabilities
+        senv.progress_live = detect_live_progress()
+        if sub == "sbom":
+            sign.cmd_sbom(senv, rest)
+        elif sub == "sign":
+            sign.cmd_sign(senv, rest)
+        elif sub == "publish":
+            sign.cmd_publish(senv, rest)
+        elif sub == "login":
+            sign.cmd_login(senv, rest)
+        elif sub == "logout":
+            sign.cmd_logout(senv)
+        else:
+            sign.cmd_whoami(senv)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")

@@ -1,0 +1,1548 @@
+# noxc-nox (selfhost Aşama 5.2b): kayıt defteri kimliği, yayın, imza ve SBOM — Zig `main.zig`nin `cmdLogin`/`cmdLogout`/`cmdWhoami`/
+# `cmdPublish` (+ `publishAttestation`)/`cmdSign` (+ `loadSigningSeed`, `readHexFile`)/`cmdSbom`; `pkg/credentials.zig`, `pkg/auth.zig`,
+# `pkg/registry.zig` (`jsonRequest`, `submitPublish`), `pkg/source_kind.zig`, `pkg/signing.zig`, `pkg/attest.zig` ve `pkg/sbom.zig`nin
+# Nox karşılığı (ELLE yazılmıştır). Zig'e düşüş yoktur. Hata adları Zig hata adlarıdır (`{t}`). Ed25519/SHA-256 `nox.ed25519`/`nox.crypto`
+# üzerinden (Zig `std.crypto`ya sarar). Gizli dosyalar (`credentials`, `*.key`) 0600: boş dosya yazılır, `chmod 600`, sonra içerik
+# (kesen yazma kipi korur); Zig `writeFile(.permissions = 0o600)` ile aynı sonuç, içerik hiçbir an başka izinle diskte durmaz.
+import nox.os
+import nox.fs
+import nox.json
+import nox.http
+import nox.time
+import nox.crypto
+import nox.ed25519
+import nox.strings
+import nox.bytes
+import build_info
+import clio
+import project
+import fetch
+import compile
+import build
+import pkg
+from compile import Env
+from pkg import PkgFail
+from project import Manifest, ManifestError, Lockfile, LockedPackage
+from progress import Reporter, Step
+from nox.fs import FsError
+from nox.json import JsonValue, JsonError
+from nox.http import HttpResponse, HttpError
+from nox.process import Command, Output, ProcessError
+
+DEFAULT_PUBLISH_API_BASE: str = "https://noxpkg.noxlang.com"
+LOCK_DOMAIN: str = "nox-lock-v1\n"
+
+
+# `RegistryPolicy.publish_api_base`: `NOX_PUBLISH_API_BASE` (boş değer de geçerli) yoksa varsayılan.
+def publish_api_base() -> str:
+    if compile.env_has("NOX_PUBLISH_API_BASE"):
+        return compile.env_get("NOX_PUBLISH_API_BASE")
+    return DEFAULT_PUBLISH_API_BASE
+
+
+def short(s: str, n: int) -> str:
+    if len(s) > n:
+        return s[0:n]
+    return s
+
+
+def list_dir_or_empty(d: str) -> list[str]:
+    try:
+        return nox.fs.read_dir(d)
+    except FsError as e:
+        return []
+
+
+# `readFileAlloc(.limited(n))`: okunamazsa (yok, dizin, büyük) "" + False.
+class FileRead:
+    ok: bool
+    text: str
+
+    def __init__(self, ok: bool, text: str) -> None:
+        self.ok = ok
+        self.text = text
+
+
+def read_file_limit(path: str, limit: int) -> FileRead:
+    if not nox.fs.exists(path) or nox.fs.is_dir(path):
+        return FileRead(False, "")
+    text: str = ""
+    try:
+        text = nox.fs.read_to_string(path)
+    except FsError as e:
+        return FileRead(False, "")
+    if nox.strings.byte_len(text) > limit:
+        return FileRead(False, "")
+    return FileRead(True, text)
+
+
+# Zig `cwd().writeFile` hatası (`main`e `try` ile döner): üst dizin yoksa `FileNotFound`, hedef dizinse `IsDir`, aksi halde `AccessDenied`.
+def write_or_die(path: str, text: str) -> None:
+    try:
+        nox.fs.write_string(path, text)
+    except FsError as e:
+        clio.die_error(write_err_name(path))
+
+
+def write_err_name(path: str) -> str:
+    if nox.fs.is_dir(path):
+        return "IsDir"
+    parent: str = project.dirname(path)
+    if parent != "" and not nox.fs.is_dir(parent):
+        return "FileNotFound"
+    return "AccessDenied"
+
+
+# 0600 gizli dosya (Windows'ta varsayılan izin). Önceki dosya silinir (Zig `credentials.save`in `deleteFile`ı; anahtar dosyası zaten yoktur).
+def write_private(path: str, text: str) -> None:
+    if nox.fs.exists(path) and not nox.fs.is_dir(path):
+        try:
+            nox.fs.remove_file(path)
+        except FsError as re:
+            pass
+    try:
+        nox.fs.write_string(path, "")
+    except FsError as e:
+        raise ManifestError(write_err_name(path))
+    if build.host_os() != "windows":
+        try:
+            out: Output = Command("chmod").arg("600").arg(path).run()
+        except ProcessError as pe:
+            pass
+    try:
+        nox.fs.write_string(path, text)
+    except FsError as e:
+        raise ManifestError(write_err_name(path))
+
+
+# ---- Onaltılık yardımcılar (`std.fmt.hexToBytes`/`bytesToHex`) ----
+def hex_val(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    if c >= 65 and c <= 70:
+        return c - 55
+    return -1
+
+
+def is_hex_of(s: str, nbytes: int) -> bool:
+    n: int = nox.strings.byte_len(s)
+    if n != nbytes * 2:
+        return False
+    for i in range(n):
+        if hex_val(nox.strings.byte_at(s, i)) < 0:
+            return False
+    return True
+
+
+def hex_bytes(s: str) -> list[int]:
+    out: list[int] = []
+    i: int = 0
+    n: int = nox.strings.byte_len(s)
+    while i + 1 < n:
+        out.append(hex_val(nox.strings.byte_at(s, i)) * 16 + hex_val(nox.strings.byte_at(s, i + 1)))
+        i += 2
+    return out
+
+
+# `std.ascii.lowerString` (yalnızca ASCII).
+def ascii_lower(s: str) -> str:
+    out: list[int] = []
+    for i in range(nox.strings.byte_len(s)):
+        c: int = nox.strings.byte_at(s, i)
+        if c >= 65 and c <= 90:
+            c = c + 32
+        out.append(c)
+    return nox.bytes.str_from_list(out)
+
+
+# ---- Tipli JSON yanıtı (`std.json.parseFromSlice(T, .{ .ignore_unknown_fields = true })`): bilinmeyen alan yok sayılır, tür uyuşmazlığı hatadır ----
+def jroot(text: str, err: str) -> JsonValue:
+    v: JsonValue = project.parse_json(text, err)
+    if not nox.json.is_object(v):
+        raise ManifestError(err)
+    return v
+
+
+def jstr(v: JsonValue, err: str) -> str:
+    if not nox.json.is_string(v):
+        raise ManifestError(err)
+    return nox.json.as_string(v)
+
+
+def jbool(v: JsonValue, err: str) -> bool:
+    if not nox.json.is_bool(v):
+        raise ManifestError(err)
+    return nox.json.as_bool(v)
+
+
+# `i64` alanı: tamsayı (ya da tamsayı değerli ondalık) sayı; Zig sayı biçimli dizeyi de kabul eder.
+def jint(v: JsonValue, err: str) -> int:
+    if nox.json.is_number(v):
+        try:
+            return nox.json.as_int(v)
+        except JsonError as e:
+            raise ManifestError(err)
+    if nox.json.is_string(v):
+        s: str = nox.json.as_string(v)
+        n: int = nox.strings.byte_len(s)
+        if n == 0:
+            raise ManifestError(err)
+        for i in range(n):
+            c: int = nox.strings.byte_at(s, i)
+            if not ((c >= 48 and c <= 57) or (i == 0 and (c == 45 or c == 43) and n > 1)):
+                raise ManifestError(err)
+        try:
+            return int(s)
+        except ValueError as ve:
+            raise ManifestError(err)
+    raise ManifestError(err)
+
+
+# ---- Kimlik bilgileri (`pkg/credentials.zig`): `{nox_home}/credentials`, sunucu adları sondaki `/` atılarak karşılaştırılır ----
+class Cred:
+    server: str
+    token: str
+    login: str
+
+    def __init__(self, server: str, token: str, login: str) -> None:
+        self.server = server
+        self.token = token
+        self.login = login
+
+
+def norm_server(s: str) -> str:
+    return s.rstrip("/")
+
+
+def parse_creds(text: str) -> list[Cred]:
+    err: str = "CredentialsCorrupt"
+    root: JsonValue = jroot(text, err)
+    out: list[Cred] = []
+    for i in range(nox.json.object_len(root)):
+        if nox.json.object_key(root, i) != "servers":
+            continue
+        arr: JsonValue = nox.json.object_value(root, i)
+        if not nox.json.is_array(arr):
+            raise ManifestError(err)
+        lst: list[Cred] = []
+        for j in range(nox.json.array_len(arr)):
+            e: JsonValue = nox.json.array_get(arr, j)
+            if not nox.json.is_object(e):
+                raise ManifestError(err)
+            c: Cred = Cred("", "", "")
+            has_server: bool = False
+            has_token: bool = False
+            for k in range(nox.json.object_len(e)):
+                key: str = nox.json.object_key(e, k)
+                val: JsonValue = nox.json.object_value(e, k)
+                if key == "server":
+                    c.server = jstr(val, err)
+                    has_server = True
+                elif key == "token":
+                    c.token = jstr(val, err)
+                    has_token = True
+                elif key == "login":
+                    c.login = jstr(val, err)
+            if not (has_server and has_token):
+                raise ManifestError(err)
+            lst.append(c)
+        out = lst
+    return out
+
+
+def cred_load(nox_home: str) -> list[Cred]:
+    p: str = nox_home + "/credentials"
+    if not nox.fs.exists(p):
+        return []
+    return parse_creds(project.read_limited(p))
+
+
+def cred_find(entries: list[Cred], server: str) -> int:
+    for i in range(len(entries)):
+        if norm_server(entries[i].server) == norm_server(server):
+            return i
+    return -1
+
+
+def cred_upsert(entries: list[Cred], server: str, token: str, login: str) -> list[Cred]:
+    out: list[Cred] = []
+    for e in entries:
+        if norm_server(e.server) != norm_server(server):
+            out.append(e)
+    out.append(Cred(norm_server(server), token, login))
+    return out
+
+
+def cred_remove(entries: list[Cred], server: str) -> list[Cred]:
+    out: list[Cred] = []
+    for e in entries:
+        if norm_server(e.server) != norm_server(server):
+            out.append(e)
+    return out
+
+
+# `std.json.Stringify(.{ .whitespace = .indent_2 })` biçimi (sonda satır sonu yok).
+def creds_json(entries: list[Cred]) -> str:
+    if len(entries) == 0:
+        return "{\n  \"servers\": []\n}"
+    out: str = "{\n  \"servers\": [\n"
+    for i in range(len(entries)):
+        e: Cred = entries[i]
+        out = out + "    {\n"
+        out = out + "      \"server\": " + project.json_string(e.server) + ",\n"
+        out = out + "      \"token\": " + project.json_string(e.token) + ",\n"
+        out = out + "      \"login\": " + project.json_string(e.login) + "\n"
+        out = out + "    }"
+        if i + 1 < len(entries):
+            out = out + ","
+        out = out + "\n"
+    return out + "  ]\n}"
+
+
+def cred_save(nox_home: str, entries: list[Cred]) -> None:
+    try:
+        nox.fs.create_dir_all(nox_home)
+    except FsError as e:
+        raise ManifestError("AccessDenied")
+    write_private(nox_home + "/credentials", creds_json(entries))
+
+
+# ---- HTTP (`registry.jsonRequest`): https (ya da izinliyse http), gövde varsa `content-type`, belirteç varsa `authorization: Bearer` ----
+class Reply:
+    status: int
+    body: str
+
+    def __init__(self, status: int, body: str) -> None:
+        self.status = status
+        self.body = body
+
+
+def json_request(method: str, url: str, body: str, has_body: bool, bearer: str, has_bearer: bool, insecure: bool) -> Reply:
+    if not (url.startswith("https://") or (url.startswith("http://") and insecure)):
+        raise ManifestError("PublishFailed")
+    hdrs: dict[str, str] = {}
+    if has_body:
+        hdrs["content-type"] = "application/json"
+    if has_bearer:
+        hdrs["authorization"] = "Bearer " + bearer
+    resp: HttpResponse = HttpResponse(0, "", {})
+    try:
+        resp = nox.http.request(method, url, body, hdrs)
+    except HttpError as he:
+        raise ManifestError("PublishFailed")
+    return Reply(resp.status, resp.body)
+
+
+# `auth.call`: URL = sondaki `/` atılmış taban + yol; her taşıma hatası `AuthRequestFailed`.
+def auth_call(method: str, base: str, route: str, body: str, has_body: bool, bearer: str, has_bearer: bool, insecure: bool) -> Reply:
+    try:
+        return json_request(method, base.rstrip("/") + route, body, has_body, bearer, has_bearer, insecure)
+    except ManifestError as e:
+        raise ManifestError("AuthRequestFailed")
+
+
+class DeviceStart:
+    ok: bool
+    device_code: str
+    user_code: str
+    verification_uri: str
+    interval: int
+    expires_in: int
+    err: str
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.device_code = ""
+        self.user_code = ""
+        self.verification_uri = ""
+        self.interval = 5
+        self.expires_in = 900
+        self.err = ""
+
+
+def parse_device_start(text: str) -> DeviceStart:
+    err: str = "AuthBadReply"
+    v: JsonValue = jroot(text, err)
+    d: DeviceStart = DeviceStart()
+    for i in range(nox.json.object_len(v)):
+        k: str = nox.json.object_key(v, i)
+        x: JsonValue = nox.json.object_value(v, i)
+        if k == "ok":
+            d.ok = jbool(x, err)
+        elif k == "device_code":
+            d.device_code = jstr(x, err)
+        elif k == "user_code":
+            d.user_code = jstr(x, err)
+        elif k == "verification_uri":
+            d.verification_uri = jstr(x, err)
+        elif k == "interval":
+            d.interval = jint(x, err)
+        elif k == "expires_in":
+            d.expires_in = jint(x, err)
+        elif k == "error":
+            d.err = jstr(x, err)
+    return d
+
+
+# `DevicePollReply` / `Whoami` / `ApiAck` / `PublishResult` ortak biçimi (hepsi bu alanların alt kümesi).
+class Ack:
+    ok: bool
+    has_ok: bool
+    status: str
+    token: str
+    login: str
+    id: str
+    fingerprint: str
+    err: str
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.has_ok = False
+        self.status = ""
+        self.token = ""
+        self.login = ""
+        self.id = ""
+        self.fingerprint = ""
+        self.err = ""
+
+
+# `fields`: yapının bildirdiği alanlar (diğerleri bilinmeyen alan sayılıp yok sayılır).
+def parse_ack(text: str, fields: list[str], err: str) -> Ack:
+    v: JsonValue = jroot(text, err)
+    a: Ack = Ack()
+    for i in range(nox.json.object_len(v)):
+        k: str = nox.json.object_key(v, i)
+        if not (k in fields):
+            continue
+        x: JsonValue = nox.json.object_value(v, i)
+        if k == "ok":
+            a.ok = jbool(x, err)
+            a.has_ok = True
+        elif k == "status":
+            a.status = jstr(x, err)
+        elif k == "token":
+            a.token = jstr(x, err)
+        elif k == "login":
+            a.login = jstr(x, err)
+        elif k == "id":
+            a.id = jstr(x, err)
+        elif k == "fingerprint":
+            a.fingerprint = jstr(x, err)
+        elif k == "error":
+            a.err = jstr(x, err)
+    return a
+
+
+class LoginOutcome:
+    kind: str
+    token: str
+    login: str
+    why: str
+
+    def __init__(self, kind: str, why: str) -> None:
+        self.kind = kind
+        self.token = ""
+        self.login = ""
+        self.why = why
+
+
+# `auth.pollUntilDone`: `interval` (en az 1) saniye bekle, sor; `slow_down` aralığı 5 sn uzatır; art arda 5 hata başarısızlıktır.
+def poll_until_done(base: str, start: DeviceStart, insecure: bool) -> LoginOutcome:
+    body: str = "{\"device_code\":" + project.json_string(start.device_code) + "}"
+    interval: int = start.interval
+    if interval < 1:
+        interval = 1
+    waited: int = 0
+    errors: int = 0
+    while waited <= start.expires_in:
+        nox.time.sleep_ms(interval * 1000)
+        waited += interval
+        reply: Reply = Reply(0, "")
+        try:
+            reply = auth_call("POST", base, "/api/auth/device/poll", body, True, "", False, insecure)
+        except ManifestError as e:
+            errors += 1
+            if errors > 4:
+                return LoginOutcome("failed", "the server did not answer")
+            continue
+        poll: Ack = Ack()
+        try:
+            poll = parse_ack(reply.body, ["ok", "status", "token", "login", "error"], "AuthBadReply")
+        except ManifestError as e2:
+            errors += 1
+            if errors > 4:
+                return LoginOutcome("failed", "the server sent an unreadable answer")
+            continue
+        errors = 0
+        if not poll.ok:
+            if poll.err != "":
+                return LoginOutcome("failed", poll.err)
+            return LoginOutcome("failed", "login failed")
+        if poll.status == "ok":
+            o: LoginOutcome = LoginOutcome("ok", "")
+            o.token = poll.token
+            o.login = poll.login
+            return o
+        if poll.status == "denied":
+            return LoginOutcome("denied", "")
+        if poll.status == "expired":
+            return LoginOutcome("expired", "")
+        if poll.status == "slow_down":
+            interval += 5
+    return LoginOutcome("expired", "")
+
+
+# `auth.openBrowser`: en iyi çaba; hata yok sayılır.
+def open_browser_url(url: str) -> None:
+    os_name: str = build.host_os()
+    cmd: Command = Command("xdg-open").arg(url)
+    if os_name == "macos":
+        cmd = Command("open").arg(url)
+    elif os_name == "windows":
+        cmd = Command("cmd").arg("/c").arg("start").arg("").arg(url)
+    try:
+        out: Output = cmd.run()
+    except ProcessError as e:
+        pass
+
+
+def cmd_login(env: Env, args: list[str]) -> None:
+    open_browser: bool = env.progress_live
+    for a in args:
+        if a == "--no-browser":
+            open_browser = False
+    if compile.env_has("NOX_NO_BROWSER"):
+        open_browser = False
+    base: str = publish_api_base()
+    r: Reporter = env.reporter()
+    st: Step = r.begin("Requesting a sign-in code from " + base)
+    start: DeviceStart = DeviceStart()
+    try:
+        reply: Reply = auth_call("POST", base, "/api/auth/device/start", "{}", True, "", False, env.allow_insecure_transport)
+        start = parse_device_start(reply.body)
+    except ManifestError as e:
+        st.fail()
+        pkg.die("login: could not reach the registry (" + e.message + "): " + base + "\n")
+    if not start.ok:
+        st.fail()
+        why: str = start.err
+        if why == "":
+            why = "the registry refused the request"
+        pkg.die("login: " + why + "\n")
+    st.done()
+    clio.eprint("\nTo sign in, open " + start.verification_uri + " and enter this code:\n\n    " + start.user_code + "\n\n")
+    if open_browser:
+        open_browser_url(start.verification_uri)
+    ws: Step = r.begin("Waiting for approval on GitHub (Ctrl+C to cancel)")
+    out: LoginOutcome = poll_until_done(base, start, env.allow_insecure_transport)
+    if out.kind == "ok":
+        ws.done()
+        existing: list[Cred] = []
+        try:
+            existing = cred_load(env.nox_home)
+        except ManifestError as e:
+            existing = []
+        updated: list[Cred] = cred_upsert(existing, base, out.token, out.login)
+        try:
+            cred_save(env.nox_home, updated)
+        except ManifestError as e:
+            pkg.die("login: could not save the token to " + env.nox_home + "/credentials (" + e.message + ")\n")
+        clio.print_ok("logged in as @" + out.login + " (token saved to " + env.nox_home + "/credentials)\n")
+    elif out.kind == "denied":
+        ws.fail()
+        pkg.die("login: you denied the request on GitHub\n")
+    elif out.kind == "expired":
+        ws.fail()
+        pkg.die("login: the code expired before it was approved; run 'noxc login' again\n")
+    else:
+        ws.fail()
+        pkg.die("login: " + out.why + "\n")
+
+
+def cmd_logout(env: Env) -> None:
+    base: str = publish_api_base()
+    saved: list[Cred] = []
+    try:
+        saved = cred_load(env.nox_home)
+    except ManifestError as e:
+        pkg.die("logout: could not read " + env.nox_home + "/credentials (" + e.message + ")\n")
+    i: int = cred_find(saved, base)
+    if i < 0:
+        clio.eprint("not logged in to " + base + "\n")
+        return
+    cred: Cred = saved[i]
+    revoked: bool = False
+    try:
+        reply: Reply = auth_call("POST", base, "/api/auth/logout", "{}", True, cred.token, True, env.allow_insecure_transport)
+        revoked = reply.status == 200
+    except ManifestError as e:
+        revoked = False
+    try:
+        cred_save(env.nox_home, cred_remove(saved, base))
+    except ManifestError as e:
+        clio.die_error(e.message)
+    if revoked:
+        clio.print_ok("logged out @" + cred.login + " (token revoked on the server)\n")
+    else:
+        clio.print_ok("logged out @" + cred.login + " locally; the server could not be reached to revoke the token (it expires on its own)\n")
+
+
+def cmd_whoami(env: Env) -> None:
+    base: str = publish_api_base()
+    saved: list[Cred] = []
+    try:
+        saved = cred_load(env.nox_home)
+    except ManifestError as e:
+        pkg.die("whoami: could not read " + env.nox_home + "/credentials (" + e.message + ")\n")
+    i: int = cred_find(saved, base)
+    if i < 0:
+        pkg.die("not logged in to " + base + ": run 'noxc login'\n")
+    cred: Cred = saved[i]
+    reply: Reply = Reply(0, "")
+    who: Ack = Ack()
+    try:
+        reply = auth_call("GET", base, "/api/auth/whoami", "", False, cred.token, True, env.allow_insecure_transport)
+        who = parse_ack(reply.body, ["ok", "login", "error"], "AuthBadReply")
+    except ManifestError as e:
+        pkg.die("whoami: could not verify with the registry (" + e.message + "); last known account: @" + cred.login + "\n")
+    if reply.status != 200 or not who.ok:
+        why: str = who.err
+        if why == "":
+            why = "rejected"
+        pkg.die("whoami: the saved token is no longer valid (" + why + "): run 'noxc login'\n")
+    clio.eprint("@" + who.login + " (" + base + ")\n")
+
+
+# ---- Kaynak türü (`pkg/source_kind.zig`) ----
+def parse_kind(text: str) -> str:
+    n: int = nox.strings.byte_len(text)
+    if n == 0 or n > 16:
+        return ""
+    lower: str = ascii_lower(text)
+    if lower == "nox" or lower == "pure-nox" or lower == "pure nox":
+        return "nox"
+    if lower == "c":
+        return "c"
+    if lower == "cpp" or lower == "c++":
+        return "cpp"
+    if lower == "rust" or lower == "go" or lower == "zig" or lower == "mixed":
+        return lower
+    return ""
+
+
+class Detected:
+    c: bool
+    cpp: bool
+    rust: bool
+    go: bool
+    zig: bool
+    example: str
+    has_example: bool
+
+    def __init__(self) -> None:
+        self.c = False
+        self.cpp = False
+        self.rust = False
+        self.go = False
+        self.zig = False
+        self.example = ""
+        self.has_example = False
+
+    def count(self) -> int:
+        n: int = 0
+        for f in [self.c, self.cpp, self.rust, self.go, self.zig]:
+            if f:
+                n += 1
+        return n
+
+    def kind(self) -> str:
+        n: int = self.count()
+        if n == 0:
+            return "nox"
+        if n > 1:
+            return "mixed"
+        if self.c:
+            return "c"
+        if self.cpp:
+            return "cpp"
+        if self.rust:
+            return "rust"
+        if self.go:
+            return "go"
+        return "zig"
+
+
+def kind_skip_dir(name: str) -> bool:
+    return name in [".git", ".nox", "node_modules", "target", "zig-out", ".zig-cache", "tests", "test", "examples", "example", "docs", "benchmarks", "bench", ".github"]
+
+
+# `std.fs.path.extension`: son `.`dan itibaren (baştaki nokta uzantı sayılmaz).
+def file_ext(name: str) -> str:
+    at: int = name.rfind(".")
+    if at <= 0:
+        return ""
+    return name[at:len(name)]
+
+
+def classify_ext(name: str) -> str:
+    ext: str = file_ext(name)
+    if ext == ".c":
+        return "c"
+    if ext == ".cc" or ext == ".cpp" or ext == ".cxx" or ext == ".hpp" or ext == ".hh":
+        return "cpp"
+    if ext == ".rs":
+        return "rust"
+    if ext == ".go":
+        return "go"
+    if ext == ".zig":
+        return "zig"
+    return ""
+
+
+def detect_walk(root: str, rel: str, depth: int, d: Detected) -> None:
+    if depth > 6:
+        return
+    path: str = root
+    if rel != "":
+        path = root + "/" + rel
+    if not nox.fs.is_dir(path):
+        return
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(path)
+    except FsError as e:
+        return
+    for n in names:
+        child: str = n
+        if rel != "":
+            child = rel + "/" + n
+        full: str = root + "/" + child
+        if nox.fs.is_dir(full):
+            if not kind_skip_dir(n):
+                detect_walk(root, child, depth + 1, d)
+        elif nox.fs.is_file(full):
+            k: str = classify_ext(n)
+            if k != "":
+                if k == "c":
+                    d.c = True
+                elif k == "cpp":
+                    d.cpp = True
+                elif k == "rust":
+                    d.rust = True
+                elif k == "go":
+                    d.go = True
+                else:
+                    d.zig = True
+                if not d.has_example:
+                    d.example = child
+                    d.has_example = True
+
+
+def detect_kind(root: str) -> Detected:
+    d: Detected = Detected()
+    detect_walk(root, "", 0, d)
+    return d
+
+
+# `source_kind.verify`: uyuşursa etiket, uyuşmazsa `PkgFail` iletisiyle neden.
+def verify_kind(declared: str, d: Detected) -> str:
+    found: str = d.kind()
+    if declared == "" or declared == found:
+        return found
+    if declared == "nox":
+        raise PkgFail("declares a pure Nox package but found " + found + " sources (e.g. " + d.example + "); set \"source\" to \"" + found + "\" in nox.json")
+    if found == "nox":
+        raise PkgFail("declares \"" + declared + "\" but no " + declared + " source files were found (outside tests/examples/docs)")
+    raise PkgFail("declares \"" + declared + "\" but the source tree contains " + found + " sources (e.g. " + d.example + ")")
+
+
+# ---- İmza (`pkg/signing.zig`, `pkg/attest.zig`) ----
+# `signing.message`: alan ayırıcı + kilit dosyasının HAM SHA-256 özeti.
+def lock_message(lock: str) -> str:
+    bs: list[int] = nox.bytes.list_from_str(LOCK_DOMAIN)
+    for b in hex_bytes(nox.crypto.sha256(lock)):
+        bs.append(b)
+    return nox.bytes.str_from_list(bs)
+
+
+def sign_lock(seed_hex: str, lock: str) -> str:
+    pub: str = nox.ed25519.public_key(seed_hex)
+    sig: str = nox.ed25519.sign(seed_hex, lock_message(lock))
+    return "nox-sig-v1\nsigner=" + nox.ed25519.fingerprint(pub) + "\nsig=" + sig + "\n"
+
+
+class Trusted:
+    fingerprint: str
+    key: str
+
+    def __init__(self, fingerprint: str, key: str) -> None:
+        self.fingerprint = fingerprint
+        self.key = key
+
+
+# `signing.verifyLock`: "ok" | "malformed" | "revoked" | "untrusted_signer" | "bad_signature".
+def verify_lock(sig_text: str, lock: str, trusted: list[Trusted], revoked: list[str]) -> str:
+    lines: list[str] = sig_text.split("\n")
+    if lines[0].strip(" \r") != "nox-sig-v1":
+        return "malformed"
+    signer: str = ""
+    has_signer: bool = False
+    sig_hex: str = ""
+    has_sig: bool = False
+    for i in range(1, len(lines)):
+        line: str = lines[i].strip(" \r")
+        if line.startswith("signer="):
+            signer = line[7:len(line)]
+            has_signer = True
+        if line.startswith("sig="):
+            sig_hex = line[4:len(line)]
+            has_sig = True
+    if not (has_signer and has_sig):
+        return "malformed"
+    if nox.strings.byte_len(signer) != 32 or nox.strings.byte_len(sig_hex) != 128:
+        return "malformed"
+    for r in revoked:
+        if ascii_lower(r.strip(" \r\t")) == ascii_lower(signer):
+            return "revoked"
+    key: str = ""
+    has_key: bool = False
+    for t in trusted:
+        if t.fingerprint == signer:
+            key = t.key
+            has_key = True
+    if not has_key:
+        return "untrusted_signer"
+    if not is_hex_of(sig_hex, 64) or not nox.ed25519.public_key_valid(key):
+        return "malformed"
+    if not nox.ed25519.verify(key, lock_message(lock), sig_hex):
+        return "bad_signature"
+    return "ok"
+
+
+def statement(name: str, repo: str, ref: str, commit: str, sbom_sha256: str) -> str:
+    return "nox-attest-v1\nname=" + name + "\nrepo=" + repo + "\nref=" + ref + "\ncommit=" + commit + "\nsbom=" + sbom_sha256 + "\n"
+
+
+# `attest.post`: `{api_base}{route}` (taban kırpılmaz); yanıt ayrıştırılamazsa `ok=false` + "unexpected server reply".
+def attest_post(base: str, route: str, body: str, token: str, insecure: bool) -> Ack:
+    reply: Reply = json_request("POST", base + route, body, True, token, True, insecure)
+    try:
+        return parse_ack(reply.body, ["ok", "status", "fingerprint", "error"], "bad")
+    except ManifestError as e:
+        a: Ack = Ack()
+        a.err = "unexpected server reply"
+        return a
+
+
+class Remote:
+    name: str
+    repo: str
+    ref: str
+    commit: str
+    sbom: str
+    signer: str
+    pub_key: str
+    sig: str
+    publisher: str
+    key_revoked: bool
+
+    def __init__(self) -> None:
+        self.name = ""
+        self.repo = ""
+        self.ref = ""
+        self.commit = ""
+        self.sbom = ""
+        self.signer = ""
+        self.pub_key = ""
+        self.sig = ""
+        self.publisher = ""
+        self.key_revoked = False
+
+
+def parse_listing(text: str) -> list[Remote]:
+    err: str = "bad"
+    v: JsonValue = jroot(text, err)
+    out: list[Remote] = []
+    for i in range(nox.json.object_len(v)):
+        k: str = nox.json.object_key(v, i)
+        x: JsonValue = nox.json.object_value(v, i)
+        if k == "ok":
+            jbool(x, err)
+        elif k == "attestations":
+            if not nox.json.is_array(x):
+                raise ManifestError(err)
+            lst: list[Remote] = []
+            for j in range(nox.json.array_len(x)):
+                w: JsonValue = nox.json.array_get(x, j)
+                if not nox.json.is_object(w):
+                    raise ManifestError(err)
+                r: Remote = Remote()
+                for m in range(nox.json.object_len(w)):
+                    f: str = nox.json.object_key(w, m)
+                    y: JsonValue = nox.json.object_value(w, m)
+                    if f == "name":
+                        r.name = jstr(y, err)
+                    elif f == "repo":
+                        r.repo = jstr(y, err)
+                    elif f == "ref":
+                        r.ref = jstr(y, err)
+                    elif f == "commit":
+                        r.commit = jstr(y, err)
+                    elif f == "sbom":
+                        r.sbom = jstr(y, err)
+                    elif f == "signer":
+                        r.signer = jstr(y, err)
+                    elif f == "pub":
+                        r.pub_key = jstr(y, err)
+                    elif f == "sig":
+                        r.sig = jstr(y, err)
+                    elif f == "publisher":
+                        r.publisher = jstr(y, err)
+                    elif f == "key_revoked":
+                        r.key_revoked = jbool(y, err)
+                lst.append(r)
+            out = lst
+    return out
+
+
+# `attest.fetchRemote`: her hata (taşıma, 200 dışı durum, bozuk yanıt) boş liste.
+def fetch_remote(base: str, name: str, insecure: bool) -> list[Remote]:
+    reply: Reply = Reply(0, "")
+    try:
+        reply = json_request("GET", base + "/api/attestations/" + name, "", False, "", False, insecure)
+    except ManifestError as e:
+        return []
+    if reply.status != 200:
+        return []
+    try:
+        return parse_listing(reply.body)
+    except ManifestError as e:
+        return []
+
+
+class Judgement:
+    status: str
+    publisher: str
+
+    def __init__(self, status: str, publisher: str) -> None:
+        self.status = status
+        self.publisher = publisher
+
+
+# `attest.judge`.
+def judge(remote: list[Remote], repo: str, resolved: str, trusted_fps: list[str]) -> Judgement:
+    any_for_name: bool = False
+    for r in remote:
+        if r.repo != repo:
+            continue
+        any_for_name = True
+        if r.commit != resolved:
+            continue
+        text: str = statement(r.name, r.repo, r.ref, r.commit, r.sbom)
+        if not nox.ed25519.verify(r.pub_key, text, r.sig):
+            return Judgement("bad_signature", r.publisher)
+        if nox.ed25519.fingerprint(r.pub_key) != r.signer:
+            return Judgement("bad_signature", r.publisher)
+        if r.key_revoked:
+            return Judgement("key_revoked", r.publisher)
+        for t in trusted_fps:
+            if t == r.signer:
+                return Judgement("signed_trusted", r.publisher)
+        return Judgement("signed", r.publisher)
+    if any_for_name:
+        return Judgement("mismatch", "")
+    return Judgement("unsigned", "")
+
+
+# ---- SBOM (`pkg/sbom.zig`): CycloneDX 1.5, deterministik ----
+class NativeInfo:
+    extern_libs: list[str]
+    is_lowlevel: bool
+    has_extern: bool
+    bin: bool
+
+    def __init__(self) -> None:
+        self.extern_libs = []
+        self.is_lowlevel = False
+        self.has_extern = False
+        self.bin = False
+
+
+def scan_source(text: str, libs: list[str], info: NativeInfo) -> None:
+    for raw in text.split("\n"):
+        line: str = raw.strip(" \t\r")
+        if line == "" or line.startswith("#"):
+            continue
+        if line.startswith("extern def "):
+            info.has_extern = True
+            at: int = line.rfind(" from \"")
+            if at >= 0:
+                rest: str = line[at + 7:len(line)]
+                end: int = rest.find("\"")
+                if end >= 0:
+                    name: str = rest[0:end]
+                    if name != "" and not (name in libs):
+                        libs.append(name)
+        elif line.startswith("lowlevel:") or line == "lowlevel":
+            info.is_lowlevel = True
+
+
+def scan_tree(dir_path: str) -> NativeInfo:
+    info: NativeInfo = NativeInfo()
+    if not nox.fs.is_dir(dir_path):
+        return info
+    files: list[str] = []
+    build.walk_nox(dir_path, "", files)
+    libs: list[str] = []
+    for rel in files:
+        if build.path_has_skipped_component(rel):
+            continue
+        full: str = dir_path + "/" + rel
+        if not nox.fs.is_file(full):
+            continue
+        fr: FileRead = read_file_limit(full, 8 * 1024 * 1024)
+        if not fr.ok:
+            continue
+        scan_source(fr.text, libs, info)
+    try:
+        m: Manifest = project.load_manifest(dir_path)
+        if m.has_bin:
+            info.bin = True
+    except ManifestError as e:
+        pass
+    libs.sort()
+    info.extern_libs = libs
+    return info
+
+
+def purl(repo: str, version: str) -> str:
+    if repo.startswith("github.com/"):
+        return "pkg:github/" + repo[11:len(repo)] + "@" + version
+    return "pkg:generic/" + repo + "@" + version
+
+
+def props_json(names: list[str], values: list[str]) -> str:
+    out: str = "\"properties\": ["
+    for i in range(len(names)):
+        if i > 0:
+            out = out + ", "
+        out = out + "{\"name\": " + project.json_string(names[i]) + ", \"value\": " + project.json_string(values[i]) + "}"
+    return out + "]"
+
+
+def native_props(info: NativeInfo, names: list[str], values: list[str]) -> None:
+    names.append("nox:native")
+    if info.has_extern or info.is_lowlevel:
+        values.append("true")
+    else:
+        values.append("false")
+    if info.has_extern:
+        names.append("nox:extern-def")
+        values.append("true")
+    if info.is_lowlevel:
+        names.append("nox:lowlevel")
+        values.append("true")
+    if info.bin:
+        names.append("nox:bin")
+        values.append("true")
+    if len(info.extern_libs) > 0:
+        names.append("nox:extern-libs")
+        values.append(",".join(info.extern_libs))
+
+
+def sbom_generate(nox_home: str, project_dir: str, tool_version: str) -> str:
+    m: Manifest = Manifest()
+    try:
+        m = project.load_manifest(project_dir)
+    except ManifestError as e:
+        m = Manifest()
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(project_dir)
+    except ManifestError as e:
+        lock = Lockfile()
+    root_name: str = "app"
+    if m.name != "":
+        root_name = m.name
+    root_info: NativeInfo = scan_tree(project_dir)
+    rn: list[str] = []
+    rv: list[str] = []
+    native_props(root_info, rn, rv)
+    # Kararlı sıralama (Zig `std.mem.sort` kararlıdır): takma ada göre, bayt sırası.
+    idx: list[int] = []
+    for i in range(len(lock.packages)):
+        j: int = len(idx)
+        idx.append(i)
+        while j > 0 and lock.packages[i].alias < lock.packages[idx[j - 1]].alias:
+            idx[j] = idx[j - 1]
+            j -= 1
+        idx[j] = i
+    out: str = "{\n  \"bomFormat\": \"CycloneDX\",\n  \"specVersion\": \"1.5\",\n  \"version\": 1,\n"
+    out = out + "  \"metadata\": {\n    \"tools\": {\"components\": [{\"type\": \"application\", \"name\": \"noxc\", \"version\": " + project.json_string(tool_version) + "}]},\n"
+    out = out + "    \"component\": {\"type\": \"application\", \"bom-ref\": " + project.json_string(root_name) + ", \"name\": " + project.json_string(root_name) + ", "
+    out = out + props_json(rn, rv)
+    out = out + "}\n  },\n  \"components\": ["
+    for n in range(len(idx)):
+        p: LockedPackage = lock.packages[idx[n]]
+        info: NativeInfo = NativeInfo()
+        scanned: bool = False
+        try:
+            cdir: str = project.cached_dir_for(nox_home, p.repo, p.resolved)
+            if nox.fs.is_dir(cdir):
+                info = scan_tree(cdir)
+                scanned = True
+        except ManifestError as e:
+            scanned = False
+        ref_purl: str = purl(p.repo, p.resolved)
+        pn: list[str] = ["nox:repo", "nox:ref", "nox:resolved-commit", "nox:scanned"]
+        pv: list[str] = [p.repo, p.ref, p.resolved, "false"]
+        if scanned:
+            pv[3] = "true"
+            native_props(info, pn, pv)
+        if n == 0:
+            out = out + "\n    "
+        else:
+            out = out + ",\n    "
+        out = out + "{\"type\": \"library\", \"bom-ref\": " + project.json_string(ref_purl) + ", \"name\": " + project.json_string(p.alias) + ", \"version\": " + project.json_string(p.ref) + ", \"purl\": " + project.json_string(ref_purl) + ", "
+        out = out + props_json(pn, pv) + "}"
+    if len(idx) == 0:
+        out = out + "],\n"
+    else:
+        out = out + "\n  ],\n"
+    out = out + "  \"dependencies\": [\n    {\"ref\": " + project.json_string(root_name) + ", \"dependsOn\": ["
+    for n in range(len(idx)):
+        p2: LockedPackage = lock.packages[idx[n]]
+        if n > 0:
+            out = out + ", "
+        out = out + project.json_string(purl(p2.repo, p2.resolved))
+    return out + "]}\n  ]\n}\n"
+
+
+def cmd_sbom(env: Env, args: list[str]) -> None:
+    dir_path: str = "."
+    out_path: str = ""
+    has_out: bool = False
+    i: int = 0
+    while i < len(args):
+        if args[i] == "-o" and i + 1 < len(args):
+            i += 1
+            out_path = args[i]
+            has_out = True
+        elif args[i].startswith("-"):
+            pkg.die("usage: noxc sbom [dir] [-o file]   write a CycloneDX 1.5 SBOM of nox.json + nox.lock (deterministic)\n")
+        else:
+            dir_path = args[i]
+        i += 1
+    abs_dir: str = dir_path
+    if not dir_path.startswith("/"):
+        abs_dir = project.resolve_path(nox.os.current_dir(), dir_path)
+    text: str = sbom_generate(env.nox_home, abs_dir, build_info.version())
+    if has_out:
+        write_or_die(out_path, text)
+        clio.print_err("wrote " + out_path + "\n")
+    else:
+        nox.os.write_stdout(text)
+
+
+# ---- `noxc publish` (`cmdPublish` + `publishAttestation`) ----
+def has_key_file(keys_dir: str) -> bool:
+    for n in list_dir_or_empty(keys_dir):
+        if n.endswith(".key") and nox.fs.is_file(keys_dir + "/" + n):
+            return True
+    return False
+
+
+# `readHexFile`: kırpılmış içerik tam `nbytes` baytlık onaltılık olmalı; değer küçük harf hex döner.
+def read_hex_file(path: str, nbytes: int) -> str:
+    fr: FileRead = read_file_limit(path, 4096)
+    if not fr.ok:
+        pkg.die("noxc sign: cannot read " + path + "\n")
+    t: str = fr.text.strip(" \r\n\t")
+    if not is_hex_of(t, nbytes):
+        pkg.die("noxc sign: " + path + " is not valid hex of the expected length\n")
+    return ascii_lower(t)
+
+
+def key_path_of(keys_dir: str, k: str) -> str:
+    if "/" in k:
+        return k
+    return keys_dir + "/" + k + ".key"
+
+
+# `loadSigningSeed`: `--key` yoksa `keys/` altındaki TEK `.key` dosyası.
+def load_signing_seed(keys_dir: str, key_arg: str, has_key: bool) -> str:
+    if has_key:
+        return read_hex_file(key_path_of(keys_dir, key_arg), 32)
+    found: str = ""
+    count: int = 0
+    for n in list_dir_or_empty(keys_dir):
+        if n.endswith(".key") and nox.fs.is_file(keys_dir + "/" + n):
+            count += 1
+            found = keys_dir + "/" + n
+    if count != 1:
+        what: str = "several signing keys found"
+        if count == 0:
+            what = "no signing key found"
+        pkg.die("sign: " + what + "; pass --key <name> (create one with `noxc sign keygen <name>`)\n")
+    return read_hex_file(found, 32)
+
+
+def publish_attestation(env: Env, base: str, root: str, name: str, repo: str, ref: str, token: str, key_arg: str, has_key: bool) -> None:
+    keys_dir: str = env.nox_home + "/keys"
+    if not has_key and not has_key_file(keys_dir):
+        clio.print_err("note: published without a signed attestation (no signing key). `noxc sign keygen <name>` + `noxc sign register` enable it.\n")
+        return
+    seed: str = load_signing_seed(keys_dir, key_arg, has_key)
+    pub: str = nox.ed25519.public_key(seed)
+    if pub == "":
+        return
+    fp: str = nox.ed25519.fingerprint(pub)
+    commit: str = fetch.resolve_remote_sha(repo, ref, env.allow_insecure_transport)
+    if commit == "":
+        clio.print_err("warning: attestation skipped: could not resolve " + repo + "@" + ref + " to a commit\n")
+        return
+    sbom_hash: str = nox.crypto.sha256(sbom_generate(env.nox_home, root, build_info.version()))
+    sig: str = nox.ed25519.sign(seed, statement(name, repo, ref, commit, sbom_hash))
+    body: str = "{\"name\": " + project.json_string(name) + ", \"repo\": " + project.json_string(repo) + ", \"ref\": " + project.json_string(ref) + ", \"commit\": \"" + commit + "\", \"sbom\": \"" + sbom_hash + "\", \"signer\": \"" + fp + "\", \"sig\": \"" + sig + "\"}"
+    ack: Ack = Ack()
+    try:
+        ack = attest_post(base, "/api/attest", body, token, env.allow_insecure_transport)
+    except ManifestError as e:
+        clio.print_err("warning: attestation not sent (" + e.message + ")\n")
+        return
+    if ack.ok:
+        clio.print_ok("attested: " + name + "@" + short(commit, 12) + " signed by key " + fp + "\n")
+    else:
+        clio.print_err("warning: attestation rejected: " + ack.err + "\n")
+
+
+def cmd_publish(env: Env, args: list[str]) -> None:
+    repo: str = ""
+    has_repo: bool = False
+    ref: str = "main"
+    description: str = ""
+    tags: list[str] = []
+    key_arg: str = ""
+    has_key: bool = False
+    no_attest: bool = False
+    source_arg: str = ""
+    has_source: bool = False
+    i: int = 0
+    while i < len(args):
+        a: str = args[i]
+        if a == "--source":
+            i += 1
+            if i < len(args):
+                source_arg = args[i]
+                has_source = True
+        elif a == "--no-attest":
+            no_attest = True
+        elif a == "--key":
+            i += 1
+            if i < len(args):
+                key_arg = args[i]
+                has_key = True
+        elif a == "--ref":
+            i += 1
+            if i < len(args):
+                ref = args[i]
+        elif a == "--description":
+            i += 1
+            if i < len(args):
+                description = args[i]
+        elif a == "--tags":
+            i += 1
+            if i < len(args):
+                tags = args[i].split(",")
+        elif a.startswith("-") and nox.strings.byte_len(a) > 1:
+            clio.eprint("noxc publish: unknown option '" + a + "' (see: noxc publish --help)\n")
+            nox.os.exit(2)
+        elif not has_repo:
+            repo = a
+            has_repo = True
+        i += 1
+    if not has_repo:
+        pkg.usage("usage: noxc publish <repo> [--ref <ref>] [--description <text>] [--tags a,b,c] [--source nox|c|cpp|rust|go|zig|mixed] [--key <name>] [--no-attest]\n")
+    root: str = pkg.find_root_or_exit("publish")
+    m: Manifest = pkg.load_manifest_or_exit(root)
+    if m.name == "":
+        pkg.die("publish: 'name' in nox.json is empty, but it is required to publish\n")
+    declared: str = ""
+    if has_source or m.has_source:
+        dt: str = m.source
+        if has_source:
+            dt = source_arg
+        declared = parse_kind(dt)
+        if declared == "":
+            pkg.die("publish: invalid source label '" + dt + "' (use nox, c, cpp, rust, go, zig or mixed)\n")
+    label: str = ""
+    try:
+        label = verify_kind(declared, detect_kind(root))
+    except PkgFail as pf:
+        pkg.die("publish: source label mismatch: " + pf.message + "\n")
+    base: str = publish_api_base()
+    saved: list[Cred] = []
+    try:
+        saved = cred_load(env.nox_home)
+    except ManifestError as e:
+        pkg.die("publish: could not read " + env.nox_home + "/credentials (" + e.message + "); run 'noxc login' again\n")
+    ci: int = cred_find(saved, base)
+    if ci < 0:
+        pkg.die("publish: you are not logged in to " + base + ": run 'noxc login' first\n")
+    cred: Cred = saved[ci]
+    tag_json: list[str] = []
+    for t in tags:
+        tag_json.append(project.json_string(t))
+    payload: str = "{\"name\":" + project.json_string(m.name) + ",\"repo\":" + project.json_string(repo) + ",\"ref\":" + project.json_string(ref) + ",\"description\":" + project.json_string(description) + ",\"tags\":[" + ",".join(tag_json) + "],\"source\":" + project.json_string(label) + "}"
+    result: Ack = Ack()
+    try:
+        reply: Reply = json_request("POST", base + "/api/publish", payload, True, cred.token, True, env.allow_insecure_transport)
+        result = parse_ack(reply.body, ["ok", "id", "status", "error"], "PublishFailed")
+        if not result.has_ok:
+            raise ManifestError("PublishFailed")
+    except ManifestError as e:
+        pkg.die("publish: could not submit (" + e.message + "): " + base + "\n")
+    if not result.ok:
+        pkg.die("publish: rejected: " + result.err + "\n")
+    if result.status == "published":
+        clio.print_ok("published: " + m.name + " updated in the registry as @" + cred.login + " (no approval needed: same owner, same repository)\n")
+    else:
+        clio.print_ok("submitted: " + m.name + " (id=" + result.id + ") as @" + cred.login + " — awaiting approval\n")
+    if not no_attest:
+        publish_attestation(env, base, root, m.name, repo, ref, cred.token, key_arg, has_key)
+
+
+# ---- `noxc sign` (`cmdSign`) ----
+SIGN_USAGE: str = "usage: noxc sign keygen <name>                create an Ed25519 key pair in $NOX_HOME/keys\n       noxc sign lock [--key <name|file>] [dir]  sign dir/nox.lock -> dir/nox.lock.sig\n       noxc sign trust <pubkey-file>          trust a publisher key (verification then accepts it)\n       noxc sign revoke <fingerprint>         never trust that key again\n       noxc sign verify [dir]                 verify dir/nox.lock.sig offline (exit 0 only when valid)\n       noxc sign register [--key <name>] [--label <text>]   bind a public key to your registry account (needs `noxc login`)\n       noxc sign check [dir] [--require]      verify each locked dependency against its registry attestation (exit 1 with --require unless every one is signed)\n"
+
+
+def sign_usage() -> None:
+    clio.eprint(SIGN_USAGE)
+    nox.os.exit(1)
+
+
+def is_key_name_char(c: int) -> bool:
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 95
+
+
+def create_dir_or_die(path: str) -> None:
+    try:
+        nox.fs.create_dir_all(path)
+    except FsError as e:
+        clio.die_error("AccessDenied")
+
+
+def sign_keygen(env: Env, args: list[str], keys_dir: str) -> None:
+    if len(args) < 2:
+        sign_usage()
+    name: str = args[1]
+    for i in range(nox.strings.byte_len(name)):
+        if not is_key_name_char(nox.strings.byte_at(name, i)):
+            pkg.die("noxc sign keygen: the name may only contain letters, digits, '-' and '_'\n")
+    create_dir_or_die(keys_dir)
+    key_path: str = keys_dir + "/" + name + ".key"
+    pub_path: str = keys_dir + "/" + name + ".pub"
+    if nox.fs.exists(key_path):
+        pkg.die("noxc sign keygen: " + key_path + " already exists (it is never overwritten)\n")
+    seed: str = nox.crypto.secure_random_hex(32)
+    pub: str = nox.ed25519.public_key(seed)
+    try:
+        write_private(key_path, seed)
+    except ManifestError as e:
+        clio.die_error(e.message)
+    write_or_die(pub_path, pub)
+    clio.eprint("key: " + key_path + "\npublic key: " + pub_path + "\nfingerprint: " + nox.ed25519.fingerprint(pub) + "\nKeep the .key file secret; share the .pub file with consumers.\n")
+
+
+def sign_lock_cmd(args: list[str], keys_dir: str) -> None:
+    key_arg: str = ""
+    has_key: bool = False
+    dir_path: str = "."
+    i: int = 1
+    while i < len(args):
+        if args[i] == "--key" and i + 1 < len(args):
+            key_arg = args[i + 1]
+            has_key = True
+            i += 1
+        else:
+            dir_path = args[i]
+        i += 1
+    if not has_key:
+        pkg.die("noxc sign lock: pass --key <name|file> (create one with 'noxc sign keygen <name>')\n")
+    seed: str = read_hex_file(key_path_of(keys_dir, key_arg), 32)
+    lock_path: str = dir_path + "/nox.lock"
+    fr: FileRead = read_file_limit(lock_path, 4 * 1024 * 1024)
+    if not fr.ok:
+        pkg.die("noxc sign lock: cannot read " + lock_path + " (run 'noxc fetch' first)\n")
+    sig_path: str = dir_path + "/nox.lock.sig"
+    write_or_die(sig_path, sign_lock(seed, fr.text))
+    clio.eprint("signed " + lock_path + " -> " + sig_path + "\n")
+
+
+def sign_register(env: Env, args: list[str], keys_dir: str) -> None:
+    key_arg: str = ""
+    has_key: bool = False
+    label: str = ""
+    i: int = 1
+    while i < len(args):
+        if args[i] == "--key" and i + 1 < len(args):
+            i += 1
+            key_arg = args[i]
+            has_key = True
+        elif args[i] == "--label" and i + 1 < len(args):
+            i += 1
+            label = args[i]
+        i += 1
+    seed: str = load_signing_seed(keys_dir, key_arg, has_key)
+    pub: str = nox.ed25519.public_key(seed)
+    base: str = publish_api_base()
+    saved: list[Cred] = []
+    try:
+        saved = cred_load(env.nox_home)
+    except ManifestError as e:
+        saved = []
+    ci: int = cred_find(saved, base)
+    if ci < 0:
+        pkg.die("sign register: you are not logged in to " + base + ": run 'noxc login' first\n")
+    cred: Cred = saved[ci]
+    ack: Ack = Ack()
+    try:
+        ack = attest_post(base, "/api/keys", "{\"pub\": \"" + pub + "\", \"label\": " + project.json_string(label) + "}", cred.token, env.allow_insecure_transport)
+    except ManifestError as e:
+        pkg.die("sign register: could not reach the registry (" + e.message + ")\n")
+    if not ack.ok:
+        pkg.die("sign register: rejected: " + ack.err + "\n")
+    what: str = "registered"
+    if ack.status == "exists":
+        what = "was already registered"
+    clio.print_ok("key " + ack.fingerprint + " " + what + " for @" + cred.login + "\n")
+
+
+def judge_label(status: str) -> str:
+    if status == "signed_trusted":
+        return "signed (trusted key)"
+    if status == "signed":
+        return "signed (key not trusted locally: run `noxc sign trust`)"
+    if status == "unsigned":
+        return "UNSIGNED (no attestation)"
+    if status == "mismatch":
+        return "MISMATCH (attestations exist, but not for this commit)"
+    if status == "bad_signature":
+        return "BAD SIGNATURE"
+    return "KEY REVOKED"
+
+
+def sign_check(env: Env, args: list[str], trusted_dir: str) -> None:
+    dir_path: str = "."
+    require: bool = False
+    for i in range(1, len(args)):
+        if args[i] == "--require":
+            require = True
+        else:
+            dir_path = args[i]
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(dir_path)
+    except ManifestError as e:
+        pkg.die("sign check: cannot read " + dir_path + "/nox.lock\n")
+    trusted_fps: list[str] = []
+    for n in list_dir_or_empty(trusted_dir):
+        if n.endswith(".pub") and nox.strings.byte_len(n) == 36 and nox.fs.is_file(trusted_dir + "/" + n):
+            trusted_fps.append(n[0:32])
+    base: str = publish_api_base()
+    bad: bool = False
+    unsigned_count: int = 0
+    for p in lock.packages:
+        remote: list[Remote] = fetch_remote(base, p.alias, env.allow_insecure_transport)
+        v: Judgement = judge(remote, p.repo, p.resolved, trusted_fps)
+        by: str = ""
+        if v.publisher != "":
+            by = "  by @"
+        clio.eprint(p.alias + "  " + p.repo + "@" + short(p.resolved, 12) + "  " + judge_label(v.status) + by + v.publisher + "\n")
+        if v.status == "unsigned":
+            unsigned_count += 1
+        elif v.status != "signed_trusted" and v.status != "signed":
+            bad = True
+    if bad or (require and unsigned_count > 0):
+        nox.os.exit(1)
+
+
+def sign_trust(env: Env, args: list[str], trusted_dir: str) -> None:
+    if len(args) < 2:
+        sign_usage()
+    pub: str = read_hex_file(args[1], 32)
+    fp: str = nox.ed25519.fingerprint(pub)
+    create_dir_or_die(trusted_dir)
+    write_or_die(trusted_dir + "/" + fp + ".pub", pub)
+    clio.eprint("trusted key " + fp + "\n")
+
+
+def sign_revoke(env: Env, args: list[str], revoked_path: str) -> None:
+    if len(args) < 2 or nox.strings.byte_len(args[1]) != 32:
+        pkg.die("noxc sign revoke: pass the 32-character fingerprint\n")
+    existing: FileRead = read_file_limit(revoked_path, 1024 * 1024)
+    create_dir_or_die(env.nox_home)
+    write_or_die(revoked_path, existing.text + args[1] + "\n")
+    clio.eprint("revoked " + args[1] + "\n")
+
+
+def sign_verify(args: list[str], trusted_dir: str, revoked_path: str) -> None:
+    dir_path: str = "."
+    if len(args) > 1:
+        dir_path = args[1]
+    lock_path: str = dir_path + "/nox.lock"
+    sig_path: str = dir_path + "/nox.lock.sig"
+    lock: FileRead = read_file_limit(lock_path, 4 * 1024 * 1024)
+    if not lock.ok:
+        pkg.die("noxc sign verify: cannot read " + lock_path + "\n")
+    sig: FileRead = read_file_limit(sig_path, 4096)
+    if not sig.ok:
+        pkg.die("noxc sign verify: " + sig_path + " is missing (the lock file is not signed)\n")
+    trusted: list[Trusted] = []
+    for n in list_dir_or_empty(trusted_dir):
+        if not n.endswith(".pub"):
+            continue
+        kb: str = read_hex_file(trusted_dir + "/" + n, 32)
+        trusted.append(Trusted(nox.ed25519.fingerprint(kb), kb))
+    revoked: list[str] = []
+    for l in read_file_limit(revoked_path, 1024 * 1024).text.split("\n"):
+        if l != "":
+            revoked.append(l)
+    verdict: str = verify_lock(sig.text, lock.text, trusted, revoked)
+    if verdict == "ok":
+        clio.eprint("ok: " + lock_path + " is signed by a trusted key\n")
+    elif verdict == "malformed":
+        pkg.die("noxc sign verify: " + sig_path + " is malformed\n")
+    elif verdict == "revoked":
+        pkg.die("noxc sign verify: the signing key has been revoked\n")
+    elif verdict == "untrusted_signer":
+        pkg.die("noxc sign verify: the signer is not trusted (use 'noxc sign trust <pubkey-file>' after checking the fingerprint with the publisher)\n")
+    else:
+        pkg.die("noxc sign verify: the signature does not match nox.lock (the file changed after signing, or the key is wrong)\n")
+
+
+def cmd_sign(env: Env, args: list[str]) -> None:
+    if len(args) == 0:
+        sign_usage()
+    keys_dir: str = env.nox_home + "/keys"
+    trusted_dir: str = env.nox_home + "/trusted"
+    revoked_path: str = env.nox_home + "/revoked.txt"
+    sub: str = args[0]
+    if sub == "keygen":
+        sign_keygen(env, args, keys_dir)
+    elif sub == "lock":
+        sign_lock_cmd(args, keys_dir)
+    elif sub == "register":
+        sign_register(env, args, keys_dir)
+    elif sub == "check":
+        sign_check(env, args, trusted_dir)
+    elif sub == "trust":
+        sign_trust(env, args, trusted_dir)
+    elif sub == "revoke":
+        sign_revoke(env, args, revoked_path)
+    elif sub == "verify":
+        sign_verify(args, trusted_dir, revoked_path)
+    else:
+        sign_usage()

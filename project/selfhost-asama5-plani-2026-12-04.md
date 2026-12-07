@@ -64,7 +64,7 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
 - **5.1d Araç komutları:** 5.1d-1 [x] v2.2.190 (`explain`/`fmt`/`init`/`test` + `--dump/-v`); 5.1d-2 [x] v2.2.192 (`--host-abi`/`--export-*`/`--specialize`/`--strict-export`/`--module-name`, `public-api`, `expand`; `selfhost/hostabi.nox` + `hostast.nox`). `checkNoLowlevelEscape` portu [x] v2.2.193 (spec §3.624).
   - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
   - Kapı: ilgili `tests/cli/*_test.zig`.
-- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b (sırada): `publish`/`login`/`logout`/`whoami` (kimlik bilgileri, kayıt sunucusu).
+- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b [x] v2.2.195 (`publish`/`login`/`logout`/`whoami` + `sign`/`sbom`; `selfhost/sign.nox`, spec §3.626; `nox.ed25519.public_key`/`sign`/`public_key_valid`). Sırada: 5.3 `upgrade`.
   - `fetch/update/add/delete/install/uninstall/list/refresh/cache/search/publish/login/logout/whoami`, kilit dosyası, kimlik bilgileri, ilerleme göstergesi.
   - Kapı: `install_test`, `noxpkg_auth_smoke.py`, yerel kayıt sunucusuna karşı uçtan uca.
 - **5.3 Yükseltme/imza/SBOM:**

@@ -1,13 +1,19 @@
 # nox.ed25519 — Ed25519 ayrık imza DOĞRULAMA (v2.1.154, TODO 7.4 S2). Zig'in `std.crypto.sign.Ed25519`ine sarar; yeni bir kriptografi algoritması yazılmadı.
-# Yalnızca doğrulama + parmak izi sunar (imzalama `noxc sign`/`noxc publish` tarafında): sunucu tarafı kodu (noxpkg) yayıncı imzalarını bununla denetler.
+# Doğrulama + parmak izi (sunucu tarafı kodu, noxpkg, yayıncı imzalarını bununla denetler); v2.2.195'ten beri 32 baytlık tohumdan açık anahtar ve deterministik imza (`noxc-nox sign`/`publish`).
 #
 # Kullanım:
 #   import nox.ed25519
 #   ok: bool = nox.ed25519.verify(pub_hex, mesaj, imza_hex)   # pub_hex 64, imza_hex 128 hex karakter
 #   fp: str = nox.ed25519.fingerprint(pub_hex)                # `noxc sign` parmak izi (32 hex karakter), geçersizse ""
+#   pk: str = nox.ed25519.public_key(seed_hex)                 # seed_hex 64 hex karakter; geçersizse ""
+#   sig: str = nox.ed25519.sign(seed_hex, mesaj)               # 128 hex karakter; ileti ham baytlar (NUL dahil); geçersizse ""
+#   ok2: bool = nox.ed25519.public_key_valid(pub_hex)          # kanonik, eğri üzerinde bir açık anahtar mı
 
 extern def nox_ed25519_verify_raw(pub_hex: str, msg: str, sig_hex: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_ed25519_fingerprint_raw(pub_hex: str) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_ed25519_public_raw(seed_hex: str) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_ed25519_sign_raw(seed_hex: str, msg: str) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_ed25519_public_valid_raw(pub_hex: str) -> int from "zig-out/lib/noxrt.o"
 
 # `sig_hex`, `pub_hex` açık anahtarıyla `msg` iletisi üzerinde GEÇERLİ bir Ed25519 imzasıysa True. Her bozuk girdi (yanlış uzunluk, hex olmayan, geçersiz nokta) False verir, istisna fırlatmaz.
 def verify(pub_hex: str, msg: str, sig_hex: str) -> bool:
@@ -15,3 +21,15 @@ def verify(pub_hex: str, msg: str, sig_hex: str) -> bool:
 
 def fingerprint(pub_hex: str) -> str:
     return nox_ed25519_fingerprint_raw(pub_hex)
+
+# 32 baytlık tohumun (64 hex karakter) Ed25519 açık anahtarı (64 küçük harf hex). Geçersiz tohum: "".
+def public_key(seed_hex: str) -> str:
+    return nox_ed25519_public_raw(seed_hex)
+
+# `seed_hex` tohumlu anahtarla `msg` üzerine deterministik Ed25519 imzası (128 küçük harf hex). Geçersiz tohum: "".
+def sign(seed_hex: str, msg: str) -> str:
+    return nox_ed25519_sign_raw(seed_hex, msg)
+
+# `pub_hex` (64 hex karakter) geçerli bir Ed25519 açık anahtarıysa (kanonik kodlama, eğri üzerinde nokta) True; aksi halde False.
+def public_key_valid(pub_hex: str) -> bool:
+    return nox_ed25519_public_valid_raw(pub_hex) != 0

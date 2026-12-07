@@ -60,4 +60,6 @@ Host ABI (5.1d-2): `hostabi.nox` elle yazılmıştır — Zig `host_adapt.zig` (
 
 Paket komutları (5.2a): `pkg.nox` elle yazılmıştır — `search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache prune` (Zig `main.zig` + `pkg/index.zig`/`install.zig`/`cache_prune.zig`); manifest ve `installed.json` yazımı `project.nox`, uzak ref çözümü `fetch.nox`. `install` derlemesi `clio.set_catch(True)` ile `BuildAbort`u yakalar (Zig `buildOne` hata döndürür).
 
+Kayıt defteri ve imza (5.2b): `sign.nox` elle yazılmıştır — `login`/`logout`/`whoami`/`publish` (imzalı kanıt), `sign` alt komutları ve `sbom` (Zig `main.zig` + `pkg/credentials.zig`/`auth.zig`/`registry.zig`/`source_kind.zig`/`signing.zig`/`attest.zig`/`sbom.zig`). Ed25519 `nox.ed25519` (`public_key`/`sign`/`verify`/`public_key_valid`) üzerinden; gizli dosyalar 0600 (boş yaz → `chmod 600` → içerik).
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

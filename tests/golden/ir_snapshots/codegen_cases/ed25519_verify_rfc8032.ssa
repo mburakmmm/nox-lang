@@ -3673,6 +3673,43 @@ export function l $nox_ed25519_fingerprint(l %rt, l %p_pub_hex) {
 @fn_end1
     ret 0
 }
+export function l $nox_ed25519_public_key(l %rt, l %p_seed_hex) {
+@start
+    %t0 =l alloc8 8
+    storel %p_seed_hex, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_ed25519_public_raw(l %rt, l %t1)
+    ret %t2
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_ed25519_sign(l %rt, l %p_seed_hex, l %p_msg) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    storel %p_seed_hex, %t0
+    storel %p_msg, %t1
+    %t2 =l loadl %t0
+    %t3 =l loadl %t1
+    %t4 =l call $nox_ed25519_sign_raw(l %rt, l %t2, l %t3)
+    ret %t4
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_ed25519_public_key_valid(l %rt, l %p_pub_hex) {
+@start
+    %t0 =l alloc8 8
+    storel %p_pub_hex, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_ed25519_public_valid_raw(l %t1)
+    %t3 =w cnel %t2, 0
+    ret %t3
+@after_return0
+@fn_end1
+    ret 0
+}
 export function w $main(w %argc, l %argv) {
 @start
     %t0 =l alloc8 8

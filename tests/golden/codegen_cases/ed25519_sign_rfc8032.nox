@@ -1,0 +1,18 @@
+# nox.ed25519 (v2.2.195): tohumdan açık anahtar + deterministik imza + açık anahtar geçerliliği. RFC 8032 test vektörü 1 birebir; NUL içeren ileti imzalanıp doğrulanır; bozuk tohum "".
+import nox.ed25519
+seed: str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+pk: str = nox.ed25519.public_key(seed)
+print(pk)
+sg: str = nox.ed25519.sign(seed, "")
+print(sg)
+print(nox.ed25519.verify(pk, "", sg))
+msg: str = "nox-lock-v1\n\x00\x01\x00tail"
+s2: str = nox.ed25519.sign(seed, msg)
+print(len(s2))
+print(nox.ed25519.verify(pk, msg, s2))
+print(nox.ed25519.verify(pk, "nox-lock-v1\n", s2))
+print(nox.ed25519.public_key("zz") == "")
+print(nox.ed25519.sign("zz", "x") == "")
+print(nox.ed25519.public_key_valid(pk))
+print(nox.ed25519.public_key_valid("ff" * 32))
+print(nox.ed25519.public_key_valid("zz"))

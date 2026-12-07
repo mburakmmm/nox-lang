@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.195] - 2026-12-07
+
+### Eklendi
+- selfhost Aşama 5.2b: `noxc-nox` `login`, `logout`, `whoami`, `publish` (imzalı kanıt dahil), `sign` (`keygen`/`lock`/`trust`/`revoke`/`verify`/`register`/`check`) ve `sbom` Nox'ta (`selfhost/sign.nox`). Spec §3.626.
+- `nox.ed25519.public_key`, `nox.ed25519.sign`, `nox.ed25519.public_key_valid`.
+- `cli_diff`: `@fakereg` (yerel sahte kayıt defteri sunucusu) ve `@normhex`; `tests/cli/sign/` fikstürleri ve 141 satırlık korpus; 78 yeni `cli_mutants` mutantı.
+
 ## [2.2.194] - 2026-12-05
 
 ### Eklendi
