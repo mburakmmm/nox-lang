@@ -22,7 +22,7 @@ jobs:
   nightly:
     name: noxc-nightly (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -52,8 +52,10 @@ jobs:
         run: zig build nightly -Doptimize=ReleaseFast
       - name: Bağlı bileşenler çalışıyor mu
         run: ./zig-out/bin/noxc-nightly selfhost-info compiler/main.zig
+      # `-Doptimize=ReleaseFast` ZORUNLU: bayraksız çağrı adımın bağımlılığı olan install/install_nightly'yi Debug'da yeniden derler, `zig-out/bin`i ezer ve
+      # tüm farksal/parite adımlarını ~100× yavaş Debug ikililerle koşturur (v2.2.199'a dek ubuntu işi 60 dk sınırında iptal oluyordu).
       - name: "Farksal test koşucusu (Zig ↔ Nox: lexer, parser, biçimlendirici; depo + mutasyonlu girdiler)"
-        run: zig build frontend-diff-test
+        run: zig build frontend-diff-test -Doptimize=ReleaseFast
       # Selfhost Aşama 5: `noxc` ↔ `noxc-nox` (Nox sürücüsü) CLI paritesi: stdout/stderr/çıkış kodu/dosya hash'i (`tests/cli/cli_corpus.txt`).
       - name: "CLI paritesi (noxc ↔ noxc-nox)"
         run: |

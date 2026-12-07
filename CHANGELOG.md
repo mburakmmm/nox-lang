@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.199] - 2026-12-08
+
+### Düzeltildi
+- noxc-nightly CI (`nightly.yml`) ubuntu işi 2026-11-18'den beri 60 dk sınırında iptal oluyordu: `zig build frontend-diff-test` `-Doptimize=ReleaseFast` olmadan çağrıldığından adım `noxc`/`noxc-nightly`yi Debug'da yeniden derleyip `zig-out/bin`i eziyor, parser/fmt farksalı ve sonraki parite adımları ~100× yavaş Debug ikililerle koşuyordu (run 47917225831: parser farksalı 21+ dk çıktısız). Adım artık ReleaseFast önbelleğini kullanır; iş süre sınırı güvenlik payı için 90 dk. Kapsam değişmedi.
+
 ## [2.2.198] - 2026-12-08
 
 ### Eklendi
