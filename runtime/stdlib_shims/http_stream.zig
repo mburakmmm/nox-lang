@@ -71,6 +71,8 @@ const StreamCtx = struct {
     failed: bool = false,
     /// 1 = zaman aşımı, 2 = diğer hata.
     err_kind: u8 = 0,
+    /// Bağlanma/istek/başlık hatasının Zig adı (`@errorName`, statik; v2.2.198 — `nox.http.stream_error_name`).
+    err_name: [:0]const u8 = "",
     /// İşçi çıktı (ya da çıkıyor): artık komut gönderilemez.
     dead: std.atomic.Value(bool) = .init(false),
 
@@ -186,7 +188,8 @@ fn streamWorker(ctx: *StreamCtx) void {
     var req = client.request(ctx.method, uri, .{
         .extra_headers = ctx.request_headers,
         .redirect_behavior = .unhandled,
-    }) catch {
+    }) catch |e| {
+        ctx.err_name = @errorName(e);
         http.net_dial.end();
         if (http.net_dial.timedOut()) shared.timed_out.store(true, .release);
         markFailed(ctx);
@@ -238,7 +241,8 @@ fn streamWorker(ctx: *StreamCtx) void {
             return;
         };
     } else {
-        req.sendBodiless() catch {
+        req.sendBodiless() catch |e| {
+            ctx.err_name = @errorName(e);
             markFailed(ctx);
             return;
         };
@@ -381,7 +385,8 @@ fn receiveHead(
     decompress_buffer: *[]u8,
 ) bool {
     const gpa = ctx.allocator;
-    response.* = req.receiveHead(redirect_buffer) catch {
+    response.* = req.receiveHead(redirect_buffer) catch |e| {
+        ctx.err_name = @errorName(e);
         markFailed(ctx);
         return false;
     };
@@ -596,7 +601,16 @@ export fn nox_http_stream_error_kind(h: ?*anyopaque) callconv(.c) i64 {
 
 export fn nox_http_stream_ok(h: ?*anyopaque) callconv(.c) i32 {
     const ctx: *StreamCtx = @ptrCast(@alignCast(h orelse return 0));
+    // Çağıran iş parçacığında son hatanın adı kaydedilir (tutamaç kapatılsa da `nox_http_stream_error_name_raw` okur).
+    if (ctx.failed) LastErrName.value = if (ctx.err_name.len > 0) ctx.err_name else "ReadFailed";
     return if (ctx.failed) 0 else 1;
+}
+
+const LastErrName = @import("shim_util.zig").TlsSlot([:0]const u8, "");
+
+/// Bu iş parçacığında başarısız olan son akış işleminin Zig hata adı (ör. `ConnectionRefused`); yoksa boş.
+export fn nox_http_stream_error_name_raw(rt: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    return str_mod.nox_str_from_bytes(rt, LastErrName.value);
 }
 
 /// Yanıt durum kodu; yükleme `finish` edilene kadar 0.

@@ -65,7 +65,7 @@ Sürücü dosyalarında (main, module_loader, project, pkg/*, yardımcılar; lsp
 | stderr/stdout ayrı yazma, tamponlu | main | `print` (stdout), `console.*`? | **Doğrulanacak:** ham stderr yazma (iletilerin bayt-birebir olması için) | 5.0 |
 | `supportsAnsiEscapeCodes`/isatty (stderr) | renk, ilerleme | `terminal.is_tty` | stderr fd seçimi **doğrulanacak** | 5.0 |
 | `readFileAlloc` (48), `writeFile` (51), `createDirPath` (26), `deleteTree` (9), `deleteFile`, `copyFile`, `rename`, `access`, `statFile` (mtime), `iterate`/`walk` | her yer | `fs.read_to_string/write_string/_atomic/create_dir_all/remove_dir_all/remove_file/copy/rename/exists/metadata/read_dir` | `walk` = `read_dir` ile yazılır. **İkili güvenlik doğrulanacak** (`.o`, tarball, ikili önbellek) | 5.1b |
-| `setPermissions` / çalıştırılabilir bit | upgrade, install (kopyalanan ikili) | yok | **EKSİK:** `fs.set_mode(path, mode)` + `metadata.mode` | 5.2/5.3 |
+| `setPermissions` / çalıştırılabilir bit | upgrade, install (kopyalanan ikili) | yok | **[x] v2.2.198:** `nox.fs.set_mode(path, mode)`; çalıştırma biti `nox.tar.unpack_modes`ten (metadata.mode gerekmedi) | 5.2/5.3 |
 | `File.setTimestamps` | `run_cache` LRU işareti | yok | **EKSİK:** `fs.set_mtime(path, ms)` | 5.1b |
 | `std.Thread.spawn` | `run_cache` arka plan budama | `nox.thread` | Var; eşdeğerlik doğrulanacak | 5.1b |
 | `std.http.Client` (+ `Decompress`, özel başlık, method) | index, registry, upgrade, auth | `nox.http.request/get/post` | **Doğrulanacak:** ikili gövde (tarball), gzip/deflate açma, yönlendirme, vekil (`HTTPS_PROXY`), TLS doğrulaması Zig ile aynı mı | 5.2 |

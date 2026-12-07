@@ -1,0 +1,812 @@
+# selfhost/upgrade.nox — `noxc upgrade` (Zig `compiler/pkg/upgrade.zig` + `main.zig` `cmdUpgrade`), Aşama 5.3 (v2.2.198).
+# Kurulu araç zincirini GitHub Release'inden günceller: sürüm çözme (`releases?per_page=100`, en yüksek kararlı etiket, düşürme yok),
+# `--check`, paket yöneticisi denetimi (Homebrew/AUR/snap/AppImage), 3 denemeli indirme (ilerleme çubuğu, 5 yönlendirme), isteğe bağlı
+# `.sha256` doğrulaması, `.upgrade-scratch/final` altına çıkarma (tar.gz: `strip_components = 1`, çalıştırma biti korunur; zip: ortak kök
+# atılır) ve önce `bin/<exe>` sonra kalan ağaç olacak şekilde kuruluma kopyalama. Hata adları ve iletiler Zig ile bayt-bayt aynıdır.
+# Bilinçli fark: arşivde `..`/mutlak yol içeren girdi `BadPathName` ile reddedilir (Zig `std.tar` bunları denetlemez).
+import nox.os
+import nox.fs
+import nox.json
+import nox.http
+import nox.time
+import nox.crypto
+import nox.strings
+import nox.tar
+import nox.gzip
+import nox.zip
+import build_info
+import clio
+import build
+import pkg
+from compile import Env
+from progress import Reporter, Step, Download
+from nox.fs import FsError
+from nox.json import JsonValue, JsonError
+from nox.http import HttpStream, HttpError
+from nox.tar import TarEntry, TarError
+from nox.zip import ZipEntry, ZipError
+from nox.gzip import GzipError
+
+REPO: str = "mburakmmm/nox-lang"
+DOWNLOAD_ATTEMPTS: int = 3
+MAX_REDIRECTS: int = 5
+
+
+# Taşınan hata: `message` Zig hata adıdır (`{t}`).
+class UpgradeFail(Exception):
+    pass
+
+
+class PlatformAsset:
+    name: str
+    is_zip: bool
+
+    def __init__(self, name: str, is_zip: bool) -> None:
+        self.name = name
+        self.is_zip = is_zip
+
+
+class SemVer:
+    major: int
+    minor: int
+    patch: int
+
+    def __init__(self, major: int, minor: int, patch: int) -> None:
+        self.major = major
+        self.minor = minor
+        self.patch = patch
+
+
+# `UpgradePolicy` + `FetchPolicy.allow_insecure_transport`.
+class Policy:
+    api_base: str
+    download_base: str
+    insecure: bool
+
+    def __init__(self, env: Env) -> None:
+        self.api_base = "https://api.github.com"
+        self.download_base = "https://github.com"
+        if env_has("NOX_UPGRADE_API_BASE"):
+            self.api_base = nox.os.getenv("NOX_UPGRADE_API_BASE")
+        if env_has("NOX_UPGRADE_DOWNLOAD_BASE"):
+            self.download_base = nox.os.getenv("NOX_UPGRADE_DOWNLOAD_BASE")
+        self.insecure = env.allow_insecure_transport
+
+
+def env_has(name: str) -> bool:
+    try:
+        nox.os.getenv(name)
+        return True
+    except nox.os.OsError as e:
+        return False
+
+
+def validate_scheme(url: str, insecure: bool) -> None:
+    if url.startswith("https://"):
+        return
+    if url.startswith("http://") and insecure:
+        return
+    raise UpgradeFail("InsecureUpgradeUrlRejected")
+
+
+# `currentPlatformAsset`: release.yml'nin ürettiği 4 kombinasyon; diğerleri `None` (kaynaktan derleme).
+def current_asset() -> PlatformAsset:
+    os: str = build.host_os()
+    arch: str = build.host_arch()
+    if os == "macos" and arch == "aarch64":
+        return PlatformAsset("macos-arm64", False)
+    if os == "linux" and arch == "x86_64":
+        return PlatformAsset("linux-x64", False)
+    if os == "linux" and arch == "aarch64":
+        return PlatformAsset("linux-arm64", False)
+    if os == "windows" and arch == "x86_64":
+        return PlatformAsset("windows-x64", True)
+    return PlatformAsset("", False)
+
+
+def current_tag() -> str:
+    return "v" + build_info.version()
+
+
+def all_digits(s: str) -> bool:
+    n: int = nox.strings.byte_len(s)
+    if n == 0:
+        return False
+    for i in range(n):
+        c: int = nox.strings.byte_at(s, i)
+        if c < 48 or c > 57:
+            return False
+    return True
+
+
+# `parseStableTag`: `vMAJOR.MINOR.PATCH` (uzunluk >= 6, tam üç sayısal parça; u64 sığmayan parça geçersiz).
+def parse_stable(tag: str) -> SemVer:
+    if nox.strings.byte_len(tag) < 6 or not tag.startswith("v"):
+        raise UpgradeFail("")
+    parts: list[str] = tag[1:len(tag)].split(".")
+    if len(parts) != 3:
+        raise UpgradeFail("")
+    nums: list[int] = []
+    for p in parts:
+        if not all_digits(p):
+            raise UpgradeFail("")
+        stripped: str = p.lstrip("0")
+        # u64 aralığı: 20 basamağı aşan (öndeki sıfırlar hariç) ya da 18446744073709551615'ten büyük parça ayrıştırılamaz.
+        if nox.strings.byte_len(stripped) > 20 or (nox.strings.byte_len(stripped) == 20 and stripped > "18446744073709551615"):
+            raise UpgradeFail("")
+        if nox.strings.byte_len(stripped) >= 19 and (nox.strings.byte_len(stripped) == 20 or stripped > "9223372036854775807"):
+            # i64'e sığmayan ama u64'e sığan değerler: karşılaştırma sırası korunarak tavana kıstırılır (pratikte görülmez).
+            nums.append(9223372036854775807)
+        elif stripped == "":
+            nums.append(0)
+        else:
+            nums.append(int(stripped))
+    return SemVer(nums[0], nums[1], nums[2])
+
+
+def is_stable(tag: str) -> bool:
+    try:
+        parse_stable(tag)
+        return True
+    except UpgradeFail as e:
+        return False
+
+
+def compare(x: SemVer, y: SemVer) -> int:
+    if x.major != y.major:
+        return -1 if x.major < y.major else 1
+    if x.minor != y.minor:
+        return -1 if x.minor < y.minor else 1
+    if x.patch != y.patch:
+        return -1 if x.patch < y.patch else 1
+    return 0
+
+
+# `pickLatestStable`: `[{tag_name, draft?, prerelease?}]` (bilinmeyen alanlar yok sayılır); taslak/ön sürüm/düzensiz etiket atlanır.
+def pick_latest_stable(body: str) -> str:
+    root: JsonValue = nox.json.parse("null")
+    try:
+        root = nox.json.parse(body)
+    except JsonError as e:
+        raise UpgradeFail("UpgradeVersionResolutionFailed")
+    if not nox.json.is_array(root):
+        raise UpgradeFail("UpgradeVersionResolutionFailed")
+    best_tag: str = ""
+    have: bool = False
+    best: SemVer = SemVer(0, 0, 0)
+    for i in range(nox.json.array_len(root)):
+        r: JsonValue = nox.json.array_get(root, i)
+        if not nox.json.is_object(r):
+            raise UpgradeFail("UpgradeVersionResolutionFailed")
+        tv: JsonValue = nox.json.get_or_null(r, "tag_name")
+        if not nox.json.is_string(tv):
+            raise UpgradeFail("UpgradeVersionResolutionFailed")
+        draft: bool = opt_bool(r, "draft")
+        pre: bool = opt_bool(r, "prerelease")
+        tag: str = nox.json.as_string(tv)
+        if draft or pre or not is_stable(tag):
+            continue
+        v: SemVer = parse_stable(tag)
+        if not have or compare(v, best) > 0:
+            best = v
+            best_tag = tag
+            have = True
+    if not have:
+        raise UpgradeFail("UpgradeVersionResolutionFailed")
+    return best_tag
+
+
+# İsteğe bağlı `bool` alan: yoksa `False`; varsa `true`/`false` olmak zorunda (Zig `std.json`).
+def opt_bool(obj: JsonValue, key: str) -> bool:
+    if not has_key(obj, key):
+        return False
+    v: JsonValue = nox.json.get(obj, key)
+    if not nox.json.is_bool(v):
+        raise UpgradeFail("UpgradeVersionResolutionFailed")
+    return nox.json.as_bool(v)
+
+
+def has_key(obj: JsonValue, key: str) -> bool:
+    try:
+        nox.json.get(obj, key)
+        return True
+    except JsonError as e:
+        return False
+
+
+# `isOlderThanCurrent`: çalışan ikili ön sürümse (`2.2.0-rc.1`) taban sürümle karşılaştırılır; biri ayrıştırılamazsa `False`.
+def is_older_than_current(target: str) -> bool:
+    cur: str = current_tag()
+    dash: int = cur.find("-")
+    if dash >= 0:
+        cur = cur[0:dash]
+    if not is_stable(cur) or not is_stable(target):
+        return False
+    return compare(parse_stable(target), parse_stable(cur)) < 0
+
+
+# ---- HTTP (Zig `std.http.Client`, `redirect_behavior = .init(5)`) ----
+
+def header(s: HttpStream, name: str) -> str:
+    for k in s.headers:
+        if k.lower() == name:
+            return s.headers[k]
+    return ""
+
+
+def has_header(s: HttpStream, name: str) -> bool:
+    for k in s.headers:
+        if k.lower() == name:
+            return True
+    return False
+
+
+# `std.Uri.resolveInPlace`ın yaygın biçimleri: mutlak URL, `//host/...`, `/yol` ve göreli yol (geçerli yolun dizinine göre).
+def resolve_location(base: str, loc: str) -> str:
+    if loc.startswith("http://") or loc.startswith("https://"):
+        return loc
+    scheme_end: int = base.find("://")
+    if scheme_end < 0:
+        raise UpgradeFail("HttpRedirectLocationInvalid")
+    scheme: str = base[0:scheme_end]
+    rest: str = base[scheme_end + 3:len(base)]
+    if loc.startswith("//"):
+        return scheme + ":" + loc
+    slash: int = rest.find("/")
+    host: str = rest if slash < 0 else rest[0:slash]
+    if loc.startswith("/"):
+        return scheme + "://" + host + loc
+    if loc.find(":") >= 0 and (loc.find("/") < 0 or loc.find(":") < loc.find("/")):
+        raise UpgradeFail("UnsupportedUriScheme")
+    path: str = "/" if slash < 0 else rest[slash:len(rest)]
+    q: int = path.find("?")
+    if q >= 0:
+        path = path[0:q]
+    return scheme + "://" + host + path[0:path.rfind("/") + 1] + loc
+
+
+def open_once(url: str) -> HttpStream:
+    try:
+        return nox.http.stream("GET", url, {})
+    except HttpError as e:
+        name: str = nox.http.stream_error_name()
+        raise UpgradeFail(name if name != "" else "ConnectionRefused")
+    raise UpgradeFail("ConnectionRefused")
+
+
+# GET + yönlendirme takibi (3xx, en çok 5); dönen akışın durumu 3xx değildir. Taşıma hatası Zig hata adıyla `UpgradeFail`.
+def open_get(url: str) -> HttpStream:
+    cur: str = url
+    left: int = MAX_REDIRECTS
+    while True:
+        s: HttpStream = open_once(cur)
+        if s.status >= 300 and s.status < 400:
+            if left == 0:
+                s.close()
+                raise UpgradeFail("TooManyHttpRedirects")
+            if not has_header(s, "location"):
+                s.close()
+                raise UpgradeFail("HttpRedirectLocationMissing")
+            loc: str = header(s, "location")
+            s.close()
+            cur = resolve_location(cur, loc)
+            if not (cur.startswith("http://") or cur.startswith("https://")):
+                raise UpgradeFail("UnsupportedUriScheme")
+            left = left - 1
+            continue
+        return s
+    raise UpgradeFail("TooManyHttpRedirects")
+
+
+def read_all(s: HttpStream) -> str:
+    parts: list[str] = []
+    while True:
+        chunk: str = ""
+        try:
+            chunk = s.read_chunk(65536)
+        except HttpError as e:
+            s.close()
+            raise UpgradeFail("ReadFailed")
+        if nox.strings.byte_len(chunk) == 0:
+            break
+        parts.append(chunk)
+    s.close()
+    return "".join(parts)
+
+
+# `httpGetToMemory`: 200 dışı → `UpgradeFetchFailed`.
+def get_to_memory(url: str) -> str:
+    s: HttpStream = open_get(url)
+    if s.status != 200:
+        s.close()
+        raise UpgradeFail("UpgradeFetchFailed")
+    return read_all(s)
+
+
+def resolve_target(explicit: str, has_explicit: bool, pol: Policy) -> str:
+    if has_explicit:
+        return explicit
+    url: str = pol.api_base + "/repos/" + REPO + "/releases?per_page=100"
+    validate_scheme(url, pol.insecure)
+    return pick_latest_stable(get_to_memory(url))
+
+
+# `std.http.Status.phrase()` (Zig 0.16).
+def phrase(code: int) -> str:
+    table: dict[int, str] = {101: "Switching Protocols", 102: "Processing", 103: "Early Hints", 200: "OK", 201: "Created", 202: "Accepted", 203: "Non-Authoritative Information", 204: "No Content", 205: "Reset Content", 206: "Partial Content", 207: "Multi-Status", 208: "Already Reported", 226: "IM Used", 300: "Multiple Choice", 301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified", 305: "Use Proxy", 307: "Temporary Redirect", 308: "Permanent Redirect", 400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 406: "Not Acceptable", 407: "Proxy Authentication Required", 408: "Request Timeout", 409: "Conflict", 410: "Gone", 411: "Length Required", 412: "Precondition Failed", 413: "Payload Too Large", 414: "URI Too Long", 415: "Unsupported Media Type", 416: "Range Not Satisfiable", 417: "Expectation Failed", 418: "I'm a teapot", 421: "Misdirected Request", 422: "Unprocessable Entity", 423: "Locked", 424: "Failed Dependency", 425: "Too Early", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons", 500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout", 505: "HTTP Version Not Supported", 506: "Variant Also Negotiates", 507: "Insufficient Storage", 508: "Loop Detected", 510: "Not Extended", 511: "Network Authentication Required"}
+    if code in table:
+        return table[code]
+    return ""
+
+
+def download_once(r: Reporter, url: str, dest_name: str) -> str:
+    s: HttpStream = open_get(url)
+    if s.status != 200:
+        clio.eprint("upgrade: HTTP " + str(s.status) + " " + phrase(s.status) + "\n")
+        if s.status == 404:
+            clio.eprint("upgrade: the archive for this platform is not published (yet); if this release is brand new, try again in a few minutes\n")
+        s.close()
+        raise UpgradeFail("UpgradeDownloadFailed")
+    total: int = 0
+    has_total: bool = False
+    if has_header(s, "content-length"):
+        cl: str = header(s, "content-length")
+        if all_digits(cl) and nox.strings.byte_len(cl) <= 18:
+            total = int(cl)
+            has_total = True
+    dl: Download = Download(r, dest_name, total, has_total)
+    parts: list[str] = []
+    while True:
+        chunk: str = ""
+        try:
+            chunk = s.read_chunk(65536)
+        except HttpError as e:
+            dl.abort()
+            clio.eprint("upgrade: download interrupted (ReadFailed; reader: null)\n")
+            raise UpgradeFail("UpgradeDownloadFailed")
+        n: int = nox.strings.byte_len(chunk)
+        if n == 0:
+            break
+        parts.append(chunk)
+        dl.advance(n)
+    s.close()
+    dl.finish()
+    return "".join(parts)
+
+
+# `downloadToFile`: en çok 3 deneme, her başarısızlık nedeni stderr'e; denemeler arası `attempt` saniye beklenir.
+def download(r: Reporter, url: str, dest_name: str) -> str:
+    attempt: int = 1
+    while True:
+        try:
+            return download_once(r, url, dest_name)
+        except UpgradeFail as e:
+            clio.eprint("upgrade: download attempt " + str(attempt) + "/" + str(DOWNLOAD_ATTEMPTS) + " failed (" + e.message + "): " + url + "\n")
+            if attempt >= DOWNLOAD_ATTEMPTS:
+                raise UpgradeFail("UpgradeDownloadFailed")
+            nox.time.sleep_ms(attempt * 1000)
+            attempt = attempt + 1
+    return ""
+
+
+# `verifyChecksum`: beklenen gövdenin ilk boşluk/satır sonuna kadarki kısmı, büyük/küçük harf duyarsız.
+def verify_checksum(data: str, expected_body: str) -> None:
+    actual: str = nox.crypto.sha256(data)
+    end: int = nox.strings.byte_len(expected_body)
+    for i in range(nox.strings.byte_len(expected_body)):
+        c: int = nox.strings.byte_at(expected_body, i)
+        if c == 32 or c == 9 or c == 13 or c == 10:
+            end = i
+            break
+    if actual.lower() != expected_body[0:end].lower() or nox.strings.byte_len(expected_body[0:end]) != end:
+        raise UpgradeFail("UpgradeChecksumMismatch")
+
+
+# ---- Çıkarma ----
+
+# Arşiv adının güvenli olduğunu denetler (göreli, `..` bileşeni yok).
+def check_rel(rel: str) -> None:
+    if rel.startswith("/") or rel.startswith("\\"):
+        raise UpgradeFail("BadPathName")
+    for part in rel.replace("\\", "/").split("/"):
+        if part == "..":
+            raise UpgradeFail("BadPathName")
+
+
+def ensure_dir(path: str) -> None:
+    try:
+        nox.fs.create_dir_all(path)
+    except FsError as e:
+        raise UpgradeFail("AccessDenied")
+
+
+def parent_of(rel: str) -> str:
+    k: int = rel.rfind("/")
+    return "" if k < 0 else rel[0:k]
+
+
+def write_file(path: str, data: str) -> None:
+    try:
+        nox.fs.write_string(path, data)
+    except FsError as e:
+        raise UpgradeFail("AccessDenied")
+
+
+# `std.tar` `executable_bit_only` / `copyFile` kip aktarımı: çalıştırılabilir dosya 0o755 (Windows'ta etkisiz).
+def make_exec(path: str) -> None:
+    try:
+        nox.fs.set_mode(path, 493)
+    except FsError as e:
+        raise UpgradeFail("AccessDenied")
+
+
+# `extractTarGz`: gzip → tar, `strip_components = 1` (ilk bileşen atılır, kalanı boş olan girdi atlanır); çalıştırma biti
+# (`mode & 0o100`) korunur (`std.tar` `executable_bit_only`). Dönen liste çalıştırılabilir göreli yollardır.
+def extract_tar_gz(archive: str, final_dir: str) -> list[str]:
+    raw: str = ""
+    try:
+        raw = nox.gzip.decompress_binary(archive)
+    except GzipError as ge:
+        raise UpgradeFail("ReadFailed")
+    entries: list[TarEntry] = []
+    modes: list[int] = []
+    try:
+        entries = nox.tar.unpack(raw)
+        modes = nox.tar.unpack_modes(raw)
+    except TarError as te:
+        raise UpgradeFail("TarHeader")
+    execs: list[str] = []
+    for i in range(len(entries)):
+        e: TarEntry = entries[i]
+        name: str = e.name
+        k: int = name.find("/")
+        if k < 0:
+            continue
+        rel: str = name[k + 1:len(name)]
+        if rel == "":
+            continue
+        check_rel(rel)
+        if e.is_dir():
+            ensure_dir(final_dir + "/" + rel.rstrip("/"))
+            continue
+        par: str = parent_of(rel)
+        if par != "":
+            ensure_dir(final_dir + "/" + par)
+        write_file(final_dir + "/" + rel, e.data)
+        if modes[i] % 128 >= 64:
+            make_exec(final_dir + "/" + rel)
+            execs.append(rel)
+    return execs
+
+
+# `extractZip` (Windows): tüm girdilerin paylaştığı ortak üst dizin (`std.zip.Diagnostics.root_dir`) atılır.
+def extract_zip(archive: str, final_dir: str) -> None:
+    entries: list[ZipEntry] = []
+    try:
+        entries = nox.zip.unpack(archive)
+    except ZipError as ze:
+        raise UpgradeFail("ZipBadFileOffset")
+    root: str = ""
+    have_root: bool = False
+    same: bool = True
+    for e in entries:
+        k: int = e.name.find("/")
+        top: str = e.name if k < 0 else e.name[0:k]
+        if not have_root:
+            root = top
+            have_root = True
+        elif top != root:
+            same = False
+    strip: int = 0
+    if have_root and same and root != "":
+        strip = nox.strings.byte_len(root) + 1
+    for e in entries:
+        if nox.strings.byte_len(e.name) < strip:
+            continue
+        rel: str = e.name[strip:len(e.name)]
+        if rel == "":
+            continue
+        check_rel(rel)
+        if rel.endswith("/"):
+            ensure_dir(final_dir + "/" + rel.rstrip("/"))
+            continue
+        par: str = parent_of(rel)
+        if par != "":
+            ensure_dir(final_dir + "/" + par)
+        write_file(final_dir + "/" + rel, e.data)
+
+
+# ---- Kurulum ----
+
+def bin_exe_names() -> list[str]:
+    if build.host_os() == "windows":
+        return ["noxc.exe", "noxlsp.exe", "qbe.exe"]
+    return ["noxc", "noxlsp", "qbe"]
+
+
+def copy_err(e: FsError) -> str:
+    return "AccessDenied"
+
+
+ASIDE_SLOTS: int = 8
+
+
+# `asideName`: `<yol>.old`, `<yol>.old1` ... `<yol>.old7`.
+def aside_name(rel: str, slot: int) -> str:
+    if slot == 0:
+        return rel + ".old"
+    return rel + ".old" + str(slot)
+
+
+# Windows `moveAside`: `install_root/rel` ilk boş/kilitsiz `.old*` adına taşınır (`MoveFileExW` REPLACE_EXISTING; çalışan imaj taşınabilir).
+# Var olmayan dosya başarıdır (`""`); 8 ad da kilitliyse `UpgradeFileLocked`. Dönen yol geri alma içindir.
+def move_aside(install_root: str, rel: str) -> str:
+    src: str = install_root + "/" + rel
+    for slot in range(ASIDE_SLOTS):
+        if not nox.fs.exists(src):
+            return ""
+        dst: str = install_root + "/" + aside_name(rel, slot)
+        try:
+            nox.fs.rename(src, dst)
+            return dst
+        except FsError as e:
+            continue
+    raise UpgradeFail("UpgradeFileLocked")
+
+
+def restore_aside(install_root: str, rel: str, aside: str) -> None:
+    if aside != "":
+        try:
+            nox.fs.rename(aside, install_root + "/" + rel)
+        except FsError as e:
+            pass
+
+
+# `Dir.copyFile(.replace, .make_path)`: hedef yeniden oluşturulur (kip kaynaktan: çalıştırılabilirse 755, değilse varsayılan).
+def copy_into(final_dir: str, install_root: str, rel: str, execs: list[str]) -> None:
+    src: str = final_dir + "/" + rel
+    if not nox.fs.is_file(src):
+        raise UpgradeFail("FileNotFound")
+    dst: str = install_root + "/" + rel
+    par: str = parent_of(rel)
+    if par != "":
+        ensure_dir(install_root + "/" + par)
+    if nox.fs.is_dir(dst):
+        raise UpgradeFail("IsDir")
+    if nox.fs.exists(dst):
+        try:
+            nox.fs.remove_file(dst)
+        except FsError as re:
+            raise UpgradeFail("AccessDenied")
+    try:
+        nox.fs.copy(src, dst)
+    except FsError as ce:
+        raise UpgradeFail("AccessDenied")
+    if rel in execs:
+        make_exec(dst)
+
+
+# `replaceFile`: Windows'ta `must_aside` (çalışan yürütülebilirler) önce kenara alınır; diğer dosyalarda kopya `AccessDenied` verirse
+# kenara alınıp bir kez yeniden denenir. Başarısız kopyada kenara alınan dosya geri konur (kurulum yarım kalmaz).
+def replace_file(final_dir: str, install_root: str, rel: str, execs: list[str], must_aside: bool) -> None:
+    if build.host_os() != "windows":
+        copy_into(final_dir, install_root, rel, execs)
+        return
+    if not nox.fs.is_file(final_dir + "/" + rel):
+        raise UpgradeFail("FileNotFound")
+    aside: str = ""
+    if must_aside:
+        aside = move_aside(install_root, rel)
+    try:
+        copy_into(final_dir, install_root, rel, execs)
+    except UpgradeFail as e:
+        if e.message == "AccessDenied" and aside == "":
+            aside = move_aside(install_root, rel)
+            try:
+                copy_into(final_dir, install_root, rel, execs)
+                return
+            except UpgradeFail as e2:
+                restore_aside(install_root, rel, aside)
+                raise e2
+        restore_aside(install_root, rel, aside)
+        raise e
+
+
+# Windows `cleanStaleAside`: yeni ağaçta karşılığı olan her dosyanın önceki yükseltmelerden kalan `.old*` artıkları (en-iyi-çaba) silinir.
+def clean_stale_aside(final_dir: str, install_root: str) -> None:
+    items: list[str] = []
+    try:
+        walk(final_dir, "", items)
+    except UpgradeFail as e:
+        return
+    for it in items:
+        if it.endswith("/"):
+            continue
+        for slot in range(ASIDE_SLOTS):
+            stale: str = install_root + "/" + aside_name(it, slot)
+            if nox.fs.is_file(stale):
+                try:
+                    nox.fs.remove_file(stale)
+                except FsError as e2:
+                    pass
+
+
+def walk(root: str, rel: str, out: list[str]) -> None:
+    d: str = root if rel == "" else root + "/" + rel
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        raise UpgradeFail("AccessDenied")
+    for n in names:
+        child: str = n if rel == "" else rel + "/" + n
+        if nox.fs.is_dir(root + "/" + child):
+            out.append(child + "/")
+            walk(root, child, out)
+        else:
+            out.append(child)
+
+
+# `installFromScratch`: önce `bin/<exe>` (kaynakta yoksa atlanır), sonra kalan ağaç (dizinler oluşturulur, dosyalar değiştirilir).
+def install_from_scratch(final_dir: str, install_root: str, execs: list[str]) -> None:
+    if build.host_os() == "windows":
+        clean_stale_aside(final_dir, install_root)
+    ensure_dir(install_root + "/bin")
+    exe_rels: list[str] = []
+    for name in bin_exe_names():
+        rel: str = "bin/" + name
+        exe_rels.append(rel)
+        try:
+            replace_file(final_dir, install_root, rel, execs, True)
+        except UpgradeFail as e:
+            if e.message == "FileNotFound":
+                continue
+            clio.eprint("upgrade: cannot replace " + rel + " (" + e.message + "); close running noxc/noxlsp processes (editors with the Nox extension) and retry\n")
+            raise e
+    items: list[str] = []
+    walk(final_dir, "", items)
+    for it in items:
+        if it.endswith("/"):
+            ensure_dir(install_root + "/" + it.rstrip("/"))
+            continue
+        if it in exe_rels:
+            continue
+        try:
+            replace_file(final_dir, install_root, it, execs, False)
+        except UpgradeFail as e2:
+            clio.eprint("upgrade: cannot replace " + it + " (" + e2.message + ")\n")
+            raise e2
+
+
+def remove_tree(path: str) -> None:
+    if nox.fs.exists(path):
+        try:
+            nox.fs.remove_dir_all(path)
+        except FsError as e:
+            pass
+
+
+def perform(r: Reporter, tag: str, asset: PlatformAsset, install_root: str, pol: Policy) -> None:
+    if not nox.fs.exists(install_root):
+        raise UpgradeFail("FileNotFound")
+    if not nox.fs.is_dir(install_root):
+        raise UpgradeFail("NotDir")
+    scratch: str = install_root + "/.upgrade-scratch"
+    remove_tree(scratch)
+    ensure_dir(scratch)
+    try:
+        perform_in(r, tag, asset, install_root, scratch, pol)
+    except UpgradeFail as e:
+        remove_tree(scratch)
+        raise e
+    remove_tree(scratch)
+
+
+def perform_in(r: Reporter, tag: str, asset: PlatformAsset, install_root: str, scratch: str, pol: Policy) -> None:
+    ext: str = "zip" if asset.is_zip else "tar.gz"
+    archive_name: str = "nox-lang-" + tag + "-" + asset.name + "." + ext
+    url: str = pol.download_base + "/" + REPO + "/releases/download/" + tag + "/" + archive_name
+    validate_scheme(url, pol.insecure)
+    data: str = download(r, url, archive_name)
+    sha_ok: bool = True
+    sha_body: str = ""
+    try:
+        sha_body = get_to_memory(url + ".sha256")
+    except UpgradeFail as se:
+        sha_ok = False
+    if sha_ok:
+        vs: Step = r.begin("Verifying checksum")
+        try:
+            verify_checksum(data, sha_body)
+        except UpgradeFail as ve:
+            vs.fail()
+            raise ve
+        vs.done()
+    final_dir: str = scratch + "/final"
+    ensure_dir(final_dir)
+    xs: Step = r.begin("Extracting")
+    execs: list[str] = []
+    try:
+        if asset.is_zip:
+            extract_zip(data, final_dir)
+        else:
+            execs = extract_tar_gz(data, final_dir)
+    except UpgradeFail as xe:
+        xs.fail()
+        raise xe
+    xs.done()
+    ins: Step = r.begin("Installing into " + install_root)
+    try:
+        install_from_scratch(final_dir, install_root, execs)
+    except UpgradeFail as ie:
+        ins.fail()
+        raise ie
+    ins.done()
+
+
+# `managedBy`: paket yöneticisinin adı + güncelleme yönergesi; yönetilmiyorsa ad boş.
+def managed_by(root: str) -> list[str]:
+    if root.find("/Cellar/") >= 0:
+        return ["Homebrew", "update it with 'brew upgrade noxc'"]
+    if root == "/usr/lib/noxc" or root.startswith("/usr/lib/noxc/"):
+        return ["pacman (AUR package noxc-bin)", "update it with your AUR helper, for example 'yay -Syu noxc-bin'"]
+    if root.find("/snap/noxc/") >= 0:
+        return ["snap", "update it with 'sudo snap refresh noxc'"]
+    if root.find("/.mount_") >= 0 or root.find("/appimage_extracted_") >= 0:
+        return ["AppImage", "download a newer .AppImage from https://github.com/mburakmmm/nox-lang/releases"]
+    return []
+
+
+def fail_exit(msg: str) -> None:
+    clio.print_err(msg)
+    nox.os.exit(1)
+
+
+# `cmdUpgrade`.
+def cmd_upgrade(env: Env, args: list[str]) -> None:
+    check_only: bool = False
+    explicit: str = ""
+    has_explicit: bool = False
+    for a in args:
+        if a == "--check":
+            check_only = True
+        elif not has_explicit:
+            explicit = a
+            has_explicit = True
+    pol: Policy = Policy(env)
+    r: Reporter = env.reporter()
+    tag: str = ""
+    if has_explicit:
+        tag = explicit
+    else:
+        st: Step = r.begin("Checking the latest release")
+        try:
+            tag = resolve_target(explicit, has_explicit, pol)
+        except UpgradeFail as e:
+            st.fail()
+            fail_exit("failed to resolve version (" + e.message + ")\n")
+        st.done()
+    up_to_date: bool = tag == current_tag() or (not has_explicit and is_older_than_current(tag))
+    if check_only:
+        if up_to_date:
+            clio.print_ok("already up to date: " + current_tag() + "\n")
+            nox.os.exit(0)
+        clio.eprint("current version: " + current_tag() + "\nlatest version: " + tag + "\n")
+        nox.os.exit(1)
+    if up_to_date and not has_explicit:
+        clio.print_ok("already up to date: " + current_tag() + "\n")
+        return
+    asset: PlatformAsset = current_asset()
+    if asset.name == "":
+        fail_exit("no prebuilt release for this platform -- build from source: see https://noxlang.com/docs/internals/contributing/\n")
+    root: str = env.install_root
+    mb: list[str] = managed_by(root)
+    if len(mb) > 0:
+        fail_exit("noxc was installed by " + mb[0] + ": " + mb[1] + " (noxc upgrade would overwrite files " + mb[0] + " manages)\n")
+    r.info("Upgrading noxc to " + tag + " (" + asset.name + ")")
+    try:
+        perform(r, tag, asset, root, pol)
+    except UpgradeFail as e:
+        fail_exit("upgrade failed (" + e.message + ")\n")
+    clio.print_ok("upgraded to: " + tag + "\n")
+    pkg.auto_prune(env, "", False)

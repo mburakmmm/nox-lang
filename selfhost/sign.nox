@@ -104,11 +104,10 @@ def write_private(path: str, text: str) -> None:
         nox.fs.write_string(path, "")
     except FsError as e:
         raise ManifestError(write_err_name(path))
-    if build.host_os() != "windows":
-        try:
-            out: Output = Command("chmod").arg("600").arg(path).run()
-        except ProcessError as pe:
-            pass
+    try:
+        nox.fs.set_mode(path, 384)
+    except FsError as me:
+        pass
     try:
         nox.fs.write_string(path, text)
     except FsError as e:

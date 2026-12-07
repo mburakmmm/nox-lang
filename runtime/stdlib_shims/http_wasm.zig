@@ -234,6 +234,11 @@ export fn nox_http_stream_ok(h: ?*anyopaque) callconv(.c) i32 {
     return 0;
 }
 
+/// WASM: host köprüsü Zig hata adını taşımaz; yalnızca native yol doldurur (bkz. `http_stream.zig`).
+export fn nox_http_stream_error_name_raw(rt: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    return str_mod.nox_str_from_bytes(rt, "");
+}
+
 export fn nox_http_stream_status(h: ?*anyopaque) callconv(.c) i64 {
     if (comptime fetch_enabled) {
         if (fetchStream(h)) |st| return st.status;

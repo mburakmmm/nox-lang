@@ -17,6 +17,7 @@ from nox.gzip import GzipError
 | `decompress(data)` | gunzips to a `str`; raises `GzipError` for corrupt or non-gzip input |
 | `compress_bytes(data)` | gzips a `list[int]` of byte values |
 | `decompress_bytes(data)` | gunzips to a `list[int]` |
+| `decompress_binary(data)` | gunzips a byte-exact `str` (embedded NUL bytes allowed, e.g. a downloaded `.tar.gz`) to a byte-exact `str`; raises `GzipError` for corrupt input. One byte of memory per byte instead of the `list[int]` path's eight |
 
 Bytes are represented as `list[int]` here. For fixed-size binary work see [`nox.buffer`](buffer.md).
 

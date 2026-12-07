@@ -161,7 +161,7 @@ fn checksumOk(block: *const [BLOCK]u8) bool {
     return sum == stored;
 }
 
-const Entry = struct { name: []const u8, data: []const u8 };
+const Entry = struct { name: []const u8, data: []const u8, mode: u64 = 0 };
 
 fn paxValue(records: []const u8, key: []const u8) ?[]const u8 {
     var i: usize = 0;
@@ -228,7 +228,7 @@ fn parse(a: std.mem.Allocator, data: []const u8, entries: *std.ArrayList(Entry),
                     owned.append(a, withslash) catch return false;
                     name = withslash;
                 }
-                entries.append(a, .{ .name = name, .data = if (is_dir) &.{} else body }) catch return false;
+                entries.append(a, .{ .name = name, .data = if (is_dir) &.{} else body, .mode = (parseOctal(block[100..108]) orelse 0) & 0o7777 }) catch return false;
                 long_name = null;
                 pax_path = null;
                 pax_size = null;
@@ -271,6 +271,39 @@ pub export fn nox_tar_unpack_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callconv
     return buildStrList(rt, flat);
 }
 
+/// `nox_tar_unpack_raw` ile aynı sırada her girdinin izin kipini (ondalık metin, `& 0o7777`) döndürür (v2.2.198; `upgrade` çalıştırma bitini korur).
+pub export fn nox_tar_unpack_modes_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callconv(.c) ?*anyopaque {
+    const a = scratch_util.scratchAllocator();
+    const bytes = str_mod.nox_str_slice(data orelse return buildStrList(rt, &.{}));
+    var entries: std.ArrayList(Entry) = .empty;
+    defer entries.deinit(a);
+    var owned: std.ArrayList([]u8) = .empty;
+    defer {
+        for (owned.items) |o| a.free(o);
+        owned.deinit(a);
+    }
+    if (!parse(a, bytes, &entries, &owned)) {
+        LastOkSlot.value = false;
+        return buildStrList(rt, &.{});
+    }
+    const texts = a.alloc([]const u8, entries.items.len) catch {
+        LastOkSlot.value = false;
+        return buildStrList(rt, &.{});
+    };
+    defer a.free(texts);
+    var made: usize = 0;
+    defer for (texts[0..made]) |t| a.free(t);
+    for (entries.items, 0..) |e, i| {
+        texts[i] = std.fmt.allocPrint(a, "{d}", .{e.mode}) catch {
+            LastOkSlot.value = false;
+            return buildStrList(rt, &.{});
+        };
+        made += 1;
+    }
+    LastOkSlot.value = true;
+    return buildStrList(rt, texts);
+}
+
 fn releaseStrList(rt: ?*anyopaque, list: ?*anyopaque) void {
     const n = listLen(list);
     const base: [*]u8 = @ptrCast(list.?);
@@ -303,6 +336,11 @@ test "tar: paketle-aç gidiş-dönüş, 10240 hizası, bozuk sağlama toplamı r
     try std.testing.expectEqualStrings("dir/a.txt", listStr(flat, 2));
     try std.testing.expectEqualStrings("hello", listStr(flat, 3));
     try std.testing.expectEqualSlices(u8, "\x00\xff\x01", listStr(flat, 5));
+    const modes = nox_tar_unpack_modes_raw(rt, packed_) orelse return error.Failed;
+    defer releaseStrList(rt, modes);
+    try std.testing.expectEqual(@as(usize, 3), listLen(modes));
+    try std.testing.expectEqualStrings("493", listStr(modes, 0));
+    try std.testing.expectEqualStrings("420", listStr(modes, 1));
     // bozuk sağlama toplamı
     var copy = try std.testing.allocator.dupe(u8, bytes);
     defer std.testing.allocator.free(copy);

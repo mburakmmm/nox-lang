@@ -15,8 +15,10 @@ Korpus (`tests/cli/cli_corpus.txt`), satır başına bir çağrı:
   - Argümanlarda `{tmp}` geçici çalışma dizini, `{repo}` depo kökü ile değiştirilir.
   - `@fakereg=<depo-göreli JSON>` her ikili için ayrı, yerel bir sahte kayıt defteri HTTP sunucusu açar (`{port}` argüman/ortamda kapısıyla
     değişir; çıktı ve dosyalarda `127.0.0.1:{port}`e normalleşir). JSON: `{"YÖNTEM /yol": [{"status": N, "json": {...}} | {"raw": "..."}, ...]}`;
+    yanıtta `"file": <depo-göreli yol>` ikili gövde, `"sha256_of": <yol>` `<hex>  <ad>` gövdesi, `"headers": {...}` ek başlık (`{port}` değişir; ör. `location`) verir;
     aynı yolun ardışık istekleri sıradaki yanıtı alır (sonuncusu tekrarlanır), bilinmeyen yol 404. Her istek (yöntem, yol, `authorization`,
     `content-type`, gövde) `{tmp}/fakereg.log`a yazılır: dosya anlık görüntüsüyle istek gövdeleri de karşılaştırılır.
+  - Dosya anlık görüntüsü içerik özetine ek olarak izin bitlerini (`0o755`) de karşılaştırır; indirme özeti (`    386 B in 0.0s (27.5 MB/s)`) süresi normalleşir.
   - `@normhex` çıktı ve dosyalarda 32+ karakterlik küçük harf onaltılık dizileri `{hex}`e normalleştirir (rastgele anahtar üreten `sign keygen`).
 
 Kullanım:
@@ -179,7 +181,7 @@ def snapshot(d, tmp=None, norm=None):
                     data = data.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
                 if norm:
                     data = norm(data)
-                out[rel] = hashlib.sha256(data).hexdigest()
+                out[rel] = hashlib.sha256(data).hexdigest() + " " + oct(os.stat(p).st_mode & 0o777)
             except OSError:
                 out[rel] = "?"
     return out
@@ -253,6 +255,7 @@ def start_fakereg(spec, tmp):
             n = int(self.headers.get("content-length") or 0)
             body = self.rfile.read(n) if n else b""
             key = f"{self.command} {self.path}"
+            extra = []
             with lock:
                 i = counters.get(key, 0)
                 counters[key] = i + 1
@@ -264,9 +267,22 @@ def start_fakereg(spec, tmp):
             else:
                 r = seq[min(i, len(seq) - 1)]
                 status = r.get("status", 200)
-                out = r["raw"].encode() if "raw" in r else json.dumps(r.get("json", {})).encode()
+                if "file" in r:
+                    with open(os.path.join(ROOT, r["file"]), "rb") as fh:
+                        out = fh.read()
+                elif "sha256_of" in r:
+                    with open(os.path.join(ROOT, r["sha256_of"]), "rb") as fh:
+                        out = (hashlib.sha256(fh.read()).hexdigest() + "  " + os.path.basename(r["sha256_of"]) + "\n").encode()
+                elif "raw" in r:
+                    out = r["raw"].encode()
+                else:
+                    out = json.dumps(r.get("json", {})).encode()
+                for hk, hv in r.get("headers", {}).items():
+                    extra.append((hk, hv.replace("{port}", str(port_box[0]))))
             self.send_response(status)
-            self.send_header("content-type", "application/json")
+            self.send_header("content-type", "application/octet-stream" if seq and ("file" in r) else "application/json")
+            for hk, hv in extra:
+                self.send_header(hk, hv)
             self.send_header("content-length", str(len(out)))
             self.end_headers()
             self.wfile.write(out)
@@ -274,7 +290,13 @@ def start_fakereg(spec, tmp):
         do_GET = handle_any
         do_POST = handle_any
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port_box = [0]
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            pass  # istemcinin erken kapattığı bağlantılar (yönlendirme yanıtları) gürültü değildir
+
+    srv = Server(("127.0.0.1", 0), Handler)
+    port_box[0] = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1]
 
@@ -308,6 +330,8 @@ DURATION_RE = re.compile(rb" done \((?:\d+\.\d+s|\d+m \d\ds)\)")
 BUILT_RE = re.compile(rb"(==> Built \S+ in )(?:\d+\.\d+s|\d+m \d\ds|\d+ms|\d+s)")
 # `run` önbellek girdisinin adı derleyici ikilisinin damgasını içerir (iki ikilide doğası gereği farklı): `cache/run/obj/{hex}`.
 RUNCACHE_RE = re.compile(rb"cache/run/obj/[0-9a-f]{16}")
+# İndirme özeti (`    386 B in 0.0s (27.5 MB/s)`, `noxc upgrade`): süre ve hız zamanlamaya bağlıdır.
+DLRATE_RE = re.compile(rb"(\n    [0-9.]+ [KMG]?i?B in )[^\n]*")
 
 
 def run_one(binary, case):
@@ -350,7 +374,7 @@ def run_one(binary, case):
         files = snapshot(tmp, tmp, norm_data)
 
         def norm(b):
-            b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", BUILT_RE.sub(rb"\1{dur}", DURATION_RE.sub(b" done", b)))
+            b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", BUILT_RE.sub(rb"\1{dur}", DLRATE_RE.sub(rb"\1{dur}", DURATION_RE.sub(b" done", b))))
             return norm_data(b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}"))
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}

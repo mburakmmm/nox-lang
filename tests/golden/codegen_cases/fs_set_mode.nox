@@ -1,0 +1,24 @@
+# nox.fs.set_mode (v2.2.198): POSIX izin bitleri; olmayan yol ve aralık dışı kip FsError.
+import nox.fs
+import nox.tempfile
+from nox.fs import FsError
+from nox.process import Command, Output
+
+d: str = nox.tempfile.mkdtemp("nox_set_mode_")
+f: str = d + "/x.sh"
+nox.fs.write_string(f, "#!/bin/sh\necho ok\n")
+nox.fs.set_mode(f, 493)
+o: Output = Command("sh").arg("-c").arg("test -x '" + f + "' && echo exec || echo plain").run()
+print(o.stdout.strip())
+nox.fs.set_mode(f, 420)
+o = Command("sh").arg("-c").arg("test -x '" + f + "' && echo exec || echo plain").run()
+print(o.stdout.strip())
+try:
+    nox.fs.set_mode(d + "/yok", 420)
+except FsError as e:
+    print("FsError yok")
+try:
+    nox.fs.set_mode(f, 4096)
+except FsError as e:
+    print("FsError kip")
+nox.fs.remove_dir_all(d)

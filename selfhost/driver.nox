@@ -12,6 +12,7 @@ import tools
 import hostabi
 import pkg
 import sign
+import upgrade
 from compile import Env
 from nox.os import OsError
 
@@ -401,6 +402,12 @@ def run_cli() -> None:
             sign.cmd_logout(senv)
         else:
             sign.cmd_whoami(senv)
+        return
+    if sub == "upgrade":
+        uenv: Env = Env()
+        uenv.deny_capabilities = cli.deny_capabilities
+        uenv.progress_live = detect_live_progress()
+        upgrade.cmd_upgrade(uenv, rest)
         return
     if sub == "bindgen" or sub == "tokens" or sub == "ast":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")

@@ -706,6 +706,32 @@ export fn nox_fs_remove_file_raw(rt: ?*anyopaque, path: ?[*:0]const u8) callconv
     fsLastOkPtr().* = std.c.unlink(p) == 0;
 }
 
+/// v2.2.198: POSIX izin bitleri (`chmod(path, mode & 0o7777)`). Windows'ta ve WASM sanal dosya sisteminde POSIX kipi yoktur:
+/// dosya varsa başarılı sayılır (no-op), yoksa başarısız.
+export fn nox_fs_set_mode_raw(rt: ?*anyopaque, path: ?[*:0]const u8, mode: i64) callconv(.c) void {
+    if (!embed.allowsPath(rt, path)) {
+        fsLastOkPtr().* = false;
+        return;
+    }
+    const p = path orelse {
+        fsLastOkPtr().* = false;
+        return;
+    };
+    if (mode < 0 or mode > 0o7777) {
+        fsLastOkPtr().* = false;
+        return;
+    }
+    if (comptime is_vfs) {
+        fsLastOkPtr().* = vfs.stat(std.mem.span(p)) != null;
+        return;
+    }
+    if (comptime builtin.os.tag == .windows) {
+        fsLastOkPtr().* = std.c.access(p, std.c.F_OK) == 0;
+        return;
+    }
+    fsLastOkPtr().* = std.c.chmod(p, @intCast(mode)) == 0;
+}
+
 export fn nox_fs_create_dir_raw(rt: ?*anyopaque, path: ?[*:0]const u8) callconv(.c) void {
     if (!embed.allowsPath(rt, path)) {
         fsLastOkPtr().* = false;

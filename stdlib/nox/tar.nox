@@ -7,6 +7,7 @@ class TarError(Exception):
 
 extern def nox_tar_pack_raw(names: list[str], datas: list[str]) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_tar_unpack_raw(data: str) -> list[str] from "zig-out/lib/noxrt.o" with_rt
+extern def nox_tar_unpack_modes_raw(data: str) -> list[str] from "zig-out/lib/noxrt.o" with_rt
 extern def nox_tar_last_ok() -> int from "zig-out/lib/noxrt.o"
 
 class TarEntry:
@@ -53,4 +54,14 @@ def unpack(data: str) -> list[TarEntry]:
     while i + 1 < len(flat):
         out.append(TarEntry(flat[i], flat[i + 1]))
         i = i + 2
+    return out
+
+# `unpack` ile aynı sırada her girdinin izin kipi (`mode & 0o7777`; ör. 493 = 0o755). Bozuk arşivde `TarError`.
+def unpack_modes(data: str) -> list[int]:
+    texts: list[str] = nox_tar_unpack_modes_raw(data)
+    if nox_tar_last_ok() == 0:
+        raise TarError("invalid or truncated tar archive")
+    out: list[int] = []
+    for t in texts:
+        out.append(int(t))
     return out

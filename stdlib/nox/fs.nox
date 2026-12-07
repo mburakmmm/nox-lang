@@ -32,6 +32,7 @@ extern def nox_fs_read_dir_raw(path: str) -> list[str] from "zig-out/lib/noxrt.o
 extern def nox_fs_copy_raw(src: str, dst: str) -> None from "zig-out/lib/noxrt.o" with_rt
 extern def nox_fs_rename_raw(old: str, new: str) -> None from "zig-out/lib/noxrt.o" with_rt
 extern def nox_fs_remove_file_raw(path: str) -> None from "zig-out/lib/noxrt.o" with_rt
+extern def nox_fs_set_mode_raw(path: str, mode: int) -> None from "zig-out/lib/noxrt.o" with_rt
 extern def nox_fs_create_dir_raw(path: str) -> None from "zig-out/lib/noxrt.o" with_rt
 extern def nox_fs_remove_dir_raw(path: str) -> None from "zig-out/lib/noxrt.o" with_rt
 # v2.0.69 (Nova N.4) — akışlı dosya G/Ç: açık dosya tanımlayıcısı saf `int`tir (işaretçi değil).
@@ -116,6 +117,13 @@ def rename(old: str, new: str) -> None:
     nox_fs_rename_raw(old, new)
     if nox_fs_last_op_ok() == 0:
         raise FsError("could not rename: " + old + " -> " + new)
+
+# POSIX izin bitlerini ayarlar (`chmod`; ör. `0o755` için 493). `mode` 0..0o7777 dışındaysa ya da dosya yoksa `FsError`.
+# Windows'ta POSIX kipi yoktur: dosya varsa hiçbir şey yapmaz (v2.2.198).
+def set_mode(path: str, mode: int) -> None:
+    nox_fs_set_mode_raw(path, mode)
+    if nox_fs_last_op_ok() == 0:
+        raise FsError("could not set mode: " + path)
 
 def remove_file(path: str) -> None:
     nox_fs_remove_file_raw(path)

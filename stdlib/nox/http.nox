@@ -454,6 +454,7 @@ extern def nox_http_stream_read_raw(h: ptr, n: int) -> str from "zig-out/lib/nox
 extern def nox_http_stream_write_raw(h: ptr, content: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_finish_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_close_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
+extern def nox_http_stream_error_name_raw() -> str from "zig-out/lib/noxrt.o" with_rt
 
 class HttpStream:
     def __init__(self: HttpStream, handle: ptr, label: str, uploading: bool, status: int, headers: dict[str, str]) -> None:
@@ -544,6 +545,11 @@ def stream_upload(method: str, url: str, headers: dict[str, str], content_length
     if content_length < -1:
         raise HttpError("content_length must be -1 (chunked) or a non-negative size")
     return _open_stream(method, url, "", 0, headers, content_length, timeout_ms)
+
+# Bu iş parçacığında başarısız olan son `stream`/`stream_upload` işleminin (açılış, `read_chunk`, `write`, `finish`) alt düzey hata adı
+# (ör. `ConnectionRefused`, `UnknownHostName`; okuma hatası `ReadFailed`), hiç yoksa boş dize (v2.2.198). Tanılama/loglama içindir; WASM'da boştur.
+def stream_error_name() -> str:
+    return nox_http_stream_error_name_raw()
 
 # Dosyaya/dosyadan akış yardımcıları (`download_to_file`, `upload_file`) bu modülde DEĞİL, `nox.transfer`dedir: onlar hem ağ hem dosya sistemi
 # yeteneği ister, `nox.http` ise yalnızca `network` ister.

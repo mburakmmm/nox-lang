@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.198] - 2026-12-08
+
+### Eklendi
+- selfhost Aşama 5.3: `noxc-nox upgrade` Nox'ta (`selfhost/upgrade.nox`): sürüm çözme, `--check`, paket yöneticisi denetimi, 3 denemeli indirme (yönlendirme takibi), `.sha256` doğrulaması, tar.gz/zip çıkarma (çalıştırma biti korunur), güvenli kurulum sırası. Spec §3.627.
+- `nox.tar.unpack_modes`, `nox.gzip.decompress_binary` (bayt-tam `str` gzip açma), `nox.http.stream_error_name`, `nox.fs.set_mode`.
+- `cli_diff`: `@fakereg` yanıtlarında `file`/`sha256_of`/`headers`; dosya anlık görüntüsü izin bitlerini de karşılaştırır; indirme hızı satırı normalleştirilir. `tests/cli/upgrade/` fikstürleri (41 çağrı), 43 yeni `cli_mutants` mutantı.
+
+### Değiştirildi
+- `noxc-nox` gizli dosyaları (`credentials`, `keys/*.key`) 0600 yaparken `chmod` süreci yerine `nox.fs.set_mode` kullanır.
+
 ## [2.2.197] - 2026-12-07
 
 ### Düzeltildi

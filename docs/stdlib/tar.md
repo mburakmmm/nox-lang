@@ -15,6 +15,7 @@ from nox.tar import TarEntry, TarError, file_entry, dir_entry, pack, unpack
 | `dir_entry(name)` | a directory entry (a trailing `/` is added if missing) |
 | `pack(entries)` | the archive bytes as a `str`; `TarError` for an empty name or a name that cannot be split into a 155-byte prefix and a 100-byte name |
 | `unpack(data)` | a `list[TarEntry]`; `TarError` for a corrupt (bad checksum) or truncated archive |
+| `unpack_modes(data)` | the permission bits (`mode & 0o7777`, e.g. `493` = `0o755`) of each entry, in the same order as `unpack`; `TarError` like `unpack` |
 | `TarEntry` | `name`, `data` and `is_dir()` (a name ending in `/`) |
 
 `pack` produces exactly what Python's `tarfile` writes in `USTAR_FORMAT` with zero timestamps and ids (mode `0644` for files, `0755` for directories), padded to 10240 bytes. `unpack` also understands GNU long names and PAX headers (`path`, `size`); entries other than regular files and directories (links, devices) are skipped.

@@ -373,6 +373,21 @@ pub export fn nox_gzip_decompress_to_str_raw(rt: ?*anyopaque, list_ptr: ?*anyopa
     return str_mod.nox_str_from_bytes(rt, decompressed);
 }
 
+/// v2.2.198: bayt-tam `str` (gömülü NUL dahil) gzip girdisini bayt-tam `str`e açar (`noxc upgrade` arşivi; `list[int]` yolunun 8x bellek maliyeti olmadan).
+pub export fn nox_gzip_decompress_binary_raw(rt: ?*anyopaque, s: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
+    const data = str_mod.nox_str_slice(s orelse {
+        LastOkSlot.value = false;
+        return str_mod.nox_str_from_bytes(rt, "");
+    });
+    const decompressed = gzipDecompress(scratch_util.scratchAllocator(), data) catch {
+        LastOkSlot.value = false;
+        return str_mod.nox_str_from_bytes(rt, "");
+    };
+    defer scratch_util.scratchAllocator().free(decompressed);
+    LastOkSlot.value = true;
+    return str_mod.nox_str_from_bytes(rt, decompressed);
+}
+
 /// Pulse NOX-CAP-BYTES-001: bayt listesini (`list[int]`, her eleman 0-255) BAYT-TAM bir `str`e çevirir (gömülü NUL ve geçersiz UTF-8 aynen korunur; ikili HTTP
 /// gövdesi / protobuf yükü için). 0-255 dışı bir eleman varsa `g_last_op_ok` düşer ve boş dize döner. Ters yön `nox.strings.byte_at` döngüsüdür.
 /// Son `nox_bytes_str_from_list_raw` çağrısı başarılı mıydı? (`nox_gzip_last_op_ok` ile aynı iş parçacığı-yerel bayrak; `nox.bytes` ayrı bir adla çağırır, böylece

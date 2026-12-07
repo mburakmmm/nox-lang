@@ -182,6 +182,7 @@ and reading is pull-based (the network is read only when you ask for the next ch
 | `s.write(chunk)` | sends one piece of an uploaded body |
 | `s.finish()` | ends the upload and reads the response head; afterwards `s.status`/`s.headers` are set and the response body is read with `read_chunk` |
 | `s.close()` | closes the connection (calling it twice is harmless) |
+| `stream_error_name()` | the low-level error name of the last failed streaming operation on this thread (for example `ConnectionRefused`, `UnknownHostName`; `ReadFailed` for a body read), `""` if none; for diagnostics and logs (empty on WASM) |
 
 ```text
 from nox.http import HttpStream

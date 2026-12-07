@@ -42,6 +42,7 @@ Files are read and written as text bytes; `content` is written exactly as given 
 | `copy(src, dst)` | copies a file; raises `FsError` on failure |
 | `rename(old, new)` | renames or moves; raises `FsError` on failure |
 | `remove_file(path)` | deletes a file; raises `FsError` on failure |
+| `set_mode(path, mode)` | sets the POSIX permission bits (`chmod`; `mode` in `0..0o7777`, e.g. `0o755` = `493`); raises `FsError` if the path does not exist or `mode` is out of range. Windows has no POSIX modes: an existing path is left unchanged |
 | `create_dir(path)` | creates one directory (the parent must exist); raises `FsError` on failure |
 | `create_dir_all(path)` | `mkdir -p`: also creates missing parents; does nothing if the directory exists; raises `FsError` if a path component is a file |
 | `remove_dir(path)` | removes an **empty** directory; raises `FsError` if it is not empty, missing, or not a directory |
