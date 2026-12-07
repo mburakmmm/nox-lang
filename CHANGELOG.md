@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.197] - 2026-12-07
+
+### Düzeltildi
+- noxc-nightly `cg-diff ir` Linux x86_64'te `integer does not fit in destination type` paniğiyle çöküyordu (nightly CI 2026-12-05'ten beri kırmızı): köprü giriş tamponu boşken (`--host-abi`/`-g`/`--target` yok) boş dilimin `ptr`ı Zig'in x86_64 Debug backend'inde `0xaaaa…` olur ve `i64`e sığmaz. `CodegenApi.setInput` ve `TypeApi.names` artık boş dilimde adres 0 geçen `srcAddr`ı kullanır (Nox tarafı `n == 0` iken okumaz).
+
 ## [2.2.196] - 2026-12-07
 
 ### Düzeltildi

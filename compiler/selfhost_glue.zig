@@ -114,9 +114,10 @@ pub const CodegenApi = struct {
     pub fn seam(self: CodegenApi, backend: i64, seed: i64, ops: i64, mn_qbe: bool) i64 {
         return codegen_nox_cg_seam(self.rt, backend, seed, ops, @intFromBool(mn_qbe));
     }
-    /// 4.9b: `emit` öncesi giriş tamponu (ör. `--host-abi` seçenekleri); Nox kopyalar.
+    /// 4.9b: `emit` öncesi giriş tamponu (ör. `--host-abi` seçenekleri); Nox kopyalar. Seçenek yokken tampon boştur (`srcAddr` → 0;
+    /// boş dilimin `ptr`ı `i64`e sığmayabilir — nightly CI `cg-diff ir` paniği, v2.2.197).
     pub fn setInput(self: CodegenApi, bytes: []const u8) void {
-        _ = codegen_nox_cg_set_input(self.rt, @intCast(@intFromPtr(bytes.ptr)), @intCast(bytes.len));
+        _ = codegen_nox_cg_set_input(self.rt, srcAddr(bytes), @intCast(bytes.len));
     }
     /// which: 0 = IR metni, 1 = why (kip 0: tek etiket; kip 1: satır başına bir etiket).
     pub fn text(self: CodegenApi, a: std.mem.Allocator, which: i64) ![]u8 {
@@ -244,7 +245,7 @@ pub const TypeApi = struct {
         return types_nox_ty_reset(self.rt);
     }
     pub fn names(self: TypeApi, base: []const u8) void {
-        _ = types_nox_ty_names(self.rt, @intCast(@intFromPtr(base.ptr)));
+        _ = types_nox_ty_names(self.rt, srcAddr(base));
     }
     pub fn sym(self: TypeApi, off: usize, n: usize) i64 {
         return types_nox_ty_sym(self.rt, @intCast(off), @intCast(n));
