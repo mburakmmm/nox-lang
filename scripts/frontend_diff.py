@@ -63,9 +63,26 @@ def make_fuzz(files, count, seed, out_dir):
     return made
 
 
+RUN_ENV = None  # main() kurar: yalıtılmış + ağdan bağımsız ortam (bkz. isolated_env)
+
+
+def isolated_env():
+    """v2.2.200: `check` modül yükleyici + paket getirme yolunu da çalıştırır; sonuç geliştiricinin `~/.nox` önbelleğine ve ağa BAĞLI OLMAMALI (CI'da boş
+    önbellek + erişilemeyen depo = iki tarafta da getirme hatası). `check_diff.py`/`loader_diff.py` ile aynı yalıtım: geçici HOME, NOX_HOME = `tests/loader/home`
+    fikstür önbelleğinin GEÇİCİ kopyası (depo kirlenmez), NOX_RESOURCE_DIR = zig-out; git yalnız `file://` (uzak getirme iki tarafta da deterministik başarısız)."""
+    import shutil
+    base = tempfile.mkdtemp(prefix="frontend-diff-home-")
+    nox_home = os.path.join(base, "nox")
+    shutil.copytree(os.path.join(ROOT, "tests/loader/home"), nox_home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NOX_", "GIT_"))}
+    env.update({"HOME": base, "NOX_HOME": nox_home, "NOX_RESOURCE_DIR": os.path.join(ROOT, "zig-out"), "LANG": "C",
+                "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"})
+    return env
+
+
 def run(cmd, timeout=30):
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, env=RUN_ENV)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return -9, b"", b"TIMEOUT"
@@ -101,6 +118,9 @@ import re
 CRASH_RE = re.compile(rb"panic|Segmentation fault|SIGSEGV|SIGABRT|unreachable|stack overflow|Bus error|aborted|reached unreachable|attempt to use null", re.I)
 OOM_RE = re.compile(rb"out of memory|OutOfMemory", re.I)
 OK_CATEGORIES = ("SUCCESS", "EXPECTED_LANGUAGE_ERROR")
+# v2.2.200: modül yükleyici / paket tanıları (`compiler/main.zig` loadProgram) "error" sözcüğü içermez ama kullanıcıya dönük, deterministik dil/proje hatalarıdır
+# (bilinmeyen takma ad, modül yok, getirilemeyen paket, bozuk nox.json/nox.lock). İki taraf bayt-birebir aynı tanıyı verirse eşdeğerlik kanıtıdır.
+LOADER_DIAG_RE = re.compile(rb"^(import: |could not fetch the package \(|nox\.(json|lock) could not be read or is invalid )", re.M)
 
 
 def _is_json_lex_error(out):
@@ -125,7 +145,7 @@ def classify(rc, err, out=b""):
         return "OOM"
     if rc < 0 or rc >= 128 or CRASH_RE.search(err):  # sinyal (POSIX) / Windows özel durum kodları (0xC0000005 ...) / Zig panic izi
         return "COMPILER_CRASH"
-    if rc == 1 and (re.search(rb"error|unexpected|unterminated|inconsistent|tab used", err, re.I) or out.startswith(b"ERROR ") or b"\nERROR " in out[-400:] or _is_json_lex_error(out)):
+    if rc == 1 and (re.search(rb"error|unexpected|unterminated|inconsistent|tab used", err, re.I) or LOADER_DIAG_RE.search(err) or out.startswith(b"ERROR ") or b"\nERROR " in out[-400:] or _is_json_lex_error(out)):
         return "EXPECTED_LANGUAGE_ERROR"  # `noxc tokens` sözcük hatasını stdout'a `ERROR <ad>` veya `--json`'da `{"error":"<ad>"}` olarak yazar
     if rc == 1 and not err.strip():
         return "UNEXPECTED_EXIT"
@@ -210,6 +230,8 @@ def main():
 
     if args.selftest:
         return selftest()
+    global RUN_ENV
+    RUN_ENV = isolated_env()
     zig, other = make_runners(args)
     for exe in {zig[0], other[0]}:
         if not os.path.exists(exe) or not os.access(exe, os.X_OK):
@@ -273,6 +295,13 @@ def selftest():
     assert not same((1, b"", b"error: out of memory\n"), (1, b"", b"error: out of memory\n"), True), "ortak OOM başarı sayılmamalı"
     err = (1, b"", b"f.nox:1:9: syntax error: unexpected '2'\n")
     assert same(err, err, True), "aynı beklenen sözdizimi hatası eşdeğerdir"
+    # v2.2.200: modül yükleyici / paket tanıları beklenen hatadır; farklı tanı yine FARKtır, tanısız çıkış 1 yine beklenmeyendir
+    fetch = (1, b"", b"==> Fetching dep1 (x@main) ... failed\ncould not fetch the package (alias=dep1, repo=x): GitCommandFailed\n")
+    alias = (1, b"", b"import: unknown alias, or project file not found (check the 'requires' list in /p/nox.json, or make sure the .nox file exists under '/p')\n")
+    assert classify(*fetch[:1], fetch[2]) == "EXPECTED_LANGUAGE_ERROR" and same(fetch, fetch, True), "aynı paket getirme tanısı eşdeğerdir"
+    assert classify(1, alias[2]) == "EXPECTED_LANGUAGE_ERROR" and classify(1, b"nox.lock could not be read or is invalid (/p): X\n") == "EXPECTED_LANGUAGE_ERROR"
+    assert not same(fetch, alias, True), "farklı yükleyici tanısı FARK sayılmalı"
+    assert classify(1, b"partial import: x\n") == "UNEXPECTED_EXIT", "yükleyici kalıbı satır başına bağlı olmalı"
     assert not same(err, (0, b"", b""), False), "hata ↔ başarı fark olmalı"
     assert classify(crash[0], crash[2]) == "COMPILER_CRASH" and classify(-9, b"TIMEOUT") == "TIMEOUT" and classify(1, b"x: syntax error") == "EXPECTED_LANGUAGE_ERROR"
     assert classify(1, b"", b'{"error":"UnterminatedString"}\n') == "EXPECTED_LANGUAGE_ERROR"

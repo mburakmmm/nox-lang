@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.200] - 2026-12-08
+
+### Düzeltildi
+- noxc-nightly CI `frontend_diff --component check` farkları (2026-12-03'ten beri 66→88 dosya; run 47638531231 macOS): gerçek bir Zig↔Nox ayrışması DEĞİL — iki taraf da bayt-birebir aynı tanıyı veriyordu (`--stderr` ile de 0 fark). İki kök neden: (1) koşucu modül yükleyici/paket tanılarını (`import: …`, `could not fetch the package (…)`, `nox.json`/`nox.lock could not be read or is invalid`) "error" sözcüğü içermedikleri için `UNEXPECTED_EXIT` sayıyor, ortak beklenmeyen çıkış da kural gereği fark sayılıyordu; (2) koşu ortamı yalıtılmamıştı: sonuç geliştiricinin `~/.nox` önbelleğine ve ağa bağlıydı (CI'da boş önbellek; `nox-pkg-greet` deposu anonim erişimde yok, `tests/cli/fetch` `{tmp}` yer tutuculu fikstürler, `tests/loader/home` fikstür önbelleği kullanılmıyordu). `frontend_diff.py` artık bu tanıları satır başı kalıbıyla beklenen hata sayar (farklı tanı / tanısız çıkış 1 yine fark; selftest'e eklendi) ve `check_diff.py` ile aynı yalıtılmış ortamda koşar: geçici `HOME`, `tests/loader/home`un geçici kopyası `NOX_HOME`, `NOX_RESOURCE_DIR=zig-out`, `GIT_ALLOW_PROTOCOL=file` (uzak getirme iki tarafta deterministik başarısız; ağdan bağımsız, depodaki `nox.lock` dosyalarına yazılmaz). Yerelde CI benzeri ortamda eski koşucu 90 fark, yenisi 0 fark (2282 dosya). Kapsam değişmedi.
+
 ## [2.2.199] - 2026-12-08
 
 ### Düzeltildi
