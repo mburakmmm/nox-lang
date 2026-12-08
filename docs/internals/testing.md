@@ -76,3 +76,17 @@ Two hidden developer commands print the front end's output in a stable form: `no
 `noxc tokens` also takes `--trivia` (print the comment and blank-line channel the formatter uses). In the nightly binary `--frontend nox tokens` runs the lexer written in Nox (`selfhost/lexer.nox`, generated from `selfhost/lexer.nox.in` by `scripts/gen_selfhost_lexer.py`), and `noxc-nightly lex-bench <file>` compares its speed with the Zig lexer. `frontend_diff.py --fuzz N --seed S` adds N randomly damaged inputs (broken quotes, tabs, truncated UTF-8) so error paths are compared too; `--sub-args=--trivia` passes extra flags to the sub-command.
 
 `frontend_diff.py --component check` compares the whole front half of the pipeline (module loading, parsing, type checking) between the stable `noxc` and `noxc-nightly`, whose default front end is the Nox lexer. `noxc-nightly lex-bench <file> [N] --max-ratio=3.0` fails when the Nox lexer is more than three times slower than the Zig one.
+
+## The standalone Nox driver (noxc-nox)
+
+`noxc-nox` (see [Architecture](architecture.md)) is checked against the stable `noxc` with ReleaseFast builds of both:
+
+```sh
+zig build -Doptimize=ReleaseFast -Dtrace-frames=0 && zig build nightly -Doptimize=ReleaseFast -Dtrace-frames=0
+python3 scripts/cli_diff.py            # every line of tests/cli/cli_corpus.txt: stdout, stderr, exit code and written files must match
+python3 scripts/cli_mutants.py -j 2    # each mutant of the driver sources must make cli_diff fail
+python3 scripts/cli_perf.py            # build time and peak memory within 2x of noxc; NOX_RC_STATS alloc == free
+NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test
+```
+
+Corpus lines marked `@nox-only` describe intended differences and check only the `noxc-nox` result. `cli_perf.py` measures twice: once with the real toolchain (clang/qbe included) and once with stub tools on `PATH`, so the driver's own work is visible on its own.

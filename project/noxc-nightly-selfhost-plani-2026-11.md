@@ -199,14 +199,18 @@ Girdi: `compiler/ownership/` (~900) + `compiler/codegen_qbe/` (28 dosya, ~31 800
 Ayrıntılı plan (K1–K6 onaylı, 2026-12-04): `project/selfhost-asama5-plani-2026-12-04.md`; komut × bayrak matrisi: `project/selfhost-asama5-matris-2026-12-04.md`.
 
 - [x] 5.0 Altyapı — **v2.2.185.** `zig-out/bin/noxc-nox` (bağımsız Nox sürücüsü; yardım/sürüm/global bayraklar birebir), `scripts/cli_diff.py` + `cli_mutants.py`, `NOXC_BIN`, `nox.os.write_stdout/write_stderr/executable_path`.
-- [ ] 5.1 `noxc check/build/run/test/fmt/explain/expand` sürücüsü Nox'ta (clang/qbe/zig çağrıları `nox.process`).
-- [ ] 5.2 Paket sistemi: `nox.json`, kilit dosyası, `fetch/update/add/delete/publish/search/login/install` (mevcut CLI testleri aynı).
-- [ ] 5.3 `noxc upgrade`/imza/SBOM/doğrulama.
-- [ ] 5.4 LSP/bindgen — **kapsam dışı bırakılabilir `[K]`** (Zig'de kalır; Aşama 6 sonrası ayrı karar).
-- [ ] 5.5 CLI davranış testleri (yardım ekranı, hata mesajları, çıkış kodları) aynı.
-- [ ] 5.6 **`build.nox` programlanabilir derleme sistemi** (kullanıcı kararı 2026-11-30): `nox.json` kalıcı bildirimsel manifest olarak kalır, `build.nox` isteğe bağlı
+- [x] 5.1 `noxc check/build/run/test/fmt/explain/expand` sürücüsü Nox'ta (clang/qbe/zig çağrıları `nox.process`) — **v2.2.186–v2.2.193** (5.1a check, 5.1b/c build/run + hedefler, 5.1d araç komutları + Host ABI; `checkNoLowlevelEscape` v2.2.193).
+- [x] 5.2 Paket sistemi: `nox.json`, kilit dosyası, `fetch/update/add/delete/publish/search/login/install` (mevcut CLI testleri aynı) — **v2.2.194** (5.2a), **v2.2.195** (5.2b `publish`/`login`/`logout`/`whoami` + `sign`/`sbom`).
+- [x] 5.3 `noxc upgrade`/imza/SBOM/doğrulama — **v2.2.198** (`selfhost/upgrade.nox`; imza/SBOM 5.2b'de).
+- [x] 5.4 LSP/bindgen — **kapsam dışı (K3 onaylı, 2026-12-04):** Zig'de kalır; taşınması Aşama 7.6'nın işi.
+- [x] 5.5 CLI davranış testleri (yardım ekranı, hata mesajları, çıkış kodları) aynı — **v2.2.201** (`zig build cli-test` + `NOXC_BIN`, `cli_diff` 749 çağrı 0 fark).
+- [x] 5.6 **`build.nox` programlanabilir derleme sistemi** — **v2.2.202** (`selfhost/buildscript.nox`, `nox.build`, K1–K5 belge önerileriyle; spec §3.629) (kullanıcı kararı 2026-11-30): `nox.json` kalıcı bildirimsel manifest olarak kalır, `build.nox` isteğe bağlı
   adım grafiği; betik kısıtlı yetenek profilinde çalışır, yan etkiler yalnız `nox.build` API'siyle bildirilir (`noxc build --plan`). Tam plan ve açık kararlar
   `[K1]–[K5]`: `project/build-nox-tasarimi-2026-11-30.md` (alt aşamalar 5.6.0–5.6.6).
+- [x] 5.7 Perf + bellek kapanışı — **v2.2.203** (`scripts/cli_perf.py`: uçtan uca 0,98–1,03×; sürücü-tek selfhost 1,48× süre / 0,57× RSS; spec §3.630).
+- [x] 5.8 Belge — **v2.2.204** (`docs/internals/architecture.md` + `testing.md` noxc-nox bölümleri, `selfhost/README.md`, spec §3.631).
+
+**Aşama 5 bitti (v2.2.185–v2.2.204).** Sıradaki iş (kullanıcı kararı, 2026-12-08): runtime/stdlib darboğazları (`nox-perf-suite` yeniden ölçümü), ardından selfhost aşama aşama hız/RSS fazı (hedef Nox/Zig ≤ 1×) ve kod üreteci darboğazları, sonra Aşama 6–7.
 
 ## 9. Aşama 6 — Sabit nokta ve devralma
 
@@ -287,6 +291,6 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 2 Parser/AST | 15 | 15 | **bitti (v2.2.42 parser, v2.2.44 biçimlendirici, v2.2.45 dogfood kapanışı)** — sıradaki Aşama 3 (tip denetleyici) |
 | 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
-| 5 Sürücü | 5 | 0 | sürüyor (5.0 altyapı v2.2.185) |
+| 5 Sürücü | 9 | 9 | **bitti (v2.2.185–v2.2.204; ayrıntı `project/selfhost-asama5-plani-2026-12-04.md`)** — sıradaki: runtime darboğazları + selfhost hız/RSS fazı, sonra Aşama 6 |
 | 7 Zig bağımsızlığı | 8 | 0 | açık — eklendi 2026-12-01 (kullanıcı kararı); 7.1/7.2 Aşama 6'dan bağımsız başlayabilir |
 | 6 Sabit nokta | 5 | 0 | açık |

@@ -49,6 +49,12 @@ Changes that would violate one of these are not accepted; they are raised with t
 
 `zig build nightly` builds `zig-out/bin/noxc-nightly`: the normal compiler plus components written in Nox itself (`selfhost/`), linked into one binary. The installed `noxc` compiles the Nox sources with a hidden, unsupported flag (`noxc build --selfhost-obj`) into an object without `main` that exports `nox_lib_init(rt)`, `nox_lib_fini(rt)` and every top-level `def` as a C symbol; the Zig side (`compiler/selfhost_glue.zig`) calls them over the C ABI. The ordinary `noxc` never contains these components and `zig build test` does not need them. The plan and progress list are in `project/noxc-nightly-selfhost-plani-2026-11.md`.
 
+## noxc-nox (experimental, standalone)
+
+`zig build nightly` also builds `zig-out/bin/noxc-nox`, a complete compiler driver whose `main` is written in Nox (`selfhost/driver.nox`). It uses no Zig bridge: the stable `noxc` compiles it like any other program, and it runs the Nox lexer, parser, module loader, type checker, ownership analysis and code generator in one process. It covers the same commands as `noxc` (`check`, `build`, `run`, `test`, `fmt`, `explain`, `expand`, `init`, the package and signing commands, `upgrade`) except the developer-only dump commands, LSP and bindgen, which stay in the Zig compiler. It also runs a project's optional `build.nox` script (see [nox.build](../stdlib/build.md)).
+
+Its output must match `noxc`: help text, diagnostics, exit codes, written files and the generated `.ll`/`.ssa` are compared byte for byte (`scripts/cli_diff.py`). Its speed and memory are kept within 2× of `noxc` (`scripts/cli_perf.py`). The installed `noxc` is still the Zig compiler; `noxc-nox` replaces it only after the bootstrap stage in `project/noxc-nightly-selfhost-plani-2026-11.md` §9.
+
 ## Where to read next
 
 | Topic | Page |

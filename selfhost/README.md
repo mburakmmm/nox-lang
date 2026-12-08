@@ -46,6 +46,8 @@ Plan ve takip listesi: `project/noxc-nightly-selfhost-plani-2026-11.md`. Bu dizi
 
 ## Aşama 5 (sürücü: `noxc-nox`)
 
+**Durum: bitti (v2.2.185–v2.2.204).** Kullanıcıya dönük özet: `docs/internals/architecture.md` (noxc-nox) ve `docs/internals/testing.md`.
+
 `driver.nox` ELLE yazılmıştır (üretilmiş değil): `main`i Nox'ta olan bağımsız derleyici sürücüsü. `zig build nightly` onu stage0 `noxc build` ile (`--selfhost-obj` OLMADAN) `zig-out/bin/noxc-nox`a derler; Zig köprüsü kullanılmaz. `build_info.nox` aynı adımda üretilir ve git'e girmez (sürüm/commit/hedef/kip). Referans `compiler/main.zig`: her taşınan komut bayrakları, stdout/stderr ve çıkış koduyla birebir olmalıdır. Doğrulama: `python3 scripts/cli_diff.py [--only <komut>]` (korpus `tests/cli/cli_corpus.txt`, bilinçli farklar `@nox-only`), `python3 scripts/cli_mutants.py`, `NOXC_BIN=zig-out/bin/noxc-nox` ile `tests/cli`. Plan: `project/selfhost-asama5-plani-2026-12-04.md`, matris: `project/selfhost-asama5-matris-2026-12-04.md`.
 
 Modül yükleyici (5.1a-1): `loader.nox` ÜRETİLMİŞTİR (`loader.nox.in` + `scripts/gen_selfhost_parser.py`); `project.nox` elle yazılmıştır. `ast_schema.nox` artık `cp_<Tür>` derin kopyalayıcılarını da içerir. `loader_dump.nox` yalnız parite aracıdır (K5, `noxc-nox`a girmez). Doğrulama: `python3 scripts/loader_diff.py --build`, `python3 scripts/loader_mutants.py`; paket fikstürleri `tests/loader/` (`home/` = önbellekli `NOX_HOME`).
