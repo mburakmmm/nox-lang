@@ -218,13 +218,18 @@ jobs:
       - name: zig build (ReleaseFast)
         run: zig build -Doptimize=ReleaseFast -Dcpu=${{ matrix.zig_cpu }}
 
+      # Aşama 6.4/7.3: yayımlanan `noxc` = Nox ile yazılmış sürücü (selfhost/driver.nox), LLVM ile, sabit noktadan (stage3 ≡ stage2).
+      # Tohum: önceki yayımlanmış `noxc` (scripts/seed.lock, SHA256 sabitli). Zig `noxc` yalnız çalışma zamanını kuran araç zincirinde kalır.
+      - name: Nox noxc (bootstrap, sabit nokta)
+        run: python3 scripts/bootstrap.py --backend llvm --seed release
+
       - name: Paketle
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME:-dev}"
           stage="nox-lang-${version}-${{ matrix.asset }}"
           mkdir -p "$stage/bin" "$stage/lib"
-          cp zig-out/bin/noxc "$stage/bin/"
+          cp zig-out/bootstrap/llvm/stage3/bin/noxc "$stage/bin/"
           cp zig-out/bin/noxlsp "$stage/bin/"
           cp "$(command -v qbe)" "$stage/bin/qbe"
           cp zig-out/lib/noxrt.o "$stage/lib/"
@@ -252,6 +257,11 @@ jobs:
           cp -R include "$stage/"
           # Aşama 7.1: runtime yapıt sözleşmesi manifesti (SHA256 + `NOXRT-ABI` özeti; `noxc` bağlamadan önce damgayı ayrıca doğrular).
           sh scripts/rt_manifest.sh "$stage/lib"
+          # Paketlenen (Nox) noxc kendi kök dizininden çalışır: duman testi.
+          printf 'print(21 + 21)\n' > release_smoke.nox
+          out=$("$stage/bin/noxc" run release_smoke.nox)
+          [ "$out" = "42" ] || { echo "paketlenen noxc duman testi: '$out' (beklenen 42)" >&2; exit 1; }
+          rm -f release_smoke.nox
           tar czf "${stage}.tar.gz" "$stage"
           shasum -a 256 "${stage}.tar.gz" > "${stage}.tar.gz.sha256"
 
@@ -352,8 +362,26 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\qbe-1.3\qbe.exe" "$env:RUNNER_TEMP\qbe.exe"
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
 
+      # Aşama 7.2a: Windows'ta varsayılan LLVM yolu MinGW hedefli `clang`dır (ci.yml ile aynı sabitlenmiş LLVM-MinGW).
+      - name: LLVM-MinGW kur (varsayılan LLVM yolu)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "20261202"
+          $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$v/llvm-mingw-$v-ucrt-x86_64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\llvm-mingw-$v-ucrt-x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: zig build (ReleaseFast)
         run: zig build -Doptimize=ReleaseFast -Dcpu=x86_64_v2
+
+      # Aşama 6.4/7.3: yayımlanan `noxc.exe` = Nox sürücüsü, LLVM, sabit noktadan (macOS/Linux işiyle aynı).
+      - name: Nox noxc (bootstrap, sabit nokta)
+        shell: pwsh
+        run: |
+          python scripts/bootstrap.py --backend llvm --seed release
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap basarisiz (exit $LASTEXITCODE)" }
 
       - name: Duman testi — noxc.exe run
         shell: pwsh
@@ -371,7 +399,7 @@ jobs:
           $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
           $stage = "nox-lang-$version-windows-x64"
           New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\lib" | Out-Null
-          Copy-Item "zig-out\bin\noxc.exe" "$stage\bin\"
+          Copy-Item "zig-out\bootstrap\llvm\stage3\bin\noxc.exe" "$stage\bin\"
           Copy-Item "zig-out\bin\noxlsp.exe" "$stage\bin\"
           Copy-Item "$env:RUNNER_TEMP\qbe.exe" "$stage\bin\"
           Copy-Item "zig-out\lib\noxrt.o" "$stage\lib\"
@@ -395,6 +423,11 @@ jobs:
           # Aşama 7.1: runtime yapıt sözleşmesi manifesti (macOS/Linux paketleme adımıyla aynı).
           bash scripts/rt_manifest.sh "$stage/lib"
           if ($LASTEXITCODE -ne 0) { throw "rt_manifest basarisiz (exit $LASTEXITCODE)" }
+          # Paketlenen (Nox) noxc.exe kendi kök dizininden çalışır: duman testi.
+          Set-Content -Path release_smoke2.nox -Value "print(21 + 21)" -NoNewline
+          $out = & "$stage\bin\noxc.exe" run release_smoke2.nox
+          if ($LASTEXITCODE -ne 0 -or $out -ne "42") { throw "paketlenen noxc.exe duman testi: '$out' (exit $LASTEXITCODE)" }
+          Remove-Item release_smoke2.nox
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "$stage.zip.sha256" -Value "$hash  $stage.zip" -NoNewline

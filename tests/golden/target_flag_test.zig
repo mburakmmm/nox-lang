@@ -63,6 +63,13 @@ fn runNoxcBuild(allocator: std.mem.Allocator, io: std.Io, extra: []const []const
     return std.process.run(allocator, io, .{ .argv = argv.items }) catch return error.SkipZigTest;
 }
 
+/// Windows CI'daki LLVM-MinGW clang yalnız X86/ARM/AArch64 arka uçlarıyla derlenir; RISC-V hedefi yoktur. Bu, Nox'un değil o clang'ın
+/// sınırıdır (tam LLVM, ör. resmi Windows kurulumu, `NOX_LLVM_BIN` ile verilirse çalışır); test o durumda atlanır.
+fn clangLacksTarget(stderr: []const u8) bool {
+    return std.mem.indexOf(u8, stderr, "No available targets are compatible") != null or
+        std.mem.indexOf(u8, stderr, "Unknown command line argument '-riscv") != null;
+}
+
 fn writeTrivialFixture(io: std.Io, dir: std.Io.Dir, sub_path: []const u8) !void {
     try dir.writeFile(io, .{ .sub_path = sub_path, .data = "print(1 + 2)\n" });
 }
@@ -135,6 +142,7 @@ test "v2.0.4: --target linux-riscv64 dogru e_machine'li statik bir ELF uretir" {
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) {
+        if (clangLacksTarget(result.stderr)) return error.SkipZigTest;
         std.debug.print("noxc build --target linux-riscv64 basarisiz: {s}\n", .{result.stderr});
         return error.NoxcBuildFailed;
     }
@@ -280,6 +288,7 @@ fn buildLlvmCross(allocator: std.mem.Allocator, io: std.Io, target: []const u8, 
     defer allocator.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) {
         if (std.mem.indexOf(u8, result.stderr, "not found: cross-compiling") != null) return error.SkipZigTest;
+        if (clangLacksTarget(result.stderr)) return error.SkipZigTest;
         std.debug.print("noxc build --backend llvm --target {s} basarisiz: {s}\n", .{ target, result.stderr });
         return error.NoxcBuildFailed;
     }

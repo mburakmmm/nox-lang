@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.216] - 2026-12-08
+
+### Değişti
+- Yayımlanan `noxc` artık Nox ile yazılmış sürücüdür (`selfhost/driver.nox`), dört platformda sabit noktadan (stage3 ≡ stage2) derlenir.
+- Bootstrap tohumu önceki yayımlanmış `noxc`dir (`scripts/seed.lock`, SHA256 sabitli); Zig `noxc` yedek tohumdur (`--seed zig`).
+
+### Eklendi
+- `scripts/bootstrap.py` (Windows dahil), `scripts/update_seed.py`, `docs/internals/bootstrap.md` (yeniden bootstrap rehberi).
+
+### Düzeltildi
+- CI: sabit nokta işi `selfhost/build_info.nox` olmadan başarısızdı (artık `zig build` üretir); Linux'ta `no_zig_cc_test` `as`/`ld` bulamıyordu; Windows'ta LLVM-MinGW clang'ında olmayan RISC-V hedefi testi düşürüyordu. v2.2.215'te güncellenmeyen `reserved_symbol_names` IR anlık görüntüsü yenilendi.
+
 ## [2.2.215] - 2026-12-08
 
 ### Eklendi

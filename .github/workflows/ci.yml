@@ -923,7 +923,7 @@ jobs:
           run_one tests/golden/codegen_cases/list_row_hoist_order.nox tests/golden/codegen_cases/list_row_hoist_order.expected /tmp/nox-riscv-order
 
   # Aşama 6.1/6.2 (v2.2.214): selfhost sabit noktası — stage0 (Zig noxc) → stage1 → stage2 → stage3, stage2 ≡ stage3 bayt-bayt (ikili + IR), iki backend;
-  # derleme süresi bütçesi Nox noxc ≤ 2× Zig noxc (`scripts/bootstrap.sh`). Yayınlanan derleyici LLVM yapısıdır; QBE sabit noktası doğruluk kapısıdır.
+  # derleme süresi bütçesi Nox noxc ≤ 2× Zig noxc (`scripts/bootstrap.py`). Yayınlanan derleyici LLVM yapısıdır; QBE sabit noktası doğruluk kapısıdır.
   bootstrap-fixed-point:
     name: Selfhost sabit noktası (LLVM + QBE)
     runs-on: ubuntu-latest
@@ -935,10 +935,12 @@ jobs:
         uses: ./.github/actions/setup-qbe
       - name: noxc (ReleaseFast)
         run: zig build -Doptimize=ReleaseFast
-      - name: Sabit nokta (LLVM)
-        run: sh scripts/bootstrap.sh --backend llvm
-      - name: Sabit nokta (QBE)
-        run: sh scripts/bootstrap.sh --backend qbe
+      # Aşama 7.3: LLVM yayın yolu tohum olarak önceki yayımlanmış `noxc`yi (scripts/seed.lock, SHA256 sabitli) kullanır; QBE yedek Zig tohumunu
+      # ve 6.2 derleme süresi bütçesini (Nox noxc ≤ 2× Zig noxc) denetler.
+      - name: Sabit nokta (LLVM, yayımlanmış tohum)
+        run: python3 scripts/bootstrap.py --backend llvm --seed release
+      - name: Sabit nokta (QBE, Zig tohumu + bütçe)
+        run: python3 scripts/bootstrap.py --backend qbe --seed zig
 
   # v2.0.181 (Faz 11.1): Linux'ta ÇAPRAZ derlenen Windows `.exe`lerin gerçekten çalıştığının kanıtı. İş 1 (ubuntu) her programı iki backend ile (`--backend llvm` ve yamalı QBE ile `--backend qbe`)
   # `--target windows-x64` olarak derler ve artefakt yükler; iş 2 (windows-latest) bunları indirip ÇALIŞTIRIR ve çıktıyı `.expected` dosyasıyla karşılaştırır. Windows'taki yerel derleme bunu kanıtlamaz:

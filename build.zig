@@ -867,6 +867,8 @@ pub fn build(b: *std.Build) void {
         const noxc_nox_build = b.addSystemCommand(&.{ stage0_noxc, "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
         noxc_nox_build.has_side_effects = true; // girdisi tüm selfhost/ + stdlib; önbellek yerine stage0'ın kendi çalışma önbelleği kullanılır
         noxc_nox_build.step.dependOn(&usf_build_info.step);
+        // Aşama 6.4/7.3: `scripts/bootstrap.py` (CI, release) yalnız `zig build` sonrasında `selfhost/driver.nox`u derler; dosya varsayılan kurulumda da üretilir.
+        b.getInstallStep().dependOn(&usf_build_info.step);
         noxc_nox_build.step.dependOn(b.getInstallStep());
         noxc_nox_step.dependOn(&noxc_nox_build.step);
     }

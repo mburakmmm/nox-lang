@@ -37,9 +37,10 @@ test "yerel derleme: PATH'te clang yokken zig cc kullanilmaz, QBE + cc ile derle
     const bin_dir = try std.fmt.allocPrint(gpa, "{s}/noclang", .{dir});
     defer gpa.free(bin_dir);
     var have_zig = false;
-    for ([_][]const u8{ "zig", "cc", "qbe", "sh" }) |tool| {
+    // Linux'ta GCC sürücüsü `as`/`ld`yi PATH'te arar (macOS `cc` = clang, kendi araçlarını bulur); varsa onlar da bağlanır.
+    for ([_][]const u8{ "zig", "cc", "qbe", "sh", "as", "ld" }) |tool| {
         const p = (try which(gpa, io, tool)) orelse {
-            if (std.mem.eql(u8, tool, "zig")) continue;
+            if (std.mem.eql(u8, tool, "zig") or std.mem.eql(u8, tool, "as") or std.mem.eql(u8, tool, "ld")) continue;
             return error.SkipZigTest;
         };
         defer gpa.free(p);

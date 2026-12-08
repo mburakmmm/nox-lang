@@ -217,10 +217,10 @@ Ayrıntılı plan (K1–K6 onaylı, 2026-12-04): `project/selfhost-asama5-plani-
 - [x] 6.1 (v2.2.214) `scripts/bootstrap.sh`: stage0 (Zig'li noxc) → stage1 (stage0 ile derlenmiş Nox noxc) → stage2 (stage1 ile) → stage3; **stage2 ≡ stage3 bayt-bayt**.
 - [x] 6.2 (v2.2.214; CI `bootstrap-fixed-point`, ölçüm: LLVM 0,93×, QBE 0,90×) CI'da zorunlu sabit-nokta testi; ikili boyut ve derleme süresi bütçesi (Nox-noxc ≤ 2× Zig-noxc süresi).
 - [x] 6.3 (v2.2.214; `scripts/selfhost_corpus.sh`: `zig build test` ikili grupları `-Dnoxc-bin`/`NOXC_BIN` ile stage3, `cg_e2e` iki backend 692/692) Nox-noxc'nin `zig build test` korpusunun tamamını geçmesi (iki backend).
-- [ ] 6.4 Üretim varsayılanına geçiş kararı `[K]` (Zig tohumu bootstrap-only kalır).
+- [x] 6.4 (v2.2.216) Üretim varsayılanına geçiş kararı `[K]` (Zig tohumu bootstrap-only kalır). Yayımlanan `noxc` = `scripts/bootstrap.py --backend llvm --seed release` stage3'ü (dört platform, `release.yml`; paketlenen ikiliyle duman testi). `noxlsp` Zig'de kalır.
   **Karar (kullanıcı, 2026-12-08):** önce Nox sürücüsünün Windows desteği, sonra üç platformda birlikte geçiş. 7.3 tohumu = önceki sürümün release `noxc` ikilisi (SHA256 sabitli indirme; Rust modeli), Zig tohumu arşiv yedeği.
   **Windows ön koşulu (v2.2.215):** `noxc-nox` Windows'ta yerel derlenir (`zig build noxc-nox`; `noxc-nightly` Windows'ta gerekmez) ve `cli_diff` Windows'ta Zig `noxc` ile eşittir (749 çağrı; 15 satır `pty`/`git` nedeniyle atlanır). Kapatılan boşluklar: Windows yol anlambilimi (`project.is_absolute/join/dirname/resolve_path_windows`, paket göreli yolu), `install`/`upgrade` `.exe` yerleşimi ve `PATH` ipucu, kullanıcı arayüzü dili (`GetUserDefaultUILanguage`), `extern def ... from "c"` (MinGW'de `-lc` yok), Windows `process.run` zaman aşımı (Zig std uygulamıyordu: izleyici iş parçacığı + `TerminateProcess`), kapalı loopback portunda `Timeout` yerine `ConnectionRefused` (yığın SYN'i ~2 sn yeniler; loopback deneme sınırı Windows'ta 4 sn), deterministik PE (`-Wl,--no-insert-timestamp`). Bilinçli kalan iki fark: Zig std Windows'ta `Unexpected`/`BadPathName` der, Nox doğru adı verir (`cli_diff` yalnız Windows'ta eşler; kullanıcı kararı 2026-12-08). `run --sandbox` Windows'ta iki sürücüde de açık hatayla reddedilir; AppContainer + Job Object ayrı tasarım işi (ADR-010).
-- [ ] 6.5 Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi.
+- [x] 6.5 (v2.2.216) Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi: `docs/internals/bootstrap.md`, `scripts/update_seed.py` (GitHub varlık özetlerinden `seed.lock`); arşiv = değişmeyen GitHub sürüm varlıkları + provenance imzası; yedek tohum = Zig `noxc` (`--seed zig`).
 - [ ] 6.6 `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi; o güne dek derleyici `build.zig` ile kalır.
 
 ## 9.5 Aşama 7 — Zig araç zincirinden bağımsızlık
@@ -243,7 +243,7 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
   `noxc` bağlamadan önce damgayı doğrular, uyumsuzsa açık hata (sessizce yanlış runtime bağlanmaz).
 - [x] 7.2 (v2.2.212–213) `zig cc` kullanımının kaldırılması: Unix'te `clang`/`cc` tek resmi sürücü; çapraz derleme `clang -target` + sysroot ya da yalnız önceden
   derlenmiş runtime + hedef bağlayıcı. `[K]` Windows ve çapraz hedefler için resmi araç zinciri (ör. LLVM-MinGW). **Karar (2026-12-08):** Unix `clang`/`cc`, Windows LLVM-MinGW, çapraz `clang -target` (+ sysroot); çapraz/wasm/freestanding libc/CRT bağlama girdileri pakete gömülür. Alt adımlar: **7.2a (v2.2.212, tamam)** yerel derleme `zig cc`siz; **7.2b (v2.2.213, tamam)** sysroot yapıtları (`lib/sysroot`, `scripts/gen_sysroots.py`) + masaüstü çapraz `clang`+`lld`; **7.2c (v2.2.213, tamam)** wasm + freestanding.
-- [ ] 7.3 Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
+- [x] 7.3 (v2.2.216; ilk tohum v2.2.209 — v2.2.210–215 CI kırmızısı yüzünden yayımlanmamıştı) Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
   Zig tohumu yalnız arşiv yedeği. `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir — **kullanıcı onayladı (2026-12-08).**
   Sıra kararı (2026-12-08): önce Aşama 6.1–6.3, sonra 7.3; selfhost hız/RSS fazı sonraya.
 - [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
@@ -311,5 +311,5 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
 | 5 Sürücü | 9 | 9 | **bitti (v2.2.185–v2.2.204; ayrıntı `project/selfhost-asama5-plani-2026-12-04.md`)** — sıradaki: runtime darboğazları + selfhost hız/RSS fazı, sonra Aşama 6 |
-| 7 Zig bağımsızlığı | 8 | 3 | 7.0–7.2 bitti (v2.2.211–213); sıradaki 7.3 (onaylı) |
-| 6 Sabit nokta | 6 | 3 | 6.1–6.3 bitti (v2.2.214); 6.4–6.6 açık |
+| 7 Zig bağımsızlığı | 8 | 4 | 7.0–7.3 bitti (v2.2.211–216) |
+| 6 Sabit nokta | 6 | 5 | 6.1–6.5 bitti (v2.2.214–216); 6.6 açık |

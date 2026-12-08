@@ -53,7 +53,7 @@ Changes that would violate one of these are not accepted; they are raised with t
 
 `zig build nightly` also builds `zig-out/bin/noxc-nox`, a complete compiler driver whose `main` is written in Nox (`selfhost/driver.nox`). It uses no Zig bridge: the stable `noxc` compiles it like any other program, and it runs the Nox lexer, parser, module loader, type checker, ownership analysis and code generator in one process. It covers the same commands as `noxc` (`check`, `build`, `run`, `test`, `fmt`, `explain`, `expand`, `init`, the package and signing commands, `upgrade`) except the developer-only dump commands, LSP and bindgen, which stay in the Zig compiler. It also runs a project's optional `build.nox` script (see [nox.build](../stdlib/build.md)).
 
-Its output must match `noxc`: help text, diagnostics, exit codes, written files and the generated `.ll`/`.ssa` are compared byte for byte (`scripts/cli_diff.py`). Its speed and memory are kept within 2× of `noxc` (`scripts/cli_perf.py`). The installed `noxc` is still the Zig compiler; `noxc-nox` replaces it only after the bootstrap stage in `project/noxc-nightly-selfhost-plani-2026-11.md` §9.
+Its output must match `noxc`: help text, diagnostics, exit codes, written files and the generated `.ll`/`.ssa` are compared byte for byte (`scripts/cli_diff.py`). Its speed and memory are kept within 2× of `noxc` (`scripts/cli_perf.py`). Since v2.2.216 the released `noxc` is this Nox driver, built from a bootstrap fixed point whose seed is the previous release (see [Bootstrapping the compiler](bootstrap.md)); the Zig `noxc` remains as the backup seed and as the runtime build tool.
 
 ## Where to read next
 
