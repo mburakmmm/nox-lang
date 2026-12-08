@@ -64,13 +64,13 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
 - **5.1d Araç komutları:** 5.1d-1 [x] v2.2.190 (`explain`/`fmt`/`init`/`test` + `--dump/-v`); 5.1d-2 [x] v2.2.192 (`--host-abi`/`--export-*`/`--specialize`/`--strict-export`/`--module-name`, `public-api`, `expand`; `selfhost/hostabi.nox` + `hostast.nox`). `checkNoLowlevelEscape` portu [x] v2.2.193 (spec §3.624).
   - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
   - Kapı: ilgili `tests/cli/*_test.zig`.
-- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b [x] v2.2.195 (`publish`/`login`/`logout`/`whoami` + `sign`/`sbom`; `selfhost/sign.nox`, spec §3.626; `nox.ed25519.public_key`/`sign`/`public_key_valid`). 5.3 [x] v2.2.198 (`upgrade`; `selfhost/upgrade.nox`, spec §3.627; `nox.tar.unpack_modes`, `nox.gzip.decompress_binary`, `nox.http.stream_error_name`, `nox.fs.set_mode`; `sign`/`sbom`/`attest` 5.2b'de bitti). Sırada: 5.5 CLI davranış paritesi.
+- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b [x] v2.2.195 (`publish`/`login`/`logout`/`whoami` + `sign`/`sbom`; `selfhost/sign.nox`, spec §3.626; `nox.ed25519.public_key`/`sign`/`public_key_valid`). 5.3 [x] v2.2.198 (`upgrade`; `selfhost/upgrade.nox`, spec §3.627; `nox.tar.unpack_modes`, `nox.gzip.decompress_binary`, `nox.http.stream_error_name`, `nox.fs.set_mode`; `sign`/`sbom`/`attest` 5.2b'de bitti). 5.5 [x] v2.2.201 (CLI davranış paritesi; `zig build cli-test` + `NOXC_BIN`, `cli_diff` 5.5 bölümü, spec §3.628). Sırada: 5.6 `build.nox`.
   - `fetch/update/add/delete/install/uninstall/list/refresh/cache/search/publish/login/logout/whoami`, kilit dosyası, kimlik bilgileri, ilerleme göstergesi.
   - Kapı: `install_test`, `noxpkg_auth_smoke.py`, yerel kayıt sunucusuna karşı uçtan uca.
 - **5.3 Yükseltme/imza/SBOM:**
   - `upgrade` ve `sign` (keygen/trust/revoke/verify), `sbom`, `attest`.
   - ed25519/sha256 için `nox.crypto`/`nox.ed25519` kullanılır. İmza çıktısı Zig'le bayt-birebir olmalı.
-- **5.5 CLI davranış paritesi:**
+- **5.5 CLI davranış paritesi [x] v2.2.201:**
   - `tests/cli/*` (48 dosya, LSP/bindgen hariç) `NOXC_BIN=noxc-nox` ile yeşil.
   - `cli_diff.py` tam korpus 0 fark.
   - Yardım ekranları, hata iletileri ve çıkış kodları birebir.

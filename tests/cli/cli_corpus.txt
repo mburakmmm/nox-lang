@@ -689,3 +689,35 @@ NOX_HOME={tmp}/nh NOX_RESOURCE_DIR=/usr/lib/noxcfoo NOX_UPGRADE_DOWNLOAD_BASE=ft
 @fakereg=tests/cli/upgrade/reg/minor.json @tree=tests/cli/upgrade/root NOX_HOME={tmp}/nh NOX_RESOURCE_DIR={tmp}/inst NOX_UPGRADE_API_BASE=http://127.0.0.1:{port} NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 upgrade --check
 @fakereg=tests/cli/upgrade/reg/nonobj.json @tree=tests/cli/upgrade/root NOX_HOME={tmp}/nh NOX_RESOURCE_DIR={tmp}/inst NOX_UPGRADE_API_BASE=http://127.0.0.1:{port} NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 upgrade --check
 @fakereg=tests/cli/upgrade/reg/upsha.json @tree=tests/cli/upgrade/root NOX_HOME={tmp}/nh NOX_RESOURCE_DIR={tmp}/inst NOX_UPGRADE_API_BASE=http://127.0.0.1:{port} NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:{port} NOX_ALLOW_INSECURE_TRANSPORT=1 upgrade
+
+# --- 5.5: CLI davranış paritesi — bilinmeyen komut, alt komut --help, genel bayrak kenarları ---
+# (Argümansız `init` adı geçici dizin adından alır → iki ikilide doğal olarak farklı; `init proj` satırları kapsar. Çıplak `login`/`upgrade` gerçek ağa çıkar: eklenmez.)
+frobnicate
+frobnicate --help
+nosuch.nox
+--bogus-flag
+-x
+@tree=tests/cli/tools/hasproj test
+NOX_HOME={tmp}/nh logout extra
+NOX_HOME={tmp}/nh whoami extra
+--deny-capability fs frobnicate
+--frontend
+--checker
+--codegen bogus version
+version --help
+fmt --help
+check --help
+build --help
+run --help
+test --help
+init --help
+explain --help
+expand --help
+fetch --help
+update --help
+list --help
+whoami --help
+logout --help
+LANG=tr_TR.UTF-8 frobnicate
+LANG=tr_TR.UTF-8 nosuch.nox
+@nox-only rc=0 err~"noxc " :: --frontend nox version

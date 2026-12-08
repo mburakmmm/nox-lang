@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.201] - 2026-12-08
+
+### Eklendi
+- Selfhost Aşama 5.5: `noxc-nox` CLI davranış paritesi. `zig build cli-test` yalnız `tests/cli/*`i çalıştırır (`NOXC_BIN=zig-out/bin/noxc-nox` ile 304/308, 4 ortam atlaması); `cli_diff` korpusuna bilinmeyen komut/bayrak, alt komut `--help` ve genel bayrak kenarları eklendi (tam korpus 0 fark). `driver.nox`taki “not implemented” geçiş dalı kaldırıldı. Spec §3.628.
+
 ## [2.2.200] - 2026-12-08
 
 ### Düzeltildi

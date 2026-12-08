@@ -64,4 +64,6 @@ Kayıt defteri ve imza (5.2b): `sign.nox` elle yazılmıştır — `login`/`logo
 
 Yükseltme (5.3): `upgrade.nox` elle yazılmıştır — Zig `pkg/upgrade.zig` + `main.zig` `cmdUpgrade`: GitHub release listesinden en yüksek kararlı etiket, `--check`, Homebrew/AUR/snap/AppImage reddi, 3 denemeli indirme (`nox.http.stream`, 3xx elle izlenir, en çok 5), isteğe bağlı `.sha256`, `.upgrade-scratch/final`e çıkarma (`nox.gzip.decompress_binary` + `nox.tar`, `strip_components = 1`, çalıştırma biti `nox.tar.unpack_modes` → `nox.fs.set_mode`), önce `bin/<exe>` sonra kalan ağaç. Fikstürler `tests/cli/upgrade/` (`@fakereg` sahte GitHub).
 
+CLI paritesi (5.5): `NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test` (yalnız `tests/cli/*`) ve `python3 scripts/cli_diff.py` (ReleaseFast ikililer; `tests/cli/cli_corpus.txt`) kapılarıdır; bilinçli farklar `@nox-only` satırlarıdır.
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

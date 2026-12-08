@@ -1811,6 +1811,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // Aşama 5.5 kapısı: yalnız `tests/cli/*` (ör. `NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test`).
+    const cli_test_step = b.step("cli-test", "Yalnızca tests/cli/* CLI testlerini çalıştırır (NOXC_BIN ile ikili seçilir)");
     for (external_test_files) |path| {
         const mod = b.createModule(.{
             .root_source_file = b.path(path),
@@ -1842,6 +1844,7 @@ pub fn build(b: *std.Build) void {
         const t = b.addTest(.{ .root_module = mod });
         const run_t = addTimedTestRun(b, t, win_test_timeout_s);
         test_step.dependOn(&run_t.step);
+        if (std.mem.startsWith(u8, path, "tests/cli/")) cli_test_step.dependOn(&run_t.step);
         if (std.mem.endsWith(u8, path, "codegen_ir_diff_test.zig")) {
             const ir_diff = b.step("ir-diff-test", "Compare golden QBE text to the checked-in snapshots");
             ir_diff.dependOn(&run_t.step);
@@ -2141,7 +2144,9 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
     });
     const search_test = b.addTest(.{ .root_module = search_test_mod });
-    test_step.dependOn(&addTimedTestRun(b, search_test, win_test_timeout_s).step);
+    const search_test_run = addTimedTestRun(b, search_test, win_test_timeout_s);
+    test_step.dependOn(&search_test_run.step);
+    cli_test_step.dependOn(&search_test_run.step);
 
     // `noxc upgrade` (bkz. `compiler/pkg/upgrade.zig`nin modül üstü notu)
     // uçtan uca testleri — `search_test_mod` İLE AYNI gerekçeyle (`std.c.
@@ -2155,7 +2160,9 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
     });
     const upgrade_test = b.addTest(.{ .root_module = upgrade_test_mod });
-    test_step.dependOn(&addTimedTestRun(b, upgrade_test, win_test_timeout_s).step);
+    const upgrade_test_run = addTimedTestRun(b, upgrade_test, win_test_timeout_s);
+    test_step.dependOn(&upgrade_test_run.step);
+    cli_test_step.dependOn(&upgrade_test_run.step);
 
     // `noxc publish` (bkz. `compiler/pkg/registry.zig`nin modül üstü notu)
     // uçtan uca testleri — `search_test_mod`/`upgrade_test_mod` İLE AYNI
@@ -2168,7 +2175,9 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
     });
     const publish_test = b.addTest(.{ .root_module = publish_test_mod });
-    test_step.dependOn(&addTimedTestRun(b, publish_test, win_test_timeout_s).step);
+    const publish_test_run = addTimedTestRun(b, publish_test, win_test_timeout_s);
+    test_step.dependOn(&publish_test_run.step);
+    cli_test_step.dependOn(&publish_test_run.step);
 
     // ---- Stdlib fazı §D.1.6: `nox.http.serve` özel yerleşiğinin uçtan uca
     // golden testi — `http_stdlib_test` İLE AYNI bağımlılık (yalnızca
