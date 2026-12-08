@@ -11,6 +11,17 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.206] - 2026-12-08
+
+### Değişti
+- `nox.crypto.aead_seal_bytes`/`aead_open_bytes` artık hex dönüşümü yapmıyor; 5k işlemde 66,9 → 4,0 ms.
+- `nox.bigint`: küçük sayının büyükle bölümü/kalanı ve orta boy toplama/çıkarma hızlandı (`(c + a*b) % m` deseni 5,9 → 2,0 ms).
+- Döngü çözücü: döngüye girebilen sınıfların olası-kök kaydı ucuzladı (2M nesnede 17,0 → 12,5 ms).
+- İşçiler arasında paylaşılan modül düzeyi `dict`/`list` global'lerinde okumalar artık birbirini beklemiyor: 10 görevde sözlük okuma 311,8 → 90,4 ms, liste okuma 269,5 → 153,8 ms. Tek görevde okuma başına ~3 ns ek maliyet var.
+
+### Belgeler
+- Runtime darboğaz planı kapandı; kod üreteci maddeleri ayrı sürüme. Fiber yığınları için tasarım belgesi: `project/fiber-yigin-tasarimi-2026-12-08.md`.
+
 ## [2.2.205] - 2026-12-08
 
 ### Değişti

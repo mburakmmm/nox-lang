@@ -100,6 +100,7 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_channel_wait_any", Entry{ .params = "PPPPPL", .ret = 'W' } },
     .{ "nox_char_from_byte", Entry{ .params = "PL", .ret = 'P' } },
     .{ "nox_chr_raw", Entry{ .params = "PL", .ret = 'P' } },
+    .{ "nox_crypto_aead_buf_raw", Entry{ .params = "PLLPPPPP", .ret = 'v' } },
     .{ "nox_crypto_aead_raw", Entry{ .params = "PLLPPPP", .ret = 'P' } },
     .{ "nox_crypto_aead_status_raw", Entry{ .params = "", .ret = 'L' } },
     .{ "nox_crypto_argon2_hash_raw", Entry{ .params = "PP", .ret = 'P' } },

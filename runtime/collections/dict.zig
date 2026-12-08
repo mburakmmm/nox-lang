@@ -425,30 +425,69 @@ pub const Dict = struct {
     /// Faz 9.0 F5: derleyici yayımlama noktasından (sınıf/liste değerlerini yayımlamak için) en az bir kez geçti mi?
     published: bool = false,
     /// Sıcak kilit kendi önbellek satırında durur (yanlış paylaşım: kilidi bekleyenler sözlük alanlarının satırını geçersiz kılmasın).
+    /// R3 (v2.2.206): ilk 8 bayt paylaşılan sözlüğün dağıtık okuyucu kilidinin işaretçisini taşır (`rwOf`/`makeShared`; ayrı alan eklemek Zig'in alan
+    /// sırasını ve `abi_layout`taki `shared`/`last_idx` ofsetlerini değiştirirdi). Yalnızca `shared` iken okunur; `makeShared` her zaman yazar.
     _pad: [64]u8 = undefined,
+    /// Yedek dışlayıcı kilit: yalnızca okuyucu kilidi ayrılamadıysa (bellek yetersiz) kullanılır.
     lock: SpinLock = .{},
 };
 
-const SpinLock = @import("../async_rt/spinlock.zig").SpinLock;
+inline fn rwSlot(d: *Dict) *align(1) ?*ReadMostlyLock {
+    return @ptrCast(&d._pad);
+}
 
-/// Paylaşılan sözlükte kilidi alır (paylaşılmıyorsa hiçbir şey yapmaz); `unlockShared` ile eşleşir. Okuma da dışlayıcıdır: kısa kritik bölümlerde okuyucu-yazıcı kilidinin iki atomik RMW'si
-/// (okuyucu sayacı) tek bir dışlayıcı kilitten PAHALIDIR (ölçüldü: 8 işçide okuma-ağırlıklı yükte RW 12,3 s, dışlayıcı 5,7 s) ve `last_idx` önbelleği okumada da yazıldığından okumalar salt-okunur değildir.
+inline fn rwOf(d: *Dict) ?*ReadMostlyLock {
+    return rwSlot(d).*;
+}
+
+const SpinLock = @import("../async_rt/spinlock.zig").SpinLock;
+const ReadMostlyLock = @import("../async_rt/spinlock.zig").ReadMostlyLock;
+
+/// Paylaşılan sözlükte yazma kilidini alır (paylaşılmıyorsa hiçbir şey yapmaz); `unlockShared` ile eşleşir.
+/// R3 (v2.2.206): okumalar `lockRead` ile eşzamanlıdır. Önceki ölçüm (8 işçide RW 12,3 s, dışlayıcı 5,7 s) tek okuyucu sayaçlı RW içindi ve okumalar
+/// `last_idx`i yazıyordu; şimdi okuyucu sayacı işçi başına ayrı önbellek satırında, paylaşılan sözlükte `last_idx` okumada yazılmaz.
 inline fn lockShared(d: *Dict) bool {
     if (!d.shared) return false;
-    d.lock.lockBackoff();
+    if (rwOf(d)) |l| l.lockWrite() else d.lock.lockBackoff();
     return true;
 }
 
 inline fn unlockShared(d: *Dict, held: bool) void {
-    if (held) d.lock.unlock();
+    if (!held) return;
+    if (rwOf(d)) |l| l.unlockWrite() else d.lock.unlock();
 }
 
-inline fn lockRead(d: *Dict) bool {
-    return lockShared(d);
+/// Okuma kilidi belirteci: `NO_READ_LOCK` kilit alınmadı demektir, aksi halde işçi yuvası (iş parçacığı yereli bir kez okunur: macOS'ta TLS erişimi bir çağrıdır).
+const NO_READ_LOCK: usize = std.math.maxInt(usize);
+
+inline fn lockRead(d: *Dict) usize {
+    if (!d.shared) return NO_READ_LOCK;
+    const slot = asap.currentWorkerSlot();
+    if (rwOf(d)) |l| l.lockRead(slot) else d.lock.lockBackoff();
+    return slot;
 }
 
-inline fn unlockRead(d: *Dict, held: bool) void {
-    unlockShared(d, held);
+inline fn unlockRead(d: *Dict, tok: usize) void {
+    if (tok == NO_READ_LOCK) return;
+    if (rwOf(d)) |l| l.unlockRead(tok) else d.lock.unlock();
+}
+
+/// Paylaşılan işaretini kurar ve (çok işçide) okuyucu kilidini ayırır. Eşzamanlı erişim başlamadan çağrılır.
+fn makeShared(state: *asap.RuntimeState, d: *Dict) void {
+    if (d.shared) return; // zaten paylaşılan (kilit ayrılmış): yeniden çağrı
+    if (state.main_pool_workers <= 1) return;
+    rwSlot(d).* = null;
+    if (state.allocator().create(ReadMostlyLock)) |l| {
+        l.* = .{};
+        rwSlot(d).* = l;
+    } else |_| {}
+    d.shared = true;
+}
+
+fn freeShared(state: *asap.RuntimeState, d: *Dict) void {
+    if (!d.shared) return;
+    if (rwOf(d)) |l| state.allocator().destroy(l);
+    rwSlot(d).* = null;
 }
 
 /// Sözlüğü işçiler arasında paylaşılan olarak işaretler (derleyici, paylaşılan modül globali başlatıldıktan hemen sonra çağırır). Eş zamanlı erişim BAŞLAMADAN önce çağrılmalıdır.
@@ -456,7 +495,7 @@ pub export fn nox_dict_make_shared(rt: ?*anyopaque, dp: ?*anyopaque) void {
     const d: *Dict = @ptrCast(@alignCast(dp orelse return));
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return));
     // Havuzda tek işçi varsa eş zamanlı erişim OLAMAZ: kilit hiç alınmaz (tek işçili çalıştırmada sıfır ek maliyet).
-    d.shared = state.main_pool_workers > 1;
+    makeShared(state, d);
 }
 
 /// Faz 9.0 F5: `nox_dict_make_shared` gibi ama sözlük bu çağrıdan ÖNCE yayımlanmamışsa 1 döner (derleyici o durumda sınıf/liste değerlerini yayımlar).
@@ -465,7 +504,7 @@ pub export fn nox_dict_publish_begin(rt: ?*anyopaque, dp: ?*anyopaque) i32 {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return 0));
     if (d.published) return 0;
     d.published = true;
-    d.shared = state.main_pool_workers > 1;
+    makeShared(state, d);
     return 1;
 }
 
@@ -520,6 +559,20 @@ inline fn findIndex(d: *Dict, key: i64, rt: ?*anyopaque) ?usize {
     return if (r == NOT_FOUND) null else r;
 }
 
+/// R3 (v2.2.206): okuma kilidi altında arama. Paylaşılan sözlükte `last_idx` yazılmaz; onun yerine okuyucu yuvasının kendi önbellek satırındaki ipucu
+/// kullanılır (ör. `d[k]`nin `contains` + `get` çifti ikinci aramayı ipucundan çözer). İpucu tam doğrulanır (sınır, ölü girdi değil, anahtar aynı):
+/// başka bir iş parçacığının ya da yazıcının bayatlattığı ipucu yalnızca kaçırmaya yol açar.
+inline fn findIndexRead(d: *Dict, key: i64, rt: ?*anyopaque, tok: usize) ?usize {
+    const l = (if (tok == NO_READ_LOCK) null else rwOf(d)) orelse return findIndex(d, key, rt);
+    if (l.hint(tok, key)) |i| {
+        if (i < d.entries.items.len and !isDead(d, i) and d.entries.items[i].key == key) return i;
+    }
+    const r = findIndexSlow(d, key, rt);
+    if (r == NOT_FOUND) return null;
+    l.setHint(tok, key, r);
+    return r;
+}
+
 noinline fn findIndexSlow(d: *Dict, key: i64, rt: ?*anyopaque) usize {
     const found = if (!d.index_built)
         findIndexLinear(d, key)
@@ -532,7 +585,8 @@ noinline fn findIndexSlow(d: *Dict, key: i64, rt: ?*anyopaque) usize {
             d.index.find(d.entries.items, false, key, ctx.hash(key));
     };
     if (found) |i| {
-        d.last_idx = i;
+        // R3 (v2.2.206): paylaşılan sözlükte okumalar eşzamanlıdır (okuyucu kilidi): önbellek yazılmaz (yarış ve her okumada satır sıçraması olurdu).
+        if (!d.shared) d.last_idx = i;
         return i;
     }
     return NOT_FOUND;
@@ -762,7 +816,7 @@ pub export fn nox_dict_get(rt: ?*anyopaque, dp: ?*anyopaque, key_is_str: i32, ke
     const d: *Dict = @ptrCast(@alignCast(dp orelse return 0));
     const held = lockRead(d);
     defer unlockRead(d, held);
-    if (findIndex(d, key, rt)) |i| return d.entries.items[i].value;
+    if (findIndexRead(d, key, rt, held)) |i| return d.entries.items[i].value;
     return 0;
 }
 
@@ -773,7 +827,7 @@ pub export fn nox_dict_get_owned(rt: ?*anyopaque, dp: ?*anyopaque, key_is_str: i
     const d: *Dict = @ptrCast(@alignCast(dp orelse return 0));
     const held = lockRead(d);
     defer unlockRead(d, held);
-    if (findIndex(d, key, rt)) |i| {
+    if (findIndexRead(d, key, rt, held)) |i| {
         const v = d.entries.items[i].value;
         if (v != 0) {
             // value_kind: 1 = `str` (paketlenmiş başlıklı), 2 = ARC sınıf örneği.
@@ -792,7 +846,7 @@ pub export fn nox_dict_contains(rt: ?*anyopaque, dp: ?*anyopaque, key_is_str: i3
     const d: *Dict = @ptrCast(@alignCast(dp orelse return 0));
     const held = lockRead(d);
     defer unlockRead(d, held);
-    return if (findIndex(d, key, rt) != null) 1 else 0;
+    return if (findIndexRead(d, key, rt, held) != null) 1 else 0;
 }
 
 /// v1.142.20: `nox.collections` (Set/Counter/OrderedDict) için dahili karma (`__nox_hash` ilkeli).
@@ -1001,6 +1055,7 @@ pub export fn nox_dict_release(rt: ?*anyopaque, dp: ?*anyopaque, key_is_str: i32
     d.entries.deinit(state.allocator());
     d.index.deinit(state.allocator());
     d.dead_bits.deinit(state.allocator());
+    freeShared(state, d);
     arc.nox_rc_free_payload(rt, ptr, @sizeOf(Dict));
 }
 
@@ -1025,6 +1080,7 @@ pub export fn nox_dict_shallow_gc_free_class_values(rt: ?*anyopaque, dp: ?*anyop
     d.entries.deinit(state.allocator());
     d.index.deinit(state.allocator());
     d.dead_bits.deinit(state.allocator());
+    freeShared(state, d);
     arc.nox_rc_free_payload(rt, ptr, @sizeOf(Dict));
 }
 

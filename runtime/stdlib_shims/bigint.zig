@@ -431,11 +431,58 @@ fn storeBytes(rt: ?*anyopaque, negative: bool, mag: []const u8) ?[*:0]u8 {
     return @ptrCast(buf);
 }
 
+/// Büyüklük baytları üzerinde doğrudan toplama/çıkarma (Managed/arena yok). `b_neg_flip`: çıkarmada b'nin işareti çevrilir.
+/// Büyüklükler 256 baytı aşarsa null (genel yol).
+fn addSubBytes(rt: ?*anyopaque, a: []const u8, b: []const u8, b_neg_flip: bool) ?[*:0]u8 {
+    if (a.len == 0 or b.len == 0) return null;
+    const am = a[1..];
+    const bm = b[1..];
+    if (am.len > 256 or bm.len > 256) return null;
+    const an = isNeg(a);
+    const bn = isNeg(b) != b_neg_flip and bm.len > 0;
+    var out: [258]u8 = undefined;
+    if (an == bn) {
+        const n = @max(am.len, bm.len);
+        var carry: u16 = 0;
+        for (0..n) |i| {
+            const s: u16 = @as(u16, if (i < am.len) am[i] else 0) + @as(u16, if (i < bm.len) bm[i] else 0) + carry;
+            out[i] = @truncate(s);
+            carry = s >> 8;
+        }
+        var len = n;
+        if (carry != 0) {
+            out[n] = 1;
+            len += 1;
+        }
+        return storeBytes(rt, an, out[0..len]);
+    }
+    // farklı işaret: büyük büyüklükten küçüğü çıkar, sonuç büyüğün işaretini taşır
+    const c = cmpMag(am, bm);
+    if (c == 0) return storeBytes(rt, false, &.{});
+    const hi, const lo, const neg = if (c > 0) .{ am, bm, an } else .{ bm, am, bn };
+    var borrow: i16 = 0;
+    for (0..hi.len) |i| {
+        var d: i16 = @as(i16, hi[i]) - @as(i16, if (i < lo.len) lo[i] else 0) - borrow;
+        borrow = 0;
+        if (d < 0) {
+            d += 256;
+            borrow = 1;
+        }
+        out[i] = @intCast(d);
+    }
+    var len = hi.len;
+    while (len > 0 and out[len - 1] == 0) len -= 1;
+    return storeBytes(rt, neg, out[0..len]);
+}
+
 fn binary(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const u8, comptime op: enum { add, sub, mul, gcd, bit_and, bit_or, bit_xor }) ?[*:0]u8 {
     switch (op) {
         .mul => if (mulSmall(rt, bytesOf(a), bytesOf(b))) |r| return r,
-        .add, .sub => if (smallI128(bytesOf(a))) |x| if (smallI128(bytesOf(b))) |y|
-            return storeI128(rt, if (op == .add) x + y else x - y),
+        .add, .sub => {
+            if (smallI128(bytesOf(a))) |x| if (smallI128(bytesOf(b))) |y|
+                return storeI128(rt, if (op == .add) x + y else x - y);
+            if (addSubBytes(rt, bytesOf(a), bytesOf(b), op == .sub)) |r| return r;
+        },
         .gcd => if (gcdSmall(rt, bytesOf(a), bytesOf(b))) |r| return r,
         else => {},
     }
@@ -503,13 +550,19 @@ fn divide(rt: ?*anyopaque, a: ?[*:0]const u8, b: ?[*:0]const u8, want_rem: bool)
             return storeI128(rt, r);
         }
     }
+    // |a| < |b| ve işaretler aynı (ya da a == 0): taban bölüm 0, kalan a — arena/Managed kurulmaz (ör. `(c + x*y) % m`).
+    const as_ = bytesOf(a);
+    const bs = bytesOf(b);
+    if (as_.len > 0 and bs.len > 1 and (as_.len == 1 or isNeg(as_) == isNeg(bs)) and cmpMag(as_[1..], bs[1..]) < 0) {
+        return if (want_rem) storeBytes(rt, isNeg(as_), as_[1..]) else storeI128(rt, 0);
+    }
     var ar: Arena = undefined;
     ar.start();
     defer ar.deinit();
     const al = ar.alloc();
-    var x = load(al, bytesOf(a)) catch return errStr();
+    var x = load(al, as_) catch return errStr();
     defer x.deinit();
-    var y = load(al, bytesOf(b)) catch return errStr();
+    var y = load(al, bs) catch return errStr();
     defer y.deinit();
     if (y.eqlZero()) return errStr();
     var q = Managed.init(al) catch return errStr();
@@ -828,6 +881,71 @@ const Bag = struct {
         return str_mod.nox_str_slice(self.keep(nox_bigint_to_string(self.rt, v, 10)));
     }
 };
+
+test "bigint: bayt düzeyi toplama/çıkarma hızlı yolu (Python referans değerleri)" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = testRt() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var g: Bag = .{ .rt = rt };
+    defer g.deinit();
+    const Case = struct { a: []const u8, b: []const u8, s: []const u8, d: []const u8 };
+    const cases = [_]Case{
+        .{ .a = "115792089237316195423570985008687907853269984665640564039457584007913129639747", .b = "123456789012345678901234567890", .s = "115792089237316195423570985008687907853269984665764020828469929686814364207637", .d = "115792089237316195423570985008687907853269984665517107250445238329011895071857" },
+        .{ .a = "115792089237316195423570985008687907853269984665640564039457584007913129639747", .b = "-123456789012345678901234567890", .s = "115792089237316195423570985008687907853269984665517107250445238329011895071857", .d = "115792089237316195423570985008687907853269984665764020828469929686814364207637" },
+        .{ .a = "-115792089237316195423570985008687907853269984665640564039457584007913129639747", .b = "123456789012345678901234567890", .s = "-115792089237316195423570985008687907853269984665517107250445238329011895071857", .d = "-115792089237316195423570985008687907853269984665764020828469929686814364207637" },
+        .{ .a = "123456789012345678901234567890", .b = "-115792089237316195423570985008687907853269984665640564039457584007913129639747", .s = "-115792089237316195423570985008687907853269984665517107250445238329011895071857", .d = "115792089237316195423570985008687907853269984665764020828469929686814364207637" },
+        .{ .a = "115792089237316195423570985008687907853269984665640564039457584007913129639747", .b = "-115792089237316195423570985008687907853269984665640564039457584007913129639747", .s = "0", .d = "231584178474632390847141970017375815706539969331281128078915168015826259279494" },
+        .{ .a = "1606938044258990275541962092341162602522202993782792835301375", .b = "1", .s = "1606938044258990275541962092341162602522202993782792835301376", .d = "1606938044258990275541962092341162602522202993782792835301374" },
+        .{ .a = "-1606938044258990275541962092341162602522202993782792835301376", .b = "1", .s = "-1606938044258990275541962092341162602522202993782792835301375", .d = "-1606938044258990275541962092341162602522202993782792835301377" },
+        .{ .a = "1606938044258990275541962092341162602522202993782792835301376", .b = "-1606938044258990275541962092341162602522202993782792835301375", .s = "1", .d = "3213876088517980551083924184682325205044405987565585670602751" },
+        .{ .a = "18446744073709551616", .b = "18446744073709551616", .s = "36893488147419103232", .d = "0" },
+    };
+    const z = g.int(0);
+    for (cases) |c| {
+        const a = g.dec(c.a);
+        const b = g.dec(c.b);
+        const s = g.keep(nox_bigint_add(rt, a, b));
+        const d = g.keep(nox_bigint_sub(rt, a, b));
+        try std.testing.expectEqualStrings(c.s, g.show(s));
+        try std.testing.expectEqualStrings(c.d, g.show(d));
+        // kanonik sıfır: genel yolla üretilen sıfırla bayt bayt aynı
+        if (c.s.len == 1 and c.s[0] == '0') try std.testing.expectEqualSlices(u8, bytesOf(z), bytesOf(s));
+        if (c.d.len == 1 and c.d[0] == '0') try std.testing.expectEqualSlices(u8, bytesOf(z), bytesOf(d));
+    }
+}
+
+test "bigint: |a| < |b| bölme hızlı yolu (Python referans değerleri)" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = testRt() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var g: Bag = .{ .rt = rt };
+    defer g.deinit();
+    const big_txt = "115792089237316195423570985008687907853269984665640564039457584007913129639747";
+    const pb = g.dec(big_txt);
+    const nb = g.dec("-" ++ big_txt);
+    const pa = g.dec("123456789012345678901234567890");
+    const na = g.dec("-123456789012345678901234567890");
+    const z = g.int(0);
+    const Case = struct { a: [*:0]u8, b: [*:0]u8, q: []const u8, r: []const u8 };
+    const cases = [_]Case{
+        .{ .a = pa, .b = pb, .q = "0", .r = "123456789012345678901234567890" },
+        .{ .a = na, .b = nb, .q = "0", .r = "-123456789012345678901234567890" },
+        // karışık işaret: genel yol (q = -1)
+        .{ .a = na, .b = pb, .q = "-1", .r = "115792089237316195423570985008687907853269984665517107250445238329011895071857" },
+        .{ .a = pa, .b = nb, .q = "-1", .r = "-115792089237316195423570985008687907853269984665517107250445238329011895071857" },
+        .{ .a = z, .b = pb, .q = "0", .r = "0" },
+        .{ .a = z, .b = nb, .q = "0", .r = "0" },
+        // |a| == |b|: hızlı yola girmez
+        .{ .a = pb, .b = pb, .q = "1", .r = "0" },
+    };
+    for (cases) |c| {
+        try std.testing.expectEqualStrings(c.q, g.show(g.keep(nox_bigint_floordiv(rt, c.a, c.b))));
+        const r = g.keep(nox_bigint_mod(rt, c.a, c.b));
+        try std.testing.expectEqualStrings(c.r, g.show(r));
+        // kanonik biçim: sıfır kalan tek bayt, işaret yok
+        if (c.r.len == 1 and c.r[0] == '0') try std.testing.expectEqual(@as(i64, 0), nox_bigint_cmp(r, z));
+    }
+}
 
 test "bigint: ayrıştırma, yazdırma, aritmetik (Python referans değerleri)" {
     const asap = @import("../alloc/asap.zig");

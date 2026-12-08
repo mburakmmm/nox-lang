@@ -13,6 +13,8 @@ const http_client = if (@import("builtin").cpu.arch.isWasm() or @import("shim_ut
 /// v2.1.58: çıplak çekirdek (freestanding, wasm DEĞİL): OS entropisi/`std.Io` yoktur. Özetler (sha1/sha256/sha512/hmac) ve sabit-zamanlı karşılaştırma çalışır; bellek-yoğun parola özetleri (argon2, scrypt: MiB) ve tuz gerektiren `*_hash` işlevleri DESTEKLENMEZ (`""`/0 döner), `bcrypt_verify` çalışır; `secure_random_hex` boş dize döner (sessizce öngörülebilir rastgelelik üretmek yerine).
 const bare_kernel = @import("shim_util.zig").bare_kernel;
 const str_mod = @import("../str.zig");
+const arc = @import("../alloc/arc.zig");
+const abi_layout = @import("abi_layout");
 
 const dupeToNoxStr = http_client.dupeToNoxStr;
 const hex_chars = "0123456789abcdef";
@@ -290,8 +292,11 @@ fn hexDecodeInto(out: []u8, hex: []const u8) bool {
 }
 
 /// `hexio` (v2.2.1): düz metin ve AAD onaltılık verilir/açılan düz metin onaltılık döner (ikili veri: NUL ve UTF-8 olmayan baytlar `str`e sığmaz). `seal` çıktısı ve `open` girdisi her iki kipte de onaltılıktır.
-fn aeadRun(comptime A: type, rt: ?*anyopaque, seal: bool, hexio: bool, key_hex: []const u8, nonce_hex: []const u8, data_in: []const u8, aad_in: []const u8) ?[*:0]u8 {
-    const alloc = @import("shim_util.zig").scratchAllocator();
+/// `rawio` (runtime darboğaz planı R6): anahtar, nonce, veri, AAD ve sonuç BAYT-TAM `str`dir (onaltılık kodlama yok; `nox.crypto.aead_*_bytes` yolu).
+fn aeadRun(comptime A: type, rt: ?*anyopaque, seal: bool, hexio: bool, rawio: bool, key_hex: []const u8, nonce_hex: []const u8, data_in: []const u8, aad_in: []const u8) ?[*:0]u8 {
+    // R6: küçük iletilerde geçici tamponlar yığında (hosted `scratchAllocator` = `page_allocator`: her tahsis bir `mmap`/`munmap` çifti).
+    var sfa = std.heap.stackFallback(4096, @import("shim_util.zig").scratchAllocator());
+    const alloc = sfa.get();
     var data: []const u8 = data_in;
     var aad: []const u8 = aad_in;
     var data_owned: ?[]u8 = null;
@@ -329,15 +334,19 @@ fn aeadRun(comptime A: type, rt: ?*anyopaque, seal: bool, hexio: bool, key_hex: 
     var key: [A.key_length]u8 = undefined;
     defer std.crypto.secureZero(u8, &key);
     var nonce: [A.nonce_length]u8 = undefined;
-    if (key_hex.len != A.key_length * 2) {
+    const kmul: usize = if (rawio) 1 else 2;
+    if (key_hex.len != A.key_length * kmul) {
         tl_aead_status = 2;
         return dupeToNoxStr(rt, "");
     }
-    if (nonce_hex.len != A.nonce_length * 2) {
+    if (nonce_hex.len != A.nonce_length * kmul) {
         tl_aead_status = 3;
         return dupeToNoxStr(rt, "");
     }
-    if (!hexDecodeInto(&key, key_hex) or !hexDecodeInto(&nonce, nonce_hex)) {
+    if (rawio) {
+        @memcpy(&key, key_hex);
+        @memcpy(&nonce, nonce_hex);
+    } else if (!hexDecodeInto(&key, key_hex) or !hexDecodeInto(&nonce, nonce_hex)) {
         tl_aead_status = 4;
         return dupeToNoxStr(rt, "");
     }
@@ -350,6 +359,10 @@ fn aeadRun(comptime A: type, rt: ?*anyopaque, seal: bool, hexio: bool, key_hex: 
         var tag: [A.tag_length]u8 = undefined;
         A.encrypt(buf[0..data.len], &tag, data, aad, nonce, key);
         @memcpy(buf[data.len..], &tag);
+        if (rawio) {
+            tl_aead_status = 0;
+            return dupeToNoxStr(rt, buf);
+        }
         const hex = alloc.alloc(u8, buf.len * 2) catch {
             tl_aead_status = 5;
             return dupeToNoxStr(rt, "");
@@ -362,19 +375,30 @@ fn aeadRun(comptime A: type, rt: ?*anyopaque, seal: bool, hexio: bool, key_hex: 
         tl_aead_status = 0;
         return dupeToNoxStr(rt, hex);
     }
-    // open: `data` = hex(şifreli metin || etiket)
-    if (data.len % 2 != 0 or data.len < A.tag_length * 2) {
-        tl_aead_status = 4;
-        return dupeToNoxStr(rt, "");
-    }
-    const sealed = alloc.alloc(u8, data.len / 2) catch {
-        tl_aead_status = 5;
-        return dupeToNoxStr(rt, "");
-    };
-    defer alloc.free(sealed);
-    if (!hexDecodeInto(sealed, data)) {
-        tl_aead_status = 4;
-        return dupeToNoxStr(rt, "");
+    // open: `data` = hex(şifreli metin || etiket); `rawio`da doğrudan baytlar.
+    var sealed: []const u8 = data;
+    var sealed_owned: ?[]u8 = null;
+    defer if (sealed_owned) |d| alloc.free(d);
+    if (rawio) {
+        if (data.len < A.tag_length) {
+            tl_aead_status = 4;
+            return dupeToNoxStr(rt, "");
+        }
+    } else {
+        if (data.len % 2 != 0 or data.len < A.tag_length * 2) {
+            tl_aead_status = 4;
+            return dupeToNoxStr(rt, "");
+        }
+        const so = alloc.alloc(u8, data.len / 2) catch {
+            tl_aead_status = 5;
+            return dupeToNoxStr(rt, "");
+        };
+        sealed_owned = so;
+        if (!hexDecodeInto(so, data)) {
+            tl_aead_status = 4;
+            return dupeToNoxStr(rt, "");
+        }
+        sealed = so;
     }
     const ct_len = sealed.len - A.tag_length;
     const plain = alloc.alloc(u8, ct_len) catch {
@@ -407,19 +431,49 @@ export fn nox_crypto_aead_raw(rt: ?*anyopaque, seal: i64, alg: i64, key_hex: ?[*
     const n = str_mod.nox_str_slice(nonce_hex orelse return dupeToNoxStr(rt, ""));
     const d = str_mod.nox_str_slice(data orelse return dupeToNoxStr(rt, ""));
     const a = if (aad) |p| str_mod.nox_str_slice(p) else "";
-    // `seal`: bit 0 = mühürle (yoksa aç); bit 1 = düz metin/AAD onaltılık (`hexio`).
+    // `seal`: bit 0 = mühürle (yoksa aç); bit 1 = düz metin/AAD onaltılık (`hexio`); bit 2 = tüm girdi/çıktı bayt-tam (`rawio`, bit 1'i geçersiz kılar).
     const s = (seal & 1) != 0;
-    const hx = (seal & 2) != 0;
+    const raw = (seal & 4) != 0;
+    const hx = (seal & 2) != 0 and !raw;
     return switch (alg) {
-        0 => aeadRun(std.crypto.aead.chacha_poly.ChaCha20Poly1305, rt, s, hx, k, n, d, a),
-        1 => aeadRun(std.crypto.aead.aes_gcm.Aes256Gcm, rt, s, hx, k, n, d, a),
-        2 => aeadRun(std.crypto.aead.aes_gcm.Aes128Gcm, rt, s, hx, k, n, d, a),
-        3 => aeadRun(std.crypto.aead.chacha_poly.XChaCha20Poly1305, rt, s, hx, k, n, d, a),
+        0 => aeadRun(std.crypto.aead.chacha_poly.ChaCha20Poly1305, rt, s, hx, raw, k, n, d, a),
+        1 => aeadRun(std.crypto.aead.aes_gcm.Aes256Gcm, rt, s, hx, raw, k, n, d, a),
+        2 => aeadRun(std.crypto.aead.aes_gcm.Aes128Gcm, rt, s, hx, raw, k, n, d, a),
+        3 => aeadRun(std.crypto.aead.chacha_poly.XChaCha20Poly1305, rt, s, hx, raw, k, n, d, a),
         else => blk: {
             tl_aead_status = 1;
             break :blk dupeToNoxStr(rt, "");
         },
     };
+}
+
+fn u8ListSlice(list: ?*anyopaque) []const u8 {
+    const b: [*]u8 = @ptrCast(list orelse return "");
+    return abi_layout.listData(b)[0..abi_layout.listLen(b)];
+}
+
+/// Runtime darboğaz planı R6 (v2.2.206): `nox.crypto.aead_seal_bytes`/`aead_open_bytes` için `list[u8]` (`Buffer._data`) alır, sonucu `out`a (boş `list[u8]`) ekler — onaltılık
+/// kodlama ve Nox düzeyinde bayt başına döngü yok. `seal` 1 = mühürle, 0 = aç; hata durumları `nox_crypto_aead_raw` ile aynı (`nox_crypto_aead_status_raw`).
+export fn nox_crypto_aead_buf_raw(rt: ?*anyopaque, seal: i64, alg: i64, key: ?*anyopaque, nonce: ?*anyopaque, data: ?*anyopaque, aad: ?*anyopaque, out: ?*anyopaque) callconv(.c) void {
+    const k = u8ListSlice(key);
+    const n = u8ListSlice(nonce);
+    const d = u8ListSlice(data);
+    const a = u8ListSlice(aad);
+    const s = (seal & 1) != 0;
+    const out_str = switch (alg) {
+        0 => aeadRun(std.crypto.aead.chacha_poly.ChaCha20Poly1305, rt, s, false, true, k, n, d, a),
+        1 => aeadRun(std.crypto.aead.aes_gcm.Aes256Gcm, rt, s, false, true, k, n, d, a),
+        2 => aeadRun(std.crypto.aead.aes_gcm.Aes128Gcm, rt, s, false, true, k, n, d, a),
+        3 => aeadRun(std.crypto.aead.chacha_poly.XChaCha20Poly1305, rt, s, false, true, k, n, d, a),
+        else => blk: {
+            tl_aead_status = 1;
+            break :blk null;
+        },
+    };
+    const p = out_str orelse return;
+    defer str_mod.nox_str_release(rt, p);
+    const bytes = str_mod.nox_str_slice(p);
+    arc.nox_u8list_extend_from_bytes(rt, out, @intCast(@intFromPtr(bytes.ptr)), @intCast(bytes.len));
 }
 
 export fn nox_crypto_aead_status_raw() callconv(.c) i64 {
@@ -973,6 +1027,66 @@ test "nox_crypto_aead_raw: ChaCha20-Poly1305 RFC 8439 §2.8.2 vektörü + bozuk 
     const rejected = nox_crypto_aead_raw(rt, 0, 0, key, nonce, bad, aad) orelse return error.Failed;
     defer str.nox_str_release(rt, rejected);
     try std.testing.expectEqual(@as(i64, 5), nox_crypto_aead_status_raw());
+}
+
+test "nox_crypto_aead_raw: bayt-tam kip (bit 2) hex kiple aynı mührü verir, NUL/0xff korunur, bozuk etiket reddedilir" {
+    const asap = @import("../alloc/asap.zig");
+    const str = @import("../str.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var key_b: [32]u8 = undefined;
+    for (&key_b, 0..) |*c, i| c.* = @intCast(0x80 + i);
+    const nonce_b = [_]u8{ 7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 };
+    const msg = [_]u8{ 'a', 0, 0xff, 'b', 0x80 };
+    const aad_b = [_]u8{ 0x50, 0, 0xc7 };
+    const key = str.nox_str_from_bytes(rt, &key_b) orelse return error.Failed;
+    defer str.nox_str_release(rt, key);
+    const nonce = str.nox_str_from_bytes(rt, &nonce_b) orelse return error.Failed;
+    defer str.nox_str_release(rt, nonce);
+    const plain = str.nox_str_from_bytes(rt, &msg) orelse return error.Failed;
+    defer str.nox_str_release(rt, plain);
+    const aad = str.nox_str_from_bytes(rt, &aad_b) orelse return error.Failed;
+    defer str.nox_str_release(rt, aad);
+    const sealed = nox_crypto_aead_raw(rt, 5, 0, key, nonce, plain, aad) orelse return error.Failed;
+    defer str.nox_str_release(rt, sealed);
+    try std.testing.expectEqual(@as(i64, 0), nox_crypto_aead_status_raw());
+    const sealed_s = str.nox_str_slice(sealed);
+    try std.testing.expectEqual(msg.len + 16, sealed_s.len);
+    // Aynı girdilerin hex kipi (bit 1) aynı mührün onaltılık biçimini vermeli.
+    const kh = str.nox_str_from_bytes(rt, &std.fmt.bytesToHex(key_b, .lower)) orelse return error.Failed;
+    defer str.nox_str_release(rt, kh);
+    const nh = str.nox_str_from_bytes(rt, &std.fmt.bytesToHex(nonce_b, .lower)) orelse return error.Failed;
+    defer str.nox_str_release(rt, nh);
+    const ph = str.nox_str_from_bytes(rt, &std.fmt.bytesToHex(msg, .lower)) orelse return error.Failed;
+    defer str.nox_str_release(rt, ph);
+    const ah = str.nox_str_from_bytes(rt, &std.fmt.bytesToHex(aad_b, .lower)) orelse return error.Failed;
+    defer str.nox_str_release(rt, ah);
+    const sealed_h = nox_crypto_aead_raw(rt, 3, 0, kh, nh, ph, ah) orelse return error.Failed;
+    defer str.nox_str_release(rt, sealed_h);
+    var want: [2 * (msg.len + 16)]u8 = undefined;
+    for (sealed_s, 0..) |b, i| {
+        want[2 * i] = hex_chars[b >> 4];
+        want[2 * i + 1] = hex_chars[b & 0xF];
+    }
+    try std.testing.expectEqualStrings(&want, str.nox_str_slice(sealed_h));
+    const opened = nox_crypto_aead_raw(rt, 4, 0, key, nonce, sealed, aad) orelse return error.Failed;
+    defer str.nox_str_release(rt, opened);
+    try std.testing.expectEqual(@as(i64, 0), nox_crypto_aead_status_raw());
+    try std.testing.expectEqualSlices(u8, &msg, str.nox_str_slice(opened));
+    var bad_b: [msg.len + 16]u8 = undefined;
+    @memcpy(&bad_b, sealed_s);
+    bad_b[bad_b.len - 1] ^= 1;
+    const bad = str.nox_str_from_bytes(rt, &bad_b) orelse return error.Failed;
+    defer str.nox_str_release(rt, bad);
+    const rejected = nox_crypto_aead_raw(rt, 4, 0, key, nonce, bad, aad) orelse return error.Failed;
+    defer str.nox_str_release(rt, rejected);
+    try std.testing.expectEqual(@as(i64, 5), nox_crypto_aead_status_raw());
+    // Kısa anahtar (bayt kipinde 32 değil) → durum 2.
+    const short = str.nox_str_from_bytes(rt, key_b[0..16]) orelse return error.Failed;
+    defer str.nox_str_release(rt, short);
+    const e2 = nox_crypto_aead_raw(rt, 5, 0, short, nonce, plain, aad) orelse return error.Failed;
+    defer str.nox_str_release(rt, e2);
+    try std.testing.expectEqual(@as(i64, 2), nox_crypto_aead_status_raw());
 }
 
 test "nox_crypto_aead_raw: AES-256-GCM McGrew-Viega test case 16 (AAD'li, 60 baytlık düz metin)" {

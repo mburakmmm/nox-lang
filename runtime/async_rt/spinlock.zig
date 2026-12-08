@@ -62,3 +62,124 @@ pub const SpinLock = struct {
         self.state.store(0, .release);
     }
 };
+
+/// R3 (v2.2.206): okuma-ağırlıklı paylaşılan koleksiyonlar (paylaşılan modül düzeyi `dict`/`list` global'leri) için dağıtık okuyucu kilidi.
+/// Her işçi yuvasının KENDİ önbellek satırında bir okuyucu sayacı vardır: okuyucular yalnız kendi satırlarına yazar, bu yüzden eşzamanlı okumalar
+/// ne birbirini sıraya sokar ne de ortak bir satırı sıçratır (düz RW kilidinin tek okuyucu sayacı ölçümde dışlayıcı kilitten yavaştı, bkz. `dict.zig`).
+/// Yazıcılar `writer` ile serileşir, `writing` bayrağını kurar ve görülen yuvaların sayaçları boşalana dek bekler.
+/// Doğruluk (Dekker deseni, tümü `seq_cst`): okuyucu sayacını artırıp `writing`i okur; yazıcı `writing`i kurup sayaçları okur. Tek toplam sırada ikisinden
+/// en az biri diğerinin yazmasını görür: ya okuyucu `writing`i görüp geri çekilir ya da yazıcı sayacı görüp bekler.
+/// Aynı yuvayı paylaşan iş parçacıkları (havuz dışı iş parçacıkları yuva 0'dadır) sayaç olduğu için güvenlidir; yalnızca o satırda çekişirler.
+/// Okuma bölümü içinde yazma kilidi istenmemelidir (kendi sayacını bekleyip kilitlenir); kritik bölümler kısa ve askıya alınmasızdır.
+pub const ReadMostlyLock = struct {
+    pub const SLOTS = 64;
+    const Slot = struct {
+        n: std.atomic.Value(u32) align(64) = .init(0),
+        /// Bu yuvanın son arama ipucu (kullanıcı tanımlı anahtar/indeks; ör. `dict` son-arama önbelleği). Yalnız İPUCUDUR: kullanan her
+        /// isabeti kendi verisine karşı tam doğrulamalıdır (aynı yuvayı paylaşan iş parçacıkları ya da yazıcılar onu bayatlatabilir).
+        /// Anahtar `usize`a kırpılır (wasm32'de 64-bit atomik yok); kırpılmış anahtarın yanlış eşleşmesi kullanıcının tam doğrulamasında elenir.
+        hint_key: std.atomic.Value(usize) = .init(0),
+        hint_idx: std.atomic.Value(usize) = .init(std.math.maxInt(usize)),
+    };
+
+    inline fn hintKey(key: i64) usize {
+        return @truncate(@as(u64, @bitCast(key)));
+    }
+
+    pub fn hint(self: *ReadMostlyLock, slot: usize, key: i64) ?usize {
+        const s = &self.slots[slot % SLOTS];
+        if (s.hint_key.load(.monotonic) != hintKey(key)) return null;
+        const i = s.hint_idx.load(.monotonic);
+        return if (i == std.math.maxInt(usize)) null else i;
+    }
+
+    pub fn setHint(self: *ReadMostlyLock, slot: usize, key: i64, idx: usize) void {
+        const s = &self.slots[slot % SLOTS];
+        s.hint_key.store(hintKey(key), .monotonic);
+        s.hint_idx.store(idx, .monotonic);
+    }
+
+    writer: SpinLock = .{},
+    writing: std.atomic.Value(u8) = .init(0),
+    /// Okuyucuların kullandığı en yüksek yuva + 1 (yazıcı yalnız bu kadarını tarar).
+    hi: std.atomic.Value(u32) = .init(0),
+    slots: [SLOTS]Slot = @splat(.{}),
+
+    pub fn lockRead(self: *ReadMostlyLock, slot_in: usize) void {
+        const slot: u32 = @intCast(slot_in % SLOTS);
+        if (self.hi.load(.monotonic) <= slot) _ = self.hi.fetchMax(slot + 1, .seq_cst);
+        const c = &self.slots[slot].n;
+        while (true) {
+            _ = c.fetchAdd(1, .seq_cst);
+            if (self.writing.load(.seq_cst) == 0) return;
+            _ = c.fetchSub(1, .release);
+            var backoff: u32 = 4;
+            var rounds: u32 = 0;
+            while (self.writing.load(.monotonic) != 0) {
+                var i: u32 = 0;
+                while (i < backoff) : (i += 1) std.atomic.spinLoopHint();
+                if (backoff < 1024) backoff *= 2;
+                rounds += 1;
+                if (rounds > 64) {
+                    if (comptime !is_freestanding) @import("thread_spawn.zig").yield();
+                    rounds = 32;
+                }
+            }
+        }
+    }
+
+    pub fn unlockRead(self: *ReadMostlyLock, slot_in: usize) void {
+        _ = self.slots[slot_in % SLOTS].n.fetchSub(1, .release);
+    }
+
+    pub fn lockWrite(self: *ReadMostlyLock) void {
+        self.writer.lockBackoff();
+        self.writing.store(1, .seq_cst);
+        const n = self.hi.load(.seq_cst);
+        for (self.slots[0..n]) |*s| {
+            var backoff: u32 = 4;
+            while (s.n.load(.seq_cst) != 0) {
+                var i: u32 = 0;
+                while (i < backoff) : (i += 1) std.atomic.spinLoopHint();
+                if (backoff < 1024) backoff *= 2 else if (comptime !is_freestanding) @import("thread_spawn.zig").yield();
+            }
+        }
+    }
+
+    pub fn unlockWrite(self: *ReadMostlyLock) void {
+        self.writing.store(0, .release);
+        self.writer.unlock();
+    }
+};
+
+test "ReadMostlyLock: okuyucular eşzamanlı, yazıcı dışlayıcı (sayaç tutarlılığı)" {
+    if (comptime is_freestanding or builtin.single_threaded) return error.SkipZigTest;
+    const Ctx = struct {
+        lock: ReadMostlyLock = .{},
+        a: u64 = 0,
+        b: u64 = 0,
+        bad: std.atomic.Value(u32) = .init(0),
+        fn run(self: *@This(), slot: usize) void {
+            var i: usize = 0;
+            while (i < 20000) : (i += 1) {
+                if (i % 8 == 0) {
+                    self.lock.lockWrite();
+                    self.a += 1;
+                    self.b += 1;
+                    self.lock.unlockWrite();
+                } else {
+                    self.lock.lockRead(slot);
+                    if (@as(*volatile u64, &self.a).* != @as(*volatile u64, &self.b).*) _ = self.bad.fetchAdd(1, .monotonic);
+                    self.lock.unlockRead(slot);
+                }
+            }
+        }
+    };
+    var ctx: Ctx = .{};
+    var ts: [4]std.Thread = undefined;
+    for (&ts, 0..) |*t, k| t.* = try std.Thread.spawn(.{}, Ctx.run, .{ &ctx, k + 1 });
+    for (ts) |t| t.join();
+    try std.testing.expectEqual(@as(u32, 0), ctx.bad.load(.monotonic));
+    try std.testing.expectEqual(@as(u64, 4 * 2500), ctx.a);
+    try std.testing.expectEqual(@as(u64, ctx.a), ctx.b);
+}

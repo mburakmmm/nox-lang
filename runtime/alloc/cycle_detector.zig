@@ -385,10 +385,33 @@ pub export fn nox_cycle_possible_root(rt: ?*anyopaque, p: ?*anyopaque) void {
     // Hızlı yol (kilitsiz): zaten tamponda VE mor — yapılacak bir şey yok.
     // Aynı nesne kısa aralıklarla tekrar tekrar bırakılırken (ör. yerel alias'ların
     // kapsam sonu release'i) global kilit + dizi eklemesi tamamen atlanır.
-    {
-        const w0 = hdrLoad(hdrWord(ptr));
-        if (w0 & BUFFERED_BIT != 0 and (w0 & COLOR_MASK) == (@as(u64, @intFromEnum(Color.purple)) << COLOR_SHIFT)) return;
+    const w0 = hdrLoad(hdrWord(ptr));
+    if (w0 & BUFFERED_BIT != 0 and (w0 & COLOR_MASK) == (@as(u64, @intFromEnum(Color.purple)) << COLOR_SHIFT)) return;
+    // R4 (v2.2.206): tek iş parçacıklı rt'de (havuz hiç etkinleşmedi, kilit gerekmez) yeni kök, kapasite hazırken ve ne sıkıştırma
+    // ne toplama eşiği tetiklenecekken satır içi kaydedilir — yavaş yol (kilit, `getGc`, sıkıştırma, eşik/STW) çağrılmaz.
+    // Koşullar yavaş yolun aynı durumdaki davranışıyla birebir aynıdır (aynı yuva, aynı bitler, aynı sayaçlar).
+    if (comptime !wasm_hdr) {
+        if (w0 & BUFFERED_BIT == 0 and !state.pool_ever_active.load(.monotonic)) {
+            if (state.cycle_gc) |gp| {
+                const gc: *CycleGc = @ptrCast(@alignCast(gp));
+                const idx = gc.roots.items.len;
+                if (idx < gc.roots.capacity and idx <= MAX_ROOT_IDX and
+                    !(idx >= COMPACT_MIN_LEN and idx >= 4 * gc.live_roots) and
+                    gc.possible_roots_since_collect + 1 < gc.collect_threshold and !state.gc_pressure.load(.monotonic))
+                {
+                    gc.roots.appendAssumeCapacity(ptr);
+                    gc.live_roots += 1;
+                    hdrOr(hdrWord(ptr), BUFFERED_BIT | (@as(u64, @intFromEnum(Color.purple)) << COLOR_SHIFT) | ((@as(u64, @intCast(idx)) << IDX_SHIFT) & IDX_MASK));
+                    gc.possible_roots_since_collect += 1;
+                    return;
+                }
+            }
+        }
     }
+    possibleRootSlow(rt, state, ptr);
+}
+
+noinline fn possibleRootSlow(rt: ?*anyopaque, state: *asap.RuntimeState, ptr: *anyopaque) void {
     const locked = gcLockIfShared(state);
     defer gcUnlockIfShared(state, locked);
     const gc = getGc(state);
@@ -490,7 +513,9 @@ pub export fn nox_cycle_forget(rt: ?*anyopaque, p: ?*anyopaque) void {
     const gc: *CycleGc = @ptrCast(@alignCast(gc_ptr));
     const idx: usize = @intCast((hdrWord(ptr).* & IDX_MASK) >> IDX_SHIFT);
     if (idx < gc.roots.items.len and gc.roots.items[idx] == ptr) {
-        gc.roots.items[idx] = null;
+        // R4 (v2.2.206): son eklenen kök (kısa ömürlü nesnelerde tipik: kaydedilip hemen serbest bırakılır) diziden çıkarılır — tombstone
+        // birikmez, dizi büyümez, sıkıştırma tetiklenmez. Diğer yuvalar tombstone olur (başka köklerin indeksleri değişmez).
+        if (idx + 1 == gc.roots.items.len) gc.roots.items.len -= 1 else gc.roots.items[idx] = null;
         if (gc.live_roots > 0) gc.live_roots -= 1;
         // Toplama baskısı da düşer: serbest bırakılan kök artık toplanacak bir aday değil (aksi halde hep canlı-olmayan kayıtlar eşiği tetikler ve verimsiz toplamalar eşiği katlar).
         if (gc.possible_roots_since_collect > 0) gc.possible_roots_since_collect -= 1;
@@ -1188,13 +1213,26 @@ test "v1.142.14: başlık bayrakları — possible_root tamponlar, tekrar çağr
     // Son referans: bayraklı olsa BİLE sıfır testi doğru (1 döndürür).
     try testing.expectEqual(@as(i32, 1), arc.nox_rc_predecrement(a));
 
-    // forget: kök yuvası tombstone'lanır, bayraklar temizlenir; collect serbest
+    // İkinci kök (`b`) `a`dan SONRA kaydedilir: `a` artık son yuvada değil.
+    const b = newFakeObject(rt);
+    arc.nox_rc_retain(b);
+    nox_cycle_possible_root(rt, b);
+    try testing.expectEqual(@as(usize, 2), getGc(state).roots.items.len);
+
+    // forget (ortadaki yuva): kök yuvası tombstone'lanır, bayraklar temizlenir; collect serbest
     // bırakılmış (burada: bırakılacak) nesneye DOKUNMAZ.
     nox_cycle_forget(rt, a);
     try testing.expect(!isBuffered(a));
     try testing.expectEqual(@as(?*anyopaque, null), getGc(state).roots.items[0]);
+    // R4 (v2.2.206): forget (son yuva): tombstone yerine diziden çıkarılır.
+    try testing.expectEqual(@as(i32, 0), arc.nox_rc_predecrement(b));
+    try testing.expectEqual(@as(i32, 1), arc.nox_rc_predecrement(b));
+    nox_cycle_forget(rt, b);
+    try testing.expect(!isBuffered(b));
+    try testing.expectEqual(@as(usize, 1), getGc(state).roots.items.len);
     nox_cycle_collect(rt);
     arc.nox_rc_free_payload(rt, a, FAKE_PAYLOAD_SIZE);
+    arc.nox_rc_free_payload(rt, b, FAKE_PAYLOAD_SIZE);
 
     try deinitRuntimeExpectNoLeak(rt);
 }

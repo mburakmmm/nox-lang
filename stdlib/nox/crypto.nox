@@ -190,6 +190,8 @@ def scrypt_verify(hash: str, password: str) -> bool:
 # `aad`: şifrelenmeyen ama kimliği doğrulanan ek veri (boş olabilir).
 extern def nox_crypto_aead_raw(seal: int, alg: int, key_hex: str, nonce_hex: str, data: str, aad: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_crypto_aead_status_raw() -> int from "zig-out/lib/noxrt.o"
+# R6 (v2.2.206): bayt yolu `list[u8]` (Buffer._data) ile doğrudan; onaltılık kodlama ve bayt başına Nox döngüsü yok.
+extern def nox_crypto_aead_buf_raw(seal: int, alg: int, key: list[u8], nonce: list[u8], data: list[u8], aad: list[u8], out: list[u8]) -> None from "zig-out/lib/noxrt.o" with_rt
 
 def _aead_alg(algorithm: str) -> int:
     if algorithm == "chacha20-poly1305":
@@ -251,11 +253,13 @@ def _hex_buf(h: str) -> Buffer:
     return out
 
 def aead_seal_bytes(key: Buffer, nonce: Buffer, plaintext: Buffer, aad: Buffer, algorithm: str = "chacha20-poly1305") -> Buffer:
-    out: str = nox_crypto_aead_raw(3, _aead_alg(algorithm), _buf_hex(key), _buf_hex(nonce), _buf_hex(plaintext), _buf_hex(aad))
+    out: Buffer = Buffer(0)
+    nox_crypto_aead_buf_raw(1, _aead_alg(algorithm), key._data, nonce._data, plaintext._data, aad._data, out._data)
     _aead_check(nox_crypto_aead_status_raw(), "aead_seal_bytes")
-    return _hex_buf(out)
+    return out
 
 def aead_open_bytes(key: Buffer, nonce: Buffer, sealed: Buffer, aad: Buffer, algorithm: str = "chacha20-poly1305") -> Buffer:
-    out: str = nox_crypto_aead_raw(2, _aead_alg(algorithm), _buf_hex(key), _buf_hex(nonce), _buf_hex(sealed), _buf_hex(aad))
+    out: Buffer = Buffer(0)
+    nox_crypto_aead_buf_raw(0, _aead_alg(algorithm), key._data, nonce._data, sealed._data, aad._data, out._data)
     _aead_check(nox_crypto_aead_status_raw(), "aead_open_bytes")
-    return _hex_buf(out)
+    return out

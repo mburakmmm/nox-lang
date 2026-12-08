@@ -17,25 +17,40 @@ const list_sort = @import("list_sort.zig");
 const dispatch_registry = @import("../alloc/dispatch_registry.zig");
 const abi_ptr = @import("../abi_ptr.zig");
 const abi_layout = @import("abi_layout");
-const SpinLock = @import("../async_rt/spinlock.zig").SpinLock;
-
+const ReadMostlyLock = @import("../async_rt/spinlock.zig").ReadMostlyLock;
 
 pub const Cell = struct {
     /// Sahip olunan liste bloğu (refcount 1).
     block: [*]u8,
     shared: bool,
-    _pad: [64]u8 = undefined,
-    lock: SpinLock = .{},
+    /// R3 (v2.2.206): dağıtık okuyucu kilidi — okumalar (`len`, `get`, `snapshot`) eşzamanlı, değiştiren işlemler dışlayıcı (hücre yalnız paylaşılan global'ler için ayrılır).
+    lock: ReadMostlyLock = .{},
 };
 
+/// Değiştiren işlemler (yazma kilidi).
 inline fn lockCell(c: *Cell) bool {
     if (!c.shared) return false;
-    c.lock.lockBackoff();
+    c.lock.lockWrite();
     return true;
 }
 
 inline fn unlockCell(c: *Cell, held: bool) void {
-    if (held) c.lock.unlock();
+    if (held) c.lock.unlockWrite();
+}
+
+/// Salt okuyan işlemler (okuyucu kilidi; işçi yuvası başına ayrı sayaç).
+/// Dönüş: kilit alınmadıysa `NO_READ_LOCK`, aksi halde işçi yuvası (TLS bir kez okunur).
+const NO_READ_LOCK: usize = std.math.maxInt(usize);
+
+inline fn lockCellRead(c: *Cell) usize {
+    if (!c.shared) return NO_READ_LOCK;
+    const ws = asap.currentWorkerSlot();
+    c.lock.lockRead(ws);
+    return ws;
+}
+
+inline fn unlockCellRead(c: *Cell, tok: usize) void {
+    if (tok != NO_READ_LOCK) c.lock.unlockRead(tok);
 }
 
 inline fn hdrLen(b: [*]u8) i64 {
@@ -127,8 +142,8 @@ pub export fn nox_slist_free(rt: ?*anyopaque, cp: ?*anyopaque, kind: i32, esz: i
 
 pub export fn nox_slist_len(cp: ?*anyopaque) i64 {
     const c: *Cell = @ptrCast(@alignCast(cp orelse return 0));
-    const held = lockCell(c);
-    defer unlockCell(c, held);
+    const held = lockCellRead(c);
+    defer unlockCellRead(c, held);
     return hdrLen(c.block);
 }
 
@@ -138,8 +153,8 @@ pub export fn nox_slist_get(cp: ?*anyopaque, i: i64, esz: i64, kind: i32, ok: *i
         ok.* = 0;
         return 0;
     }));
-    const held = lockCell(c);
-    defer unlockCell(c, held);
+    const held = lockCellRead(c);
+    defer unlockCellRead(c, held);
     const n = hdrLen(c.block);
     const idx = if (i < 0) i + n else i;
     if (idx < 0 or idx >= n) {
@@ -231,8 +246,8 @@ pub export fn nox_slist_sort(cp: ?*anyopaque, mode: i32) void {
 /// Salt-okunur toplu kullanımlar için: listenin O ANKİ içeriğinin bağımsız bir kopyası (`str` elemanlar retain edilir; çağırana ait taze liste).
 pub export fn nox_slist_snapshot(rt: ?*anyopaque, cp: ?*anyopaque, esz: i64, kind: i32) ?*anyopaque {
     const c: *Cell = @ptrCast(@alignCast(cp orelse return null));
-    const held = lockCell(c);
-    defer unlockCell(c, held);
+    const held = lockCellRead(c);
+    defer unlockCellRead(c, held);
     return list_ops.nox_list_copy(rt, c.block, esz, kind);
 }
 

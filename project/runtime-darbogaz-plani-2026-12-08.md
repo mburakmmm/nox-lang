@@ -43,7 +43,24 @@ Her madde: ölç (süit vakası + kök neden profili) → düzelt (Zig runtime/s
   - Süitin soğuk tek koşusunda 77 → 71 ms. Kalan fark ilk turdaki yığın sayfası maliyeti: Apple Silicon'da sayfa 16 KB, bloke olan her fiber en az bir sayfaya dokunuyor; 50k fiberde 849 MB tepe RSS.
   - **R1b `[K]` (kullanıcıya sorulacak):** Küçük ya da büyüyebilen fiber yığınları (Go 2 KB). Bellek modeli/ABI kararıdır; bu planda yapılmaz.
 
-Öncelik (kalan): R9 → R6 → R7 → R4 → R8 → R3 (tasarım sorusu).
+**Kapandı (v2.2.206, toplu runtime sürümü; süit ölçümü ReleaseFast, LLVM / QBE ms):**
+- **R6 (`nox.crypto` AEAD bytes):** `aead_seal_bytes`/`aead_open_bytes` artık hex'e dönüştürmüyor: yeni `nox_crypto_aead_buf_raw` anahtar/nonce/veri/aad'i doğrudan `list[u8]` olarak alıp sonucu çıkış listesine yazıyor; geçici bellek `stackFallback(4096)`. `crypto_aead_bytes_5k` 66,9 → 4,0; hex yolu 33,0 → 5,0.
+- **R7 (`nox.bigint`):** (1) `|a| < |b|` ve işaretler aynıysa (ya da `a == 0`) taban bölüm 0, kalan `a` (arena/`Managed` yok); (2) büyüklüğü ≤ 256 bayt değerlerde bayt düzeyi toplama/çıkarma. `bigint_mul_add_50k` 5,9 → 2,0 / 5,8 → 2,1 (Python 1,87). `factorial`/`pow_mod` değişmedi.
+- **R4 (döngü-yetenekli kayıt):** tek iş parçacıklı rt'de `nox_cycle_possible_root` kilitsiz satır içi hızlı yol (kapasite hazır, sıkıştırma/eşik tetiklenmiyorsa; yavaş yolla aynı bitler ve sayaçlar), `nox_cycle_forget` son yuvadaki kökü tombstone yerine diziden çıkarıyor. `arc_tax_cyclic_capable_obj_2m` 17,0 → 12,5 / 18,0 → 13,8 (döngüsüz 5,5). Kalan fark alias'ın retain/release çifti → §3.
+- **R3 (M:N paylaşılan okuma; kullanıcı kararı: RW kilit):** paylaşılan `dict`/`list` global'lerinde dağıtık okuyucu kilidi (`spinlock.zig` `ReadMostlyLock`: işçi yuvası başına kendi önbellek satırında sayaç, yazıcı bayrak + boşalma beklemesi). Profil asıl çekişmeyi gösterdi: okumalar paylaşılan sözlükte `last_idx` önbelleğini yazıyordu (kilit tamamen kaldırılınca bile w10 ölçeklenmiyordu). Paylaşılan sözlükte `last_idx` artık okumada yazılmaz; yerine yuva başına, tam doğrulanan arama ipucu (`contains`+`get` çifti). Sonuç:
+
+  | Vaka | w1 | w2 | w4 | w8 | w10 |
+  |---|---|---|---|---|---|
+  | `mn_shared_dict_read` | 213,8 → 279,3 | 215,6 → 146,1 | 220,0 → 74,3 | 282,0 → 102,9 | 311,8 → 90,4 |
+  | `mn_shared_list_obj` | 82,7 → 95,8 | 98,5 → 80,2 | 131,8 → 65,9 | 248,4 → 159,5 | 269,5 → 153,8 |
+  | `mn_shared_dict_write` | 18,0 → 22,5 | 19,5 → 22,6 | 19,3 → 23,1 | 21,6 → 24,4 | 21,1 → 24,5 |
+
+  **Bilinen bedel:** tek okuyucuda (w1) okuma başına ~3 ns (TLS yuva okuması + iki atomik RMW; eskiden bir CAS + store), yazmada ~2 ns. Kazanç iki ve üzeri eşzamanlı okuyucuda. list_obj w8/w10'da kalan çekişme paylaşılan nesnelerin atomik ARC sayaçları (ARC'nin doğası; ödünç referans elemesi §3).
+- **R8 → §3:** `bytes_buffer_ops_2m` sıcak yolunda runtime çağrısı yalnız `nox_exception_pending` (tek yük); maliyet her çağrı sonrası harici kontrol çağrısı ve satır içine alınmayan `Span.get`/`Buffer.get`/`Buffer.set`.
+- **R9 → §3:** `nox_str_concat` yerinde büyütme zaten var; kalan codegen.
+- **R1b:** tasarım belgesi `project/fiber-yigin-tasarimi-2026-12-08.md` (kullanıcı kararı; kod yok).
+
+Plan kapandı (runtime tarafı). Kod üreteci maddeleri §3'te, ayrı sürümde.
 
 ## 3. Kod üreteci maddeleri (selfhost hız fazına devredildi)
 
@@ -56,6 +73,10 @@ Aynı rapordan, bu planın DIŞINDA. Nox codegen varsayılan olduğu için (Aşa
 - `** 0.5` → `pow` (`nbody_500k` 5,3×).
 - LLVM < QBE anomalisi: `inv_phase3_intersect_5k` LLVM 106,8 vs QBE 46,5.
 - `linked_list_churn` 3,8×, `macro_log_aggregator_100k` 4,7× (profil sonrası runtime/codegen ayrımı).
+- (R8) Çağrı sonrası `nox_exception_pending` harici çağrısını satır içi bayrak okumasına çevirmek; küçük stdlib yöntemlerini (`Buffer.get/set`, `Span.get`) satır içine almak: `bytes_buffer_ops_2m` LLVM 5,49 / QBE 9,95 vs C 1,01.
+- (R9) `str +` birleştirme: `str_concat_plus_1m` LLVM 3,53 vs C 0,30.
+- (R4) Aynı kapsamdaki yerel takma adın (`b = a`) retain/release çiftini elemek: döngü-yetenekli sınıflarda her bırakma `nox_cycle_possible_root` kaydı doğurur (`arc_tax_cyclic_capable_obj_2m` 12,5 vs döngüsüz 5,5).
+- (R3) `d[k]` okumasının `nox_dict_contains` + `nox_dict_get` çift çağrısını tek çağrıya indirmek (paylaşılan sözlükte iki kilit turu).
 
 ## 4. Kapılar
 
