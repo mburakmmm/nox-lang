@@ -1643,6 +1643,9 @@ comptime {
         std.debug.assert(@offsetOf(Dict, "entries") == abi_layout.DICT_ENTRIES_OFF);
         std.debug.assert(@offsetOf(Dict, "last_idx") == abi_layout.DICT_LAST_IDX_OFF);
         std.debug.assert(@offsetOf(Dict, "shared") == abi_layout.DICT_SHARED_OFF);
+        std.debug.assert(@offsetOf(Dict, "index") + @offsetOf(IndexTable, "slots") == abi_layout.DICT_INDEX_SLOTS_OFF);
+        std.debug.assert(@offsetOf(Dict, "index_built") == abi_layout.DICT_INDEX_BUILT_OFF);
+        std.debug.assert(@sizeOf(bool) == 1);
         std.debug.assert(@sizeOf(Entry) == abi_layout.DICT_ENTRY_SIZE);
         std.debug.assert(@offsetOf(Entry, "key") == 0);
         std.debug.assert(@offsetOf(Entry, "value") == abi_layout.DICT_ENTRY_VALUE_OFF);

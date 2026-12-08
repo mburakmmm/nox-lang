@@ -1,0 +1,50 @@
+# C5 (codegen darboğaz planı): `int` anahtarlı sözlükte `d[k]`/`k in d`/`.get` son-arama önbelleği ıskasında Nox kod üreteci indeks
+# tablosunu satır içi yoklar. Küçük (indekssiz) ve büyük sözlük, ıska (KeyError), silme sonrası (DELETED slot), negatif/büyük anahtar,
+# yeniden atama ve sınıf değerli sözlük aynı sonucu vermeli.
+
+class Obj:
+    x: int
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+small: dict[int, int] = {1: 10, 2: 20, 3: 30}
+print(small[2], 2 in small, 5 in small, small.get(3, -1), small.get(9, -1))
+
+big: dict[int, int] = {}
+for i in range(5000):
+    big[i * 7919 - 1000000] = i
+acc: int = 0
+for i in range(5000):
+    acc += big[i * 7919 - 1000000]
+print(acc)
+miss: int = 0
+for i in range(2000):
+    if (i * 13) in big:
+        miss += 1
+print(miss)
+
+for i in range(0, 5000, 3):
+    big.pop(i * 7919 - 1000000)
+alive: int = 0
+for i in range(5000):
+    if (i * 7919 - 1000000) in big:
+        alive += big[i * 7919 - 1000000]
+print(alive, len(big))
+
+big[-1000000] = 42
+print(big[-1000000], big.get(-1000000 + 7919, -1))
+big[9223372036854775807] = 7
+big[-9223372036854775807] = 8
+print(big[9223372036854775807] + big[-9223372036854775807])
+
+objs: dict[int, Obj] = {k: Obj(k * 2) for k in range(1024)}
+s: int = 0
+for i in range(100000):
+    got: Obj = objs[(i * 31) & 1023]
+    s = (s + got.x) & 1073741823
+print(s)
+
+try:
+    print(big[123456789])
+except KeyError as e:
+    print("KeyError", e)

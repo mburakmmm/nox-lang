@@ -273,5 +273,9 @@ pub const RT_HOT_LINE_BACK: usize = 56;
 pub const DICT_ENTRIES_OFF: usize = 0;
 pub const DICT_LAST_IDX_OFF: usize = 56;
 pub const DICT_SHARED_OFF: usize = 106;
+/// C5 (v2.2.207): `int` anahtarlı `d[k]`/`k in d` için Nox kod üreteci indeks tablosunu satır içi yoklar (yalnız paylaşılmayan, indeksi kurulmuş sözlük):
+/// `index.slots` dilimi (işaretçi @DICT_INDEX_SLOTS_OFF, uzunluk @+8; slot = `etiket << 32 | indeks + 1`) ve `index_built` baytı.
+pub const DICT_INDEX_SLOTS_OFF: usize = 24;
+pub const DICT_INDEX_BUILT_OFF: usize = 105;
 pub const DICT_ENTRY_SIZE: usize = 16;
 pub const DICT_ENTRY_VALUE_OFF: usize = 8;

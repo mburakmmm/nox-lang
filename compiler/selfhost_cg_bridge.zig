@@ -34,6 +34,7 @@ pub fn optFlags(opts: frontend.EmitOptions) i64 {
     if (opts.lib_split) f |= 4;
     if (opts.host_abi != null) f |= 8;
     if (opts.llvm_triple.len > 0) f |= 16;
+    if (opts.nox_parity) f |= 32;
     return f;
 }
 

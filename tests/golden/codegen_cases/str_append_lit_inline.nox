@@ -1,0 +1,51 @@
+# C4 (codegen darboğaz planı): `s = s + "lit"` kısa ASCII değişmezde Nox kod üreteci büyük tek-sahipli bloğa satır içi ekler.
+# Küçük/büyük dize, takma adlı (paylaşılan) dize, ASCII olmayan dize, çok parçalı ekleme, boş değişmez aynı sonucu vermeli.
+
+def grow(n: int) -> str:
+    s: str = ""
+    i: int = 0
+    while i < n:
+        s = s + "a"
+        i = i + 1
+    return s
+
+def multi(n: int) -> str:
+    s: str = "x"
+    i: int = 0
+    while i < n:
+        s = s + "bc" + "d" + ""
+        i = i + 1
+    return s
+
+def aliased(n: int) -> int:
+    s: str = grow(20000)
+    keep: list[str] = []
+    i: int = 0
+    while i < n:
+        t: str = s
+        keep.append(t)
+        s = s + "z"
+        i = i + 1
+    total: int = 0
+    for k in keep:
+        total += len(k)
+    return total + len(s)
+
+def non_ascii(n: int) -> str:
+    s: str = grow(10000) + "ş"
+    i: int = 0
+    while i < n:
+        s = s + "q"
+        i = i + 1
+    return s
+
+g: str = grow(100000)
+print(len(g), g[0], g[99999], g.count("a"))
+m: str = multi(5000)
+print(len(m), m[0:9], m[len(m) - 4:len(m)])
+print(aliased(50))
+na: str = non_ascii(3000)
+print(len(na), na[10000], na[len(na) - 1])
+e: str = grow(3)
+e = e + ""
+print(e, len(e))

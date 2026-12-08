@@ -1,0 +1,59 @@
+# C2 (codegen darboğaz planı): `for ch in s` ASCII dizede karakter listesi kurmadan bayt yürür; ASCII olmayan
+# dize, boş dize, gövdede yeniden atanan dize, geçici dize, break/continue ve `ch` saklama aynı sonucu vermeli.
+
+def count_a(s: str) -> int:
+    n: int = 0
+    for ch in s:
+        if ch == "a":
+            n += 1
+    return n
+
+def collect(s: str) -> list[str]:
+    out: list[str] = []
+    for ch in s:
+        if ch == " ":
+            continue
+        if ch == "!":
+            break
+        out.append(ch)
+    return out
+
+def rebind(s: str) -> str:
+    acc: str = ""
+    t: str = s
+    for ch in t:
+        t = "zz"
+        acc = acc + ch
+    return acc + "|" + t
+
+def make(n: int) -> str:
+    r: str = ""
+    for i in range(n):
+        r = r + "ab"
+    return r
+
+def first_upper(s: str) -> str:
+    for ch in s:
+        if ch >= "A" and ch <= "Z":
+            return ch
+    return "-"
+
+print(count_a("banana"))
+print(count_a("bänänä a"))
+print(count_a(""))
+print(collect("a b c!d e"))
+print(collect("çağ ış!x"))
+print(rebind("hey"))
+print(rebind("şey"))
+print(count_a(make(1000)))
+total: int = 0
+for ch in make(3):
+    total += len(ch)
+print(total)
+print(first_upper("abcDef"))
+print(first_upper("abc"))
+k: int = 0
+for ch in "xyz":
+    for ch2 in "ab":
+        k += 1
+print(k)

@@ -375,6 +375,9 @@ class Cg:
     # 4.10a: `-g` (`debug_info`) ve `dbgfile` yolu.
     dbg: bool
     dbg_path: str
+    # Kod üreteci darboğaz planı (2026-12-08, karar b): bayrak biti 32 — Nox'a özgü iyileştirmeler kapalı, IR Zig ile bayt-birebir.
+    # `cg-diff` her zaman, `build`/`run` `NOX_CG_PARITY=1` ile kurar. Her iyileştirme `not cg.parity` altında uygulanır.
+    parity: bool
     # 4.10b: `--target` LLVM üçlüsü (boş = yerel).
     triple: str
     rn_end: int
@@ -715,6 +718,7 @@ class Cg:
         self.hx = []
         self.dbg = False
         self.dbg_path = ""
+        self.parity = False
         self.triple = ""
         self.rn_end = 0
         self.defer_dl = ""
@@ -4067,6 +4071,80 @@ def collect_for_list_locals(cg: Cg, f: int) -> None:
     cg.lv_param[k] = True
     cg.lv_loop[k] = True
     lv_add(cg, "$idx_" + vn, QT_L, HK_NONE)
+    if for_str_chars_arg(cg, f) >= 0:
+        lv_add(cg, "$fstr_" + str(f), QT_L, HK_STR)
+        lv_add(cg, "$flen_" + str(f), QT_L, HK_NONE)
+
+# C2 (codegen darboğaz planı, parite dışı): `for ch in s` (denetleyici yeniden yazımı `for ch in __nox_str_chars(s)`) — ASCII dizede
+# karakter listesi KURULMAZ; döngü baytları yürür ve `ch`yi sabitlenmiş `nox_ascii_chars` tablosundan alır (liste yolunun koyacağı AYNI
+# işaretçiler). Dize sahipli gizli `$fstr_<düğüm>` yerelinde döngü boyunca canlı tutulur (gövde `s`yi yeniden atasa da); ASCII değilse
+# eski liste yolu. Dönüş: dize argümanı düğümü (-1 = uygun değil).
+def for_str_chars_arg(cg: Cg, f: int) -> int:
+    if cg.parity or cg.conc or cg.sg_locks:
+        return -1
+    a: Ast = cg.a
+    hs: int = a.n[f + {{O:ForStmt.hoist}}]
+    if hs == {{NONE}} or hs < 0:
+        return -1
+    it: int = a.n[f + {{O:ForStmt.iterable}}]
+    if a.n[it] != {{T:Expr.call}} or expr_rewritten(cg.ck, it):
+        return -1
+    c: int = a.n[it + 1]
+    callee: int = a.n[c + {{O:Call.callee}}]
+    if a.n[callee] != {{T:Expr.identifier}} or ast_name(cg, callee, 1) != "__nox_str_chars":
+        return -1
+    if a.n[c + {{O:Call.eval_order}}] != {{NONE}}:
+        return -1
+    args: int = sl_at(a, c, {{O:Call.args}})
+    if pky(args) != 1:
+        return -1
+    ae: int = stmt_at(a, args, 0)
+    if a.n[ae] == {{T:Expr.kwarg}}:
+        return -1
+    return ae
+
+# C2 hoist: dize sahipli yerele alınır; ASCII ise liste yuvası 0 (döngü bayrağı) + bayt uzunluğu, değilse `nox_str_chars` listesi + uzunluğu.
+def gen_for_str_chars_hoist(cg: Cg, f: int, ae: int, hl: int) -> None:
+    fi: int = lv_find(cg, "$fstr_" + str(f))
+    ni: int = lv_find(cg, "$flen_" + str(f))
+    sv: Val = retain_if_aliasing(cg, ae, gen_expr(cg, ae))
+    ll_esc(cg, sv)
+    release_local_slot(cg, fi)
+    store_l(cg, sv.text, cg.lv_slot[fi])
+    mc_invalidate_slot(cg, cg.lv_slot[fi])
+    release_local_slot(cg, hl)
+    mc_invalidate_slot(cg, cg.lv_slot[hl])
+    chk: str = new_label(cg, "forstr_chk")
+    asl: str = new_label(cg, "forstr_ascii")
+    lsl: str = new_label(cg, "forstr_list")
+    dnl: str = new_label(cg, "forstr_done")
+    isn: str = new_temp(cg)
+    op2imm(cg, isn, QT_W, "ceql", sv.text, 0)
+    jnz(cg, isn, lsl, chk)
+    label(cg, chk)
+    asc: str = new_temp(cg)
+    call(cg, asc, QT_L, "$nox_str_is_ascii", [QT_L], [sv.text])
+    isa: str = new_temp(cg)
+    op2imm(cg, isa, QT_W, "cnel", asc, 0)
+    jnz(cg, isa, asl, lsl)
+    label(cg, asl)
+    ha: str = new_temp(cg)
+    op2imm(cg, ha, QT_L, "sub", sv.text, 8)
+    hdr: str = new_temp(cg)
+    load_l(cg, hdr, ha)
+    msk: str = new_temp(cg)
+    op2imm(cg, msk, QT_L, "and", hdr, 4503599627370495)
+    store_l(cg, msk, cg.lv_slot[ni])
+    jmp(cg, dnl)
+    label(cg, lsl)
+    lr: str = new_temp(cg)
+    call(cg, lr, QT_L, "$nox_str_chars", [QT_L, QT_L], ["%rt", sv.text])
+    store_l(cg, lr, cg.lv_slot[hl])
+    ln: str = new_temp(cg)
+    load_list_len(cg, ln, lr)
+    store_l(cg, ln, cg.lv_slot[ni])
+    jmp(cg, dnl)
+    label(cg, dnl)
 
 # `unifyLoopVarLocals`: aynı adda döngü-değişkeni-olmayan kayıt varsa döngü değişkeni sahipli olur.
 def unify_loop_var_locals(cg: Cg) -> None:
@@ -4086,17 +4164,22 @@ def gen_for_list(cg: Cg, f: int) -> None:
     it: int = a.n[f + {{O:ForStmt.iterable}}]
     hs: int = a.n[f + {{O:ForStmt.hoist}}]
     lname: str = ""
+    fsa: int = -1
     if hs != {{NONE}} and hs >= 0:
         lname = ast_name(cg, hs, {{O:ForHoist.name}})
         # Zig sentetik `var_decl` deyimini `genStmts`ten geçirir (`-g`: geçerli satırla ikinci `dbgloc`).
         if cg.dbg and cg.raise_line > 0:
             w(cg, "    dbgloc " + str(cg.raise_line) + "\n")
         hl: int = lv_find(cg, lname)
-        hv: Val = convert(cg, retain_if_aliasing(cg, it, gen_expr_for_local(cg, it, hl)), cg.lv_qt[hl])
-        if is_heap_managed(cg.lv_heap[hl]) and not cg.lv_stk[hl] and cg.lv_ga[hl] == "":
-            release_local_slot(cg, hl)
-        store(cg, cg.lv_qt[hl], hv.text, cg.lv_slot[hl])
-        mc_invalidate_slot(cg, cg.lv_slot[hl])
+        fsa = for_str_chars_arg(cg, f)
+        if fsa >= 0:
+            gen_for_str_chars_hoist(cg, f, fsa, hl)
+        else:
+            hv: Val = convert(cg, retain_if_aliasing(cg, it, gen_expr_for_local(cg, it, hl)), cg.lv_qt[hl])
+            if is_heap_managed(cg.lv_heap[hl]) and not cg.lv_stk[hl] and cg.lv_ga[hl] == "":
+                release_local_slot(cg, hl)
+            store(cg, cg.lv_qt[hl], hv.text, cg.lv_slot[hl])
+            mc_invalidate_slot(cg, cg.lv_slot[hl])
     elif a.n[it] == {{T:Expr.identifier}}:
         lname = ast_name(cg, it, 1)
     else:
@@ -4122,7 +4205,13 @@ def gen_for_list(cg: Cg, f: int) -> None:
     lp: str = new_temp(cg)
     load_l(cg, lp, cg.lv_slot[lsi])
     lt: str = new_temp(cg)
-    load_list_len(cg, lt, lp)
+    fsp: str = ""
+    if fsa >= 0:
+        load_l(cg, lt, cg.lv_slot[lv_find(cg, "$flen_" + str(f))])
+        fsp = new_temp(cg)
+        load_l(cg, fsp, cg.lv_slot[lv_find(cg, "$fstr_" + str(f))])
+    else:
+        load_list_len(cg, lt, lp)
     # Tur E: yığın elemanlı paylaşılan liste — her yinelemede blok kilidi altında uzunluk yeniden doğrulanır, eleman sahipli yüklenir.
     itl: bool = list_heap_elems(cg, val_of_ti(lp, lst))
     cl: str = new_label(cg, "forlist_cond")
@@ -4160,13 +4249,51 @@ def gen_for_list(cg: Cg, f: int) -> None:
         emit_cond_unlock(cg, ifl, lp)
         jmp(cg, el)
         label(cg, gol)
-    bo: str = new_temp(cg)
-    emit_scaled_byte_offset(cg, bo, ic, qt_size(lst.elem_qt))
-    dt: str = emit_list_data(cg, lp)
-    ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
-    ev: str = new_temp(cg)
-    load_list_elem(cg, ev, lst.elem_qt, ad)
+    ev: str = ""
+    if fsa >= 0:
+        ev = new_temp(cg)
+        # C2: liste yuvası 0 → ASCII bayt yolu (`nox_ascii_chars[b].ch`), değilse karakter listesi elemanı.
+        fz: str = new_temp(cg)
+        op2imm(cg, fz, QT_W, "ceql", lp, 0)
+        fal: str = new_label(cg, "forstr_b")
+        fll: str = new_label(cg, "forstr_e")
+        fdl: str = new_label(cg, "forstr_ch")
+        jnz(cg, fz, fal, fll)
+        label(cg, fal)
+        fba: str = new_temp(cg)
+        op2(cg, fba, QT_L, "add", fsp, ic)
+        fbv: str = new_temp(cg)
+        load_narrow(cg, fbv, fba, "ub", False)
+        fbl: str = new_temp(cg)
+        op1(cg, fbl, QT_L, "extuw", fbv)
+        fto: str = new_temp(cg)
+        op2imm(cg, fto, QT_L, "mul", fbl, 24)
+        fta: str = new_temp(cg)
+        op2(cg, fta, QT_L, "add", "$nox_ascii_chars", fto)
+        fca: str = new_temp(cg)
+        op2imm(cg, fca, QT_L, "add", fta, ARC_HEADER_SIZE + STR_HEADER_SIZE)
+        fap: str = cg.cur_label
+        jmp(cg, fdl)
+        label(cg, fll)
+        fbo: str = new_temp(cg)
+        emit_scaled_byte_offset(cg, fbo, ic, qt_size(lst.elem_qt))
+        fdt: str = emit_list_data(cg, lp)
+        fad: str = new_temp(cg)
+        op2(cg, fad, QT_L, "add", fdt, fbo)
+        fle: str = new_temp(cg)
+        load_list_elem(cg, fle, lst.elem_qt, fad)
+        flp: str = cg.cur_label
+        jmp(cg, fdl)
+        label(cg, fdl)
+        phi(cg, ev, QT_L, fap, fca, flp, fle)
+    else:
+        bo: str = new_temp(cg)
+        emit_scaled_byte_offset(cg, bo, ic, qt_size(lst.elem_qt))
+        dt: str = emit_list_data(cg, lp)
+        ad: str = new_temp(cg)
+        op2(cg, ad, QT_L, "add", dt, bo)
+        ev = new_temp(cg)
+        load_list_elem(cg, ev, lst.elem_qt, ad)
     if not cg.lv_param[vi] and is_heap_managed(cg.lv_heap[vi]):
         release_local_slot(cg, vi)
         emit_inline_retain(cg, ev, cg.lv_heap[vi])
@@ -6446,6 +6573,8 @@ LIST_CAP_OFF: int = 8
 DICT_ENTRIES_OFF: int = 0
 DICT_LAST_IDX_OFF: int = 56
 DICT_SHARED_OFF: int = 106
+DICT_INDEX_SLOTS_OFF: int = 24
+DICT_INDEX_BUILT_OFF: int = 105
 DICT_ENTRY_VALUE_OFF: int = 8
 
 # `inlining.simpleLiteralListQtype` != null: tüm elemanlar aynı türden int/float/bool değişmezi.
@@ -6982,11 +7111,130 @@ def dict_contains(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
     label(cg, pr[0])
     jmp(cg, dn)
     label(cg, pr[1])
+    if not cg.parity and ks == "0":
+        sj: str = dict_contains_int_index(cg, obj, key)
+        sjv: str = cg.cur_label
+        jmp(cg, dn)
+        label(cg, dn)
+        phi(cg, dst, QT_W, pr[0], "1", sjv, sj)
+        return
     sv: str = new_temp(cg)
     call(cg, sv, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, ks, key])
     jmp(cg, dn)
     label(cg, dn)
     phi(cg, dst, QT_W, pr[0], "1", pr[1], sv)
+
+# C5 (codegen darboğaz planı, parite dışı): `int` anahtarlı sözlükte son-arama önbelleği ıskası — paylaşılmayan ve indeksi kurulmuş sözlükte
+# indeks tablosu (`IndexTable.find`: etiket = karmanın alt 32 biti, doğrusal yoklama, 0 = boş, `DELETED` = tümü 1) satır içi yoklanır; isabette
+# `last_idx` yazılır (runtime `findIndexSlow` ile aynı: ardından gelen değer okuması önbellekten isabet eder). Paylaşılan/küçük sözlükte
+# `nox_dict_contains`. Dönüş: `.w` sonuç (geçerli blokta tanımlı).
+def dict_contains_int_index(cg: Cg, obj: str, key: str) -> str:
+    cl: str = new_label(cg, "dixc_call")
+    c1: str = new_label(cg, "dixc_chk")
+    hl: str = new_label(cg, "dixc_hash")
+    lp: str = new_label(cg, "dixc_loop")
+    tg: str = new_label(cg, "dixc_tag")
+    kc: str = new_label(cg, "dixc_key")
+    nx: str = new_label(cg, "dixc_next")
+    hit: str = new_label(cg, "dixc_hit")
+    mis: str = new_label(cg, "dixc_miss")
+    fin: str = new_label(cg, "dixc_fin")
+    jn: str = new_label(cg, "dixc_join")
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "add", obj, DICT_SHARED_OFF)
+    sh: str = new_temp(cg)
+    load_narrow(cg, sh, sa, "ub", False)
+    jnz(cg, sh, cl, c1)
+    label(cg, c1)
+    ba: str = new_temp(cg)
+    op2imm(cg, ba, QT_L, "add", obj, DICT_INDEX_BUILT_OFF)
+    bt: str = new_temp(cg)
+    load_narrow(cg, bt, ba, "ub", False)
+    jnz(cg, bt, hl, cl)
+    label(cg, hl)
+    h: str = new_temp(cg)
+    emit_inline_int_hash(cg, h, key)
+    tag: str = new_temp(cg)
+    op2imm(cg, tag, QT_L, "and", h, 4294967295)
+    spa: str = new_temp(cg)
+    op2imm(cg, spa, QT_L, "add", obj, DICT_INDEX_SLOTS_OFF)
+    sp: str = new_temp(cg)
+    load_l(cg, sp, spa)
+    sna: str = new_temp(cg)
+    op2imm(cg, sna, QT_L, "add", obj, DICT_INDEX_SLOTS_OFF + 8)
+    sn: str = new_temp(cg)
+    load_l(cg, sn, sna)
+    msk: str = new_temp(cg)
+    op2imm(cg, msk, QT_L, "sub", sn, 1)
+    p0: str = new_temp(cg)
+    op2(cg, p0, QT_L, "and", tag, msk)
+    ea: str = new_temp(cg)
+    op2imm(cg, ea, QT_L, "add", obj, DICT_ENTRIES_OFF)
+    eb: str = new_temp(cg)
+    load_l(cg, eb, ea)
+    hb: str = cg.cur_label
+    jmp(cg, lp)
+    label(cg, lp)
+    pos: str = new_temp(cg)
+    p1: str = new_temp(cg)
+    p2: str = new_temp(cg)
+    phi(cg, pos, QT_L, hb, p0, nx, p2)
+    so: str = new_temp(cg)
+    op2imm(cg, so, QT_L, "shl", pos, 3)
+    sad: str = new_temp(cg)
+    op2(cg, sad, QT_L, "add", sp, so)
+    s: str = new_temp(cg)
+    load_l(cg, s, sad)
+    ez: str = new_temp(cg)
+    op2imm(cg, ez, QT_W, "ceql", s, 0)
+    jnz(cg, ez, mis, tg)
+    label(cg, tg)
+    st: str = new_temp(cg)
+    op2imm(cg, st, QT_L, "shr", s, 32)
+    teq: str = new_temp(cg)
+    op2(cg, teq, QT_W, "ceql", st, tag)
+    dl: str = new_temp(cg)
+    op2imm(cg, dl, QT_W, "cnel", s, -1)
+    both: str = new_temp(cg)
+    op2(cg, both, QT_W, "and", teq, dl)
+    jnz(cg, both, kc, nx)
+    label(cg, kc)
+    il: str = new_temp(cg)
+    op2imm(cg, il, QT_L, "and", s, 4294967295)
+    ix: str = new_temp(cg)
+    op2imm(cg, ix, QT_L, "sub", il, 1)
+    eo: str = new_temp(cg)
+    op2imm(cg, eo, QT_L, "shl", ix, 4)
+    ead: str = new_temp(cg)
+    op2(cg, ead, QT_L, "add", eb, eo)
+    ek: str = new_temp(cg)
+    load_l(cg, ek, ead)
+    keq: str = new_temp(cg)
+    op2(cg, keq, QT_W, "ceql", ek, key)
+    jnz(cg, keq, hit, nx)
+    label(cg, nx)
+    op2imm(cg, p1, QT_L, "add", pos, 1)
+    op2(cg, p2, QT_L, "and", p1, msk)
+    jmp(cg, lp)
+    label(cg, hit)
+    lia: str = new_temp(cg)
+    op2imm(cg, lia, QT_L, "add", obj, DICT_LAST_IDX_OFF)
+    store_l(cg, ix, lia)
+    jmp(cg, fin)
+    label(cg, mis)
+    jmp(cg, fin)
+    label(cg, fin)
+    fr: str = new_temp(cg)
+    phi(cg, fr, QT_W, hit, "1", mis, "0")
+    jmp(cg, jn)
+    label(cg, cl)
+    sv: str = new_temp(cg)
+    call(cg, sv, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj, "0", key])
+    jmp(cg, jn)
+    label(cg, jn)
+    r: str = new_temp(cg)
+    phi(cg, r, QT_W, fin, fr, cl, sv)
+    return r
 
 # `dict_inline.get` (`.l` yük).
 def dict_get_inline(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
@@ -9325,6 +9573,34 @@ def call_libm(cg: Cg, name: str, args: list[Val]) -> Val:
     call(cg, t, QT_D, "$" + name, qs, ts)
     return val_s(t, QT_D)
 
+# Kod üreteci darboğaz planı C1 (yalnız Nox, parite kipinde kapalı): `x ** 0.5` → `sqrt`, `pow(x, 0.5)` ile her girdide aynı sonuç (C99 F.9.4.4):
+# `sqrt(-0.0)` -0.0 verir, `pow` +0.0 → `sqrt(x) + 0.0` (-0 + +0 = +0; işaretsiz sıfır dışında değer değişmez, NaN korunur);
+# `sqrt(-inf)` NaN verir, `pow` +inf → x = -inf (bit kalıbı 0xFFF0000000000000) iken sonuç `0.0 - x`. Negatif sonlu x ve NaN: ikisi de NaN.
+def gen_pow_half(cg: Cg, x: Val) -> Val:
+    sq: Val = call_libm(cg, "sqrt", [x])
+    sz: str = new_temp(cg)
+    op2(cg, sz, QT_D, "add", sq.text, "d_0.0")
+    xb: str = new_temp(cg)
+    op1(cg, xb, QT_L, "cast", x.text)
+    ni: str = new_temp(cg)
+    op2imm(cg, ni, QT_W, "ceql", xb, -4503599627370496)
+    il: str = new_label(cg, "powh_ninf")
+    nl: str = new_label(cg, "powh_fin")
+    dl: str = new_label(cg, "powh_end")
+    jnz(cg, ni, il, nl)
+    label(cg, il)
+    pinf: str = new_temp(cg)
+    op2(cg, pinf, QT_D, "sub", "d_0.0", x.text)
+    pl: str = cg.cur_label
+    jmp(cg, dl)
+    label(cg, nl)
+    fl: str = cg.cur_label
+    jmp(cg, dl)
+    label(cg, dl)
+    r: str = new_temp(cg)
+    phi(cg, r, QT_D, pl, pinf, fl, sz)
+    return val_s(r, QT_D)
+
 # `expr.genFloorDiv`
 def gen_floor_div(cg: Cg, l: Val, r: Val, common: int) -> Val:
     if common == QT_D:
@@ -9611,6 +9887,8 @@ def gen_binary(cg: Cg, b: int) -> Val:
             call(cg, ip, QT_L, "$nox_int_pow", [QT_L, QT_L], [lc.text, rc.text])
             return val_s(ip, QT_L)
         lf: Val = convert(cg, lc, QT_D)
+        if not cg.parity and common == QT_D and rc.text == "d_0.5":
+            return gen_pow_half(cg, lf)
         rf: Val = convert(cg, rc, QT_D)
         pw: Val = call_libm(cg, "pow", [lf, rf])
         if common == QT_L:
@@ -10299,12 +10577,103 @@ def try_str_append(cg: Cg, li: int, pay: int) -> bool:
     load_l(cg, acc, cg.lv_slot[li])
     for k in range(n):
         res: str = new_temp(cg)
-        call(cg, res, QT_L, "$nox_str_append", [QT_L, QT_L, QT_L], ["%rt", acc, vals[k].text])
+        ok: list[int] = [0]
+        lb: list[int] = inline_lit_bytes(cg, exprs[k], ok)
+        if ok[0] == 1 and len(lb) > 0 and str_append_inline_ok(cg, lb):
+            emit_str_append_lit(cg, res, acc, vals[k].text, lb)
+        else:
+            call(cg, res, QT_L, "$nox_str_append", [QT_L, QT_L, QT_L], ["%rt", acc, vals[k].text])
         acc = res
     store_l(cg, acc, cg.lv_slot[li])
     for k in range(n):
         release_if_temporary(cg, exprs[k], vals[k])
     return True
+
+# C4 (codegen darboğaz planı, parite dışı): `s = s + "lit"` (kısa ASCII değişmez) satır içi hızlı yolu — `nox_str_append`in yerinde ekleme
+# dalının aynısı, yalnız büyük (havuz dışı, başlıkta `cap_exp` != 0) ASCII bloklarda: tek sahip (rc == 1, acquire), kapasite yetiyorsa baytlar
+# + NUL yazılır, başlıktaki uzunluk artar (ASCII durumu değişmez). Diğer her durum (boş/paylaşılan/küçük/ASCII olmayan) runtime çağrısı.
+def str_append_inline_ok(cg: Cg, lb: list[int]) -> bool:
+    if cg.parity or is_wasm(cg) or cg.ck.cfg_profile != 0:
+        return False
+    if cg.backend == BK_QBE and cg.mn_qbe:
+        return False
+    for i in range(len(lb)):
+        if lb[i] >= 128:
+            return False
+    return True
+
+def emit_str_append_lit(cg: Cg, res: str, acc: str, piece: str, lb: list[int]) -> None:
+    k: int = len(lb)
+    c1: str = new_label(cg, "sapp_hdr")
+    c2: str = new_label(cg, "sapp_rc")
+    c3: str = new_label(cg, "sapp_cap")
+    fl: str = new_label(cg, "sapp_fast")
+    sl: str = new_label(cg, "sapp_slow")
+    dn: str = new_label(cg, "sapp_done")
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "ceql", acc, 0)
+    jnz(cg, nz, sl, c1)
+    label(cg, c1)
+    ha: str = new_temp(cg)
+    op2imm(cg, ha, QT_L, "sub", acc, STR_HEADER_SIZE)
+    hdr: str = new_temp(cg)
+    load_l(cg, hdr, ha)
+    st: str = new_temp(cg)
+    op2imm(cg, st, QT_L, "shr", hdr, 61)
+    isa: str = new_temp(cg)
+    op2imm(cg, isa, QT_W, "ceql", st, 1)
+    ce0: str = new_temp(cg)
+    op2imm(cg, ce0, QT_L, "shr", hdr, 52)
+    ce: str = new_temp(cg)
+    op2imm(cg, ce, QT_L, "and", ce0, 511)
+    hc: str = new_temp(cg)
+    op2imm(cg, hc, QT_W, "cnel", ce, 0)
+    both: str = new_temp(cg)
+    op2(cg, both, QT_W, "and", isa, hc)
+    jnz(cg, both, c2, sl)
+    label(cg, c2)
+    ra: str = new_temp(cg)
+    op2imm(cg, ra, QT_L, "sub", acc, ARC_HEADER_SIZE + STR_HEADER_SIZE)
+    rc: str = new_temp(cg)
+    if cg.backend == BK_QBE:
+        load_l(cg, rc, ra)
+    else:
+        w(cg, "    " + rc + " = load atomic i64, ptr " + ll_addr(cg, ra) + " acquire, align 8\n")
+    un: str = new_temp(cg)
+    op2imm(cg, un, QT_W, "ceql", rc, 1)
+    jnz(cg, un, c3, sl)
+    label(cg, c3)
+    ln: str = new_temp(cg)
+    op2imm(cg, ln, QT_L, "and", hdr, 4503599627370495)
+    nd: str = new_temp(cg)
+    op2imm(cg, nd, QT_L, "add", ln, STR_HEADER_SIZE + k + 1)
+    cap: str = new_temp(cg)
+    op2(cg, cap, QT_L, "shl", "1", ce)
+    fits: str = new_temp(cg)
+    op2(cg, fits, QT_W, "culel", nd, cap)
+    jnz(cg, fits, fl, sl)
+    label(cg, fl)
+    dst: str = new_temp(cg)
+    op2(cg, dst, QT_L, "add", acc, ln)
+    for i in range(k + 1):
+        bv: int = 0
+        if i < k:
+            bv = lb[i]
+        ba: str = dst
+        if i > 0:
+            ba = new_temp(cg)
+            op2imm(cg, ba, QT_L, "add", dst, i)
+        store_narrow(cg, str(bv), ba, False, False)
+    nh: str = new_temp(cg)
+    op2imm(cg, nh, QT_L, "add", hdr, k)
+    store_l(cg, nh, ha)
+    jmp(cg, dn)
+    label(cg, sl)
+    sr: str = new_temp(cg)
+    call(cg, sr, QT_L, "$nox_str_append", [QT_L, QT_L, QT_L], ["%rt", acc, piece])
+    jmp(cg, dn)
+    label(cg, dn)
+    phi(cg, res, QT_L, fl, acc, sl, sr)
 
 # `collectLocals` (skaler alt küme): yığın tipli / sabit genişlikli yerel, liste üzerinden `for`, `try`/`with`/`lowlevel`/iç içe `def` kapsam dışı.
 def collect_locals(cg: Cg, s: int) -> None:
@@ -21189,6 +21558,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
     cg.dbg = (flags & 1) != 0
+    cg.parity = (flags & 32) != 0
     parse_cg_input(cg, body)
     # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
     if (flags & 16) != 0 and cg.triple == "":

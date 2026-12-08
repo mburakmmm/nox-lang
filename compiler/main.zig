@@ -1539,6 +1539,8 @@ fn cmdCgDiff(io: std.Io, gpa: std.mem.Allocator, rest: []const []const u8, nox_h
         };
         // 4.9b: Nox kod üreteci `--host-abi` dışa aktarımlarını kendisi toplar (yalnız modül adı + kullanıcı deyim sayısı geçer).
         var nox_opts = emit_opts;
+        // Kod üreteci darboğaz planı (karar b): `cg-diff` Zig ile bayt-birebir kapıdır — Nox'a özgü iyileştirmeler hep kapalı.
+        nox_opts.nox_parity = true;
         if (lib_kind == 3) {
             nox_opts.host_abi = .{ .module_name = cg_module_name orelse moduleNameFromPath(path), .exports = &.{} };
             nox_opts.host_user_stmts = user_mod.body.len;
@@ -6400,6 +6402,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
                 const glue = @import("selfhost_glue.zig");
                 const nrt: glue.Runtime = @as(*glue.Runtime, @ptrCast(@alignCast(g_nightly_rt.?))).*;
                 var nox_opts = emit_opts;
+                // Kod üreteci darboğaz planı (karar b): `NOX_CG_PARITY=1` Nox'a özgü iyileştirmeleri kapatır (`cli_diff` sha256 kapısı).
+                nox_opts.nox_parity = std.c.getenv("NOX_CG_PARITY") != null;
                 if (g_host_abi) {
                     nox_opts.host_abi = .{ .module_name = host_module_name, .exports = &.{} };
                     nox_opts.host_user_stmts = user_module.body.len;

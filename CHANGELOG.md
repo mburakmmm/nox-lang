@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.207] - 2026-12-08
+
+### Değişti
+- Nox kod üreteci (`noxc-nightly`/`noxc-nox`) dört sıcak deseni hızlandırdı; kurulu `noxc` değişmedi:
+  - `x ** 0.5` (`float`) artık `sqrt`: 49,6 → 21,1 ms (LLVM).
+  - `for ch in s` ASCII dizede karakter listesi kurmuyor: 40 → 10 ms.
+  - `int` anahtarlı `d[k]`/`k in d`/`.get` indeks tablosunu satır içi yokluyor: 5M aramada 35 → 14 ms.
+  - `s = s + "kısa değişmez"` büyük tek sahipli dizede satır içi ekliyor: 10M eklemede 43 → 14 ms.
+- Kod üretecine parite kipi eklendi (`NOX_CG_PARITY=1`): iyileştirmeler kapalı, çıktı Zig kod üreteciyle bayt-eşit.
+
+### Belgeler
+- Kod üreteci darboğaz planı: `project/codegen-darbogaz-plani-2026-12-08.md` (C3/C9 ölçümle kapandı; C6/C7 karar bekliyor).
+
 ## [2.2.206] - 2026-12-08
 
 ### Değişti

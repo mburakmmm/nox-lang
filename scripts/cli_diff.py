@@ -356,7 +356,9 @@ def run_one(binary, case):
         home = os.path.join(tmp, ".home")
         os.makedirs(home)
         env = {k: os.environ[k] for k in INHERIT if k in os.environ}
-        env.update({"HOME": home, "NOX_HOME": os.path.join(home, ".nox"), "LANG": "C"})
+        # Kod üreteci darboğaz planı (karar b): Nox'a özgü kod üreteci iyileştirmeleri kapalı — derlenen ikililer Zig ile sha256-aynı kalır
+        # (Zig `noxc` bu değişkeni okumaz). İyileştirmelerin davranış kapısı `cg_e2e.py`dir.
+        env.update({"HOME": home, "NOX_HOME": os.path.join(home, ".nox"), "LANG": "C", "NOX_CG_PARITY": "1"})
         for k, v in case.env.items():
             env[k] = subst(v)
         argv = [binary] + [subst(a) for a in case.argv]

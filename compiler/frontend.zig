@@ -123,6 +123,9 @@ pub const EmitOptions = struct {
     /// 4.9b (yalnız Nox kod üreteci): modül gövdesinin sonundaki kullanıcı deyim sayısı (`collectHostExports` kullanıcı modülünü tarar).
     host_user_stmts: usize = 0,
     llvm_triple: []const u8 = "",
+    /// Kod üreteci darboğaz planı (2026-12-08, karar b): yalnız Nox kod üreteci — Nox'a özgü iyileştirmeleri kapatır, IR Zig ile bayt-birebir kalır
+    /// (`cg-diff` her zaman; `build`/`run` `NOX_CG_PARITY=1` ile). Zig kod üreteci bu alanı okumaz.
+    nox_parity: bool = false,
 };
 
 /// `analyze` sonucundan IR metnini üretir. Desteklenmeyen bir yapı ya da global başlatma sırası hatası `sink`e yazılır ve `error.BuildFailed` döner.
