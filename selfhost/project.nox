@@ -6,6 +6,7 @@ import nox.fs
 import nox.json
 import nox.strings
 import nox.bytes
+import build_info
 from nox.json import JsonValue, JsonError
 from nox.fs import FsError
 
@@ -273,25 +274,71 @@ def find_locked(lf: Lockfile, alias: str) -> int:
     return -1
 
 
-# `std.fs.path.dirname` (POSIX): sondaki `/`ler atılır; kök ya da ayırıcısız yol için "" (= null).
+# Yol ayırıcısı: her yerde `/`; Windows ana makinesinde (Zig `std.fs.path.isSep`) `\` de.
+def is_sep(c: str, win: bool) -> bool:
+    if c == "/":
+        return True
+    return win and c == "\\"
+
+
+def host_is_windows() -> bool:
+    return build_info.target().endswith("-windows")
+
+
+# Zig `std.fs.path.sep`: ana makinenin yerel ayırıcısı.
+def native_sep() -> str:
+    if host_is_windows():
+        return "\\"
+    return "/"
+
+
+# Zig `module_loader.toNativePath`: Windows'ta `/` → `\`; diğer sistemlerde aynen.
+def native_path(p: str) -> str:
+    if host_is_windows():
+        return p.replace("/", "\\")
+    return p
+
+
+# Zig `std.fs.path.join(&.{ a, b })`: boş parça atlanır; `a` ayırıcıyla bitiyor ya da `b` ayırıcıyla başlıyorsa ek ayırıcı konmaz
+# (ikisi birden ise `b`nin baştaki ayırıcısı atılır); aksi halde yerel ayırıcı eklenir.
+def join(a: str, b: str) -> str:
+    if a == "":
+        return b
+    if b == "":
+        return a
+    win: bool = host_is_windows()
+    a_sep: bool = is_sep(a[len(a) - 1], win)
+    b_sep: bool = is_sep(b[0], win)
+    if a_sep and b_sep:
+        return a + b[1:len(b)]
+    if a_sep or b_sep:
+        return a + b
+    return a + native_sep() + b
+
+
+# `std.fs.path.dirname`: sondaki ayırıcılar atılır; kök ya da ayırıcısız yol için "" (= null).
+# Windows'ta `\` de ayırıcıdır ve `C:\x` → `C:\` (Zig `dirnameWindows`; sürücü kökü korunur).
 def dirname(p: str) -> str:
+    win: bool = host_is_windows()
     n: int = len(p)
     if n == 0:
         return ""
     end: int = n - 1
-    while end > 0 and p[end] == "/":
+    while end > 0 and is_sep(p[end], win):
         end = end - 1
-    if end == 0 and p[0] == "/":
+    if end == 0 and is_sep(p[0], win):
         return ""
-    while end > 0 and p[end] != "/":
+    while end > 0 and not is_sep(p[end], win):
         end = end - 1
-    if end == 0 and p[0] != "/":
+    if end == 0 and not is_sep(p[0], win):
         return ""
-    while end > 0 and p[end] == "/":
+    while end > 0 and is_sep(p[end], win):
         end = end - 1
+    if win and end == 1 and n > 2 and p[1] == ":":
+        return p[0:3]
     if end == 0:
-        if p[0] == "/":
-            return "/"
+        if is_sep(p[0], win):
+            return p[0:1]
         return ""
     return p[0:end + 1]
 
@@ -352,8 +399,84 @@ def cached_dir_for(nox_home: str, repo: str, resolved_sha: str) -> str:
     return nox_home + "/pkg/mod/" + sub + "/" + resolved_sha
 
 
+# `std.fs.path.isAbsolute`: POSIX'te baştaki `/`; Windows'ta (Zig `isAbsoluteWindows`) baştaki ayırıcı (köklü/UNC)
+# ya da `X:` + ayırıcı (sürücü-mutlak). `X:göreli` mutlak DEĞİLDİR.
+def is_absolute(p: str) -> bool:
+    if not host_is_windows():
+        return p.startswith("/")
+    n: int = len(p)
+    if n == 0:
+        return False
+    if is_sep(p[0], True):
+        return True
+    return n >= 3 and p[1] == ":" and is_sep(p[2], True)
+
+
+# Windows kök öneki uzunluğu (Zig `parsePathWindows`): `X:\` → 3, `X:` → 2, `\\sunucu\paylaşım\` → ayırıcıları dahil, `\` → 1, göreli → 0.
+def win_root_len(p: str) -> int:
+    n: int = len(p)
+    if n >= 2 and p[1] == ":":
+        if n >= 3 and is_sep(p[2], True):
+            return 3
+        return 2
+    if n >= 2 and is_sep(p[0], True) and is_sep(p[1], True):
+        i: int = 2
+        seen: int = 0
+        while i < n:
+            if is_sep(p[i], True):
+                seen = seen + 1
+                if seen == 2:
+                    return i + 1
+            i = i + 1
+        return n
+    if n >= 1 and is_sep(p[0], True):
+        return 1
+    return 0
+
+
+# Kök önekinin Zig `resolveWindows` çıktısındaki biçimi: sürücü harfi büyük, ayırıcılar `\`.
+def win_root_out(p: str, rl: int) -> str:
+    if rl >= 2 and p[1] == ":":
+        if rl == 3:
+            return nox.strings.upper(p[0:1]) + ":\\"
+        return nox.strings.upper(p[0:1]) + ":"
+    return p[0:rl].replace("/", "\\")
+
+
+# Zig `std.fs.path.resolveWindows(&.{ base, rel })` (taban `current_dir` gibi mutlak bir yoldur): sürücü-mutlak/UNC `rel`
+# tabanı tümüyle geçersiz kılar; köklü `rel` (`\x`) tabanın kökünü alır; bileşenler `/` ya da `\` ile ayrılır, `.` atılır,
+# `..` bir bileşen geri gider (kökte kalır); sonuç `\` ile birleşir, sondaki ayırıcı yoktur.
+def resolve_path_windows(base: str, rel: str) -> str:
+    rrl: int = win_root_len(rel)
+    root: str = ""
+    body: str = ""
+    if rrl == 3 or (rrl >= 2 and is_sep(rel[0], True)):
+        root = win_root_out(rel, rrl)
+        body = rel[rrl:len(rel)]
+    else:
+        brl: int = win_root_len(base)
+        root = win_root_out(base, brl)
+        if rrl == 1:
+            body = rel[1:len(rel)]
+        else:
+            body = base[brl:len(base)] + "\\" + rel[rrl:len(rel)]
+    parts: list[str] = []
+    for seg in body.replace("/", "\\").split("\\"):
+        if seg == "" or seg == ".":
+            continue
+        if seg == "..":
+            if len(parts) > 0:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return root + "\\".join(parts)
+
+
 # `std.fs.path.resolvePosix(&.{ base, rel })`: mutlak `rel` tabanı geçersiz kılar; `.` atılır, `..` bir bileşen geri gider (kökte kalır); sondaki `/` yok.
+# Windows ana makinesinde Zig `resolve` `resolveWindows`tır (bkz. `resolve_path_windows`).
 def resolve_path(base: str, rel: str) -> str:
+    if host_is_windows():
+        return resolve_path_windows(base, rel)
     parts: list[str] = []
     full: str = rel
     if not rel.startswith("/"):

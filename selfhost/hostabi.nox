@@ -1772,13 +1772,12 @@ def apply_marks(um: UserModule, p: XPlan) -> None:
                 hostast.add_export_mark(um.ast, um.body_start, i, True)
 
 
+# Zig `std.fs.path.dirname(p) orelse "."` (Windows'ta `\` de ayırıcı).
 def path_dirname(p: str) -> str:
-    i: int = last_byte(p, 47)
-    if i < 0:
+    d: str = project.dirname(p)
+    if d == "":
         return "."
-    if i == 0:
-        return "/"
-    return byte_slice(p, 0, i)
+    return d
 
 
 # Zig `resolveExportModuleFile` (bulunamazsa "").
@@ -1786,7 +1785,7 @@ def resolve_export_module_file(env: Env, entry_path: str, dotted: str) -> str:
     cwd_abs: str = nox.os.current_dir()
     d: str = path_dirname(entry_path)
     start: str = d
-    if not d.startswith("/"):
+    if not project.is_absolute(d):
         start = project.resolve_path(cwd_abs, d)
     root: str = project.find_project_root(start)
     if root == "":
@@ -2524,13 +2523,13 @@ def read_pkg_version(root: str) -> str:
 def cmd_public_api(env: Env, target: str, has_pkg_dir: bool, pkg_dir: str, has_filter: bool, filt: str, sp: Spec) -> None:
     cwd_abs: str = nox.os.current_dir()
     abs_target: str = target
-    if not target.startswith("/"):
+    if not project.is_absolute(target):
         abs_target = project.resolve_path(cwd_abs, target)
     is_dir: bool = nox.fs.is_dir(abs_target)
     root: str = ""
     if has_pkg_dir:
         root = pkg_dir
-        if not pkg_dir.startswith("/"):
+        if not project.is_absolute(pkg_dir):
             root = project.resolve_path(cwd_abs, pkg_dir)
     elif is_dir:
         root = abs_target

@@ -173,9 +173,10 @@ def matches_test_name(path: str, query: str) -> bool:
 
 # `test_runner.discoverTestFiles`: `root` altındaki `*_test.nox` (atlanan dizinler hariç), mutlak yollar.
 def discover_tests(root: str, rel: str, out: list[str]) -> None:
+    # Zig `dir.walk` + `std.fs.path.join(root, entry.path)`: ayırıcı ana makinenin yerel ayırıcısıdır (Windows'ta `\`).
     d: str = root
     if rel != "":
-        d = root + "/" + rel
+        d = project.join(root, rel)
     names: list[str] = []
     try:
         names = nox.fs.read_dir(d)
@@ -184,8 +185,8 @@ def discover_tests(root: str, rel: str, out: list[str]) -> None:
     for n in names:
         sub: str = n
         if rel != "":
-            sub = rel + "/" + n
-        full: str = root + "/" + sub
+            sub = rel + project.native_sep() + n
+        full: str = project.join(root, sub)
         if nox.fs.is_dir(full):
             if not build.should_skip_dir(n):
                 discover_tests(root, sub, out)
@@ -200,7 +201,7 @@ def is_dir(p: str) -> bool:
 # Zig `sourceStamp`: dosyanın proje kökü varsa kök kaynaklarının özeti (kök başına bir kez), yoksa "".
 def source_stamp(stamps: dict[str, str], path_arg: str) -> str:
     absp: str = path_arg
-    if not path_arg.startswith("/"):
+    if not project.is_absolute(path_arg):
         absp = project.resolve_path(nox.os.current_dir(), path_arg)
     pdir: str = project.dirname(absp)
     if pdir == "":
@@ -237,7 +238,7 @@ def cmd_test(env: Env, args: list[str]) -> None:
     walked: bool = False
     for sel in sels:
         absp: str = sel
-        if not sel.startswith("/"):
+        if not project.is_absolute(sel):
             absp = project.resolve_path(cwd, sel)
         if is_dir(absp):
             discover_tests(absp, "", files)

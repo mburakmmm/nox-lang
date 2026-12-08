@@ -252,6 +252,21 @@ export fn nox_os_executable_path_raw(rt: ?*anyopaque) callconv(.c) ?[*:0]u8 {
     return dupeToNoxStr(rt, buf[0..n]);
 }
 
+/// Selfhost Aşama 6.4 (Windows): `noxc`nin `detectTurkishLocale` son adımı — Windows'ta kullanıcı arayüzü dilinin LANGID'i
+/// (`GetUserDefaultUILanguage`); diğer tüm hedeflerde 0. Yalnız `selfhost/driver.nox` kullanır (stdlib API'si değildir).
+export fn nox_os_ui_language_raw() callconv(.c) i64 {
+    if (comptime builtin.os.tag != .windows) return 0;
+    const Win32 = struct {
+        extern "kernel32" fn GetUserDefaultUILanguage() callconv(.c) u16;
+    };
+    return Win32.GetUserDefaultUILanguage();
+}
+
+test "nox_os_ui_language_raw Windows disinda 0" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try std.testing.expectEqual(@as(i64, 0), nox_os_ui_language_raw());
+}
+
 test "nox_os_executable_path_raw mutlak ve var olan bir yol doner" {
     if (comptime free_env or builtin.os.tag == .wasi) return error.SkipZigTest;
     const asap = @import("../alloc/asap.zig");

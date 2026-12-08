@@ -815,10 +815,11 @@ def package_relative_path(root: str, segs: list[str]) -> str:
     except ManifestError as e:
         pass
     rel: str = "/".join(segs)
-    c1: str = root + "/" + rel + ".nox"
+    # Zig `packageRelativePath`: adaylar `toNativePath`ten geçer (Windows'ta `/` → `\`).
+    c1: str = project.native_path(root + "/" + rel + ".nox")
     if exists(c1):
         return c1
-    c2: str = root + "/src/" + rel + ".nox"
+    c2: str = project.native_path(root + "/src/" + rel + ".nox")
     if exists(c2):
         return c2
     return ""

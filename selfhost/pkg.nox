@@ -740,8 +740,19 @@ OUT_UPDATED: int = 1
 OUT_UP_TO_DATE: int = 2
 
 
+# Zig `install.exeFileName`: Windows'ta global ikili adına `.exe` eklenir.
+def exe_file_name(command_name: str) -> str:
+    if project.host_is_windows():
+        return command_name + ".exe"
+    return command_name
+
+
+# Zig `install.isDirOnPath`: `PATH` Windows'ta `;`, diğerlerinde `:` ile ayrılır.
 def is_dir_on_path(path_env: str, dir_path: str) -> bool:
-    for ent in path_env.split(":"):
+    sep: str = ":"
+    if project.host_is_windows():
+        sep = ";"
+    for ent in path_env.split(sep):
         if ent == dir_path:
             return True
     return False
@@ -754,8 +765,32 @@ def remove_tree_quiet(p: str) -> None:
         pass
 
 
-# Zig `placeBinary`: hedefin üzerine yazar; çalıştırma izni korunur (taşıma, olmazsa `cp`).
+# Zig `install.printPathHint`.
+def print_path_hint(bin_dir: str) -> None:
+    if project.host_is_windows():
+        clio.eprint("note: '" + bin_dir + "' is not on your PATH — to add it permanently: setx PATH \"" + bin_dir + ";%PATH%\"\n")
+    else:
+        clio.eprint("note: '" + bin_dir + "' is not on your PATH — add this to your shell profile:\n  export PATH=\"" + bin_dir + ":$PATH\"\n")
+
+
+# Zig `placeBinary`: hedefin üzerine yazar; çalıştırma izni korunur (taşıma, olmazsa `cp`). Windows'ta çalışan bir `.exe` silinemez ama yeniden
+# adlandırılabilir: önce hedef `<ad>.old`a taşınır (hata yok sayılır), kopya için `cp` yerine `nox.fs.copy`.
 def place_binary(src: str, dest: str) -> None:
+    if project.host_is_windows():
+        try:
+            nox.fs.rename(dest, dest + ".old")
+        except FsError as e0:
+            pass
+        try:
+            nox.fs.rename(src, dest)
+            return
+        except FsError as e1:
+            pass
+        try:
+            nox.fs.copy(src, dest)
+        except FsError as e2:
+            raise PkgFail("AccessDenied")
+        return
     try:
         nox.fs.rename(src, dest)
         return
@@ -787,7 +822,7 @@ def install_or_update(env: Env, repo: str, ref: str, force: bool) -> int:
             for i in range(len(state)):
                 if rec < 0 and state[i].repo == repo and state[i].ref == ref:
                     rec = i
-        if rec >= 0 and state[rec].resolved_sha != "" and nox.fs.exists(bin_dir + "/" + state[rec].command_name):
+        if rec >= 0 and state[rec].resolved_sha != "" and nox.fs.exists(bin_dir + "/" + exe_file_name(state[rec].command_name)):
             have: InstalledPackage = state[rec]
             check: Step = r.begin("Checking " + repo + "@" + ref + " for updates")
             remote: str = fetch.resolve_remote_sha(repo, ref, env.allow_insecure_transport)
@@ -844,7 +879,7 @@ def install_or_update(env: Env, repo: str, ref: str, force: bool) -> int:
     r.info("Built " + pm.bin_name + " in " + progress.format_duration(progress.now_ns() - t0))
     try:
         nox.fs.create_dir_all(bin_dir)
-        place_binary(compiled, bin_dir + "/" + pm.bin_name)
+        place_binary(compiled, bin_dir + "/" + exe_file_name(pm.bin_name))
     except FsError as pe2:
         remove_tree_quiet(scratch)
         raise PkgFail("AccessDenied")
@@ -869,7 +904,7 @@ def install_or_update(env: Env, repo: str, ref: str, force: bool) -> int:
         clio.print_ok("installed: " + pm.bin_name + " (" + repo + "@" + short_sha(fr.resolved_sha, 8) + ")\n")
     auto_prune(env, repo, True)
     if not is_dir_on_path(compile.env_get("PATH"), bin_dir):
-        clio.eprint("note: '" + bin_dir + "' is not on your PATH — add this to your shell profile:\n  export PATH=\"" + bin_dir + ":$PATH\"\n")
+        print_path_hint(bin_dir)
     remove_tree_quiet(scratch)
     if was:
         return OUT_UPDATED
@@ -943,7 +978,7 @@ def cmd_uninstall(env: Env, args: list[str]) -> None:
         if p.command_name != name:
             rest.append(p)
     try:
-        nox.fs.remove_file(env.nox_home + "/bin/" + name)
+        nox.fs.remove_file(env.nox_home + "/bin/" + exe_file_name(name))
     except FsError as e:
         pass
     try:

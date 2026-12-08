@@ -18,6 +18,7 @@ import build_info
 import clio
 import build
 import pkg
+import project
 from compile import Env
 from progress import Reporter, Step, Download
 from nox.fs import FsError
@@ -654,8 +655,9 @@ def install_from_scratch(final_dir: str, install_root: str, execs: list[str]) ->
     ensure_dir(install_root + "/bin")
     exe_rels: list[str] = []
     for name in bin_exe_names():
-        rel: str = "bin/" + name
-        exe_rels.append(rel)
+        # Zig: `bin{sep}<ad>` (Windows'ta `bin\<ad>`; hata iletisinde görünür).
+        rel: str = "bin" + project.native_sep() + name
+        exe_rels.append("bin/" + name)
         try:
             replace_file(final_dir, install_root, rel, execs, True)
         except UpgradeFail as e:

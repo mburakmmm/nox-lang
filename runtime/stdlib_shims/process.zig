@@ -181,12 +181,15 @@ fn workerThreadFn(ctx: *RunCtx) void {
         ctx.ok = true;
         return;
     }
-    const result = std.process.run(ctx.allocator, io, .{
-        .argv = argv_view,
-        .cwd = cwd,
-        .timeout = timeout,
-        .environ_map = if (ctx.env) |*m| m else null,
-    }) catch {
+    const result = (if (comptime builtin.os.tag == .windows)
+        runWindows(ctx.allocator, io, argv_view, cwd, if (ctx.env) |*m| m else null, ctx.timeout_ms)
+    else
+        std.process.run(ctx.allocator, io, .{
+            .argv = argv_view,
+            .cwd = cwd,
+            .timeout = timeout,
+            .environ_map = if (ctx.env) |*m| m else null,
+        })) catch {
         ctx.ok = false;
         return;
     };
@@ -205,6 +208,68 @@ fn workerThreadFn(ctx: *RunCtx) void {
     ctx.stdout = result.stdout;
     ctx.stderr = result.stderr;
     ctx.ok = true;
+}
+
+/// Windows: Zig 0.16 `std.process.run`ın `timeout`u Windows boru okumasında UYGULANMAZ (`MultiReader.fill` süresiz bekler) —
+/// sonsuz döngüdeki bir çocuk (ör. `build.nox` betiği) hiç öldürülmez. Aynı `run` gövdesi, artı bir bekçi iş parçacığı:
+/// `WaitForSingleObject(hProcess, timeout)` süre dolarsa `TerminateProcess` çağırır (borular kapanır, okuma biter) ve
+/// sonuç POSIX'teki gibi `error.Timeout` olur. `timeout_ms <= 0` → bekçi yok (süresiz).
+const WinProc = struct {
+    const HANDLE = std.os.windows.HANDLE;
+    extern "kernel32" fn WaitForSingleObject(h: HANDLE, ms: u32) callconv(.c) u32;
+    extern "kernel32" fn TerminateProcess(h: HANDLE, code: u32) callconv(.c) i32;
+    const WAIT_TIMEOUT: u32 = 0x102;
+
+    fn watchdog(h: HANDLE, ms: u32, fired: *std.atomic.Value(bool)) void {
+        if (WaitForSingleObject(h, ms) == WAIT_TIMEOUT) {
+            fired.store(true, .release);
+            _ = TerminateProcess(h, 1);
+        }
+    }
+};
+
+fn runWindows(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8, cwd: std.process.Child.Cwd, env: ?*const std.process.Environ.Map, timeout_ms: i64) !std.process.RunResult {
+    var child = try std.process.spawn(io, .{
+        .argv = argv,
+        .cwd = cwd,
+        .environ_map = env,
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    defer child.kill(io);
+
+    var fired = std.atomic.Value(bool).init(false);
+    var guard: ?std.Thread = null;
+    if (comptime builtin.os.tag == .windows) {
+        if (timeout_ms > 0) {
+            const ms: u32 = @intCast(@min(timeout_ms, 0xFFFF_FFFE));
+            guard = try std.Thread.spawn(.{}, WinProc.watchdog, .{ child.id.?, ms, &fired });
+        }
+    }
+    // Bekçi, `wait`/`kill` süreç tutamacını kapatmadan ÖNCE bitmiş olmalı (süreç çıkınca `WaitForSingleObject` hemen döner).
+    defer if (guard) |g| g.join();
+
+    var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+    var multi_reader: std.Io.File.MultiReader = undefined;
+    multi_reader.init(gpa, io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+    defer multi_reader.deinit();
+
+    while (multi_reader.fill(64, .none)) |_| {} else |err| switch (err) {
+        error.EndOfStream => {},
+        else => |e| return e,
+    }
+    try multi_reader.checkAnyError();
+    if (guard) |g| {
+        g.join();
+        guard = null;
+    }
+    if (fired.load(.acquire)) return error.Timeout;
+    const term = try child.wait(io);
+    const stdout_slice = try multi_reader.toOwnedSlice(0);
+    errdefer gpa.free(stdout_slice);
+    const stderr_slice = try multi_reader.toOwnedSlice(1);
+    return .{ .stdout = stdout_slice, .stderr = stderr_slice, .term = term };
 }
 
 export fn nox_process_run_raw(

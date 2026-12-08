@@ -833,12 +833,11 @@ pub fn build(b: *std.Build) void {
     const nightly_step = b.step("nightly", "noxc-nightly: noxc + Nox ile yazılmış bileşenler (selfhost/) -> zig-out/bin/noxc-nightly");
     // R1-P2.2 (v2.2.52): Windows'ta nightly DESTEKLENMEZ (build adımı `mkdir -p`/stage0 kabuk komutlarına ve POSIX yollarına dayanır; CI matrisi yalnızca ubuntu+macos). Belirsiz bir
     // bağlama hatası yerine açık hata verilir; "doğrulandı" raporlanmaz.
-    if (target.result.os.tag == .windows) {
-        nightly_step.dependOn(&b.addFail("noxc-nightly Windows'ta desteklenmiyor (bkz. project/nightly-dagitim-sozlesmesi-2026-11-24.md); kararlı noxc kullanın").step);
-    } else {
-        nightly_step.dependOn(&install_nightly.step);
-        // ---- noxc-nox (selfhost Aşama 5, K1: bağımsız ikili) ----
-        // `main`i Nox'ta (`selfhost/driver.nox`) olan derleyici. Stage0 `noxc` onu NORMAL `noxc build` ile derler (`--selfhost-obj` yok) ve `noxrt.o` ile bağlar.
+    // ---- noxc-nox (selfhost Aşama 5, K1: bağımsız ikili) ----
+    // `main`i Nox'ta (`selfhost/driver.nox`) olan derleyici. Stage0 `noxc` onu NORMAL `noxc build` ile derler (`--selfhost-obj` yok) ve `noxrt.o` ile bağlar.
+    // Aşama 6.4 hazırlığı: `zig build noxc-nox` Windows dahil her ana makinede çalışır (yalnız `noxc build`e dayanır; POSIX kabuk komutu yok).
+    const noxc_nox_step = b.step("noxc-nox", "noxc-nox: main'i Nox'ta olan sürücü (selfhost/driver.nox) -> zig-out/bin/noxc-nox");
+    {
         // `selfhost/build_info.nox` (git'te değil) `noxc version --build-info` alanlarını taşır; Zig `cmdVersion` ile aynı değerler.
         const usf_build_info = b.addUpdateSourceFiles();
         usf_build_info.addBytesToSource(b.fmt(
@@ -863,11 +862,20 @@ pub fn build(b: *std.Build) void {
             \\    return "{s}"
             \\
         , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize), &@import("shared/abi_layout.zig").ABI_HASH_HEX }), "selfhost/build_info.nox");
-        const noxc_nox_build = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", "noxc" }), "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
+        // Windows'ta stage0 `noxc.exe`dir; `-o .../noxc-nox` çıktısına `noxc` `.exe`yi kendisi ekler.
+        const stage0_noxc = b.pathJoin(&.{ b.install_prefix, "bin", b.fmt("noxc{s}", .{target.result.exeFileExt()}) });
+        const noxc_nox_build = b.addSystemCommand(&.{ stage0_noxc, "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
         noxc_nox_build.has_side_effects = true; // girdisi tüm selfhost/ + stdlib; önbellek yerine stage0'ın kendi çalışma önbelleği kullanılır
         noxc_nox_build.step.dependOn(&usf_build_info.step);
         noxc_nox_build.step.dependOn(b.getInstallStep());
-        nightly_step.dependOn(&noxc_nox_build.step);
+        noxc_nox_step.dependOn(&noxc_nox_build.step);
+    }
+    // noxc-nightly (`--selfhost-obj` + `mkdir -p` kabuk adımı) Windows'ta DESTEKLENMEZ; `noxc-nox` destekli.
+    if (target.result.os.tag == .windows) {
+        nightly_step.dependOn(&b.addFail("noxc-nightly Windows'ta desteklenmiyor (bkz. project/nightly-dagitim-sozlesmesi-2026-11-24.md); noxc-nox için: zig build noxc-nox").step);
+    } else {
+        nightly_step.dependOn(&install_nightly.step);
+        nightly_step.dependOn(noxc_nox_step);
     }
 
     // noxc-nightly Aşama 0.6: farksal test koşucusu. `frontend-diff-test` koşucunun kendi sağlamlık denetimini (fark yakalama + küçültme) ve Zig↔Zig özdeşlik koşusunu çalıştırır; Nox bileşenleri

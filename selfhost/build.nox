@@ -153,7 +153,8 @@ def stem_of(path: str) -> str:
 
 def linker_visibility_args() -> list[str]:
     if host_os() == "windows":
-        return ["-Wl,--gc-sections"]
+        # Zig: `--no-insert-timestamp` — lld PE başlığına bağlama anını yazmaz (tekrarlanabilir `.exe`).
+        return ["-Wl,--gc-sections", "-Wl,--no-insert-timestamp"]
     if host_os() == "macos":
         return ["-Wl,-dead_strip"]
     return ["-Wl,--gc-sections"]
@@ -161,7 +162,7 @@ def linker_visibility_args() -> list[str]:
 
 # ---- extern def bağlama argümanları (Zig `appendExternLinkArgs`) ----
 def resolve_extern_path(from_lib: str, project_root: str) -> str:
-    if from_lib.startswith("/"):
+    if project.is_absolute(from_lib):
         return from_lib
     if exists(from_lib):
         return from_lib
@@ -175,7 +176,7 @@ def resolve_extern_path(from_lib: str, project_root: str) -> str:
 
 def extern_project_root(path_arg: str) -> str:
     absp: str = path_arg
-    if not path_arg.startswith("/"):
+    if not project.is_absolute(path_arg):
         absp = project.resolve_path(nox.os.current_dir(), path_arg)
     d: str = project.dirname(absp)
     if d == "":
@@ -209,6 +210,9 @@ def append_extern_link_args(argv: list[str], froms: list[str], project_root: str
         looks_like_path: bool = from_lib.find("/") >= 0 or from_lib.endswith(".o") or from_lib.endswith(".a")
         if looks_like_path:
             argv.append(resolve_extern_path(from_lib, project_root))
+        elif host_os() == "windows" and from_lib == "c":
+            # Zig: Windows'ta (MinGW/UCRT) C kütüphanesi zaten bağlı, `libc.a` yok — `-lc` eklenmez.
+            continue
         else:
             argv.append("-l" + from_lib)
 
@@ -671,7 +675,7 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
         ld.append(swap_path)
     ld.append("-lm")
     if target_win:
-        for c5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
+        for c5 in ["-lntdll", "-lws2_32", "-lcrypt32", "-Wl,--no-insert-timestamp"]:
             ld.append(c5)
     append_extern_link_args(ld, froms, extern_root, clibs_archive_path(env, lk))
     if lk.found:
@@ -1339,7 +1343,7 @@ class RunSlot:
 # `src_stamp`: Zig `source_stamp` (boş = yok; `noxc test` proje kökü özeti).
 def prepare_run_cache(env: Env, path_arg: str, o: BuildOpts, src_stamp: str, tool_stamp: str) -> RunSlot:
     absp: str = path_arg
-    if not path_arg.startswith("/"):
+    if not project.is_absolute(path_arg):
         absp = project.resolve_path(nox.os.current_dir(), path_arg)
     pdir: str = project.dirname(absp)
     if pdir == "":

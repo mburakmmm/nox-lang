@@ -46,6 +46,10 @@ DEFAULT_NEW = os.path.join(ROOT, "zig-out/bin/noxc-nox")
 TIMEOUT_S = 600
 # Çocuğa geçen temel ortam: yalnız bunlar ebeveynden miras alınır (yerel ayar, renk ve kullanıcı dizini sızmasın).
 INHERIT = ("PATH", "TMPDIR", "ZIG_GLOBAL_CACHE_DIR", "NOX_RESOURCE_DIR")
+# Windows: süreç başlatma / geçici dizin için gereken sistem değişkenleri (yoksa `CreateProcess`/clang/lld bozulur).
+IS_WINDOWS = os.name == "nt"
+if IS_WINDOWS:
+    INHERIT = INHERIT + ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC", "SYSTEMDRIVE", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA")
 
 
 class Case:
@@ -123,6 +127,40 @@ def parse_corpus(path):
 INSTALLED_AT_RE = re.compile(rb'"installed_at": "\d+"')
 
 
+def normalize_pe_debug_dir(b, pe):
+    """PE hata ayıklama dizini (`-g`): lld, CodeView `RSDS` kaydına içerik özetinden bir GUID yazar; özet DWARF'taki kaynak yolunu (geçici dizin) kapsar.
+    Kayıtların zaman damgası ve GUID'i sıfırlanır; yolun kendisi metin normalleştirmesiyle (`{tmp}`) karşılaştırılır."""
+    if pe + 26 > len(b):
+        return
+    opt = pe + 24
+    nsec = int.from_bytes(b[pe + 6:pe + 8], "little")
+    opt_size = int.from_bytes(b[pe + 20:pe + 22], "little")
+    magic = int.from_bytes(b[opt:opt + 2], "little")
+    dd = opt + (112 if magic == 0x20B else 96) + 6 * 8  # veri dizini 6 = IMAGE_DIRECTORY_ENTRY_DEBUG
+    if dd + 8 > opt + opt_size:
+        return
+    rva = int.from_bytes(b[dd:dd + 4], "little")
+    size = int.from_bytes(b[dd + 4:dd + 8], "little")
+    if rva == 0 or size == 0:
+        return
+    sec = opt + opt_size
+    off = None
+    for i in range(nsec):
+        s = sec + 40 * i
+        va = int.from_bytes(b[s + 12:s + 16], "little")
+        vsz = max(int.from_bytes(b[s + 8:s + 12], "little"), int.from_bytes(b[s + 16:s + 20], "little"))
+        if va <= rva < va + vsz:
+            off = int.from_bytes(b[s + 20:s + 24], "little") + (rva - va)
+            break
+    if off is None:
+        return
+    for e in range(off, min(off + size, len(b) - 27), 28):
+        b[e + 4:e + 8] = b"\0\0\0\0"  # TimeDateStamp
+        raw = int.from_bytes(b[e + 24:e + 28], "little")
+        if int.from_bytes(b[e + 12:e + 16], "little") == 2 and raw + 20 <= len(b) and b[raw:raw + 4] == b"RSDS":
+            b[raw + 4:raw + 20] = b"\0" * 16  # CodeView GUID
+
+
 def normalize_artifact(data):
     """Derleme çıktısında çalışma dizinine bağlı, anlamsız baytları sıfırlar: `ar` üye başlıklarının zaman damgası/uid/gid (libtool/ar), Mach-O `LC_UUID`
     ve `LC_CODE_SIGNATURE` bölgesi (yol içeren dylib'de içerik özeti; geçici dizin adı her koşuda farklıdır). Geri kalan her bayt karşılaştırılır."""
@@ -139,6 +177,14 @@ def normalize_artifact(data):
             body = bytes(b[off + 60:off + 60 + size])
             b[off + 60:off + 60 + size] = normalize_artifact(body) if body.startswith(b"\xcf\xfa\xed\xfe") else body
             off = nxt
+        return bytes(b)
+    if data[:2] == b"MZ" and len(data) >= 0x40:
+        # PE/COFF (Windows `.exe`/`.dll`): lld, COFF dosya başlığının `TimeDateStamp` alanına bağlama anını yazar (iki derleme arasında saniye farkı).
+        b = bytearray(data)
+        pe = int.from_bytes(b[0x3C:0x40], "little")
+        if pe + 12 <= len(b) and b[pe:pe + 4] == b"PE\0\0":
+            b[pe + 8:pe + 12] = b"\0\0\0\0"
+            normalize_pe_debug_dir(b, pe)
         return bytes(b)
     if data[:4] == b"\xcf\xfa\xed\xfe" and len(data) >= 32:
         b = bytearray(data)
@@ -163,6 +209,12 @@ def normalize_artifact(data):
     return INSTALLED_AT_RE.sub(b'"installed_at": "0"', data)
 
 
+def cache_rel(path):
+    """Zig `sanitizeRepoForCachePath` (`compiler/pkg/fetch.zig`): baştaki `/`ler atılır, `[A-Za-z0-9._/-]` dışı her bayt `_` olur
+    (Windows'ta `C:\\...` → `C__...`). POSIX geçici dizin adlarında bu bir kimlik dönüşümüdür."""
+    return re.sub(r"[^A-Za-z0-9._/-]", "_", path.lstrip("/"))
+
+
 def snapshot(d, tmp=None, norm=None):
     out = {}
     for base, dirs, files in os.walk(d):
@@ -173,18 +225,41 @@ def snapshot(d, tmp=None, norm=None):
             if tmp:
                 # Paket önbelleği yolu (`pkg/mod/<temiz repo>/...`) geçici dizinin adını içerir.
                 for t in (os.path.realpath(tmp), tmp):
-                    rel = rel.replace(t.lstrip("/"), "{tmp}")
+                    rel = rel.replace(cache_rel(t), "{tmp}")
             try:
                 with open(p, "rb") as fh:
                     data = normalize_artifact(fh.read())
                 if tmp:
-                    data = data.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}")
+                    for t in (tmp, os.path.realpath(tmp)):
+                        data = data.replace(t.encode(), b"{tmp}")
+                        if "\\" in t:
+                            # Windows: JSON dosyalarında (`nox.json`, `installed.json`) yol `\\` kaçışlıdır.
+                            data = data.replace(t.replace("\\", "\\\\").encode(), b"{tmp}")
                 if norm:
                     data = norm(data)
                 out[rel] = hashlib.sha256(data).hexdigest() + " " + oct(os.stat(p).st_mode & 0o777)
             except OSError:
                 out[rel] = "?"
     return out
+
+
+def run_plain(argv, cwd, env):
+    """`subprocess.run(..., timeout=TIMEOUT_S)` eşdeğeri. Windows'ta zaman aşımında tüm süreç ağacı (`taskkill /T`) öldürülür; torun süreç
+    (ör. `build-script.exe`) yine de boruları açık tutarsa en fazla 10 sn daha beklenir ve satır zaman aşımı sayılır (koşu kilitlenmez)."""
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        so, se = p.communicate(timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        if IS_WINDOWS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        p.kill()
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            # Ağaç öldürülemediyse (yetim torun boruyu tutuyor) bekleme: satır zaman aşımı olarak raporlanır.
+            pass
+        raise subprocess.TimeoutExpired(argv, TIMEOUT_S)
+    return p.returncode, so, se
 
 
 def run_with_pty_stderr(argv, cwd, env):
@@ -225,7 +300,7 @@ def copy_tree(src, dst, tmp, port=None):
     """`src` içeriğini `dst`ye kopyalar; metin dosyalarında `{tmp}` geçici dizinle (`@fakereg` varsa `{port}` sunucu kapısıyla) değiştirilir."""
     for base, dirs, files in os.walk(src):
         # `@tmp@` yol bileşeni geçici dizinin (baştaki `/` olmadan) yoluna açılır (`pkg/mod/<temiz repo>` önbellek fikstürleri).
-        rel = os.path.relpath(base, src).replace("@tmp@", tmp.lstrip("/"))
+        rel = os.path.relpath(base, src).replace("@tmp@", cache_rel(tmp))
         os.makedirs(os.path.join(dst, rel), exist_ok=True)
         for fn in files:
             with open(os.path.join(base, fn), "rb") as fh:
@@ -304,6 +379,33 @@ def start_fakereg(spec, tmp):
 HEX_RE = re.compile(rb"[0-9a-f]{32,}")
 
 
+def windows_skip_reason(case):
+    """Windows'ta koşulamayan satırın nedeni ("" = koşulur). Bunlar macOS/Linux kapısında aynen koşar:
+    `pty` (sözde terminal yok) ve `git` yoksa git deposu fikstürleri."""
+    if not IS_WINDOWS:
+        return ""
+    if case.pty:
+        return "pty"
+    for st in case.setup:
+        if st[0] not in ("tree", "fakereg", "normhex") and shutil.which("git") is None:
+            return "git yok"
+    return ""
+
+
+# Windows'ta Zig std (0.16) bazı hataları yanlış adlandırır; macOS/Linux'ta aynı Zig yolu doğru adı verir. Nox (noxc-nox) her platformda doğru
+# adı verir (kullanıcı kararı, 2026-12-08: Nox doğru kalır, Zig emekliye ayrılıyor). Yalnız referansın stderr'inde, parantezli hata adı olarak
+# ve yalnız Windows'ta eşlenir: kapalı porta bağlanma `Unexpected` → `ConnectionRefused`, `ftp://` dizin yolu `BadPathName` → `FileNotFound`.
+WINDOWS_ZIG_ERROR_NAMES = ((b"(Unexpected)", b"(ConnectionRefused)"), (b"(BadPathName)", b"(FileNotFound)"))
+
+
+def windows_error_name_equiv(stderr):
+    if not IS_WINDOWS or not isinstance(stderr, bytes):
+        return None
+    for zig_name, nox_name in WINDOWS_ZIG_ERROR_NAMES:
+        stderr = stderr.replace(zig_name, nox_name)
+    return stderr
+
+
 def apply_setup(case, tmp, port=None):
     for st in case.setup:
         if st[0] in ("fakereg", "normhex"):
@@ -366,8 +468,7 @@ def run_one(binary, case):
             if case.pty:
                 rc, so, se = run_with_pty_stderr(argv, tmp, env)
             else:
-                p = subprocess.run(argv, cwd=tmp, env=env, capture_output=True, timeout=TIMEOUT_S)
-                rc, so, se = p.returncode, p.stdout, p.stderr
+                rc, so, se = run_plain(argv, tmp, env)
         except subprocess.TimeoutExpired:
             rc, so, se = "timeout", b"", b""
         if srv:
@@ -377,11 +478,20 @@ def run_one(binary, case):
 
         def norm(b):
             b = RUNCACHE_RE.sub(b"cache/run/obj/{hex}", BUILT_RE.sub(rb"\1{dur}", DLRATE_RE.sub(rb"\1{dur}", DURATION_RE.sub(b" done", b))))
-            return norm_data(b.replace(tmp.encode(), b"{tmp}").replace(os.path.realpath(tmp).encode(), b"{tmp}"))
+            for t in (tmp, os.path.realpath(tmp)):
+                b = b.replace(t.encode(), b"{tmp}")
+                if "\\" in t:
+                    # Windows: JSON çıktısında (`expand --json`) yol `\\` kaçışlıdır.
+                    b = b.replace(t.replace("\\", "\\\\").encode(), b"{tmp}")
+            return norm_data(b)
 
         return {"rc": rc, "stdout": norm(so), "stderr": norm(se), "files": files}
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        # Tanılama: `CLI_DIFF_KEEP=1` geçici dizinleri silmez (yol stderr'e basılır).
+        if os.environ.get("CLI_DIFF_KEEP"):
+            sys.stderr.write(f"kept: {binary} {case.lineno} {tmp}\n")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def show(b, limit=600):
@@ -426,7 +536,7 @@ def load_ref_cache(path, cases, ref_bin, jobs):
     if path and os.path.exists(path):
         with open(path, "rb") as fh:
             return pickle.load(fh)
-    plain = [c for c in cases if c.nox_only is None]
+    plain = [c for c in cases if c.nox_only is None and not windows_skip_reason(c)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
         res = dict(zip([c.lineno for c in plain], ex.map(lambda c: run_one(ref_bin, c), plain)))
     if path:
@@ -438,6 +548,9 @@ def load_ref_cache(path, cases, ref_bin, jobs):
 def eval_case(c, ref_bin, new_bin, ref_cache, verbose):
     """Bir satırı değerlendirir: (fark var mı, basılacak satırlar)."""
     out = []
+    why = windows_skip_reason(c)
+    if why:
+        return False, ([f"atla  L{c.lineno} [{c.label()}] (Windows: {why})"] if verbose else [])
     new = run_one(new_bin, c)
     if c.nox_only is not None:
         bad = check_nox_only(new, c.nox_only, False)
@@ -448,6 +561,8 @@ def eval_case(c, ref_bin, new_bin, ref_cache, verbose):
     if ref["rc"] == "timeout" or new["rc"] == "timeout":
         return True, [f"FARK  L{c.lineno} [{c.label()}]: zaman aşımı"]
     d = [k for k in ("rc", "stdout", "stderr", "files") if ref[k] != new[k]]
+    if d == ["stderr"] and windows_error_name_equiv(ref["stderr"]) == new["stderr"]:
+        return False, ([f"ok    L{c.lineno} [{c.label()}] (Windows: Zig std hata adı eşdeğerliği)"] if verbose else [])
     if d:
         out.append(f"FARK  L{c.lineno} [{c.label()}]: {','.join(d)}")
         if verbose:
@@ -549,7 +664,9 @@ def main():
     if n == 0:
         print("VERDICT: FAIL (seçilen satır yok)")
         return 1
-    print(f"VERDICT: {'PASS' if f == 0 else 'FAIL'} ({n} çağrı, {f} fark)")
+    skipped = sum(1 for c in cases if windows_skip_reason(c) and (not only or c.command() in only))
+    extra = f", {skipped} satır Windows'ta atlandı" if skipped else ""
+    print(f"VERDICT: {'PASS' if f == 0 else 'FAIL'} ({n} çağrı, {f} fark{extra})")
     return 0 if f == 0 else 1
 
 

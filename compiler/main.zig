@@ -5896,7 +5896,8 @@ fn zigAnalysisText(a: std.mem.Allocator, module: ast.Module, user_body_len: usiz
 fn computeLinkerVisibilityArgs() []const []const u8 {
     if (builtin.os.tag == .windows) {
         // 2.2 aşama 9: `--export-all-symbols` ölü kod atmayı fiilen kapatıyordu (Linux/macOS'ta aynı sebeple çoktan kaldırılmıştı); Windows PC'de golden korpusu eski/yeni bağlamayla aynı çıktıyı verdi.
-        return &.{"-Wl,--gc-sections"};
+        // Aşama 6.4: `--no-insert-timestamp` — lld PE başlığına (ve debug dizinine) bağlama anını yazmaz: aynı girdi bayt-bayt aynı `.exe`.
+        return &.{ "-Wl,--gc-sections", "-Wl,--no-insert-timestamp" };
     }
     if (builtin.os.tag == .macos) {
         return &.{"-Wl,-dead_strip"};
@@ -6269,7 +6270,7 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     if (def_path) |dp| try ld.append(a, dp);
     if (swap_path) |sp| try ld.append(a, sp);
     try ld.append(a, "-lm");
-    if (target_win) try ld.appendSlice(a, &.{ "-lntdll", "-lws2_32", "-lcrypt32" });
+    if (target_win) try ld.appendSlice(a, &.{ "-lntdll", "-lws2_32", "-lcrypt32", "-Wl,--no-insert-timestamp" });
     try appendExternLinkArgs(io, a, &ld, module, extern_root, try clibsArchivePath(a, resource_dirs, info));
     if (info) |ht| try appendMacCompilerRt(io, a, &ld, resource_dirs.install_root, ht.runtime_object_name);
     const r = std.process.run(gpa, io, .{ .argv = ld.items }) catch |err| {
@@ -7027,6 +7028,9 @@ fn appendExternLinkArgs(io: std.Io, allocator: std.mem.Allocator, argv: *std.Arr
         if (looks_like_path) {
             try argv.append(allocator, resolveExternPath(io, allocator, from_lib, project_root));
         } else {
+            // Windows (MinGW/UCRT): C kütüphanesi sürücü tarafından zaten bağlanır ve `libc.a` YOKTUR — `from "c"` için `-lc`
+            // eklemek bağlamayı "unable to find library -lc" ile düşürür (çapraz bağlama yolu `crossLink` bunu zaten süzer).
+            if (builtin.os.tag == .windows and std.mem.eql(u8, from_lib, "c")) continue;
             try argv.append(allocator, try std.fmt.allocPrint(allocator, "-l{s}", .{from_lib}));
         }
     }

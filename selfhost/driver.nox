@@ -17,6 +17,9 @@ import buildscript
 from compile import Env
 from nox.os import OsError
 
+# Windows kullanıcı arayüzü dili (LANGID); diğer hedeflerde 0 (`runtime/stdlib_shims/os.zig`).
+extern def nox_os_ui_language_raw() -> int from "zig-out/lib/noxrt.o"
+
 
 class Cli:
     use_color: bool
@@ -72,7 +75,8 @@ def detect_turkish_locale() -> bool:
         v: str = env_or_empty(key)
         if v != "":
             return len(v) >= 2 and v[0:2].lower() == "tr"
-    return False
+    # Zig: Windows'ta ortam değişkeni yoksa `GetUserDefaultUILanguage` birincil dil kimliği (0x1F = Türkçe).
+    return (nox_os_ui_language_raw() & 1023) == 31
 
 
 def help_text(is_tr: bool) -> str:

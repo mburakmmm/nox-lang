@@ -8,7 +8,7 @@ Durum: kabul (v2.0.43). Kapsam: TODO 7.2 ve 7.3.
 
 Varsayılanlar: ağ yok; yazma yalnızca `$TMPDIR`; okuma sistem kitaplıkları, çalışma dizini, ikilinin dizini ve `$TMPDIR`. Ev dizini ve `/etc` okunamaz. Açma bayrakları: `--allow-net`, `--allow-write=DİZİN`, `--allow-read=DİZİN` (mutlak yol; tırnak, parantez ve ters bölü yok). Bayraklar `--sandbox` olmadan reddedilir.
 
-Platformlar: macOS `sandbox-exec` (SBPL profili, `deny default`). Linux `bwrap` (bubblewrap): salt-okunur kök, yeni `/tmp`, `--unshare-net`. Windows desteklenmez. Araç yoksa ya da platform desteklenmiyorsa program çalıştırılmaz ve açık hata verilir: "sandbox istendi ama uygulanamadı" durumunda kısıtsız çalıştırmak güvenli değildir.
+Platformlar: macOS `sandbox-exec` (SBPL profili, `deny default`). Linux `bwrap` (bubblewrap): salt-okunur kök, yeni `/tmp`, `--unshare-net`. Windows desteklenmez: iki sürücü de (`noxc`, `noxc-nox`) aynı açık hatayla reddeder. Gerçek Windows kısıtı (AppContainer + Job Object) ayrı bir tasarım işidir (kullanıcı kararı, 2026-12-08); yarım bir kısıt eklenmez. Araç yoksa ya da platform desteklenmiyorsa program çalıştırılmaz ve açık hata verilir: "sandbox istendi ama uygulanamadı" durumunda kısıtsız çalıştırmak güvenli değildir.
 
 Ağ kapalıyken başlatıcı `NOX_SANDBOX_NO_NET=1` ayarlar. Zig'in `std.Io` katmanı beklenmeyen `EPERM`i programcı hatası sayıp süreci düşürdüğünden, `nox.http`, `nox.tls`, `nox.smtp` ve `nox.websocket` bağlanmadan önce bunu denetler ve reddi temiz bir bağlantı hatasına (`HttpError`, `TlsError`...) çevirir.
 

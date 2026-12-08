@@ -34,7 +34,9 @@ const ATTEMPT_CAP_MS: i64 = 4000;
 
 /// Loopback adresine bağlanma ya hemen tamamlanır (dinleyen var) ya da hemen RST alır; sessizce düşen bir loopback paketi bozuk bir yığın (CI iOS simülatöründe `::1` bunu yaptı: `localhost` IPv6-önce sırasıyla
 /// 4 sn takılıp bütçeyi tüketiyor, IPv4 yedeği hiç denenemiyordu — mobil ağ matrisi `dns_dual_stack` flaky'si). Bu yüzden loopback denemesi kısa tutulur.
-const LOOPBACK_ATTEMPT_CAP_MS: i64 = 750;
+/// Windows istisna: kapalı loopback portu RST alsa da yığın SYN'i ~2 sn yeniden dener ve ancak sonra `WSAECONNREFUSED` bildirir;
+/// 750 ms orada reddedilen bağlantıyı `Timeout` gösteriyordu. Windows'ta loopback denemesi tam üst sınırı kullanır.
+const LOOPBACK_ATTEMPT_CAP_MS: i64 = if (is_win) ATTEMPT_CAP_MS else 750;
 
 fn attemptCapMs(address: *const IpAddress) i64 {
     const loop = switch (address.*) {
