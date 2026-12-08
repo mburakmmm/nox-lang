@@ -279,3 +279,26 @@ pub const DICT_INDEX_SLOTS_OFF: usize = 24;
 pub const DICT_INDEX_BUILT_OFF: usize = 105;
 pub const DICT_ENTRY_SIZE: usize = 16;
 pub const DICT_ENTRY_VALUE_OFF: usize = 8;
+
+/// Aşama 7.1 (v2.2.211): runtime yapıt sözleşmesi damgası. Bu dosyanın kaynak baytlarının FNV-1a 64 özetidir; çalışma zamanı kökleri
+/// (`runtime/lib.zig`, `runtime/lib_freestanding.zig`) `nox_rt_abi_stamp` adıyla `ABI_STAMP` dizesini nesneye gömer. Derleyici (Zig
+/// `compiler/main.zig` ve Nox `selfhost/build.nox`) bağlamadan önce runtime nesnesinde `ABI_STAMP_PREFIX` ile başlayan damgayı arar;
+/// damga yoksa ya da özet farklıysa açık hata verir (sessizce yanlış runtime bağlanmaz). Bu dosyadaki her değişiklik damgayı değiştirir.
+pub const ABI_STAMP_PREFIX = "NOXRT-ABI:";
+pub const ABI_HASH: u64 = blk: {
+    @setEvalBranchQuota(400_000);
+    const src = @embedFile("abi_layout.zig");
+    var h: u64 = 0xcbf29ce484222325;
+    for (src) |c| {
+        h ^= c;
+        h *%= 0x100000001b3;
+    }
+    break :blk h;
+};
+pub const ABI_HASH_HEX: [16]u8 = blk: {
+    const digits = "0123456789abcdef";
+    var out: [16]u8 = undefined;
+    for (0..16) |i| out[i] = digits[@as(usize, @intCast((ABI_HASH >> @intCast(60 - 4 * i)) & 0xf))];
+    break :blk out;
+};
+pub const ABI_STAMP: *const [ABI_STAMP_PREFIX.len + 16:0]u8 = ABI_STAMP_PREFIX ++ ABI_HASH_HEX;

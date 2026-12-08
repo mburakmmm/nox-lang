@@ -236,11 +236,11 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
 - Testler: `zig build test` (Zig birim testleri, golden/fixture/IR anlık görüntü koşucuları), `cg-diff`/`ck-diff` farksal araçları Zig'de.
 - LSP/bindgen Zig'de (5.4).
 
-- [ ] 7.0 Zig bağımlılık envanterinin tamamlanması (derleme / test / dağıtım / kullanıcı zamanı) ve "Zig'siz" kabul ölçütünün yazılması.
-- [ ] 7.1 Runtime yapıtları sürüm sözleşmesi: hedef matrisi sürüm yayınına eklenir (SHA256 + imza); her nesneye `abi_layout` sürüm/hash damgası;
+- [x] 7.0 (v2.2.211, envanter + kabul ölçütü: `project/zig-bagimlilik-envanteri-2026-12-08.md`) Zig bağımlılık envanterinin tamamlanması (derleme / test / dağıtım / kullanıcı zamanı) ve "Zig'siz" kabul ölçütünün yazılması.
+- [x] 7.1 (v2.2.211; imza yerine şimdilik SHA256 manifesti, kullanıcı kararı 2026-12-08) Runtime yapıtları sürüm sözleşmesi: hedef matrisi sürüm yayınına eklenir (SHA256 + imza); her nesneye `abi_layout` sürüm/hash damgası;
   `noxc` bağlamadan önce damgayı doğrular, uyumsuzsa açık hata (sessizce yanlış runtime bağlanmaz).
 - [ ] 7.2 `zig cc` kullanımının kaldırılması: Unix'te `clang`/`cc` tek resmi sürücü; çapraz derleme `clang -target` + sysroot ya da yalnız önceden
-  derlenmiş runtime + hedef bağlayıcı. `[K]` Windows ve çapraz hedefler için resmi araç zinciri (ör. LLVM-MinGW).
+  derlenmiş runtime + hedef bağlayıcı. `[K]` Windows ve çapraz hedefler için resmi araç zinciri (ör. LLVM-MinGW). **Karar (2026-12-08):** Unix `clang`/`cc`, Windows LLVM-MinGW, çapraz `clang -target` (+ sysroot).
 - [ ] 7.3 Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
   Zig tohumu yalnız arşiv yedeği. `[K]` `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir.
 - [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a

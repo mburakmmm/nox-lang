@@ -3949,6 +3949,53 @@ fn toolchainStamp(io: std.Io, a: std.mem.Allocator, resource_dirs: project.Resou
     return try a.dupe(u8, &hex);
 }
 
+/// Aşama 7.1 (v2.2.211): runtime yapıt sözleşmesi. Bağlanacak runtime nesnesinde `shared/abi_layout.zig` `ABI_STAMP` damgasını arar; damga yoksa
+/// (eski/yabancı runtime) ya da özet bu `noxc`ninkinden farklıysa açık hata verir, sessizce yanlış runtime bağlanmaz. Nox karşılığı: `selfhost/build.nox`
+/// `verify_runtime_stamp`.
+fn verifyRuntimeStamp(io: std.Io, a: std.mem.Allocator, path: []const u8) !void {
+    const abi = @import("abi_layout");
+    const data = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(512 * 1024 * 1024)) catch {
+        printErr("runtime object '{s}' is missing or unreadable\n", .{path});
+        return error.BuildFailed;
+    };
+    defer a.free(data);
+    const got = runtimeStampOf(data) orelse {
+        printErr("runtime object '{s}' has no ABI stamp (built by an older or foreign toolchain); reinstall or rebuild the runtime\n", .{path});
+        return error.BuildFailed;
+    };
+    if (!std.mem.eql(u8, got, &abi.ABI_HASH_HEX)) {
+        printErr("runtime object '{s}' ABI stamp '{s}' does not match this noxc ('{s}'); reinstall or rebuild the runtime\n", .{ path, got, &abi.ABI_HASH_HEX });
+        return error.BuildFailed;
+    }
+}
+
+/// Nesne baytlarında ardından 16 küçük onaltılık hane gelen ilk `NOXRT-ABI:` damgasının özet kısmı; yoksa `null`. Önek tek başına da
+/// geçebilir (Debug nesnede sabit önek ayrı bir dize olarak bulunur), bu yüzden yalnız tam biçimli damga kabul edilir.
+fn runtimeStampOf(data: []const u8) ?[]const u8 {
+    const pre = @import("abi_layout").ABI_STAMP_PREFIX;
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, data, from, pre)) |at| {
+        const start = at + pre.len;
+        from = at + 1;
+        if (start + 16 > data.len) return null;
+        const h = data[start .. start + 16];
+        for (h) |c| {
+            if (!((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))) break;
+        } else return h;
+    }
+    return null;
+}
+
+test "runtime ABI damgası: bulunur, eksik, kesik ya da yalnız önek olur" {
+    const abi = @import("abi_layout");
+    try std.testing.expectEqualStrings(&abi.ABI_HASH_HEX, runtimeStampOf("\x00\x7fELF..." ++ abi.ABI_STAMP ++ "\x00rest").?);
+    try std.testing.expect(runtimeStampOf("no stamp here") == null);
+    try std.testing.expect(runtimeStampOf("xx" ++ abi.ABI_STAMP_PREFIX ++ "0123") == null);
+    try std.testing.expectEqualStrings(&abi.ABI_HASH_HEX, runtimeStampOf(abi.ABI_STAMP_PREFIX ++ "\x00 " ++ abi.ABI_STAMP).?);
+    try std.testing.expectEqualStrings("0000000000000000", runtimeStampOf("a" ++ abi.ABI_STAMP_PREFIX ++ "0000000000000000").?);
+    try std.testing.expect(std.mem.startsWith(u8, abi.ABI_STAMP, abi.ABI_STAMP_PREFIX) and abi.ABI_STAMP.len == abi.ABI_STAMP_PREFIX.len + 16);
+}
+
 fn appendFileStamp(io: std.Io, a: std.mem.Allocator, parts: *std.ArrayListUnmanaged([]const u8), path: []const u8) !void {
     var file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch {
         try parts.append(a, path);
@@ -5922,6 +5969,7 @@ fn linkMobile(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []
         printErr("mobile runtime '{s}' is missing; build it with: zig build mobile-rt\n", .{rt_path});
         return error.BuildFailed;
     }
+    try verifyRuntimeStamp(io, a, rt_path);
     if (emit == .static_lib) {
         const archive = output_override orelse try std.fmt.allocPrint(a, "{s}.a", .{base});
         if (info.apple_sdk.len > 0) {
@@ -6023,6 +6071,7 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     if (emit == .obj) return obj_path;
 
     const rt_path: []const u8 = if (info) |ht| try std.fmt.allocPrint(a, "{s}/lib/{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }) else resource_dirs.noxrt_path;
+    try verifyRuntimeStamp(io, a, rt_path);
     const swap_path: ?[]const u8 = if (!target_win) null else if (info) |ht| try std.fmt.allocPrint(a, "{s}/lib/swap_asm-{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }) else resource_dirs.swap_asm_path;
     if (emit == .static_lib) {
         const archive = output_override orelse try std.fmt.allocPrint(a, "{s}.a", .{base});
@@ -6117,6 +6166,7 @@ fn linkWasm(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []co
         printErr("wasm runtime '{s}' is missing; build it with: zig build wasm-rt\n", .{rt_path});
         return error.BuildFailed;
     }
+    try verifyRuntimeStamp(io, a, rt_path);
     var argv: std.ArrayListUnmanaged([]const u8) = .empty;
     try argv.appendSlice(a, &.{ "zig", "cc", "-target", info.zig_triple, "-O2", "-Wno-override-module", "-o", out_path, ll_path, rt_path });
     // Bağlanacak nesneler ve bayraklar `compiler/wasm_link.zig`de planlanır (tarayıcıdaki WASM derleyici ile ortak, spec §3.353).
@@ -6520,6 +6570,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         // macOS bağlayıcısı DWARF'ı zaten kopyalamaz.
         if (target_win or !(if (cross) |ht| std.mem.endsWith(u8, ht.zig_triple, "macos") else builtin.os.tag == .macos)) try clang_argv.append(a, "-Wl,--strip-debug");
         const rt_path: []const u8 = if (cross) |ht| try std.fmt.allocPrint(a, "{s}/lib/{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }) else resource_dirs.noxrt_path;
+        try verifyRuntimeStamp(io, a, rt_path);
         try clang_argv.appendSlice(a, &.{ "-o", bin_path, ll_path, rt_path });
         // Windows'ta fiber bağlam değişimi assembly'si `noxrt.o`nun dışında ayrı kurulur (QBE yolundaki ile aynı).
         if (target_win) {
@@ -6637,6 +6688,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
             try std.fmt.allocPrint(a, "{s}/lib/noxrt-freestanding-generic-{s}.o", .{ resource_dirs.install_root, freestanding_arch_name })
         else
             resource_dirs.noxrt_freestanding_path;
+        try verifyRuntimeStamp(io, a, freestanding_runtime_path);
         var zig_argv: std.ArrayListUnmanaged([]const u8) = .empty;
         try zig_argv.appendSlice(a, &.{
             "zig", "cc",     "-target", freestanding_triple,       "-ffreestanding", "-nostdlib", "-static",
@@ -6687,6 +6739,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         try std.fmt.allocPrint(a, "{s}/lib/{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name })
     else
         resource_dirs.noxrt_path;
+    try verifyRuntimeStamp(io, a, runtime_object_path);
     if (hosted_target) |ht| {
         try cc_argv.appendSlice(a, &.{ "zig", "cc", "-target", ht.zig_triple });
         // musl üçlüsü statik bağlanır: qemu-user sysroot olmadan çalıştırır.

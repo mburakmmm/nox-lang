@@ -79,6 +79,9 @@ pub const pool_bridge = if (wasm_options.threads) @import("async_rt/pool_bridge.
 /// İş parçacıklı kipte `printf` kilitli ve kendi biçimleyicimizle (wasi-libc stdio'su iş parçacığı güvenli değildir).
 pub const threads_libc = if (wasm_options.threads) @import("wasm_threads_libc.zig") else struct {};
 
+/// Aşama 7.1: runtime yapıt sözleşmesi damgası (bkz. `shared/abi_layout.zig` `ABI_STAMP`); derleyici bağlamadan önce doğrular.
+export const nox_rt_abi_stamp: [@import("abi_layout").ABI_STAMP.len:0]u8 = @import("abi_layout").ABI_STAMP.*;
+
 comptime {
     if (wasm_options.threads) {
         _ = pool_bridge;

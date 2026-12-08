@@ -248,6 +248,8 @@ jobs:
           cp README.md LICENSE CHANGELOG.md "$stage/"
           # NNI başlığı (yerel eklenti yazarları için kararlı C ABI)
           cp -R include "$stage/"
+          # Aşama 7.1: runtime yapıt sözleşmesi manifesti (SHA256 + `NOXRT-ABI` özeti; `noxc` bağlamadan önce damgayı ayrıca doğrular).
+          sh scripts/rt_manifest.sh "$stage/lib"
           tar czf "${stage}.tar.gz" "$stage"
           shasum -a 256 "${stage}.tar.gz" > "${stage}.tar.gz.sha256"
 
@@ -264,6 +266,7 @@ jobs:
           cp compiler/wasm_compiler.mjs compiler/wasm_asyncify.mjs compiler/wasm_host.mjs "$web/"
           cp zig-out/lib/noxrt-wasm32-freestanding*.o zig-out/lib/compiler-rt-wasm32*.a "$web/lib/"
           cp docs/tools/browser-compiler.md "$web/README.md"
+          sh scripts/rt_manifest.sh "$web/lib"
           tar czf "${web}.tar.gz" "$web"
           shasum -a 256 "${web}.tar.gz" > "${web}.tar.gz.sha256"
 
@@ -386,6 +389,9 @@ jobs:
           Copy-Item -Recurse "zig-out\lib\nox" "$stage\lib\"
           Copy-Item README.md, LICENSE, CHANGELOG.md "$stage\"
           Copy-Item -Recurse include "$stage\"
+          # Aşama 7.1: runtime yapıt sözleşmesi manifesti (macOS/Linux paketleme adımıyla aynı).
+          bash scripts/rt_manifest.sh "$stage/lib"
+          if ($LASTEXITCODE -ne 0) { throw "rt_manifest basarisiz (exit $LASTEXITCODE)" }
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "$stage.zip.sha256" -Value "$hash  $stage.zip" -NoNewline

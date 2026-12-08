@@ -133,6 +133,9 @@ pub const smtp_shim = @import("stdlib_shims/smtp.zig");
 // alınmasını GARANTİ ETMEZ (hiçbir şey onları başvurmadıkça analiz edilmez).
 // Bu, içindeki tüm bildirimleri zorla analiz ettirip `export` sözleşmesinin
 // (her zaman emit edilir) devreye girmesini sağlar.
+/// Aşama 7.1: runtime yapıt sözleşmesi damgası (bkz. `shared/abi_layout.zig` `ABI_STAMP`); derleyici bağlamadan önce doğrular.
+export const nox_rt_abi_stamp: [@import("abi_layout").ABI_STAMP.len:0]u8 = @import("abi_layout").ABI_STAMP.*;
+
 comptime {
     _ = asap;
     _ = multi_runtime_test;

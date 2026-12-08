@@ -96,6 +96,45 @@ def exists(p: str) -> bool:
     return nox.fs.exists(p)
 
 
+# Aşama 7.1 (Zig `verifyRuntimeStamp`): bağlanacak runtime nesnesinde `NOXRT-ABI:<özet>` damgasını arar (`shared/abi_layout.zig` `ABI_STAMP`);
+# damga yoksa (eski/yabancı runtime) ya da özet bu derleyicininkinden farklıysa açık hata verir.
+# Zig `runtimeStampOf`: ardından 16 küçük onaltılık hane gelen ilk `NOXRT-ABI:` damgasının özeti; yoksa "" (önek tek başına da geçebilir).
+def runtime_stamp_of(data: str) -> str:
+    pre: str = "NOXRT-ABI:"
+    at: int = data.find(pre)
+    while at >= 0:
+        start: int = at + len(pre)
+        if start + 16 > len(data):
+            return ""
+        h: str = data[start:start + 16]
+        ok: bool = True
+        for c in h:
+            if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")):
+                ok = False
+                break
+        if ok:
+            return h
+        rel: int = data[at + 1:len(data)].find(pre)
+        if rel < 0:
+            return ""
+        at = at + 1 + rel
+    return ""
+
+
+def verify_runtime_stamp(path: str) -> None:
+    data: str = ""
+    try:
+        data = nox.fs.read_to_string(path)
+    except FsError as e:
+        clio.fail("runtime object '" + path + "' is missing or unreadable\n")
+    got: str = runtime_stamp_of(data)
+    if got == "":
+        clio.fail("runtime object '" + path + "' has no ABI stamp (built by an older or foreign toolchain); reinstall or rebuild the runtime\n")
+    want: str = build_info.abi_hash()
+    if got != want:
+        clio.fail("runtime object '" + path + "' ABI stamp '" + got + "' does not match this noxc ('" + want + "'); reinstall or rebuild the runtime\n")
+
+
 def strip_one_ext(path: str) -> str:
     slash: int = path.rfind("/")
     dot: int = path.rfind(".")
@@ -324,6 +363,7 @@ def link_mobile(env: Env, stem: str, ir: str, info: HostedTargetInfo, emit: int,
     rt_path: str = env.install_root + "/lib/" + info.runtime_object_name + ".o"
     if not exists(rt_path):
         clio.fail("mobile runtime '" + rt_path + "' is missing; build it with: zig build mobile-rt\n")
+    verify_runtime_stamp(rt_path)
     if emit == EMIT_STATIC:
         archive: str = base + ".a"
         if has_out:
@@ -415,6 +455,7 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
     rt_path: str = env.noxrt_path
     if lk.found:
         rt_path = env.install_root + "/lib/" + info.runtime_object_name + ".o"
+    verify_runtime_stamp(rt_path)
     swap_path: str = ""
     if target_win:
         swap_path = env.swap_asm_path
@@ -529,6 +570,7 @@ def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override
     rt_path: str = env.install_root + "/lib/" + info.runtime_object_name + ".o"
     if not exists(rt_path):
         clio.fail("wasm runtime '" + rt_path + "' is missing; build it with: zig build wasm-rt\n")
+    verify_runtime_stamp(rt_path)
     argv: list[str] = ["zig", "cc", "-target", info.zig_triple, "-O2", "-Wno-override-module", "-o", out_path, ll_path, rt_path]
     if has(ir, "nox_sqlite_"):
         sqlite_path: str = env.install_root + "/lib/" + info.runtime_object_name + "-sqlite3.o"
@@ -740,6 +782,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         rt_path: str = env.noxrt_path
         if cross:
             rt_path = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
+        verify_runtime_stamp(rt_path)
         for x2 in ["-o", bin_path, ll_path, rt_path]:
             argv.append(x2)
         if target_win:
@@ -800,6 +843,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         frt: str = env.noxrt_freestanding_path
         if o.has_target:
             frt = env.install_root + "/lib/noxrt-freestanding-generic-" + farch + ".o"
+        verify_runtime_stamp(frt)
         zargv: list[str] = ["zig", "cc", "-target", farch + "-freestanding-none", "-ffreestanding", "-nostdlib", "-static", "-o", bin_path, asm_path, frt]
         append_extern_link_args(zargv, froms, extern_root, "")
         zr: ToolResult = run_capture(zargv)
@@ -818,6 +862,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         cc = ["zig", "cc", "-target", lk.info.zig_triple]
         if lk.info.zig_triple.endswith("musl"):
             cc.append("-static")
+    verify_runtime_stamp(rto)
     qmac: bool = host_os() == "macos"
     if lk.found:
         qmac = lk.info.zig_triple.endswith("macos")

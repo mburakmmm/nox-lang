@@ -49,6 +49,8 @@ Kaynak: `project/runtime-darbogaz-plani-2026-12-08.md` R1/R1b.
 - K2: A seçilirse yığın taşması davranışı: segment ekleyip devam (büyüyebilen) mi, belirli hata mı?
 - K3: A'da sistem yığınına geçiş tüm `extern def`lerde mi, yoksa yalnız "derin" işaretli olanlarda mı?
 
+**Kararlar (kullanıcı, 2026-12-08):** K1 — önce prototip ölçümü (50k bloke fiber RSS, R1 park/uyanma gecikmesi, `madvise` maliyeti), eşik ölçüme göre seçilir, varsayılan kapalı. K2 — segment ekleyip devam (büyüyebilen yığın). K3 — sistem yığınına geçiş TÜM `extern def`lerde. A, Aşama 6–7 sonrasına kalır (sıra: Aşama 7.0 → 7.1 + 7.2 önce).
+
 ## 6. Kabul ölçütleri (uygulama aşaması için)
 
 - 50k bloke fiber: macOS tepe RSS ≤ 300 MB (C ile) / ≤ 150 MB (A ile); R1 bloke deseni kararlı medyanı ≤ bugünkü 18,9 ms + %10.

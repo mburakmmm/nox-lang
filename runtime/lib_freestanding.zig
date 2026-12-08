@@ -534,6 +534,9 @@ test "nox_runtime_init_freestanding: kurulum öncesi/sonrası doğru arabelleğe
 // `lib.zig`nin AYNI zorunlu force-ref bloğu — bu modüllerin `export fn`
 // bildirimlerinin freestanding `noxrt.o`nun nesne çıktısına DAHİL olması
 // İçİn (hiçbir şey onları başvurmadıkça analiz edilmez).
+/// Aşama 7.1: runtime yapıt sözleşmesi damgası (bkz. `shared/abi_layout.zig` `ABI_STAMP`); derleyici bağlamadan önce doğrular.
+export const nox_rt_abi_stamp: [@import("abi_layout").ABI_STAMP.len:0]u8 = @import("abi_layout").ABI_STAMP.*;
+
 comptime {
     _ = asap;
     _ = arc;

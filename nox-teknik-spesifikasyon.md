@@ -30907,6 +30907,22 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.638 v2.2.211 — Aşama 7.0 envanter + 7.1 runtime yapıt sözleşmesi (2026-12-08)
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Plan `project/noxc-nightly-selfhost-plani-2026-11.md` §9.5; envanter ve "Zig'siz" kabul ölçütü `project/zig-bagimlilik-envanteri-2026-12-08.md`.
+  Kullanıcı kararları (2026-12-08): imza şimdilik SHA256 manifesti; 7.2 resmi araç zinciri Unix'te `clang`/`cc`, Windows'ta LLVM-MinGW, çapraz derlemede `clang -target`.
+- **ABI damgası:** `shared/abi_layout.zig` kendi kaynak baytlarının FNV-1a 64 özetini (`ABI_HASH_HEX`) derleme zamanında hesaplar. Bütün runtime kökleri
+  (`runtime/lib.zig`, `lib_freestanding.zig`, `lib_wasm.zig`, `lib_wasm_freestanding.zig`; mobil/çapraz/freestanding-generic/kernel türevleri bunlardan) `nox_rt_abi_stamp`
+  adıyla `NOXRT-ABI:<özet>` dizesini nesneye gömer. Yalnız C içeren `noxrt-*-sqlite3.o` damgasızdır.
+- **Doğrulama:** `noxc` (Zig `verifyRuntimeStamp`) ve `noxc-nox` (`selfhost/build.nox` `verify_runtime_stamp`; beklenen özet `build_info.abi_hash()`) her bağlamadan önce
+  (yerel/çapraz LLVM ve QBE exe, `--emit static_lib/shared_lib`, mobil, wasm, freestanding) runtime nesnesinde damgayı arar. Damga yoksa `runtime object '<yol>' has no ABI
+  stamp (built by an older or foreign toolchain); reinstall or rebuild the runtime`, özet farklıysa `runtime object '<yol>' ABI stamp '<x>' does not match this noxc ('<y>');
+  reinstall or rebuild the runtime` iletisiyle çıkış kodu 1. Sessizce yanlış runtime bağlanmaz. `abi_layout.zig`deki her değişiklik (yorum dahil) damgayı değiştirir.
+  Tarayıcıdaki derleyicinin (JS tarafı bağlama) doğrulaması yoktur; nesneleri aynı paketten gelir.
+- **Manifest:** `scripts/rt_manifest.sh <lib>` → `lib/noxrt-manifest.txt` (satır başına `<sha256>  <ad>  abi=<özet|->`; `--check` yeniden hesaplayıp karşılaştırır).
+  Yayın paketleri (macOS/Linux tar, Windows zip, tarayıcı derleyicisi) manifesti içerir.
+- Testler: `main.zig` birim testi (damga bulunur/eksik/kesik), `scripts/rt_stamp_e2e.sh` (`zig build test` parçası; kurulum kopyasında doğru damga → LLVM+QBE bağlanır ve
+  çalışır, bozuk özet ve silinmiş damga → iki sürücüde iki backend açık hata).
+
 ### 3.637 v2.2.210 — kod üreteci C8b: soğuk hata yardımcıları, satır içi metot açma; selfhost IR yazımı (2026-12-08)
 - **Dil ve bellek modeli değişmedi.** Yalnız Nox kod üreteci, parite kipinde kapalı. Kullanıcı kararı (2026-12-08): satır içi açmanın sınırlı genişletmesi.
 - **Soğuk hata yardımcıları:** derleyicinin kendi ürettiği sabit iletili hatalar (`IndexError` liste/dize indeksi ve `pop`, `ValueError` kaydırma/`range` adımı/arama, `KeyError`, `CancelledError`) her sitede satır içi kurulmaz; modül sonunda (sınıf, ileti) başına bir kez üretilen yerel bağlantılı `__nox_braise_<k>(rt, satır)` (LLVM `internal noinline cold`, QBE `export`suz) aynı nesneyi kurar, `line` alanını yazar ve `nox_raise` çağırır; çağıran ardından eskisi gibi yayar.

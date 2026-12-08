@@ -858,7 +858,11 @@ pub fn build(b: *std.Build) void {
             \\def optimize() -> str:
             \\    return "{s}"
             \\
-        , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize) }), "selfhost/build_info.nox");
+            \\# Aşama 7.1: runtime yapıt sözleşmesi — beklenen `shared/abi_layout.zig` ABI özeti (Zig `verifyRuntimeStamp` ile aynı).
+            \\def abi_hash() -> str:
+            \\    return "{s}"
+            \\
+        , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize), &@import("shared/abi_layout.zig").ABI_HASH_HEX }), "selfhost/build_info.nox");
         const noxc_nox_build = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", "noxc" }), "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
         noxc_nox_build.has_side_effects = true; // girdisi tüm selfhost/ + stdlib; önbellek yerine stage0'ın kendi çalışma önbelleği kullanılır
         noxc_nox_build.step.dependOn(&usf_build_info.step);
@@ -1578,6 +1582,11 @@ pub fn build(b: *std.Build) void {
     // `install_noxrt_freestanding`nin belge notu — F.0.7'nin manuel
     // doğrulamasını KALICI bir regresyon KORUMASINA çevirir).
     test_step.dependOn(&install_noxrt_freestanding.step);
+    // Aşama 7.1 (v2.2.211): runtime `NOXRT-ABI` damgası uçtan uca (doğru damga bağlanır; bozuk/eksik damga açık hata).
+    const rt_stamp_e2e = b.addSystemCommand(&.{ "sh", "scripts/rt_stamp_e2e.sh" });
+    rt_stamp_e2e.has_side_effects = true;
+    rt_stamp_e2e.step.dependOn(b.getInstallStep());
+    test_step.dependOn(&rt_stamp_e2e.step);
     // Faz HH.4: `zig build test`nin KENDİSİ de PAYLAŞILAN yolları YENİDEN
     // KURDUĞUNDAN (test_step, `b.getInstallStep()`DEN BAĞIMSIZ KENDİ
     // bağımlılıklarını taşır) — kontaminasyon senaryosunun İKİNCİ YARISINI

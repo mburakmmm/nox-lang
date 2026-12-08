@@ -78,6 +78,9 @@ pub const process_wasm_shim = @import("stdlib_shims/process_wasm.zig");
 pub const sqlite_shim = @import("stdlib_shims/sqlite.zig");
 pub const wasm_libc_sqlite = @import("wasm_libc_sqlite.zig");
 
+/// Aşama 7.1: runtime yapıt sözleşmesi damgası (bkz. `shared/abi_layout.zig` `ABI_STAMP`); derleyici bağlamadan önce doğrular.
+export const nox_rt_abi_stamp: [@import("abi_layout").ABI_STAMP.len:0]u8 = @import("abi_layout").ABI_STAMP.*;
+
 comptime {
     if (wasm_options.threads) _ = pool_bridge;
     _ = asap;
