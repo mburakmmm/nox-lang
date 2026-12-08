@@ -1820,9 +1820,7 @@ pub fn build(b: *std.Build) void {
         "tests/cli/binary_size_test.zig",
         "tests/cli/lowlevel_manual_test.zig",
         "tests/fuzz/lexer_parser_checker_fuzz.zig",
-        "tests/golden/codegen_ir_diff_test.zig",
-        "tests/golden/llvm_golden_test.zig",
-        "tests/golden/backend_conformance_test.zig",
+        // Aşama 7.4b (v2.2.219): codegen_ir_diff / llvm_golden / backend_conformance → Nox koşucusu (`tests/suites/{ir,llvm,conformance}.suite`).
     };
 
     const sys_compat_mod = b.createModule(.{
@@ -1849,26 +1847,15 @@ pub fn build(b: *std.Build) void {
             // YÜZDEN dosya-başına özel durum AYIRT ETMEK yerine TÜMÜNE
             // uygulanır.
             .link_libc = true,
-            .imports = if (std.mem.endsWith(u8, path, "llvm_golden_test.zig") or std.mem.endsWith(u8, path, "backend_conformance_test.zig"))
-                &.{
-                    .{ .name = "nox", .module = nox_mod },
-                    .{ .name = "sys_compat", .module = sys_compat_mod },
-                    .{ .name = "host_link", .module = host_link_mod },
-                }
-            else
-                &.{
-                    .{ .name = "nox", .module = nox_mod },
-                    .{ .name = "sys_compat", .module = sys_compat_mod },
-                },
+            .imports = &.{
+                .{ .name = "nox", .module = nox_mod },
+                .{ .name = "sys_compat", .module = sys_compat_mod },
+            },
         });
         const t = b.addTest(.{ .root_module = mod });
         const run_t = addTimedTestRun(b, t, win_test_timeout_s);
         test_step.dependOn(&run_t.step);
         if (std.mem.startsWith(u8, path, "tests/cli/")) cli_test_step.dependOn(&run_t.step);
-        if (std.mem.endsWith(u8, path, "codegen_ir_diff_test.zig")) {
-            const ir_diff = b.step("ir-diff-test", "Compare golden QBE text to the checked-in snapshots");
-            ir_diff.dependOn(&run_t.step);
-        }
     }
 
     // `codegen_golden_test.zig` ayrıca (Faz 14'ten beri) `wasm_call`

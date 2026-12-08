@@ -134,8 +134,8 @@ for bk in qbe llvm; do
   add_job "multimod $bk" "$BIN cg-diff ir --per-fn --summary --backend $bk tests/fixtures/ck_multimod/[me]_*.nox tests/fixtures/ck_exports/[oe]*.nox"
   add_job "repo $bk" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff ir --per-fn --summary --backend $bk"
 done
-# Çekili golden IR anlık görüntüleri (`tests/golden/codegen_ir_diff_test.zig` ile aynı yükleyici; QBE).
-add_job "snap" "$BIN cg-diff snap --per-fn --summary tests/golden/codegen_cases/*.nox tests/golden/ownership_cases/*.nox"
+# Aşama 7.4b (v2.2.219): `tests/golden/ir_snapshots` artık yayımlanan Nox kod üretecinin varsayılan IR'ını kilitler (`tests/suites/ir.suite`);
+# Zig↔Nox parite kipi karşılaştırması bu dosyalar için yukarıdaki canlı `repo` işinde yapılır, `cg-diff snap` işi kaldırıldı.
 # 4.4c-2/3: `explain` paritesi (yerel yığın/arena/ARC kararları + gerekçeleri + satırlar; v2.2.137'den beri `@derive` sentetiği dahil tüm depo).
 add_job "explain" "$BIN cg-diff explain --summary tests/golden/ownership_cases/*.nox tests/fixtures/cg_call/*.nox tests/fixtures/cg_main/*.nox tests/fixtures/cg_class/*.nox"
 add_job "explain repo" "git ls-files '*.nox' | grep -v '^selfhost/' | xargs $BIN cg-diff explain --summary"

@@ -1071,6 +1071,12 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     append_extern_link_args(cc, froms, extern_root, clibs_archive_path(env, lk))
     if lk.found:
         append_mac_compiler_rt(cc, env.install_root, lk.info.runtime_object_name)
+    # v2.2.219: ELF'te `cc x.s` geçici nesneyi `/tmp/ccXXXXXX.o` adıyla derler; `.file` yönergesi olmayan nesnenin yerel sembolleri için bağlayıcı
+    # bu rastgele adı STT_FILE olarak ikiliye yazar (aynı girdiyle iki bağlama farklı ikili → QBE sabit noktası bozulur). Sabit ad yazılır.
+    if not qmac and not target_is_windows:
+        asm_text: str = nox.fs.read_to_string(asm_path)
+        if not asm_text.startswith(".file "):
+            write_text(asm_path, ".file \"" + base_name(asm_path) + "\"\n" + asm_text)
     cr: ToolResult = run_capture(cc)
     if not cr.started:
         clio.die_error("FileNotFound")

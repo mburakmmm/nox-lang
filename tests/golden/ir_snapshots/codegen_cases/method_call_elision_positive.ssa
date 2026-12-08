@@ -2676,18 +2676,48 @@ export function l $Adder_double_inc(l %rt, l %p_self, l %p_x) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    %t4 =l alloc8 8
+    %t5 =l alloc8 8
+    %t6 =l alloc8 8
+    %t7 =l alloc8 8
     storel %p_self, %t0
     storel %p_x, %t1
-    %t2 =l loadl %t0
-    %t3 =l loadl %t1
-    %t4 =l call $Adder_inc(l %rt, l %t2, l %t3)
-    %t5 =l loadl %t0
-    %t6 =l loadl %t1
-    %t7 =l call $Adder_inc(l %rt, l %t5, l %t6)
-    %t8 =l add %t4, %t7
-    ret %t8
-@after_return0
-@fn_end1
+    %t8 =l loadl %t0
+    storel %t8, %t2
+    %t9 =l loadl %t1
+    storel %t9, %t3
+    %t10 =l loadl %t3
+    %t11 =l loadl %t2
+    %t12 =l add %t11, 8
+    %t13 =l loadl %t12
+    %t14 =l add %t10, %t13
+    storel %t14, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t15 =l loadl %t4
+    %t16 =l loadl %t0
+    storel %t16, %t5
+    %t17 =l loadl %t1
+    storel %t17, %t6
+    %t18 =l loadl %t6
+    %t19 =l loadl %t5
+    %t20 =l add %t19, 8
+    %t21 =l loadl %t20
+    %t22 =l add %t18, %t21
+    storel %t22, %t7
+    jmp @inline_done2
+@after_inline_return3
+    jmp @inline_done2
+@inline_done2
+    %t23 =l loadl %t7
+    %t24 =l add %t15, %t23
+    ret %t24
+@after_return4
+@fn_end5
     ret 0
 }
 export function $Adder_release(l %rt, l %p) {
@@ -3774,14 +3804,31 @@ export function l $use_local(l %rt, l %p_a, l %p_x) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    %t4 =l alloc8 8
     storel %p_a, %t0
     storel %p_x, %t1
-    %t2 =l loadl %t0
-    %t3 =l loadl %t1
-    %t4 =l call $Adder_double_inc(l %rt, l %t2, l %t3)
-    ret %t4
-@after_return0
-@fn_end1
+    %t5 =l loadl %t0
+    storel %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    %t7 =l loadl %t2
+    %t8 =l loadl %t3
+    %t9 =l call $Adder_inc(l %rt, l %t7, l %t8)
+    %t10 =l loadl %t2
+    %t11 =l loadl %t3
+    %t12 =l call $Adder_inc(l %rt, l %t10, l %t11)
+    %t13 =l add %t9, %t12
+    storel %t13, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t14 =l loadl %t4
+    ret %t14
+@after_return2
+@fn_end3
     ret 0
 }
 export function w $main(w %argc, l %argv) {

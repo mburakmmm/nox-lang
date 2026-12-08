@@ -4300,10 +4300,27 @@ export function l $nox_ffi_EventQueue___enter__(l %rt, l %p_self) {
 export function $nox_ffi_EventQueue___exit__(l %rt, l %p_self) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
     storel %p_self, %t0
-    %t1 =l loadl %t0
-    call $nox_ffi_EventQueue_close(l %rt, l %t1)
-@fn_end0
+    %t2 =l loadl %t0
+    storel %t2, %t1
+    %t3 =l loadl %t1
+    %t4 =l add %t3, 16
+    %t5 =w loadw %t4
+    jnz %t5, @if_then2, @if_end1
+@if_then2
+    %t6 =l loadl %t1
+    %t7 =l add %t6, 16
+    storew 0, %t7
+    %t8 =l loadl %t1
+    %t9 =l add %t8, 8
+    %t10 =l loadl %t9
+    call $nox_evq_close(l %t10)
+    jmp @if_end1
+@if_end1
+    jmp @inline_done0
+@inline_done0
+@fn_end3
     ret
 }
 export function $nox_ffi_EventQueue_release(l %rt, l %p) {
@@ -4456,10 +4473,27 @@ export function l $nox_ffi_Callback__func_int_int___enter__(l %rt, l %p_self) {
 export function $nox_ffi_Callback__func_int_int___exit__(l %rt, l %p_self) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
     storel %p_self, %t0
-    %t1 =l loadl %t0
-    call $nox_ffi_Callback__func_int_int_close(l %rt, l %t1)
-@fn_end0
+    %t2 =l loadl %t0
+    storel %t2, %t1
+    %t3 =l loadl %t1
+    %t4 =l add %t3, 24
+    %t5 =w loadw %t4
+    jnz %t5, @if_then2, @if_end1
+@if_then2
+    %t6 =l loadl %t1
+    %t7 =l add %t6, 24
+    storew 0, %t7
+    %t8 =l loadl %t1
+    %t9 =l add %t8, 16
+    %t10 =l loadl %t9
+    call $nox_cb_box_free(l %rt, l %t10)
+    jmp @if_end1
+@if_end1
+    jmp @inline_done0
+@inline_done0
+@fn_end3
     ret
 }
 export function $nox_ffi_Callback__func_int_int_release(l %rt, l %p) {
@@ -6294,39 +6328,40 @@ export function l $churn(l %rt, l %p_n) {
     %t1 =l alloc8 8
     %t2 =l alloc8 8
     %t3 =l alloc8 8
+    %t4 =l alloc8 8
     storel 0, %t3
     storel %p_n, %t0
     storel 0, %t1
     storel 0, %t2
     jmp @while_cond0
 @while_cond0
-    %t4 =l loadl %t1
-    %t5 =l loadl %t0
-    %t6 =w csltl %t4, %t5
-    jnz %t6, @while_body1, @while_end2
+    %t5 =l loadl %t1
+    %t6 =l loadl %t0
+    %t7 =w csltl %t5, %t6
+    jnz %t7, @while_body1, @while_end2
 @while_body1
-    %t7 =l loadl %t1
-    %t8 =l call $build(l %rt, l %t7)
-    %t9 =l sub %rt, 48
-    %t10 =w loadub %t9
-    %t11 =l sub %rt, 64
-    %t12 =l loadl %t11
-    jnz %t10, @exc_slow3, @exc_fast4
+    %t8 =l loadl %t1
+    %t9 =l call $build(l %rt, l %t8)
+    %t10 =l sub %rt, 48
+    %t11 =w loadub %t10
+    %t12 =l sub %rt, 64
+    %t13 =l loadl %t12
+    jnz %t11, @exc_slow3, @exc_fast4
 @exc_fast4
-    %t13 =w cnel %t12, 0
+    %t14 =w cnel %t13, 0
     jmp @exc_done5
 @exc_slow3
-    %t14 =w call $nox_exception_pending(l %rt)
+    %t15 =w call $nox_exception_pending(l %rt)
     jmp @exc_done5
 @exc_done5
-    %t15 =w phi @exc_fast4 %t13, @exc_slow3 %t14
-    jnz %t15, @exc_propagate6, @exc_continue7
+    %t16 =w phi @exc_fast4 %t14, @exc_slow3 %t15
+    jnz %t16, @exc_propagate6, @exc_continue7
 @exc_propagate6
-    %t16 =l loadl %t3
-    %t17 =w ceql %t16, 0
-    jnz %t17, @release_skip9, @release8
+    %t17 =l loadl %t3
+    %t18 =w ceql %t17, 0
+    jnz %t18, @release_skip9, @release8
 @release8
-    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t16)
+    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t17)
     jmp @release_done10
 @release_skip9
     jmp @release_done10
@@ -6334,43 +6369,43 @@ export function l $churn(l %rt, l %p_n) {
     storel 0, %t3
     ret 0
 @exc_continue7
-    %t18 =l loadl %t3
-    %t19 =w ceql %t18, 0
-    jnz %t19, @release_skip12, @release11
+    %t19 =l loadl %t3
+    %t20 =w ceql %t19, 0
+    jnz %t20, @release_skip12, @release11
 @release11
-    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t18)
+    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t19)
     jmp @release_done13
 @release_skip12
     jmp @release_done13
 @release_done13
     storel 0, %t3
-    storel %t8, %t3
-    %t20 =l loadl %t2
-    %t21 =l loadl %t3
-    %t22 =l add %t21, 8
-    %t23 =l loadl %t22
+    storel %t9, %t3
+    %t21 =l loadl %t2
+    %t22 =l loadl %t3
+    %t23 =l add %t22, 8
     %t24 =l loadl %t23
-    %t25 =l call %t24(l %rt, l %t23, l 2)
-    %t26 =l sub %rt, 48
-    %t27 =w loadub %t26
-    %t28 =l sub %rt, 64
-    %t29 =l loadl %t28
-    jnz %t27, @exc_slow14, @exc_fast15
+    %t25 =l loadl %t24
+    %t26 =l call %t25(l %rt, l %t24, l 2)
+    %t27 =l sub %rt, 48
+    %t28 =w loadub %t27
+    %t29 =l sub %rt, 64
+    %t30 =l loadl %t29
+    jnz %t28, @exc_slow14, @exc_fast15
 @exc_fast15
-    %t30 =w cnel %t29, 0
+    %t31 =w cnel %t30, 0
     jmp @exc_done16
 @exc_slow14
-    %t31 =w call $nox_exception_pending(l %rt)
+    %t32 =w call $nox_exception_pending(l %rt)
     jmp @exc_done16
 @exc_done16
-    %t32 =w phi @exc_fast15 %t30, @exc_slow14 %t31
-    jnz %t32, @exc_propagate17, @exc_continue18
+    %t33 =w phi @exc_fast15 %t31, @exc_slow14 %t32
+    jnz %t33, @exc_propagate17, @exc_continue18
 @exc_propagate17
-    %t33 =l loadl %t3
-    %t34 =w ceql %t33, 0
-    jnz %t34, @release_skip20, @release19
+    %t34 =l loadl %t3
+    %t35 =w ceql %t34, 0
+    jnz %t35, @release_skip20, @release19
 @release19
-    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t33)
+    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t34)
     jmp @release_done21
 @release_skip20
     jmp @release_done21
@@ -6378,39 +6413,55 @@ export function l $churn(l %rt, l %p_n) {
     storel 0, %t3
     ret 0
 @exc_continue18
-    %t35 =l add %t20, %t25
-    storel %t35, %t2
-    %t36 =l loadl %t3
-    call $nox_ffi_Callback__func_int_int_close(l %rt, l %t36)
-    %t37 =l loadl %t1
-    %t38 =l add %t37, 1
-    storel %t38, %t1
+    %t36 =l add %t21, %t26
+    storel %t36, %t2
+    %t37 =l loadl %t3
+    storel %t37, %t4
+    %t38 =l loadl %t4
+    %t39 =l add %t38, 24
+    %t40 =w loadw %t39
+    jnz %t40, @if_then24, @if_end23
+@if_then24
+    %t41 =l loadl %t4
+    %t42 =l add %t41, 24
+    storew 0, %t42
+    %t43 =l loadl %t4
+    %t44 =l add %t43, 16
+    %t45 =l loadl %t44
+    call $nox_cb_box_free(l %rt, l %t45)
+    jmp @if_end23
+@if_end23
+    jmp @inline_done22
+@inline_done22
+    %t46 =l loadl %t1
+    %t47 =l add %t46, 1
+    storel %t47, %t1
     jmp @while_cond0
 @while_end2
-    %t39 =l loadl %t2
-    %t40 =l loadl %t3
-    %t41 =w ceql %t40, 0
-    jnz %t41, @release_skip23, @release22
-@release22
-    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t40)
-    jmp @release_done24
-@release_skip23
-    jmp @release_done24
-@release_done24
+    %t48 =l loadl %t2
+    %t49 =l loadl %t3
+    %t50 =w ceql %t49, 0
+    jnz %t50, @release_skip26, @release25
+@release25
+    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t49)
+    jmp @release_done27
+@release_skip26
+    jmp @release_done27
+@release_done27
     storel 0, %t3
-    ret %t39
-@after_return25
-    %t42 =l loadl %t3
-    %t43 =w ceql %t42, 0
-    jnz %t43, @release_skip27, @release26
-@release26
-    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t42)
-    jmp @release_done28
-@release_skip27
-    jmp @release_done28
-@release_done28
+    ret %t48
+@after_return28
+    %t51 =l loadl %t3
+    %t52 =w ceql %t51, 0
+    jnz %t52, @release_skip30, @release29
+@release29
+    call $nox_ffi_Callback__func_int_int_release(l %rt, l %t51)
+    jmp @release_done31
+@release_skip30
+    jmp @release_done31
+@release_done31
     storel 0, %t3
-@fn_end29
+@fn_end32
     ret 0
 }
 export function l $__nox_lambda_2(l %rt, l %p_x) {

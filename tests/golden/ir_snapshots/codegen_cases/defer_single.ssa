@@ -3664,25 +3664,33 @@ export function $cleanup(l %rt) {
 export function $run_test(l %rt) {
 @start
     %t0 =l call $nox_defer_stack_new(l %rt)
-    %t1 =l call $nox_rc_alloc(l %rt, l 16)
-    storel $closure_run_test___defer$1, %t1
-    %t2 =l add %t1, 8
-    storel $closure_run_test___defer$1_release, %t2
+    %t1 =l add $closure_run_test___defer$1__sclo, 8
+    %t2 =w ceql %t1, 0
+    jnz %t2, @retain_skip1, @retain0
+@retain0
+    %t3 =l sub %t1, 8
+    %t4 =l loadl %t3
+    %t5 =l add %t4, 1
+    storel %t5, %t3
+    jmp @retain_done2
+@retain_skip1
+    jmp @retain_done2
+@retain_done2
     call $nox_defer_stack_push(l %rt, l %t0, l %t1)
-    %t3 =l add $str6, 16
-    %t4 =w ceql %t3, 0
-    jnz %t4, @print_none0, @print_some1
-@print_none0
+    %t6 =l add $str6, 16
+    %t7 =w ceql %t6, 0
+    jnz %t7, @print_none3, @print_some4
+@print_none3
     call $printf(l $fmt_lit1)
     call $printf(l $fmt_newline)
-    jmp @print_opt_done2
-@print_some1
-    call $nox_print_str(l %t3)
+    jmp @print_opt_done5
+@print_some4
+    call $nox_print_str(l %t6)
     call $printf(l $fmt_newline)
-    jmp @print_opt_done2
-@print_opt_done2
+    jmp @print_opt_done5
+@print_opt_done5
     call $nox_defer_stack_run_all(l %rt, l %t0)
-@fn_end3
+@fn_end6
     ret
 }
 export function w $main(w %argc, l %argv) {
@@ -4192,3 +4200,4 @@ data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }
+data $closure_run_test___defer$1__sclo = { l 1152921504606846976, l $closure_run_test___defer$1, l $closure_run_test___defer$1_release }

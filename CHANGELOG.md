@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.219] - 2026-12-09
+
+### Eklendi
+- Aşama 7.4b (kod üretimi kısmı): Nox test koşucusuna `ir` kipi (`noxc build --backend <b> [--emit-asm]` ile üretilen `.ssa`/`.ll` üzerinde `@contains`/`@forbid`, `@snapshots <dizin>` bayt-bayt anlık görüntü, `!check=<dosya>.ircheck` işlev kapsamlı `in`/`has`/`not`/`count` denetimleri, `!reject=<metin>` kod üreteci reddi) ve `!only-windows` seçeneği.
+- Yeni paketler: `conformance` (27 durum, QBE ≡ LLVM), `llvm` (LLVM'e özgü çıktı, `--strict-spawn-shared` denetimleri, GG.20 IR içeriği), `ir` (699 IR anlık görüntüsü), `ir_props` (31 IR özellik denetimi: istisna/sınır denetimi elemeleri, LICM, CSE, ASAP/ARC kararları, lowlevel reddi, `-g` hata ayıklama bilgisi).
+
+### Değişti
+- `tests/golden/ir_snapshots` artık yayımlanan Nox kod üretecinin varsayılan QBE IR'ını kilitler (458 dosya güncellendi; `NOX_CG_PARITY=1` çıktısı 699/699 Zig ile aynı kalır ve `cg_regress.sh` `repo` işinde canlı karşılaştırılır; `cg-diff snap` işi kaldırıldı). Fast CI `ir-diff-test` yerine Nox `ir` paketini koşar.
+- Silinen Zig test dosyaları: `llvm_golden_test`, `backend_conformance_test`, `codegen_ir_diff_test`; `codegen_golden_test` yalnız `compile_helpers` birim testine indi (satır içi çalıştırma testleri `codegen_cases/` fikstürlerine çıkarıldı: `decorator_router_dispatch`, `process_command_run` + `_windows`, `str_index_loop_reassign_stale_len`, `class_field_forward_ref`).
+
+### Düzeltildi
+- QBE selfhost sabit noktası (Linux): `cc x.s` geçici nesneyi rastgele `/tmp/ccXXXXXX.o` adıyla derlediğinden bağlayıcı bu adı STT_FILE sembolü olarak ikiliye yazıyordu (stage2 ≠ stage3, 6 bayt). Nox sürücüsü ELF hedeflerinde `.s` başına sabit `.file "<ad>.s"` yazar.
+- Windows CI: LLVM-MinGW `clang`ı WebAssembly/RISC-V arka uçlarını içermediğinden wasm testleri v2.2.212'den beri kırmızıydı; Windows işi `NOX_LLVM_BIN`i runner'daki tam LLVM kurulumuna yönlendirir (ürün davranışı değişmedi; çapraz/wasm için tam LLVM gerektiği `docs/tools/backends.md`de zaten belgeli).
+
 ## [2.2.218] - 2026-12-09
 
 ### Eklendi

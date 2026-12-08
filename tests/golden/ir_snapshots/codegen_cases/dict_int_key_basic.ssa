@@ -3647,9 +3647,6 @@ export function d $sum_float(l %rt, l %p_xs, d %p_start) {
 export function w $main(w %argc, l %argv) {
 @start
     %t0 =l alloc8 8
-    %t21 =l alloc8 8
-    %t81 =l alloc8 8
-    %t187 =l alloc8 8
     %rt =l call $nox_runtime_init()
     call $nox_os_init(w %argc, l %argv)
     call $nox_register_dispatch_table(l $nox_trace_dispatch, l $nox_gc_free_dispatch, l $nox_class_release_dispatch, l $nox_class_name_dispatch, l $nox_json_make_json_value)
@@ -3690,473 +3687,644 @@ export function w $main(w %argc, l %argv) {
 @dict_hit3
     jmp @dict_done7
 @dict_slow4
-    %t18 =w call $nox_dict_contains(l %rt, l %t4, w 0, l 1)
+    %t18 =l add %t4, 106
+    %t19 =w loadub %t18
+    jnz %t19, @dixc_call8, @dixc_chk9
+@dixc_chk9
+    %t20 =l add %t4, 105
+    %t21 =w loadub %t20
+    jnz %t21, @dixc_hash10, @dixc_call8
+@dixc_hash10
+    %t23 =l sub %rt, 40
+    %t24 =l loadl %t23
+    %t25 =w ceql %t24, 0
+    jnz %t25, @hash_seed_init19, @hash_seed_ok20
+@hash_seed_init19
+    call $nox_hash_int(l %rt, l 0)
+    jmp @hash_seed_ok20
+@hash_seed_ok20
+    %t26 =l loadl %t23
+    %t27 =l xor 1, %t26
+    %t28 =l shr %t27, 33
+    %t29 =l xor %t27, %t28
+    %t30 =l mul %t29, -49064778989728563
+    %t31 =l shr %t30, 33
+    %t32 =l xor %t30, %t31
+    %t33 =l mul %t32, -4265267296055464877
+    %t34 =l shr %t33, 33
+    %t35 =l xor %t33, %t34
+    %t22 =l and %t35, 9223372036854775807
+    %t36 =l and %t22, 4294967295
+    %t37 =l add %t4, 24
+    %t38 =l loadl %t37
+    %t39 =l add %t4, 32
+    %t40 =l loadl %t39
+    %t41 =l sub %t40, 1
+    %t42 =l and %t36, %t41
+    %t43 =l add %t4, 0
+    %t44 =l loadl %t43
+    jmp @dixc_loop11
+@dixc_loop11
+    %t45 =l phi @hash_seed_ok20 %t42, @dixc_next14 %t47
+    %t48 =l shl %t45, 3
+    %t49 =l add %t38, %t48
+    %t50 =l loadl %t49
+    %t51 =w ceql %t50, 0
+    jnz %t51, @dixc_miss16, @dixc_tag12
+@dixc_tag12
+    %t52 =l shr %t50, 32
+    %t53 =w ceql %t52, %t36
+    %t54 =w cnel %t50, -1
+    %t55 =w and %t53, %t54
+    jnz %t55, @dixc_key13, @dixc_next14
+@dixc_key13
+    %t56 =l and %t50, 4294967295
+    %t57 =l sub %t56, 1
+    %t58 =l shl %t57, 4
+    %t59 =l add %t44, %t58
+    %t60 =l loadl %t59
+    %t61 =w ceql %t60, 1
+    jnz %t61, @dixc_hit15, @dixc_next14
+@dixc_next14
+    %t46 =l add %t45, 1
+    %t47 =l and %t46, %t41
+    jmp @dixc_loop11
+@dixc_hit15
+    %t62 =l add %t4, 56
+    storel %t57, %t62
+    jmp @dixc_fin17
+@dixc_miss16
+    jmp @dixc_fin17
+@dixc_fin17
+    %t63 =w phi @dixc_hit15 1, @dixc_miss16 0
+    jmp @dixc_join18
+@dixc_call8
+    %t64 =w call $nox_dict_contains(l %rt, l %t4, w 0, l 1)
+    jmp @dixc_join18
+@dixc_join18
+    %t65 =w phi @dixc_fin17 %t63, @dixc_call8 %t64
     jmp @dict_done7
 @dict_done7
-    %t5 =w phi @dict_hit3 1, @dict_slow4 %t18
-    jnz %t5, @dict_get_ok9, @dict_get_err8
-@dict_get_err8
-    %t19 =l add $str5, 16
-    %t22 =l sub %rt, 24
-    %t23 =l loadl %t22
-    %t24 =w ceql %t23, 0
-    jnz %t24, @calloc_slow10, @calloc_chk11
-@calloc_chk11
-    %t25 =l sub %rt, 32
-    %t26 =l loadl %t25
-    %t27 =l add %t26, 16
-    %t28 =l loadl %t27
-    %t29 =w cnel %t28, 0
-    jnz %t29, @calloc_pop12, @calloc_slow10
-@calloc_pop12
-    %t30 =l loadl %t28
-    storel %t30, %t27
-    storel 1, %t28
-    %t31 =l add %t28, 8
-    storel %t31, %t21
-    jmp @calloc_done13
-@calloc_slow10
-    %t32 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t32, %t21
-    jmp @calloc_done13
-@calloc_done13
-    %t33 =l loadl %t21
-    storel 6, %t33
-    %t34 =l add %t33, 8
-    storel $KeyError_vtable, %t34
-    %t35 =l add %t33, 16
-    storel 0, %t35
-    %t36 =l add %t33, 24
-    storel 0, %t36
-    %t37 =l add %t33, 32
-    storel 0, %t37
-    call $Exception___init__(l %rt, l %t33, l %t19)
-    %t38 =w call $nox_exception_pending(l %rt)
-    jnz %t38, @ctor_init_failed14, @ctor_init_cont15
-@ctor_init_failed14
-    %t39 =w ceql %t33, 0
-    jnz %t39, @release_skip17, @release16
-@release16
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t33)
-    jmp @release_done18
-@release_skip17
-    jmp @release_done18
-@release_done18
-    jmp @ctor_init_cont15
-@ctor_init_cont15
-    %t40 =l sub %rt, 48
-    %t41 =w loadub %t40
-    %t42 =l sub %rt, 64
-    %t43 =l loadl %t42
-    jnz %t41, @exc_slow19, @exc_fast20
-@exc_fast20
-    %t44 =w cnel %t43, 0
-    jmp @exc_done21
-@exc_slow19
-    %t45 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done21
-@exc_done21
-    %t46 =w phi @exc_fast20 %t44, @exc_slow19 %t45
-    jnz %t46, @exc_propagate22, @exc_continue23
-@exc_propagate22
+    %t5 =w phi @dict_hit3 1, @dixc_join18 %t65
+    jnz %t5, @dict_get_ok22, @dict_get_err21
+@dict_get_err21
+    call $__nox_braise_0(l %rt, l 2)
     call $nox_unhandled_exception(l %rt)
     ret 0
-@exc_continue23
-    %t47 =l add %t33, 24
-    storel 2, %t47
-    call $nox_raise(l %rt, l %t33, l 2)
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@dict_get_ok9
-    %t49 =l add %t4, 106
-    %t50 =w loadub %t49
-    jnz %t50, @dict_slow25, @dict_chk26
+@dict_get_ok22
+    %t67 =l add %t4, 106
+    %t68 =w loadub %t67
+    jnz %t68, @dict_slow24, @dict_chk25
+@dict_chk25
+    %t70 =l add %t4, 56
+    %t69 =l loadl %t70
+    %t72 =l add %t4, 8
+    %t71 =l loadl %t72
+    %t73 =w cultl %t69, %t71
+    jnz %t73, @dict_chk26, @dict_slow24
 @dict_chk26
-    %t52 =l add %t4, 56
-    %t51 =l loadl %t52
-    %t54 =l add %t4, 8
-    %t53 =l loadl %t54
-    %t55 =w cultl %t51, %t53
-    jnz %t55, @dict_chk27, @dict_slow25
-@dict_chk27
-    %t56 =l loadl %t4
-    %t57 =l shl %t51, 4
-    %t58 =l add %t56, %t57
-    %t59 =l loadl %t58
-    %t60 =w ceql %t59, 1
-    jnz %t60, @dict_hit24, @dict_slow25
-@dict_hit24
-    %t61 =l add %t58, 8
-    %t62 =l loadl %t61
-    jmp @dict_done28
-@dict_slow25
-    %t63 =l call $nox_dict_get(l %rt, l %t4, w 0, l 1)
-    jmp @dict_done28
-@dict_done28
-    %t48 =l phi @dict_hit24 %t62, @dict_slow25 %t63
-    call $printf(l $fmt_int, ..., l %t48)
-    %t64 =l loadl %t0
-    %t66 =l add %t64, 106
-    %t67 =w loadub %t66
-    jnz %t67, @dict_slow30, @dict_chk31
+    %t74 =l loadl %t4
+    %t75 =l shl %t69, 4
+    %t76 =l add %t74, %t75
+    %t77 =l loadl %t76
+    %t78 =w ceql %t77, 1
+    jnz %t78, @dict_hit23, @dict_slow24
+@dict_hit23
+    %t79 =l add %t76, 8
+    %t80 =l loadl %t79
+    jmp @dict_done27
+@dict_slow24
+    %t81 =l call $nox_dict_get(l %rt, l %t4, w 0, l 1)
+    jmp @dict_done27
+@dict_done27
+    %t66 =l phi @dict_hit23 %t80, @dict_slow24 %t81
+    call $printf(l $fmt_int, ..., l %t66)
+    %t82 =l loadl %t0
+    %t84 =l add %t82, 106
+    %t85 =w loadub %t84
+    jnz %t85, @dict_slow29, @dict_chk30
+@dict_chk30
+    %t87 =l add %t82, 56
+    %t86 =l loadl %t87
+    %t89 =l add %t82, 8
+    %t88 =l loadl %t89
+    %t90 =w cultl %t86, %t88
+    jnz %t90, @dict_chk31, @dict_slow29
 @dict_chk31
-    %t69 =l add %t64, 56
-    %t68 =l loadl %t69
-    %t71 =l add %t64, 8
-    %t70 =l loadl %t71
-    %t72 =w cultl %t68, %t70
-    jnz %t72, @dict_chk32, @dict_slow30
-@dict_chk32
-    %t73 =l loadl %t64
-    %t74 =l shl %t68, 4
-    %t75 =l add %t73, %t74
-    %t76 =l loadl %t75
-    %t77 =w ceql %t76, 2
-    jnz %t77, @dict_hit29, @dict_slow30
-@dict_hit29
-    jmp @dict_done33
-@dict_slow30
-    %t78 =w call $nox_dict_contains(l %rt, l %t64, w 0, l 2)
-    jmp @dict_done33
-@dict_done33
-    %t65 =w phi @dict_hit29 1, @dict_slow30 %t78
-    jnz %t65, @dict_get_ok35, @dict_get_err34
-@dict_get_err34
-    %t79 =l add $str6, 16
-    %t82 =l sub %rt, 24
-    %t83 =l loadl %t82
-    %t84 =w ceql %t83, 0
-    jnz %t84, @calloc_slow36, @calloc_chk37
-@calloc_chk37
-    %t85 =l sub %rt, 32
-    %t86 =l loadl %t85
-    %t87 =l add %t86, 16
-    %t88 =l loadl %t87
-    %t89 =w cnel %t88, 0
-    jnz %t89, @calloc_pop38, @calloc_slow36
-@calloc_pop38
-    %t90 =l loadl %t88
-    storel %t90, %t87
-    storel 1, %t88
-    %t91 =l add %t88, 8
-    storel %t91, %t81
-    jmp @calloc_done39
-@calloc_slow36
-    %t92 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t92, %t81
-    jmp @calloc_done39
-@calloc_done39
-    %t93 =l loadl %t81
-    storel 6, %t93
-    %t94 =l add %t93, 8
-    storel $KeyError_vtable, %t94
-    %t95 =l add %t93, 16
-    storel 0, %t95
-    %t96 =l add %t93, 24
-    storel 0, %t96
-    %t97 =l add %t93, 32
-    storel 0, %t97
-    call $Exception___init__(l %rt, l %t93, l %t79)
-    %t98 =w call $nox_exception_pending(l %rt)
-    jnz %t98, @ctor_init_failed40, @ctor_init_cont41
-@ctor_init_failed40
-    %t99 =w ceql %t93, 0
-    jnz %t99, @release_skip43, @release42
-@release42
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t93)
-    jmp @release_done44
-@release_skip43
-    jmp @release_done44
-@release_done44
-    jmp @ctor_init_cont41
-@ctor_init_cont41
-    %t100 =l sub %rt, 48
-    %t101 =w loadub %t100
-    %t102 =l sub %rt, 64
-    %t103 =l loadl %t102
-    jnz %t101, @exc_slow45, @exc_fast46
-@exc_fast46
-    %t104 =w cnel %t103, 0
-    jmp @exc_done47
-@exc_slow45
-    %t105 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done47
-@exc_done47
-    %t106 =w phi @exc_fast46 %t104, @exc_slow45 %t105
-    jnz %t106, @exc_propagate48, @exc_continue49
-@exc_propagate48
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@exc_continue49
-    %t107 =l add %t93, 24
-    storel 3, %t107
-    call $nox_raise(l %rt, l %t93, l 3)
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@dict_get_ok35
-    %t109 =l add %t64, 106
-    %t110 =w loadub %t109
-    jnz %t110, @dict_slow51, @dict_chk52
-@dict_chk52
-    %t112 =l add %t64, 56
-    %t111 =l loadl %t112
-    %t114 =l add %t64, 8
-    %t113 =l loadl %t114
-    %t115 =w cultl %t111, %t113
-    jnz %t115, @dict_chk53, @dict_slow51
-@dict_chk53
-    %t116 =l loadl %t64
-    %t117 =l shl %t111, 4
-    %t118 =l add %t116, %t117
-    %t119 =l loadl %t118
-    %t120 =w ceql %t119, 2
-    jnz %t120, @dict_hit50, @dict_slow51
-@dict_hit50
-    %t121 =l add %t118, 8
+    %t91 =l loadl %t82
+    %t92 =l shl %t86, 4
+    %t93 =l add %t91, %t92
+    %t94 =l loadl %t93
+    %t95 =w ceql %t94, 2
+    jnz %t95, @dict_hit28, @dict_slow29
+@dict_hit28
+    jmp @dict_done32
+@dict_slow29
+    %t96 =l add %t82, 106
+    %t97 =w loadub %t96
+    jnz %t97, @dixc_call33, @dixc_chk34
+@dixc_chk34
+    %t98 =l add %t82, 105
+    %t99 =w loadub %t98
+    jnz %t99, @dixc_hash35, @dixc_call33
+@dixc_hash35
+    %t101 =l sub %rt, 40
+    %t102 =l loadl %t101
+    %t103 =w ceql %t102, 0
+    jnz %t103, @hash_seed_init44, @hash_seed_ok45
+@hash_seed_init44
+    call $nox_hash_int(l %rt, l 0)
+    jmp @hash_seed_ok45
+@hash_seed_ok45
+    %t104 =l loadl %t101
+    %t105 =l xor 2, %t104
+    %t106 =l shr %t105, 33
+    %t107 =l xor %t105, %t106
+    %t108 =l mul %t107, -49064778989728563
+    %t109 =l shr %t108, 33
+    %t110 =l xor %t108, %t109
+    %t111 =l mul %t110, -4265267296055464877
+    %t112 =l shr %t111, 33
+    %t113 =l xor %t111, %t112
+    %t100 =l and %t113, 9223372036854775807
+    %t114 =l and %t100, 4294967295
+    %t115 =l add %t82, 24
+    %t116 =l loadl %t115
+    %t117 =l add %t82, 32
+    %t118 =l loadl %t117
+    %t119 =l sub %t118, 1
+    %t120 =l and %t114, %t119
+    %t121 =l add %t82, 0
     %t122 =l loadl %t121
-    jmp @dict_done54
-@dict_slow51
-    %t123 =l call $nox_dict_get(l %rt, l %t64, w 0, l 2)
-    jmp @dict_done54
-@dict_done54
-    %t108 =l phi @dict_hit50 %t122, @dict_slow51 %t123
-    call $printf(l $fmt_int, ..., l %t108)
-    %t124 =l loadl %t0
-    %t125 =l call $nox_dict_len(l %t124)
-    call $printf(l $fmt_int, ..., l %t125)
-    %t126 =l loadl %t0
-    %t128 =l add %t126, 106
-    %t129 =w loadub %t128
-    jnz %t129, @dict_slow56, @dict_chk57
-@dict_chk57
-    %t131 =l add %t126, 56
-    %t130 =l loadl %t131
-    %t133 =l add %t126, 8
-    %t132 =l loadl %t133
-    %t134 =w cultl %t130, %t132
-    jnz %t134, @dict_chk58, @dict_slow56
-@dict_chk58
-    %t135 =l loadl %t126
-    %t136 =l shl %t130, 4
-    %t137 =l add %t135, %t136
+    jmp @dixc_loop36
+@dixc_loop36
+    %t123 =l phi @hash_seed_ok45 %t120, @dixc_next39 %t125
+    %t126 =l shl %t123, 3
+    %t127 =l add %t116, %t126
+    %t128 =l loadl %t127
+    %t129 =w ceql %t128, 0
+    jnz %t129, @dixc_miss41, @dixc_tag37
+@dixc_tag37
+    %t130 =l shr %t128, 32
+    %t131 =w ceql %t130, %t114
+    %t132 =w cnel %t128, -1
+    %t133 =w and %t131, %t132
+    jnz %t133, @dixc_key38, @dixc_next39
+@dixc_key38
+    %t134 =l and %t128, 4294967295
+    %t135 =l sub %t134, 1
+    %t136 =l shl %t135, 4
+    %t137 =l add %t122, %t136
     %t138 =l loadl %t137
     %t139 =w ceql %t138, 2
-    jnz %t139, @dict_hit55, @dict_slow56
-@dict_hit55
-    jmp @dict_done59
-@dict_slow56
-    %t140 =w call $nox_dict_contains(l %rt, l %t126, w 0, l 2)
-    jmp @dict_done59
-@dict_done59
-    %t127 =w phi @dict_hit55 1, @dict_slow56 %t140
-    jnz %t127, @print_true60, @print_false61
-@print_true60
-    call $printf(l $fmt_bool_true)
-    jmp @print_done62
-@print_false61
-    call $printf(l $fmt_bool_false)
-    jmp @print_done62
-@print_done62
-    %t141 =l loadl %t0
-    %t143 =l add %t141, 106
-    %t144 =w loadub %t143
-    jnz %t144, @dict_slow64, @dict_chk65
-@dict_chk65
-    %t146 =l add %t141, 56
-    %t145 =l loadl %t146
-    %t148 =l add %t141, 8
+    jnz %t139, @dixc_hit40, @dixc_next39
+@dixc_next39
+    %t124 =l add %t123, 1
+    %t125 =l and %t124, %t119
+    jmp @dixc_loop36
+@dixc_hit40
+    %t140 =l add %t82, 56
+    storel %t135, %t140
+    jmp @dixc_fin42
+@dixc_miss41
+    jmp @dixc_fin42
+@dixc_fin42
+    %t141 =w phi @dixc_hit40 1, @dixc_miss41 0
+    jmp @dixc_join43
+@dixc_call33
+    %t142 =w call $nox_dict_contains(l %rt, l %t82, w 0, l 2)
+    jmp @dixc_join43
+@dixc_join43
+    %t143 =w phi @dixc_fin42 %t141, @dixc_call33 %t142
+    jmp @dict_done32
+@dict_done32
+    %t83 =w phi @dict_hit28 1, @dixc_join43 %t143
+    jnz %t83, @dict_get_ok47, @dict_get_err46
+@dict_get_err46
+    call $__nox_braise_0(l %rt, l 3)
+    call $nox_unhandled_exception(l %rt)
+    ret 0
+@dict_get_ok47
+    %t145 =l add %t82, 106
+    %t146 =w loadub %t145
+    jnz %t146, @dict_slow49, @dict_chk50
+@dict_chk50
+    %t148 =l add %t82, 56
     %t147 =l loadl %t148
-    %t149 =w cultl %t145, %t147
-    jnz %t149, @dict_chk66, @dict_slow64
-@dict_chk66
-    %t150 =l loadl %t141
-    %t151 =l shl %t145, 4
-    %t152 =l add %t150, %t151
-    %t153 =l loadl %t152
-    %t154 =w ceql %t153, 99
-    jnz %t154, @dict_hit63, @dict_slow64
-@dict_hit63
-    jmp @dict_done67
-@dict_slow64
-    %t155 =w call $nox_dict_contains(l %rt, l %t141, w 0, l 99)
-    jmp @dict_done67
-@dict_done67
-    %t142 =w phi @dict_hit63 1, @dict_slow64 %t155
-    jnz %t142, @print_true68, @print_false69
-@print_true68
-    call $printf(l $fmt_bool_true)
-    jmp @print_done70
-@print_false69
-    call $printf(l $fmt_bool_false)
-    jmp @print_done70
-@print_done70
-    %t156 =l loadl %t0
-    %t157 =l add %t156, 106
-    %t158 =w loadub %t157
-    jnz %t158, @dict_slow72, @dict_chk73
-@dict_chk73
-    %t160 =l add %t156, 56
-    %t159 =l loadl %t160
-    %t162 =l add %t156, 8
-    %t161 =l loadl %t162
-    %t163 =w cultl %t159, %t161
-    jnz %t163, @dict_chk74, @dict_slow72
-@dict_chk74
-    %t164 =l loadl %t156
-    %t165 =l shl %t159, 4
-    %t166 =l add %t164, %t165
-    %t167 =l loadl %t166
-    %t168 =w ceql %t167, 2
-    jnz %t168, @dict_hit71, @dict_slow72
-@dict_hit71
-    %t169 =l add %t166, 8
-    storel 999, %t169
-    jmp @dict_done75
-@dict_slow72
-    call $nox_dict_set(l %rt, l %t156, w 0, w 0, w 0, l 2, l 999)
-    jmp @dict_done75
-@dict_done75
-    %t170 =l loadl %t0
-    %t172 =l add %t170, 106
-    %t173 =w loadub %t172
-    jnz %t173, @dict_slow77, @dict_chk78
-@dict_chk78
-    %t175 =l add %t170, 56
-    %t174 =l loadl %t175
-    %t177 =l add %t170, 8
-    %t176 =l loadl %t177
-    %t178 =w cultl %t174, %t176
-    jnz %t178, @dict_chk79, @dict_slow77
-@dict_chk79
-    %t179 =l loadl %t170
-    %t180 =l shl %t174, 4
-    %t181 =l add %t179, %t180
+    %t150 =l add %t82, 8
+    %t149 =l loadl %t150
+    %t151 =w cultl %t147, %t149
+    jnz %t151, @dict_chk51, @dict_slow49
+@dict_chk51
+    %t152 =l loadl %t82
+    %t153 =l shl %t147, 4
+    %t154 =l add %t152, %t153
+    %t155 =l loadl %t154
+    %t156 =w ceql %t155, 2
+    jnz %t156, @dict_hit48, @dict_slow49
+@dict_hit48
+    %t157 =l add %t154, 8
+    %t158 =l loadl %t157
+    jmp @dict_done52
+@dict_slow49
+    %t159 =l call $nox_dict_get(l %rt, l %t82, w 0, l 2)
+    jmp @dict_done52
+@dict_done52
+    %t144 =l phi @dict_hit48 %t158, @dict_slow49 %t159
+    call $printf(l $fmt_int, ..., l %t144)
+    %t160 =l loadl %t0
+    %t161 =l call $nox_dict_len(l %t160)
+    call $printf(l $fmt_int, ..., l %t161)
+    %t162 =l loadl %t0
+    %t164 =l add %t162, 106
+    %t165 =w loadub %t164
+    jnz %t165, @dict_slow54, @dict_chk55
+@dict_chk55
+    %t167 =l add %t162, 56
+    %t166 =l loadl %t167
+    %t169 =l add %t162, 8
+    %t168 =l loadl %t169
+    %t170 =w cultl %t166, %t168
+    jnz %t170, @dict_chk56, @dict_slow54
+@dict_chk56
+    %t171 =l loadl %t162
+    %t172 =l shl %t166, 4
+    %t173 =l add %t171, %t172
+    %t174 =l loadl %t173
+    %t175 =w ceql %t174, 2
+    jnz %t175, @dict_hit53, @dict_slow54
+@dict_hit53
+    jmp @dict_done57
+@dict_slow54
+    %t176 =l add %t162, 106
+    %t177 =w loadub %t176
+    jnz %t177, @dixc_call58, @dixc_chk59
+@dixc_chk59
+    %t178 =l add %t162, 105
+    %t179 =w loadub %t178
+    jnz %t179, @dixc_hash60, @dixc_call58
+@dixc_hash60
+    %t181 =l sub %rt, 40
     %t182 =l loadl %t181
-    %t183 =w ceql %t182, 2
-    jnz %t183, @dict_hit76, @dict_slow77
-@dict_hit76
-    jmp @dict_done80
-@dict_slow77
-    %t184 =w call $nox_dict_contains(l %rt, l %t170, w 0, l 2)
-    jmp @dict_done80
-@dict_done80
-    %t171 =w phi @dict_hit76 1, @dict_slow77 %t184
-    jnz %t171, @dict_get_ok82, @dict_get_err81
-@dict_get_err81
-    %t185 =l add $str7, 16
-    %t188 =l sub %rt, 24
-    %t189 =l loadl %t188
-    %t190 =w ceql %t189, 0
-    jnz %t190, @calloc_slow83, @calloc_chk84
-@calloc_chk84
-    %t191 =l sub %rt, 32
-    %t192 =l loadl %t191
-    %t193 =l add %t192, 16
-    %t194 =l loadl %t193
-    %t195 =w cnel %t194, 0
-    jnz %t195, @calloc_pop85, @calloc_slow83
-@calloc_pop85
-    %t196 =l loadl %t194
-    storel %t196, %t193
-    storel 1, %t194
-    %t197 =l add %t194, 8
-    storel %t197, %t187
-    jmp @calloc_done86
-@calloc_slow83
-    %t198 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t198, %t187
-    jmp @calloc_done86
-@calloc_done86
-    %t199 =l loadl %t187
-    storel 6, %t199
-    %t200 =l add %t199, 8
-    storel $KeyError_vtable, %t200
-    %t201 =l add %t199, 16
-    storel 0, %t201
-    %t202 =l add %t199, 24
-    storel 0, %t202
-    %t203 =l add %t199, 32
-    storel 0, %t203
-    call $Exception___init__(l %rt, l %t199, l %t185)
-    %t204 =w call $nox_exception_pending(l %rt)
-    jnz %t204, @ctor_init_failed87, @ctor_init_cont88
-@ctor_init_failed87
-    %t205 =w ceql %t199, 0
-    jnz %t205, @release_skip90, @release89
-@release89
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t199)
-    jmp @release_done91
-@release_skip90
-    jmp @release_done91
-@release_done91
-    jmp @ctor_init_cont88
-@ctor_init_cont88
-    %t206 =l sub %rt, 48
-    %t207 =w loadub %t206
-    %t208 =l sub %rt, 64
-    %t209 =l loadl %t208
-    jnz %t207, @exc_slow92, @exc_fast93
-@exc_fast93
-    %t210 =w cnel %t209, 0
-    jmp @exc_done94
-@exc_slow92
-    %t211 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done94
-@exc_done94
-    %t212 =w phi @exc_fast93 %t210, @exc_slow92 %t211
-    jnz %t212, @exc_propagate95, @exc_continue96
-@exc_propagate95
+    %t183 =w ceql %t182, 0
+    jnz %t183, @hash_seed_init69, @hash_seed_ok70
+@hash_seed_init69
+    call $nox_hash_int(l %rt, l 0)
+    jmp @hash_seed_ok70
+@hash_seed_ok70
+    %t184 =l loadl %t181
+    %t185 =l xor 2, %t184
+    %t186 =l shr %t185, 33
+    %t187 =l xor %t185, %t186
+    %t188 =l mul %t187, -49064778989728563
+    %t189 =l shr %t188, 33
+    %t190 =l xor %t188, %t189
+    %t191 =l mul %t190, -4265267296055464877
+    %t192 =l shr %t191, 33
+    %t193 =l xor %t191, %t192
+    %t180 =l and %t193, 9223372036854775807
+    %t194 =l and %t180, 4294967295
+    %t195 =l add %t162, 24
+    %t196 =l loadl %t195
+    %t197 =l add %t162, 32
+    %t198 =l loadl %t197
+    %t199 =l sub %t198, 1
+    %t200 =l and %t194, %t199
+    %t201 =l add %t162, 0
+    %t202 =l loadl %t201
+    jmp @dixc_loop61
+@dixc_loop61
+    %t203 =l phi @hash_seed_ok70 %t200, @dixc_next64 %t205
+    %t206 =l shl %t203, 3
+    %t207 =l add %t196, %t206
+    %t208 =l loadl %t207
+    %t209 =w ceql %t208, 0
+    jnz %t209, @dixc_miss66, @dixc_tag62
+@dixc_tag62
+    %t210 =l shr %t208, 32
+    %t211 =w ceql %t210, %t194
+    %t212 =w cnel %t208, -1
+    %t213 =w and %t211, %t212
+    jnz %t213, @dixc_key63, @dixc_next64
+@dixc_key63
+    %t214 =l and %t208, 4294967295
+    %t215 =l sub %t214, 1
+    %t216 =l shl %t215, 4
+    %t217 =l add %t202, %t216
+    %t218 =l loadl %t217
+    %t219 =w ceql %t218, 2
+    jnz %t219, @dixc_hit65, @dixc_next64
+@dixc_next64
+    %t204 =l add %t203, 1
+    %t205 =l and %t204, %t199
+    jmp @dixc_loop61
+@dixc_hit65
+    %t220 =l add %t162, 56
+    storel %t215, %t220
+    jmp @dixc_fin67
+@dixc_miss66
+    jmp @dixc_fin67
+@dixc_fin67
+    %t221 =w phi @dixc_hit65 1, @dixc_miss66 0
+    jmp @dixc_join68
+@dixc_call58
+    %t222 =w call $nox_dict_contains(l %rt, l %t162, w 0, l 2)
+    jmp @dixc_join68
+@dixc_join68
+    %t223 =w phi @dixc_fin67 %t221, @dixc_call58 %t222
+    jmp @dict_done57
+@dict_done57
+    %t163 =w phi @dict_hit53 1, @dixc_join68 %t223
+    jnz %t163, @print_true71, @print_false72
+@print_true71
+    call $printf(l $fmt_bool_true)
+    jmp @print_done73
+@print_false72
+    call $printf(l $fmt_bool_false)
+    jmp @print_done73
+@print_done73
+    %t224 =l loadl %t0
+    %t226 =l add %t224, 106
+    %t227 =w loadub %t226
+    jnz %t227, @dict_slow75, @dict_chk76
+@dict_chk76
+    %t229 =l add %t224, 56
+    %t228 =l loadl %t229
+    %t231 =l add %t224, 8
+    %t230 =l loadl %t231
+    %t232 =w cultl %t228, %t230
+    jnz %t232, @dict_chk77, @dict_slow75
+@dict_chk77
+    %t233 =l loadl %t224
+    %t234 =l shl %t228, 4
+    %t235 =l add %t233, %t234
+    %t236 =l loadl %t235
+    %t237 =w ceql %t236, 99
+    jnz %t237, @dict_hit74, @dict_slow75
+@dict_hit74
+    jmp @dict_done78
+@dict_slow75
+    %t238 =l add %t224, 106
+    %t239 =w loadub %t238
+    jnz %t239, @dixc_call79, @dixc_chk80
+@dixc_chk80
+    %t240 =l add %t224, 105
+    %t241 =w loadub %t240
+    jnz %t241, @dixc_hash81, @dixc_call79
+@dixc_hash81
+    %t243 =l sub %rt, 40
+    %t244 =l loadl %t243
+    %t245 =w ceql %t244, 0
+    jnz %t245, @hash_seed_init90, @hash_seed_ok91
+@hash_seed_init90
+    call $nox_hash_int(l %rt, l 0)
+    jmp @hash_seed_ok91
+@hash_seed_ok91
+    %t246 =l loadl %t243
+    %t247 =l xor 99, %t246
+    %t248 =l shr %t247, 33
+    %t249 =l xor %t247, %t248
+    %t250 =l mul %t249, -49064778989728563
+    %t251 =l shr %t250, 33
+    %t252 =l xor %t250, %t251
+    %t253 =l mul %t252, -4265267296055464877
+    %t254 =l shr %t253, 33
+    %t255 =l xor %t253, %t254
+    %t242 =l and %t255, 9223372036854775807
+    %t256 =l and %t242, 4294967295
+    %t257 =l add %t224, 24
+    %t258 =l loadl %t257
+    %t259 =l add %t224, 32
+    %t260 =l loadl %t259
+    %t261 =l sub %t260, 1
+    %t262 =l and %t256, %t261
+    %t263 =l add %t224, 0
+    %t264 =l loadl %t263
+    jmp @dixc_loop82
+@dixc_loop82
+    %t265 =l phi @hash_seed_ok91 %t262, @dixc_next85 %t267
+    %t268 =l shl %t265, 3
+    %t269 =l add %t258, %t268
+    %t270 =l loadl %t269
+    %t271 =w ceql %t270, 0
+    jnz %t271, @dixc_miss87, @dixc_tag83
+@dixc_tag83
+    %t272 =l shr %t270, 32
+    %t273 =w ceql %t272, %t256
+    %t274 =w cnel %t270, -1
+    %t275 =w and %t273, %t274
+    jnz %t275, @dixc_key84, @dixc_next85
+@dixc_key84
+    %t276 =l and %t270, 4294967295
+    %t277 =l sub %t276, 1
+    %t278 =l shl %t277, 4
+    %t279 =l add %t264, %t278
+    %t280 =l loadl %t279
+    %t281 =w ceql %t280, 99
+    jnz %t281, @dixc_hit86, @dixc_next85
+@dixc_next85
+    %t266 =l add %t265, 1
+    %t267 =l and %t266, %t261
+    jmp @dixc_loop82
+@dixc_hit86
+    %t282 =l add %t224, 56
+    storel %t277, %t282
+    jmp @dixc_fin88
+@dixc_miss87
+    jmp @dixc_fin88
+@dixc_fin88
+    %t283 =w phi @dixc_hit86 1, @dixc_miss87 0
+    jmp @dixc_join89
+@dixc_call79
+    %t284 =w call $nox_dict_contains(l %rt, l %t224, w 0, l 99)
+    jmp @dixc_join89
+@dixc_join89
+    %t285 =w phi @dixc_fin88 %t283, @dixc_call79 %t284
+    jmp @dict_done78
+@dict_done78
+    %t225 =w phi @dict_hit74 1, @dixc_join89 %t285
+    jnz %t225, @print_true92, @print_false93
+@print_true92
+    call $printf(l $fmt_bool_true)
+    jmp @print_done94
+@print_false93
+    call $printf(l $fmt_bool_false)
+    jmp @print_done94
+@print_done94
+    %t286 =l loadl %t0
+    %t287 =l add %t286, 106
+    %t288 =w loadub %t287
+    jnz %t288, @dict_slow96, @dict_chk97
+@dict_chk97
+    %t290 =l add %t286, 56
+    %t289 =l loadl %t290
+    %t292 =l add %t286, 8
+    %t291 =l loadl %t292
+    %t293 =w cultl %t289, %t291
+    jnz %t293, @dict_chk98, @dict_slow96
+@dict_chk98
+    %t294 =l loadl %t286
+    %t295 =l shl %t289, 4
+    %t296 =l add %t294, %t295
+    %t297 =l loadl %t296
+    %t298 =w ceql %t297, 2
+    jnz %t298, @dict_hit95, @dict_slow96
+@dict_hit95
+    %t299 =l add %t296, 8
+    storel 999, %t299
+    jmp @dict_done99
+@dict_slow96
+    call $nox_dict_set(l %rt, l %t286, w 0, w 0, w 0, l 2, l 999)
+    jmp @dict_done99
+@dict_done99
+    %t300 =l loadl %t0
+    %t302 =l add %t300, 106
+    %t303 =w loadub %t302
+    jnz %t303, @dict_slow101, @dict_chk102
+@dict_chk102
+    %t305 =l add %t300, 56
+    %t304 =l loadl %t305
+    %t307 =l add %t300, 8
+    %t306 =l loadl %t307
+    %t308 =w cultl %t304, %t306
+    jnz %t308, @dict_chk103, @dict_slow101
+@dict_chk103
+    %t309 =l loadl %t300
+    %t310 =l shl %t304, 4
+    %t311 =l add %t309, %t310
+    %t312 =l loadl %t311
+    %t313 =w ceql %t312, 2
+    jnz %t313, @dict_hit100, @dict_slow101
+@dict_hit100
+    jmp @dict_done104
+@dict_slow101
+    %t314 =l add %t300, 106
+    %t315 =w loadub %t314
+    jnz %t315, @dixc_call105, @dixc_chk106
+@dixc_chk106
+    %t316 =l add %t300, 105
+    %t317 =w loadub %t316
+    jnz %t317, @dixc_hash107, @dixc_call105
+@dixc_hash107
+    %t319 =l sub %rt, 40
+    %t320 =l loadl %t319
+    %t321 =w ceql %t320, 0
+    jnz %t321, @hash_seed_init116, @hash_seed_ok117
+@hash_seed_init116
+    call $nox_hash_int(l %rt, l 0)
+    jmp @hash_seed_ok117
+@hash_seed_ok117
+    %t322 =l loadl %t319
+    %t323 =l xor 2, %t322
+    %t324 =l shr %t323, 33
+    %t325 =l xor %t323, %t324
+    %t326 =l mul %t325, -49064778989728563
+    %t327 =l shr %t326, 33
+    %t328 =l xor %t326, %t327
+    %t329 =l mul %t328, -4265267296055464877
+    %t330 =l shr %t329, 33
+    %t331 =l xor %t329, %t330
+    %t318 =l and %t331, 9223372036854775807
+    %t332 =l and %t318, 4294967295
+    %t333 =l add %t300, 24
+    %t334 =l loadl %t333
+    %t335 =l add %t300, 32
+    %t336 =l loadl %t335
+    %t337 =l sub %t336, 1
+    %t338 =l and %t332, %t337
+    %t339 =l add %t300, 0
+    %t340 =l loadl %t339
+    jmp @dixc_loop108
+@dixc_loop108
+    %t341 =l phi @hash_seed_ok117 %t338, @dixc_next111 %t343
+    %t344 =l shl %t341, 3
+    %t345 =l add %t334, %t344
+    %t346 =l loadl %t345
+    %t347 =w ceql %t346, 0
+    jnz %t347, @dixc_miss113, @dixc_tag109
+@dixc_tag109
+    %t348 =l shr %t346, 32
+    %t349 =w ceql %t348, %t332
+    %t350 =w cnel %t346, -1
+    %t351 =w and %t349, %t350
+    jnz %t351, @dixc_key110, @dixc_next111
+@dixc_key110
+    %t352 =l and %t346, 4294967295
+    %t353 =l sub %t352, 1
+    %t354 =l shl %t353, 4
+    %t355 =l add %t340, %t354
+    %t356 =l loadl %t355
+    %t357 =w ceql %t356, 2
+    jnz %t357, @dixc_hit112, @dixc_next111
+@dixc_next111
+    %t342 =l add %t341, 1
+    %t343 =l and %t342, %t337
+    jmp @dixc_loop108
+@dixc_hit112
+    %t358 =l add %t300, 56
+    storel %t353, %t358
+    jmp @dixc_fin114
+@dixc_miss113
+    jmp @dixc_fin114
+@dixc_fin114
+    %t359 =w phi @dixc_hit112 1, @dixc_miss113 0
+    jmp @dixc_join115
+@dixc_call105
+    %t360 =w call $nox_dict_contains(l %rt, l %t300, w 0, l 2)
+    jmp @dixc_join115
+@dixc_join115
+    %t361 =w phi @dixc_fin114 %t359, @dixc_call105 %t360
+    jmp @dict_done104
+@dict_done104
+    %t301 =w phi @dict_hit100 1, @dixc_join115 %t361
+    jnz %t301, @dict_get_ok119, @dict_get_err118
+@dict_get_err118
+    call $__nox_braise_0(l %rt, l 8)
     call $nox_unhandled_exception(l %rt)
     ret 0
-@exc_continue96
-    %t213 =l add %t199, 24
-    storel 8, %t213
-    call $nox_raise(l %rt, l %t199, l 8)
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@dict_get_ok82
-    %t215 =l add %t170, 106
-    %t216 =w loadub %t215
-    jnz %t216, @dict_slow98, @dict_chk99
-@dict_chk99
-    %t218 =l add %t170, 56
-    %t217 =l loadl %t218
-    %t220 =l add %t170, 8
-    %t219 =l loadl %t220
-    %t221 =w cultl %t217, %t219
-    jnz %t221, @dict_chk100, @dict_slow98
-@dict_chk100
-    %t222 =l loadl %t170
-    %t223 =l shl %t217, 4
-    %t224 =l add %t222, %t223
-    %t225 =l loadl %t224
-    %t226 =w ceql %t225, 2
-    jnz %t226, @dict_hit97, @dict_slow98
-@dict_hit97
-    %t227 =l add %t224, 8
-    %t228 =l loadl %t227
-    jmp @dict_done101
-@dict_slow98
-    %t229 =l call $nox_dict_get(l %rt, l %t170, w 0, l 2)
-    jmp @dict_done101
-@dict_done101
-    %t214 =l phi @dict_hit97 %t228, @dict_slow98 %t229
-    call $printf(l $fmt_int, ..., l %t214)
-    %t230 =l loadl %t0
-    %t231 =l call $nox_dict_len(l %t230)
-    call $printf(l $fmt_int, ..., l %t231)
-    %t232 =l loadl %t0
-    %t233 =w ceql %t232, 0
-    jnz %t233, @release_skip103, @release102
-@release102
-    call $nox_dict_release(l %rt, l %t232, w 0, w 0, w 0)
-    jmp @release_done104
-@release_skip103
-    jmp @release_done104
-@release_done104
+@dict_get_ok119
+    %t363 =l add %t300, 106
+    %t364 =w loadub %t363
+    jnz %t364, @dict_slow121, @dict_chk122
+@dict_chk122
+    %t366 =l add %t300, 56
+    %t365 =l loadl %t366
+    %t368 =l add %t300, 8
+    %t367 =l loadl %t368
+    %t369 =w cultl %t365, %t367
+    jnz %t369, @dict_chk123, @dict_slow121
+@dict_chk123
+    %t370 =l loadl %t300
+    %t371 =l shl %t365, 4
+    %t372 =l add %t370, %t371
+    %t373 =l loadl %t372
+    %t374 =w ceql %t373, 2
+    jnz %t374, @dict_hit120, @dict_slow121
+@dict_hit120
+    %t375 =l add %t372, 8
+    %t376 =l loadl %t375
+    jmp @dict_done124
+@dict_slow121
+    %t377 =l call $nox_dict_get(l %rt, l %t300, w 0, l 2)
+    jmp @dict_done124
+@dict_done124
+    %t362 =l phi @dict_hit120 %t376, @dict_slow121 %t377
+    call $printf(l $fmt_int, ..., l %t362)
+    %t378 =l loadl %t0
+    %t379 =l call $nox_dict_len(l %t378)
+    call $printf(l $fmt_int, ..., l %t379)
+    %t380 =l loadl %t0
+    %t381 =w ceql %t380, 0
+    jnz %t381, @release_skip126, @release125
+@release125
+    call $nox_dict_release(l %rt, l %t380, w 0, w 0, w 0)
+    jmp @release_done127
+@release_skip126
+    jmp @release_done127
+@release_done127
     storel 0, %t0
     call $nox_runtime_deinit(l %rt)
-@fn_end105
+@fn_end128
     ret 0
 }
 export function $List_str_release(l %rt, l %p) {
@@ -4361,7 +4529,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str8, 16
+    %t17 =l add $str5, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -4437,7 +4605,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str9, 16
+    %t9 =l add $str6, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -4552,7 +4720,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str10, 16
+    %t9 =l add $str7, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -4567,7 +4735,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str11, 16
+    %t20 =l add $str8, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -4590,15 +4758,86 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 @start
     ret 0
 }
+function $__nox_braise_0(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str9, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 6, %t14
+    %t15 =l add %t14, 8
+    storel $KeyError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str3 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str4 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str5 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
-data $str6 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
-data $str7 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
+data $str5 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str6 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str7 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str9 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }

@@ -18,10 +18,11 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | `run` | `noxc run [--backend qbe/llvm] <file>` from the repository root | `<base>.expected` (stdout); exit 0 and empty stderr (leak check), or `!exception` / `!exception-stderr` (`<base>.stderr.expected`) |
 | `fmt` | `noxc fmt --stdout <file>` | `<base>.fmt.expected`; formatting the expected file again must not change it |
 | `out` | `noxc <@cmd> <file>` (e.g. `ast`, `ast --ownership`) | `<base><@suffix>` |
+| `ir` | `noxc build --backend <b> [--emit-asm] -o <tmp> <file>` | the generated `.ssa`/`.ll`: `@contains` / `@forbid` texts, a `!check=<file>` (`.ircheck`) and, with `@snapshots <dir>`, `<dir>/<name>.ssa` byte for byte; `!reject=<text>`: the build must fail with that text |
 
 `--update` rewrites the expected files from the actual output: use it only for an intended behaviour change and review the diff. `--fast` (or `NOX_TEST_FAST=1`) skips cases marked `!slow`. `scripts/check_fixture_registration.py` (part of the pre-commit check) fails if a `codegen_cases` or `typecheck_cases` fixture is not listed in a suite.
 
-`zig build test` still covers what has not moved yet (stage 7.4 of the self-hosting plan): runtime unit tests, the CLI and compat suites, IR snapshots and the WASM/freestanding groups. After intentionally changing code generation, run it **twice**: the first run regenerates changed IR snapshots, the second verifies them.
+`zig build test` still covers what has not moved yet (stage 7.4 of the self-hosting plan): runtime unit tests, the CLI and compat suites and the WASM/freestanding groups. After intentionally changing code generation, rewrite the IR snapshots with `sh scripts/nox_test.sh --suite ir --update` and review the diff.
 
 ## Suites
 
@@ -31,10 +32,12 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | Typecheck goldens | `tests/golden/typecheck_cases/`, suite `typecheck` | the checker accepts valid programs and rejects invalid ones with the expected error kind |
 | Codegen goldens | `tests/golden/codegen_cases/*.nox` + `.expected`, suite `fixtures` | source → program output, **on both back ends** |
 | AST goldens | `tests/golden/cases/*.ast.expected`, suite `ast` | the parser's AST (`noxc ast`) |
-| IR snapshots | `tests/golden/ir_snapshots/` | byte-exact generated IR per fixture |
+| IR snapshots | `tests/golden/ir_snapshots/`, suite `ir` | byte-exact QBE IR per fixture from the released (Nox) code generator |
+| IR properties | `tests/golden/ir_checks/*.ircheck`, suite `ir_props` | optimisation and safety decisions inside one function (`in compute` / `has` / `not` / `count`), and code-generator rejections (`!reject=`) |
+| LLVM goldens | `tests/golden/llvm_cases/`, suite `llvm` | LLVM-only behaviour: output, `--strict-spawn-shared` checks, IR content (`@contains`) |
 | Ownership goldens | `tests/golden/ownership_cases/`, suite `ownership` (`noxc ast --ownership`) | the escape/allocation decisions |
 | Formatter goldens | `tests/golden/fmt_cases/` (`inline/` holds the former in-Zig inputs), suite `fmt` | the formatter's output and idempotence |
-| Conformance | `backend_conformance_test.zig`, `conformance_cases/` | both back ends agree on tricky semantics (overflow, evaluation order, …) |
+| Conformance | `tests/golden/conformance_cases/`, suite `conformance` | both back ends agree on tricky semantics (overflow, evaluation order, …) |
 | Compat | `tests/compat/` | real C, Zig, WASM and NNI extensions; real HTTP/TLS/WebSocket servers over sockets |
 | CLI | `tests/cli/` | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins |
 | Fuzz | `tests/fuzz/` | the lexer, parser and checker never crash on random input; the WASM parser likewise |

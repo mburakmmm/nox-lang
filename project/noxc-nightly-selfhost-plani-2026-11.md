@@ -257,7 +257,9 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
   7.4b `tests/cli`, 7.4c compat/unit/fuzz (runtime'a özgü Zig birim testleri runtime işinde kalır), 7.4d wasm/kernel/freestanding/target/bindgen grupları.
   - [x] 7.4a (v2.2.218) Nox koşucusu (`tests/runner/runner.nox`, `scripts/nox_test.sh`) + paketler `typecheck`/`fixtures`/`ast`/`ownership`/`fmt`; Nox `noxc tokens`/`ast`
     (`--full`/`--resolved`/`--schema`/`--ownership`); şema kaynağı `selfhost/ast_schema.txt`; ilgili Zig test dosyaları silindi.
-  - [ ] 7.4b `llvm_golden`, `backend_conformance`, `codegen_golden` IR testleri, `codegen_ir_diff` (IR anlık görüntüleri), `tests/cli` (49 dosya).
+  - [x] 7.4b-1 (v2.2.219) `llvm_golden` → `llvm`, `backend_conformance` → `conformance`, `codegen_golden` IR testleri → `ir_props` (`tests/golden/ir_checks/*.ircheck`),
+    `codegen_ir_diff` → `ir` (anlık görüntüler yayımlanan Nox kod üretecine yeniden kilitlendi); koşucu `ir` kipi. CI: Windows `NOX_LLVM_BIN`, QBE sabit noktası `.file`.
+  - [ ] 7.4b-2 `tests/cli` (49 dosya, ~12,4k satır Zig koşum kodu; zaten `NOXC_BIN` ile Nox `noxc`yi sınar) → koşucuya CLI kipi + veri dosyaları.
 - [ ] 7.5 (**karar 2026-12-09:** runtime yapıtları GitHub release varlığı `runtime-<abi_hash>`, manifest+SHA256 ile sabitlenir) CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
   "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
 - [ ] 7.6 (**karar 2026-12-09: Nox'a taşınır**, tam geçiş kuralıyla) LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).

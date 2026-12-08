@@ -495,6 +495,17 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
           "$env:RUNNER_TEMP\llvm-mingw-$v-ucrt-x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      # v2.2.219: LLVM-MinGW yalnız ARM/AArch64/X86 arka uçlarını içerir (WebAssembly/RISC-V yok); çapraz/wasm hedefleri için `NOX_LLVM_BIN`
+      # runner'daki resmi LLVM kurulumunu (tüm hedefler + `wasm-ld`/`ld.lld`) gösterir. Yerel (MinGW) derleme PATH'teki LLVM-MinGW `clang`ında kalır.
+      - name: NOX_LLVM_BIN (çapraz/wasm için tam LLVM)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $d = "C:\Program Files\LLVM\bin"
+          foreach ($t in @("clang.exe", "wasm-ld.exe", "ld.lld.exe")) { if (-not (Test-Path "$d\$t")) { throw "$d\$t yok" } }
+          & "$d\clang.exe" --print-targets | Select-String "wasm32"
+          "NOX_LLVM_BIN=$d" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: zig build noxc (yalnızca derleyici ön-ucu + stdlib)
         run: zig build noxc
 

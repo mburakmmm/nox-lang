@@ -4014,12 +4014,22 @@ export function d $sum_float(l %rt, l %p_xs, d %p_start) {
 export function l $use__C(l %rt, l %p_g) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel 0, %t2
     storel %p_g, %t0
-    %t1 =l loadl %t0
-    %t2 =l call $C_hello(l %rt, l %t1)
-    ret %t2
-@after_return0
-@fn_end1
+    %t3 =l loadl %t0
+    storel %t3, %t1
+    %t4 =l add $str8, 16
+    storel %t4, %t2
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t5 =l loadl %t2
+    ret %t5
+@after_return2
+@fn_end3
     ret 0
 }
 export function w $main(w %argc, l %argv) {
@@ -4514,7 +4524,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str8, 16
+    %t17 =l add $str9, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -4590,7 +4600,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str9, 16
+    %t9 =l add $str10, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -4705,7 +4715,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str10, 16
+    %t9 =l add $str11, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -4720,7 +4730,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str11, 16
+    %t20 =l add $str12, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -4751,9 +4761,10 @@ data $str4 = { l 1073741824, l 2305843009213693978, b "invalid format specifier:
 data $str5 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str6 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str7 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str8 = { l 1073741824, l 2305843009213693954, b "hi", b 0 }
 data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $fmt_lit0 = { b " ", b 0 }
 data $fmt_lit1 = { b "\n", b 0 }

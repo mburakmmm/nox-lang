@@ -6,7 +6,7 @@ name: Fast CI
 # yeşil olacağı ANLAMINA GELMEZ.
 #
 # Kapsam: workflow YAML geçerliliği, küresel durum izni listesi, runtime ABI manifesti, derleyici ön-ucu (lexer/parser/checker/
-# biçimlendirici) testleri ve golden IR anlık görüntü farkı (`ir-diff-test`). Yerel ölçüm (temiz worktree, Apple Silicon): noxc 31 sn,
+# biçimlendirici) testleri ve golden IR anlık görüntü farkı (Nox koşucusu `ir` paketi; v2.2.219'a kadar `ir-diff-test`). Yerel ölçüm (temiz worktree, Apple Silicon): noxc 31 sn,
 # frontend-test 18 sn, ir-diff-test 29 sn; GitHub Linux'ta `zig build` ~3 dk ölçüldü (CI #45597580504) → toplam hedef ~6-10 dk.
 #
 # Eski commit'in koşusu yeni push'ta iptal edilir (cancel-in-progress): bu workflow release kapısı DEĞİLDİR, iptal güvenlidir.
@@ -54,6 +54,9 @@ jobs:
         run: zig build
       - name: Ön-uç testleri (lexer/parser/checker)
         run: zig build frontend-test --summary all
-      - name: Golden IR anlık görüntü farkı
-        run: zig build ir-diff-test --summary all
+      # Aşama 7.4b (v2.2.219): IR anlık görüntüleri Nox koşucusunda (`tests/suites/ir.suite`, yayımlanan Nox kod üreteci; `--emit-asm`, bağlama yok).
+      - name: Golden IR anlık görüntü farkı (Nox koşucusu)
+        run: |
+          zig build noxc-nox
+          sh scripts/nox_test.sh --suite ir -j 4
       # `runtime-test` BİLİNÇLİ YOK: yerelde (hızlı Mac) 386 sn ölçüldü → Fast CI bütçesini (5-10 dk) aşar; tam CI'da koşar.

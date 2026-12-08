@@ -1,0 +1,18 @@
+import nox.thread
+
+async def make_list(n: int) -> list[int]:
+    r: list[int] = []
+    i: int = 0
+    while i < n:
+        r.append(i * 2)
+        i = i + 1
+    return r
+
+h: ThreadHandle[list[int]] = nox.thread.start(make_list, 5)
+result: list[int] = await h.join()
+i: int = 0
+total: int = 0
+while i < len(result):
+    total = total + result[i]
+    i = i + 1
+print(total)

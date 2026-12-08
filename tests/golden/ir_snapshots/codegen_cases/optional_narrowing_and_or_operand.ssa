@@ -3756,29 +3756,44 @@ export function w $retry_and(l %rt, l %p_p, l %p_attempt) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storel %p_p, %t0
     storel %p_attempt, %t1
-    %t2 =l loadl %t0
-    %t3 =w cnel %t2, 0
-    jnz %t3, @logic_rhs1, @logic_short2
+    %t5 =l loadl %t0
+    %t6 =w cnel %t5, 0
+    jnz %t6, @logic_rhs1, @logic_short2
 @logic_short2
     jmp @logic_done3
 @logic_rhs1
-    %t4 =l loadl %t0
-    %t5 =l loadl %t1
-    %t6 =w call $Policy_should_retry(l %rt, l %t4, l %t5)
+    %t7 =l loadl %t0
+    storel %t7, %t2
+    %t8 =l loadl %t1
+    storel %t8, %t3
+    %t9 =l loadl %t3
+    %t10 =l loadl %t2
+    %t11 =l add %t10, 8
+    %t12 =l loadl %t11
+    %t13 =w csltl %t9, %t12
+    storew %t13, %t4
+    jmp @inline_done4
+@after_inline_return5
+    jmp @inline_done4
+@inline_done4
+    %t14 =w loadw %t4
     jmp @logic_done3
 @logic_done3
-    %t7 =w phi @logic_short2 0, @logic_rhs1 %t6
-    jnz %t7, @if_then4, @if_end0
-@if_then4
+    %t15 =w phi @logic_short2 0, @inline_done4 %t14
+    jnz %t15, @if_then6, @if_end0
+@if_then6
     ret 1
-@after_return5
+@after_return7
     jmp @if_end0
 @if_end0
     ret 0
-@after_return6
-@fn_end7
+@after_return8
+@fn_end9
     ret 0
 }
 export function w $retry_or(l %rt, l %p_p, l %p_attempt) {

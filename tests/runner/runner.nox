@@ -15,10 +15,16 @@
 #   @timeout <ms>            durum başına süre sınırı (varsayılan 120000)
 #   @cmd <alt komut...>      `out` kipinin noxc alt komutu ve bayrakları
 #   @suffix <uzantı>         `out` kipinin beklenen dosya uzantısı (varsayılan `.expected`)
-#   <yol.nox> [!slow] [!skip-windows] [!exception] [!exception-stderr]
+#   @snapshots <dizin>       `ir` kipinin anlık görüntü dizini (`<dizin>/<ad>.ssa|.ll`; boş: anlık görüntü karşılaştırması yok)
+#   @contains <metin>        `ir` kipi: IR bu metni içermeli (birikir; metinsiz `@contains` listeyi boşaltır)
+#   @forbid <metin>          `ir` kipi: IR bu metni içermemeli (birikir; metinsiz `@forbid` listeyi boşaltır)
+#   <yol.nox> [!slow] [!skip-windows] [!only-windows] [!exception] [!exception-stderr] [!check=<dosya>] [!reject=<metin>]
+#   `ir` kipinde `!check=<dosya>`: IR denetim dosyası (satır satır; `#` yorum): `in <işlev>` sonraki satırları o işlevin gövdesiyle sınırlar
+#   (`in` tek başına: tüm IR), `has <metin>`, `not <metin>`, `count <n> <metin>`. `!reject=<metin>`: derleme BAŞARISIZ olmalı, stderr metni içermeli.
 # Kipler:
 #   fmt    `noxc fmt --stdout <yol>` → `<taban>.fmt.expected` ile aynı; ayrıca beklenen dosyanın kendisi biçimlenince değişmez (idempotent).
 #   out    `noxc <@cmd> <yol>` (ör. `@cmd ast --ownership`) → çıkış 0 ve stdout `<taban><@suffix>` ile aynı (varsayılan `.expected`).
+#   ir     `noxc build --backend <b> [--emit-asm] -o <geçici>` → üretilen `.ssa` (QBE) / `.ll` (LLVM): @contains/@forbid + anlık görüntü.
 #   check  `noxc check <bayraklar> <yol>` → "OK" ya da "ERROR <Kod>: <ileti>"; `<taban>.expected` ile karşılaştırılır.
 #   run    `noxc run <bayraklar> <yol>` (çalışma dizini: depo kökü, Zig koşucularıyla aynı) → stdout `<taban>.expected` ile aynı olmalı;
 #          varsayılan: çıkış 0 ve boş stderr (sızıntı denetimi); `!exception`: çıkış ≠ 0; `!exception-stderr`: ek olarak stderr
@@ -38,10 +44,17 @@ class Case:
     expect: str
     slow: bool
     skip_windows: bool
+    only_windows: bool
     timeout_ms: int
     expected: str
     cmd: list[str]
     suffix: str
+    snap_dir: str
+    contains: list[str]
+    forbid: list[str]
+    out: str
+    check: str
+    reject: str
 
     def __init__(self, suite: str, mode: str, path: str) -> None:
         self.suite = suite
@@ -52,10 +65,17 @@ class Case:
         self.expect = "ok"
         self.slow = False
         self.skip_windows = False
+        self.only_windows = False
         self.timeout_ms = 120000
         self.expected = ""
         self.cmd = []
         self.suffix = ".expected"
+        self.snap_dir = ""
+        self.contains = []
+        self.forbid = []
+        self.out = ""
+        self.check = ""
+        self.reject = ""
 
     def label(self) -> str:
         if self.backend != "":
@@ -155,6 +175,9 @@ def load_suite(name: str, out: list[Case]) -> None:
     timeout_ms: int = 120000
     cmd_words: list[str] = []
     suffix: str = ".expected"
+    snap_dir: str = ""
+    contains: list[str] = []
+    forbid: list[str] = []
     ln: int = 0
     for raw in nox.fs.read_to_string(path).split("\n"):
         ln += 1
@@ -163,8 +186,8 @@ def load_suite(name: str, out: list[Case]) -> None:
             continue
         ws: list[str] = words(line)
         if ws[0] == "@mode":
-            if len(ws) != 2 or (ws[1] != "check" and ws[1] != "run" and ws[1] != "fmt" and ws[1] != "out"):
-                die(path + ":" + str(ln) + ": @mode expects check, run, fmt or out")
+            if len(ws) != 2 or (ws[1] != "check" and ws[1] != "run" and ws[1] != "fmt" and ws[1] != "out" and ws[1] != "ir"):
+                die(path + ":" + str(ln) + ": @mode expects check, run, fmt, out or ir")
             mode = ws[1]
         elif ws[0] == "@flags":
             flags = ws[1:]
@@ -176,6 +199,21 @@ def load_suite(name: str, out: list[Case]) -> None:
             cmd_words = ws[1:]
         elif ws[0] == "@suffix":
             suffix = ws[1]
+        elif ws[0] == "@snapshots":
+            snap_dir = ""
+            if len(ws) > 1:
+                snap_dir = ws[1]
+        elif ws[0] == "@contains" or ws[0] == "@forbid":
+            text: str = line[len(ws[0]):].strip()
+            if ws[0] == "@contains":
+                if text == "":
+                    contains = []
+                else:
+                    contains = contains + [text]
+            elif text == "":
+                forbid = []
+            else:
+                forbid = forbid + [text]
         elif ws[0] == "@timeout":
             timeout_ms = int(ws[1])
         elif ws[0].startswith("@"):
@@ -184,7 +222,7 @@ def load_suite(name: str, out: list[Case]) -> None:
             if mode == "":
                 die(path + ":" + str(ln) + ": case before @mode")
             bks: list[str] = backends
-            if mode != "run":
+            if mode != "run" and mode != "ir":
                 bks = [""]
             if mode == "fmt":
                 fexp: str = base_of(ws[0]) + ".fmt.expected"
@@ -199,15 +237,26 @@ def load_suite(name: str, out: list[Case]) -> None:
                 c.timeout_ms = timeout_ms
                 c.cmd = cmd_words
                 c.suffix = suffix
+                c.snap_dir = snap_dir
+                c.contains = contains
+                c.forbid = forbid
+                if mode == "ir" and bk == "":
+                    die(path + ":" + str(ln) + ": @mode ir needs @backends")
                 for opt in ws[1:]:
                     if opt == "!slow":
                         c.slow = True
                     elif opt == "!skip-windows":
                         c.skip_windows = True
+                    elif opt == "!only-windows":
+                        c.only_windows = True
                     elif opt == "!exception":
                         c.expect = "exception"
                     elif opt == "!exception-stderr":
                         c.expect = "exception-stderr"
+                    elif opt.startswith("!check="):
+                        c.check = opt[7:]
+                    elif opt.startswith("!reject="):
+                        c.reject = opt[8:].replace("_", " ")
                     else:
                         die(path + ":" + str(ln) + ": unknown option " + opt)
                 out.append(c)
@@ -243,6 +292,8 @@ def command_for(c: Case, o: Opts, root: str) -> Command:
     cmd: Command = Command(o.noxc)
     if c.mode == "out":
         cmd.arg_list(c.cmd)
+    elif c.mode == "ir":
+        cmd.arg("build")
     else:
         cmd.arg(c.mode)
     if c.mode == "fmt":
@@ -251,6 +302,11 @@ def command_for(c: Case, o: Opts, root: str) -> Command:
         cmd.arg("--backend")
         cmd.arg(c.backend)
     cmd.arg_list(c.flags)
+    if c.mode == "ir":
+        if c.backend == "qbe":
+            cmd.arg("--emit-asm")
+        cmd.arg("-o")
+        cmd.arg(c.out)
     cmd.arg(c.path)
     cmd.set_cwd(root)
     cmd.set_timeout(c.timeout_ms)
@@ -304,9 +360,133 @@ def first_diff(want: str, got: str) -> str:
     return "(whitespace only)"
 
 
+def ir_ext(c: Case) -> str:
+    if c.backend == "qbe":
+        return ".ssa"
+    return ".ll"
+
+
+# `ir` kipinin geçici çıktılarını siler (ikili, `.s`, `.ssa`, `.ll`, `.exe`).
+def clean_out(c: Case) -> None:
+    for ext in ["", ".s", ".ssa", ".ll", ".exe", ".o"]:
+        if nox.fs.is_file(c.out + ext):
+            nox.fs.remove_file(c.out + ext)
+
+
+# `fn` işlevinin gövdesi (QBE `function … $fn(` / LLVM `define … @fn(` satırından kapanan `}` satırına kadar); yoksa boş dizgi.
+def fn_body(ir: str, fn: str) -> str:
+    lines: list[str] = ir.split("\n")
+    i: int = 0
+    while i < len(lines):
+        ln: str = lines[i]
+        head: bool = ln.startswith("function ") or ln.startswith("export function ") or ln.startswith("define ")
+        if head and (ln.find("$" + fn + "(") >= 0 or ln.find("@" + fn + "(") >= 0):
+            body: list[str] = []
+            j: int = i + 1
+            while j < len(lines) and lines[j] != "}":
+                body.append(lines[j])
+                j += 1
+            return "\n".join(body) + "\n"
+        i += 1
+    return ""
+
+
+def count_of(hay: str, needle: str) -> int:
+    n: int = 0
+    rest: str = hay
+    k: int = rest.find(needle)
+    while k >= 0:
+        n += 1
+        rest = rest[k + 1:]
+        k = rest.find(needle)
+    return n
+
+
+# `!check=` dosyasını IR'a uygular; boş dizgi = geçti.
+def run_ir_checks(c: Case, ir: str) -> str:
+    if not nox.fs.is_file(c.check):
+        return "no such check file: " + c.check
+    scope: str = ir
+    where: str = "IR"
+    for raw in nox.fs.read_to_string(c.check).split("\n"):
+        line: str = raw.strip()
+        if line == "" or line.startswith("#"):
+            continue
+        sp: int = line.find(" ")
+        verb: str = line
+        arg: str = ""
+        if sp >= 0:
+            verb = line[0:sp]
+            arg = line[sp + 1:]
+        if verb == "in":
+            if arg == "":
+                scope = ir
+                where = "IR"
+            else:
+                scope = fn_body(ir, arg)
+                where = "function " + arg
+                if scope == "":
+                    return c.check + ": function not found in IR: " + arg
+        elif verb == "has":
+            if scope.find(arg) < 0:
+                return where + " does not contain: " + arg
+        elif verb == "not":
+            if scope.find(arg) >= 0:
+                return where + " contains forbidden text: " + arg
+        elif verb == "count":
+            sp2: int = arg.find(" ")
+            if sp2 < 0:
+                return c.check + ": count expects <n> <text>"
+            want: int = int(arg[0:sp2])
+            got: int = count_of(scope, arg[sp2 + 1:])
+            if got != want:
+                return where + ": " + str(got) + " occurrences of '" + arg[sp2 + 1:] + "' (expected " + str(want) + ")"
+        else:
+            return c.check + ": unknown check '" + verb + "'"
+    return ""
+
+
+def judge_ir(c: Case, r: Output, o: Opts) -> str:
+    if c.reject != "":
+        if r.status == 0:
+            return "build succeeded (expected a rejection containing: " + c.reject + ")"
+        if (r.stdout + r.stderr).find(c.reject) < 0:
+            return "rejected, but the message does not contain '" + c.reject + "':\n" + r.stderr[0:2000]
+        return ""
+    if r.status != 0:
+        return "build failed (exit " + str(r.status) + ")\nstderr: " + r.stderr[0:2000]
+    got: str = read_or_empty(c.out + ir_ext(c))
+    if got == "":
+        return "no IR written to " + c.out + ir_ext(c)
+    for t in c.contains:
+        if got.find(t) < 0:
+            return "IR does not contain: " + t
+    for t2 in c.forbid:
+        if got.find(t2) >= 0:
+            return "IR contains forbidden text: " + t2
+    if c.check != "":
+        why: str = run_ir_checks(c, got)
+        if why != "":
+            return why
+    if c.snap_dir == "":
+        return ""
+    spath: str = c.snap_dir + "/" + file_of(base_of(c.path)) + ir_ext(c)
+    if o.update:
+        nox.fs.write_string(spath, got)
+        return ""
+    want: str = read_or_empty(spath)
+    if want != got:
+        return "IR differs from " + spath + ", " + first_diff(want, got)
+    return ""
+
+
 # Bir durumun sonucunu değerlendirir; boş dizgi = geçti, değilse hata açıklaması.
 def judge(c: Case, r: Output, o: Opts) -> str:
     base: str = base_of(c.path)
+    if c.mode == "ir":
+        why: str = judge_ir(c, r, o)
+        clean_out(c)
+        return why
     if c.mode == "fmt":
         fexp: str = c.expected
         if fexp == "":
@@ -407,7 +587,7 @@ def main_runner() -> None:
     for c in cases:
         if o.filter != "" and c.path.find(o.filter) < 0:
             continue
-        if (c.slow and o.fast) or (c.skip_windows and win):
+        if (c.slow and o.fast) or (c.skip_windows and win) or (c.only_windows and not win):
             skipped += 1
             continue
         todo.append(c)
@@ -417,7 +597,12 @@ def main_runner() -> None:
         return
     fails: list[str] = []
     running: list[Running] = []
+    tmp: str = root + "/.nox-test-tmp"
+    nox.fs.create_dir_all(tmp)
+    idx: int = 0
     for c in todo:
+        idx += 1
+        c.out = tmp + "/c" + str(idx)
         if len(running) >= o.jobs:
             finish(running[0], o, fails)
             running = running[1:]

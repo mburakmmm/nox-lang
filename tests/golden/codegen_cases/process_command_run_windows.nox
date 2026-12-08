@@ -1,0 +1,28 @@
+import nox.fs
+from nox.fs import FsError
+from nox.process import Command, Output, ProcessError
+
+# Windows karşılığı (process_command_run.nox): cmd.exe ile stdout/stderr/çıkış kodu/cwd/başlatılamayan program.
+try:
+    nox.fs.create_dir_all("/tmp")
+except FsError as e:
+    print("tmp yok")
+
+out1: Output = Command("cmd.exe").arg("/c").arg("echo merhaba_dunya").run()
+print(out1.stdout.strip())
+print(out1.status)
+print(out1.success())
+
+out2: Output = Command("cmd.exe").arg("/c").arg("echo hata-mesaji 1>&2& exit /b 7").run()
+print(out2.status)
+print(out2.stderr.strip())
+print(out2.success())
+
+out3: Output = Command("cmd.exe").arg("/c").arg("cd").set_cwd("/tmp").run()
+cwd: str = out3.stdout.strip()
+print(cwd.endswith(":\\tmp") or cwd.endswith(":/tmp"))
+
+try:
+    bad: Output = Command("bu-program-kesinlikle-yok-xyz123").run()
+except ProcessError:
+    print("ProcessError yakalandi")

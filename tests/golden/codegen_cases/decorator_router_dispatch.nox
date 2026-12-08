@@ -1,0 +1,29 @@
+# Faz 1 decorator: router_from_decorators() uçtan uca GET+POST dispatch'i (v2.2.219'a kadar codegen_golden_test.zig satır içi).
+import nox.reflect
+from nox.router import Context, Router
+from nox.http import HttpResponse, HttpRequest
+
+@get("/users/:id")
+def show_user(ctx: Context) -> HttpResponse:
+    return HttpResponse(200, "hello " + ctx.param("id"), {})
+
+@post("/users")
+def create_user(ctx: Context) -> HttpResponse:
+    return HttpResponse(201, "created", {})
+
+@admin("only")
+def not_a_route() -> int:
+    return 1
+
+r: Router = nox.reflect.router_from_decorators()
+
+empty_headers: dict[str, str] = {}
+get_req: HttpRequest = HttpRequest("GET", "/users/42", "", empty_headers, "127.0.0.1:0")
+get_resp: HttpResponse = r.dispatch(get_req)
+print(get_resp.status)
+print(get_resp.body)
+
+post_req: HttpRequest = HttpRequest("POST", "/users", "", empty_headers, "127.0.0.1:0")
+post_resp: HttpResponse = r.dispatch(post_req)
+print(post_resp.status)
+print(post_resp.body)

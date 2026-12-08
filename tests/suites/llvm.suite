@@ -1,0 +1,21 @@
+# Aşama 7.4b: tests/golden/llvm_golden_test.zig yerine — LLVM backend'ine özgü durumlar.
+@mode run
+@backends llvm
+tests/golden/llvm_cases/arith_if_print.nox
+tests/golden/llvm_cases/call_arith.nox
+tests/golden/llvm_cases/thread_start_list.nox
+tests/golden/llvm_cases/gg20_spawn_local_stays_arc.nox
+tests/golden/llvm_cases/gg22_mutation_after_await.nox
+tests/golden/llvm_cases/gg24_await_bool.nox
+
+# GG.20 (KRİTİK güvenlik): spawn'a geçen yerel, callee kaçırmasa bile ARC'de kalır — üretilen LLVM IR'da nox_rc_alloc olmalı.
+@mode ir
+@contains nox_rc_alloc
+tests/golden/llvm_cases/gg20_spawn_local_stays_arc.nox
+@contains
+
+# GG.22: spawn sonrası, await öncesi paylaşılan yerelin mutasyonu reddedilir (--strict-spawn-shared, LLVM denetleyicisi).
+@mode check
+@flags --backend llvm --strict-spawn-shared
+tests/golden/llvm_cases/gg22_mutation_before_await.nox
+tests/golden/llvm_cases/gg22_fire_and_forget.nox

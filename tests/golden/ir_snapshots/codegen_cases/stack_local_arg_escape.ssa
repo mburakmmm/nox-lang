@@ -3751,12 +3751,23 @@ export function d $sum_float(l %rt, l %p_xs, d %p_start) {
 export function l $read_box(l %rt, l %p_b) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
     storel %p_b, %t0
-    %t1 =l loadl %t0
-    %t2 =l call $Box_get_n(l %rt, l %t1)
-    ret %t2
-@after_return0
-@fn_end1
+    %t3 =l loadl %t0
+    storel %t3, %t1
+    %t4 =l loadl %t1
+    %t5 =l add %t4, 8
+    %t6 =l loadl %t5
+    storel %t6, %t2
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t7 =l loadl %t2
+    ret %t7
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $compute(l %rt) {

@@ -3814,25 +3814,27 @@ export function $level2(l %rt) {
 }
 export function $level1(l %rt) {
 @start
-    call $level2(l %rt)
+    call $level3(l %rt)
     %t0 =l sub %rt, 48
     %t1 =w loadub %t0
     %t2 =l sub %rt, 64
     %t3 =l loadl %t2
-    jnz %t1, @exc_slow0, @exc_fast1
-@exc_fast1
+    jnz %t1, @exc_slow1, @exc_fast2
+@exc_fast2
     %t4 =w cnel %t3, 0
-    jmp @exc_done2
-@exc_slow0
+    jmp @exc_done3
+@exc_slow1
     %t5 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done2
-@exc_done2
-    %t6 =w phi @exc_fast1 %t4, @exc_slow0 %t5
-    jnz %t6, @exc_propagate3, @exc_continue4
-@exc_propagate3
+    jmp @exc_done3
+@exc_done3
+    %t6 =w phi @exc_fast2 %t4, @exc_slow1 %t5
+    jnz %t6, @exc_propagate4, @exc_continue5
+@exc_propagate4
     ret
-@exc_continue4
-@fn_end5
+@exc_continue5
+    jmp @inline_done0
+@inline_done0
+@fn_end6
     ret
 }
 export function w $main(w %argc, l %argv) {

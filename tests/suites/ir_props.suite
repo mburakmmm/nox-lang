@@ -1,0 +1,40 @@
+# Aşama 7.4b: tests/golden/codegen_golden_test.zig'deki IR özellik testleri yerine — yayımlanan Nox kod üretecinin QBE IR'ı üzerinde
+# işlev kapsamlı has/not/count denetimleri (tests/golden/ir_checks/*.ircheck) ve kod üreteci reddi (!reject).
+@mode ir
+@backends qbe
+tests/golden/codegen_cases/bounds_check_elision_positive.nox !check=tests/golden/ir_checks/bounds_check_elision_positive.ircheck
+tests/golden/codegen_cases/bounds_check_elision_reassign_safety.nox !check=tests/golden/ir_checks/bounds_check_elision_reassign_safety.ircheck
+tests/golden/codegen_cases/bounds_check_elision_while_len.nox !check=tests/golden/ir_checks/bounds_check_elision_while_len.ircheck
+tests/golden/codegen_cases/bounds_check_elision_while_literal.nox !check=tests/golden/ir_checks/bounds_check_elision_while_literal.ircheck
+tests/golden/codegen_cases/bounds_check_elision_while_reassign_safety.nox !check=tests/golden/ir_checks/bounds_check_elision_while_reassign_safety.ircheck
+tests/golden/codegen_cases/cross_call_param_escapes.nox !check=tests/golden/ir_checks/cross_call_param_escapes.ircheck
+tests/golden/codegen_cases/cross_call_stack_slot.nox !check=tests/golden/ir_checks/cross_call_stack_slot.ircheck
+tests/golden/codegen_cases/deep_equality.nox !check=tests/golden/ir_checks/deep_equality.ircheck
+tests/golden/codegen_cases/deep_equality_in_loop_no_stack_growth.nox !check=tests/golden/ir_checks/deep_equality_in_loop_no_stack_growth.ircheck
+tests/golden/codegen_cases/for_loop_method_call_elision_positive.nox !check=tests/golden/ir_checks/for_loop_method_call_elision_positive.ircheck
+tests/golden/codegen_cases/gg20_local_forwarded_to_mutating_helper_stays_arc.nox !check=tests/golden/ir_checks/gg20_local_forwarded_to_mutating_helper_stays_arc.ircheck
+tests/golden/codegen_cases/gg20_local_forwarded_to_read_only_helper.nox !check=tests/golden/ir_checks/gg20_local_forwarded_to_read_only_helper.ircheck
+tests/golden/codegen_cases/gg20_two_level_safe_forwarding.nox !check=tests/golden/ir_checks/gg20_two_level_safe_forwarding.ircheck
+tests/golden/codegen_cases/gg21_local_forwarded_to_final_method_mutating_stays_arc.nox !check=tests/golden/ir_checks/gg21_local_forwarded_to_final_method_mutating_stays_arc.ircheck
+tests/golden/codegen_cases/gg21_local_forwarded_to_final_method_read_only.nox !check=tests/golden/ir_checks/gg21_local_forwarded_to_final_method_read_only.ircheck
+tests/golden/codegen_cases/gg21_overridden_method_stays_conservative.nox !check=tests/golden/ir_checks/gg21_overridden_method_stays_conservative.ircheck
+tests/golden/codegen_cases/list_class_field.nox !check=tests/golden/ir_checks/list_class_field.ircheck
+tests/golden/codegen_cases/lowlevel_mixed_no_stack_construct.nox !check=tests/golden/ir_checks/lowlevel_mixed_no_stack_construct.ircheck
+tests/golden/codegen_cases/lowlevel_stack_construct.nox !check=tests/golden/ir_checks/lowlevel_stack_construct.ircheck
+tests/golden/codegen_cases/method_call_elision_positive.nox !check=tests/golden/ir_checks/method_call_elision_positive.ircheck
+tests/golden/codegen_cases/mod_cse_positive.nox !check=tests/golden/ir_checks/mod_cse_positive.ircheck
+tests/golden/codegen_cases/pinned_string_passthrough.nox !check=tests/golden/ir_checks/pinned_string_passthrough.ircheck
+tests/golden/codegen_cases/str_index_loop_licm_positive.nox !check=tests/golden/ir_checks/str_index_loop_licm_positive.ircheck
+
+# lowlevel arena kaçışları ve modül değişkeni ilk değer sırası derleme zamanında reddedilir.
+tests/golden/codegen_cases/rejected_lowlevel_escape.nox !reject=not_supported
+tests/golden/codegen_cases/rejected_lowlevel_closure_capture.nox !reject=not_supported
+tests/golden/codegen_cases/rejected_lowlevel_raise.nox !reject=not_supported
+tests/golden/codegen_cases/rejected_lowlevel_identifier_reassign.nox !reject=not_supported
+tests/golden/codegen_cases/rejected_lowlevel_detach_reassign.nox !reject=not_supported
+tests/golden/codegen_cases/rejected_global_init_reads_later_global.nox !reject=init-order
+
+# Faz T.3: hata ayıklama bilgisi yalnız -g ile.
+tests/golden/codegen_cases/fibonacci.nox !check=tests/golden/ir_checks/fibonacci_no_debug.ircheck
+@flags -g
+tests/golden/codegen_cases/fibonacci.nox !check=tests/golden/ir_checks/fibonacci_debug.ircheck

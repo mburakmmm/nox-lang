@@ -3834,30 +3834,41 @@ export function l $level2(l %rt, l %p_x) {
 export function l $level1(l %rt, l %p_x) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
     storel %p_x, %t0
-    %t1 =l loadl %t0
-    %t2 =l call $level2(l %rt, l %t1)
-    %t3 =l sub %rt, 48
-    %t4 =w loadub %t3
-    %t5 =l sub %rt, 64
-    %t6 =l loadl %t5
-    jnz %t4, @exc_slow0, @exc_fast1
-@exc_fast1
-    %t7 =w cnel %t6, 0
-    jmp @exc_done2
-@exc_slow0
-    %t8 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done2
-@exc_done2
-    %t9 =w phi @exc_fast1 %t7, @exc_slow0 %t8
-    jnz %t9, @exc_propagate3, @exc_continue4
-@exc_propagate3
+    %t3 =l loadl %t0
+    storel %t3, %t1
+    %t4 =l loadl %t1
+    %t5 =l call $level3(l %rt, l %t4)
+    %t6 =l sub %rt, 48
+    %t7 =w loadub %t6
+    %t8 =l sub %rt, 64
+    %t9 =l loadl %t8
+    jnz %t7, @exc_slow1, @exc_fast2
+@exc_fast2
+    %t10 =w cnel %t9, 0
+    jmp @exc_done3
+@exc_slow1
+    %t11 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done3
+@exc_done3
+    %t12 =w phi @exc_fast2 %t10, @exc_slow1 %t11
+    jnz %t12, @exc_propagate4, @exc_continue5
+@exc_propagate4
     ret 0
-@exc_continue4
-    %t10 =l add %t2, 1
-    ret %t10
-@after_return5
-@fn_end6
+@exc_continue5
+    %t13 =l add %t5, 1
+    storel %t13, %t2
+    jmp @inline_done0
+@after_inline_return6
+    jmp @inline_done0
+@inline_done0
+    %t14 =l loadl %t2
+    %t15 =l add %t14, 1
+    ret %t15
+@after_return7
+@fn_end8
     ret 0
 }
 export function l $compute(l %rt, l %p_n) {
@@ -3866,89 +3877,91 @@ export function l $compute(l %rt, l %p_n) {
     %t1 =l alloc8 8
     %t2 =l alloc8 8
     %t3 =l alloc8 8
+    %t4 =l alloc8 8
+    %t5 =l alloc8 8
     storel 0, %t3
     storel %p_n, %t0
     storel 0, %t1
     storel 0, %t2
     jmp @while_cond0
 @while_cond0
-    %t4 =l loadl %t2
-    %t5 =l loadl %t0
-    %t6 =w csltl %t4, %t5
-    jnz %t6, @while_body1, @while_end2
+    %t6 =l loadl %t2
+    %t7 =l loadl %t0
+    %t8 =w csltl %t6, %t7
+    jnz %t8, @while_body1, @while_end2
 @while_body1
-    %t7 =l loadl %t1
-    %t8 =l loadl %t2
-    %t9 =l sub %t8, 5
-    %t10 =l call $level1(l %rt, l %t9)
-    %t11 =l sub %rt, 48
-    %t12 =w loadub %t11
-    %t13 =l sub %rt, 64
-    %t14 =l loadl %t13
-    jnz %t12, @exc_slow6, @exc_fast7
+    %t9 =l loadl %t1
+    %t10 =l loadl %t2
+    %t11 =l sub %t10, 5
+    %t12 =l call $level1(l %rt, l %t11)
+    %t13 =l sub %rt, 48
+    %t14 =w loadub %t13
+    %t15 =l sub %rt, 64
+    %t16 =l loadl %t15
+    jnz %t14, @exc_slow6, @exc_fast7
 @exc_fast7
-    %t15 =w cnel %t14, 0
+    %t17 =w cnel %t16, 0
     jmp @exc_done8
 @exc_slow6
-    %t16 =w call $nox_exception_pending(l %rt)
+    %t18 =w call $nox_exception_pending(l %rt)
     jmp @exc_done8
 @exc_done8
-    %t17 =w phi @exc_fast7 %t15, @exc_slow6 %t16
-    jnz %t17, @exc_propagate9, @exc_continue10
+    %t19 =w phi @exc_fast7 %t17, @exc_slow6 %t18
+    jnz %t19, @exc_propagate9, @exc_continue10
 @exc_propagate9
     jmp @try_dispatch3
 @exc_continue10
-    %t18 =l add %t7, %t10
-    storel %t18, %t1
+    %t20 =l add %t9, %t12
+    storel %t20, %t1
     jmp @try_after4
 @try_dispatch3
-    %t19 =l call $nox_exception_take(l %rt)
-    %t20 =l loadl %t19
+    %t21 =l call $nox_exception_take(l %rt)
+    %t22 =l loadl %t21
     jmp @except_check11
 @except_check11
-    %t21 =w ceql %t20, 2
-    jnz %t21, @except_body12, @except_reraise13
+    %t23 =w ceql %t22, 2
+    jnz %t23, @except_body12, @except_reraise13
 @except_body12
-    %t22 =l loadl %t3
-    %t23 =w ceql %t22, 0
-    jnz %t23, @release_skip15, @release14
+    %t24 =l loadl %t3
+    %t25 =w ceql %t24, 0
+    jnz %t25, @release_skip15, @release14
 @release14
-    call $MyError_release(l %rt, l %t22)
+    call $MyError_release(l %rt, l %t24)
     jmp @release_done16
 @release_skip15
     jmp @release_done16
 @release_done16
     storel 0, %t3
-    storel %t19, %t3
-    %t24 =l loadl %t1
-    %t25 =l loadl %t3
-    %t26 =l add %t25, 8
-    %t27 =l loadl %t26
-    %t28 =l add %t24, %t27
-    storel %t28, %t1
+    storel %t21, %t3
+    %t26 =l loadl %t1
+    %t27 =l loadl %t3
+    %t28 =l add %t27, 8
+    %t29 =l loadl %t28
+    %t30 =l add %t26, %t29
+    storel %t30, %t1
     jmp @try_after4
 @except_reraise13
-    call $nox_raise(l %rt, l %t19, l 23)
-    %t29 =l sub %rt, 48
-    %t30 =w loadub %t29
-    %t31 =l sub %rt, 64
-    %t32 =l loadl %t31
-    jnz %t30, @exc_slow17, @exc_fast18
+    call $nox_raise(l %rt, l %t21, l 23)
+    %t31 =l sub %rt, 48
+    %t32 =w loadub %t31
+    %t33 =l sub %rt, 64
+    %t34 =l loadl %t33
+    jnz %t32, @exc_slow17, @exc_fast18
 @exc_fast18
-    %t33 =w cnel %t32, 0
+    %t35 =w cnel %t34, 0
     jmp @exc_done19
 @exc_slow17
-    %t34 =w call $nox_exception_pending(l %rt)
+    %t36 =w call $nox_exception_pending(l %rt)
     jmp @exc_done19
 @exc_done19
-    %t35 =w phi @exc_fast18 %t33, @exc_slow17 %t34
-    jnz %t35, @exc_propagate20, @exc_continue21
+    %t37 =w phi @exc_fast18 %t35, @exc_slow17 %t36
+    jnz %t37, @exc_propagate20, @exc_continue21
 @exc_propagate20
-    %t36 =l loadl %t3
-    %t37 =w ceql %t36, 0
-    jnz %t37, @release_skip23, @release22
+    %t38 =l loadl %t3
+    %t39 =w ceql %t38, 0
+    jnz %t39, @release_skip23, @release22
 @release22
-    call $MyError_release(l %rt, l %t36)
+    call $MyError_release(l %rt, l %t38)
     jmp @release_done24
 @release_skip23
     jmp @release_done24
@@ -3959,29 +3972,29 @@ export function l $compute(l %rt, l %p_n) {
     jmp @try_after4
 @try_after4
 @try_end5
-    %t38 =l loadl %t2
-    %t39 =l add %t38, 1
-    storel %t39, %t2
+    %t40 =l loadl %t2
+    %t41 =l add %t40, 1
+    storel %t41, %t2
     jmp @while_cond0
 @while_end2
-    %t40 =l loadl %t1
-    %t41 =l loadl %t3
-    %t42 =w ceql %t41, 0
-    jnz %t42, @release_skip26, @release25
+    %t42 =l loadl %t1
+    %t43 =l loadl %t3
+    %t44 =w ceql %t43, 0
+    jnz %t44, @release_skip26, @release25
 @release25
-    call $MyError_release(l %rt, l %t41)
+    call $MyError_release(l %rt, l %t43)
     jmp @release_done27
 @release_skip26
     jmp @release_done27
 @release_done27
     storel 0, %t3
-    ret %t40
+    ret %t42
 @after_return28
-    %t43 =l loadl %t3
-    %t44 =w ceql %t43, 0
-    jnz %t44, @release_skip30, @release29
+    %t45 =l loadl %t3
+    %t46 =w ceql %t45, 0
+    jnz %t46, @release_skip30, @release29
 @release29
-    call $MyError_release(l %rt, l %t43)
+    call $MyError_release(l %rt, l %t45)
     jmp @release_done31
 @release_skip30
     jmp @release_done31

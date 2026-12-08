@@ -30907,6 +30907,15 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.644 v2.2.219 — Aşama 7.4b-1: kod üretimi testleri Nox koşucusunda; CI kırmızıları (2026-12-09)
+
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Koşucu (`tests/runner/runner.nox`) `ir` kipi: `noxc build --backend <b> [--emit-asm] -o <geçici>` ile üretilen IR'da `@contains`/`@forbid`, `@snapshots <dizin>` (bayt-bayt), `!check=<f>.ircheck` (`in <işlev>` kapsamı, `has`/`not`/`count <n>`) ve `!reject=<metin>` (derleme başarısız olmalı). `!only-windows` seçeneği.
+- Paketler: `conformance` (27 × QBE/LLVM, taşma tuzağı `!exception`), `llvm` (6 çalıştırma, 2 `--strict-spawn-shared` denetimi, GG.20 IR'da `nox_rc_alloc`), `ir` (699 anlık görüntü; havuz tek işçiye sabitlenmemeli), `ir_props` (Zig `codegen_golden_test` IR testlerinin işlev kapsamlı karşılıkları). Zig `llvm_golden`/`backend_conformance`/`codegen_ir_diff` silindi.
+- **Karar uygulaması (kullanıcı, 2026-12-09, "beklenen çıktı bugünkü noxc ile kilitlenir"):** IR anlık görüntüleri yayımlanan Nox kod üretecinin varsayılan çıktısıdır (Nox'a özgü iyileştirmeler dahil); Zig paritesi `NOX_CG_PARITY=1` ile `cg_regress.sh`te canlı denetlenir.
+- **QBE sabit noktası (Linux):** `cc x.s` geçici nesne adı (`/tmp/ccXXXXXX.o`) `.file` yönergesi olmayan nesnede STT_FILE olarak ikiliye girer; Nox sürücüsü ELF'te `.s` başına `.file "<ad>.s"` yazar (WSL'de yeniden üretildi ve doğrulandı).
+- **Windows CI:** LLVM-MinGW yalnız ARM/AArch64/X86 arka uçlarını içerir; çapraz/wasm için `NOX_LLVM_BIN` (Zig ve Nox sürücüsünde zaten var) runner'daki tam LLVM'i gösterir.
+- Değişmez ilkeler: ihlal yok.
+
 ### 3.643 v2.2.218 — Aşama 7.4a: Nox test koşucusu; golden paketleri Zig'den çıktı (2026-12-09)
 
 - **Karar (kullanıcı, 2026-12-09):** `runtime/` dışındaki Zig dondurulur; Zig `noxc` yalnız yedek tohumdur, yeni dil işi yalnız Nox derleyicisinde yapılır. Test koşucusu bir Nox programıdır; Zig dosyalarına gömülü test girdileri bir kez veri dosyalarına çıkarılır.

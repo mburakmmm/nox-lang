@@ -3528,8 +3528,6 @@ export function l $main_body(l %argp) {
     %t0 =l alloc8 8
     %t1 =l alloc8 8
     %t2 =l alloc8 8
-    %t15 =l alloc8 8
-    %t53 =l alloc8 8
     %rt =l loadl %argp
     storel 0, %t2
     storel 0, %t0
@@ -3555,218 +3553,82 @@ export function l $main_body(l %argp) {
     %t12 =w call $nox_task_check_cancelled(l %rt)
     jnz %t12, @task_cancelled3, @task_not_cancelled4
 @task_cancelled3
-    %t13 =l add $str5, 16
-    %t16 =l sub %rt, 24
-    %t17 =l loadl %t16
-    %t18 =w ceql %t17, 0
-    jnz %t18, @calloc_slow5, @calloc_chk6
-@calloc_chk6
-    %t19 =l sub %rt, 32
-    %t20 =l loadl %t19
-    %t21 =l add %t20, 16
-    %t22 =l loadl %t21
-    %t23 =w cnel %t22, 0
-    jnz %t23, @calloc_pop7, @calloc_slow5
-@calloc_pop7
-    %t24 =l loadl %t22
-    storel %t24, %t21
-    storel 1, %t22
-    %t25 =l add %t22, 8
-    storel %t25, %t15
-    jmp @calloc_done8
-@calloc_slow5
-    %t26 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t26, %t15
-    jmp @calloc_done8
-@calloc_done8
-    %t27 =l loadl %t15
-    storel 3, %t27
-    %t28 =l add %t27, 8
-    storel $CancelledError_vtable, %t28
-    %t29 =l add %t27, 16
-    storel 0, %t29
-    %t30 =l add %t27, 24
-    storel 0, %t30
-    %t31 =l add %t27, 32
-    storel 0, %t31
-    call $Exception___init__(l %rt, l %t27, l %t13)
-    %t32 =w call $nox_exception_pending(l %rt)
-    jnz %t32, @ctor_init_failed9, @ctor_init_cont10
-@ctor_init_failed9
-    %t33 =w ceql %t27, 0
-    jnz %t33, @release_skip12, @release11
-@release11
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t27)
-    jmp @release_done13
-@release_skip12
-    jmp @release_done13
-@release_done13
-    jmp @ctor_init_cont10
-@ctor_init_cont10
-    %t34 =l sub %rt, 48
-    %t35 =w loadub %t34
-    %t36 =l sub %rt, 64
-    %t37 =l loadl %t36
-    jnz %t35, @exc_slow14, @exc_fast15
-@exc_fast15
-    %t38 =w cnel %t37, 0
-    jmp @exc_done16
-@exc_slow14
-    %t39 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done16
-@exc_done16
-    %t40 =w phi @exc_fast15 %t38, @exc_slow14 %t39
-    jnz %t40, @exc_propagate17, @exc_continue18
-@exc_propagate17
+    call $__nox_braise_0(l %rt, l 10)
+    %t13 =l sub %rt, 48
+    %t14 =w loadub %t13
+    %t15 =l sub %rt, 64
+    %t16 =l loadl %t15
+    jnz %t14, @exc_slow5, @exc_fast6
+@exc_fast6
+    %t17 =w cnel %t16, 0
+    jmp @exc_done7
+@exc_slow5
+    %t18 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done7
+@exc_done7
+    %t19 =w phi @exc_fast6 %t17, @exc_slow5 %t18
+    jnz %t19, @exc_propagate8, @exc_continue9
+@exc_propagate8
     call $nox_unhandled_exception(l %rt)
     ret 0
-@exc_continue18
-    %t41 =l add %t27, 24
-    storel 10, %t41
-    call $nox_raise(l %rt, l %t27, l 10)
-    %t42 =l sub %rt, 48
-    %t43 =w loadub %t42
-    %t44 =l sub %rt, 64
-    %t45 =l loadl %t44
-    jnz %t43, @exc_slow19, @exc_fast20
-@exc_fast20
-    %t46 =w cnel %t45, 0
-    jmp @exc_done21
-@exc_slow19
-    %t47 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done21
-@exc_done21
-    %t48 =w phi @exc_fast20 %t46, @exc_slow19 %t47
-    jnz %t48, @exc_propagate22, @exc_continue23
-@exc_propagate22
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@exc_continue23
+@exc_continue9
 @task_not_cancelled4
-    %t49 =l call $nox_async_await_cancellable(l %rt, l %t11)
-    %t50 =w call $nox_task_take_cancel_woken(l %rt)
-    jnz %t50, @wait_cancelled24, @wait_not_cancelled25
-@wait_cancelled24
-    %t51 =l add $str6, 16
-    %t54 =l sub %rt, 24
-    %t55 =l loadl %t54
-    %t56 =w ceql %t55, 0
-    jnz %t56, @calloc_slow26, @calloc_chk27
-@calloc_chk27
-    %t57 =l sub %rt, 32
-    %t58 =l loadl %t57
-    %t59 =l add %t58, 16
-    %t60 =l loadl %t59
-    %t61 =w cnel %t60, 0
-    jnz %t61, @calloc_pop28, @calloc_slow26
-@calloc_pop28
-    %t62 =l loadl %t60
-    storel %t62, %t59
-    storel 1, %t60
-    %t63 =l add %t60, 8
-    storel %t63, %t53
-    jmp @calloc_done29
-@calloc_slow26
-    %t64 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t64, %t53
-    jmp @calloc_done29
-@calloc_done29
-    %t65 =l loadl %t53
-    storel 3, %t65
-    %t66 =l add %t65, 8
-    storel $CancelledError_vtable, %t66
-    %t67 =l add %t65, 16
-    storel 0, %t67
-    %t68 =l add %t65, 24
-    storel 0, %t68
-    %t69 =l add %t65, 32
-    storel 0, %t69
-    call $Exception___init__(l %rt, l %t65, l %t51)
-    %t70 =w call $nox_exception_pending(l %rt)
-    jnz %t70, @ctor_init_failed30, @ctor_init_cont31
-@ctor_init_failed30
-    %t71 =w ceql %t65, 0
-    jnz %t71, @release_skip33, @release32
-@release32
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t65)
-    jmp @release_done34
-@release_skip33
-    jmp @release_done34
-@release_done34
-    jmp @ctor_init_cont31
-@ctor_init_cont31
-    %t72 =l sub %rt, 48
-    %t73 =w loadub %t72
-    %t74 =l sub %rt, 64
-    %t75 =l loadl %t74
-    jnz %t73, @exc_slow35, @exc_fast36
-@exc_fast36
-    %t76 =w cnel %t75, 0
-    jmp @exc_done37
-@exc_slow35
-    %t77 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done37
-@exc_done37
-    %t78 =w phi @exc_fast36 %t76, @exc_slow35 %t77
-    jnz %t78, @exc_propagate38, @exc_continue39
-@exc_propagate38
+    %t20 =l call $nox_async_await_cancellable(l %rt, l %t11)
+    %t21 =w call $nox_task_take_cancel_woken(l %rt)
+    jnz %t21, @wait_cancelled10, @wait_not_cancelled11
+@wait_cancelled10
+    call $__nox_braise_0(l %rt, l 10)
+    %t22 =l sub %rt, 48
+    %t23 =w loadub %t22
+    %t24 =l sub %rt, 64
+    %t25 =l loadl %t24
+    jnz %t23, @exc_slow12, @exc_fast13
+@exc_fast13
+    %t26 =w cnel %t25, 0
+    jmp @exc_done14
+@exc_slow12
+    %t27 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done14
+@exc_done14
+    %t28 =w phi @exc_fast13 %t26, @exc_slow12 %t27
+    jnz %t28, @exc_propagate15, @exc_continue16
+@exc_propagate15
     call $nox_unhandled_exception(l %rt)
     ret 0
-@exc_continue39
-    %t79 =l add %t65, 24
-    storel 10, %t79
-    call $nox_raise(l %rt, l %t65, l 10)
-    %t80 =l sub %rt, 48
-    %t81 =w loadub %t80
-    %t82 =l sub %rt, 64
-    %t83 =l loadl %t82
-    jnz %t81, @exc_slow40, @exc_fast41
-@exc_fast41
-    %t84 =w cnel %t83, 0
-    jmp @exc_done42
-@exc_slow40
-    %t85 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done42
-@exc_done42
-    %t86 =w phi @exc_fast41 %t84, @exc_slow40 %t85
-    jnz %t86, @exc_propagate43, @exc_continue44
-@exc_propagate43
+@exc_continue16
+@wait_not_cancelled11
+    %t29 =l sub %rt, 48
+    %t30 =w loadub %t29
+    %t31 =l sub %rt, 64
+    %t32 =l loadl %t31
+    jnz %t30, @exc_slow17, @exc_fast18
+@exc_fast18
+    %t33 =w cnel %t32, 0
+    jmp @exc_done19
+@exc_slow17
+    %t34 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done19
+@exc_done19
+    %t35 =w phi @exc_fast18 %t33, @exc_slow17 %t34
+    jnz %t35, @exc_propagate20, @exc_continue21
+@exc_propagate20
     call $nox_unhandled_exception(l %rt)
     ret 0
-@exc_continue44
-@wait_not_cancelled25
-    %t87 =l sub %rt, 48
-    %t88 =w loadub %t87
-    %t89 =l sub %rt, 64
-    %t90 =l loadl %t89
-    jnz %t88, @exc_slow45, @exc_fast46
-@exc_fast46
-    %t91 =w cnel %t90, 0
-    jmp @exc_done47
-@exc_slow45
-    %t92 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done47
-@exc_done47
-    %t93 =w phi @exc_fast46 %t91, @exc_slow45 %t92
-    jnz %t93, @exc_propagate48, @exc_continue49
-@exc_propagate48
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@exc_continue49
-    %t94 =l add %t10, %t49
-    storel %t94, %t0
-    %t95 =l loadl %t1
-    %t96 =l add %t95, 1
-    storel %t96, %t1
+@exc_continue21
+    %t36 =l add %t10, %t20
+    storel %t36, %t0
+    %t37 =l loadl %t1
+    %t38 =l add %t37, 1
+    storel %t38, %t1
     jmp @while_cond0
 @while_end2
-    %t97 =l loadl %t0
-    call $printf(l $fmt_int, ..., l %t97)
-    %t98 =l loadl %t2
-    call $nox_async_destroy_task(l %rt, l %t98)
+    %t39 =l loadl %t0
+    call $printf(l $fmt_int, ..., l %t39)
+    %t40 =l loadl %t2
+    call $nox_async_destroy_task(l %rt, l %t40)
     storel 0, %t2
     call $nox_free(l %rt, l %argp, l 8)
-@fn_end50
+@fn_end22
     ret 0
 }
 export function w $main(w %argc, l %argv) {
@@ -3995,7 +3857,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t14 =l add %t13, 24
     storel 0, %t14
     %t15 =l loadl %t0
-    %t16 =l add $str7, 16
+    %t16 =l add $str5, 16
     %t17 =l add %t15, 32
     %t18 =l loadl %t17
     storel %t16, %t17
@@ -4069,7 +3931,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str8, 16
+    %t9 =l add $str6, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -4184,7 +4046,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str9, 16
+    %t9 =l add $str7, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -4199,7 +4061,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str10, 16
+    %t20 =l add $str8, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -4222,14 +4084,86 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 @start
     ret 0
 }
+function $__nox_braise_0(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str9, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 3, %t14
+    %t15 =l add %t14, 8
+    storel $CancelledError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str3 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str4 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str5 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
-data $str6 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
+data $str5 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str6 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str7 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str9 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }

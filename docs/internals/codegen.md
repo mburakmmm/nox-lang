@@ -44,5 +44,5 @@ analysis (`exceptions.zig`) decides which functions need the check.
 
 ## Snapshots
 
-`tests/golden/ir_snapshots/` stores the generated IR of every fixture. Any intended IR change is reviewed as a snapshot diff: delete the changed `.ssa` files and run the suite twice (the first run regenerates, the second
-verifies). Changing the prelude renumbers class ids and so touches every snapshot.
+`tests/golden/ir_snapshots/` stores the generated IR of every fixture. Any intended IR change is reviewed as a snapshot diff: rewrite them with `sh scripts/nox_test.sh --suite ir --update` and review
+`git diff`. The snapshots record the released (Nox) code generator; `NOX_CG_PARITY=1` output (Zig-identical) is compared live by `scripts/cg_regress.sh`. Changing the prelude renumbers class ids and so touches every snapshot.

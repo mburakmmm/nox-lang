@@ -2811,27 +2811,32 @@ export function $Chain_level2(l %rt, l %p_self) {
 export function $Chain_level1(l %rt, l %p_self) {
 @start
     %t0 =l alloc8 8
+    %t1 =l alloc8 8
     storel %p_self, %t0
-    %t1 =l loadl %t0
-    call $Chain_level2(l %rt, l %t1)
-    %t2 =l sub %rt, 48
-    %t3 =w loadub %t2
-    %t4 =l sub %rt, 64
-    %t5 =l loadl %t4
-    jnz %t3, @exc_slow0, @exc_fast1
-@exc_fast1
-    %t6 =w cnel %t5, 0
-    jmp @exc_done2
-@exc_slow0
-    %t7 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done2
-@exc_done2
-    %t8 =w phi @exc_fast1 %t6, @exc_slow0 %t7
-    jnz %t8, @exc_propagate3, @exc_continue4
-@exc_propagate3
+    %t2 =l loadl %t0
+    storel %t2, %t1
+    %t3 =l loadl %t1
+    call $Chain_level3(l %rt, l %t3)
+    %t4 =l sub %rt, 48
+    %t5 =w loadub %t4
+    %t6 =l sub %rt, 64
+    %t7 =l loadl %t6
+    jnz %t5, @exc_slow1, @exc_fast2
+@exc_fast2
+    %t8 =w cnel %t7, 0
+    jmp @exc_done3
+@exc_slow1
+    %t9 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done3
+@exc_done3
+    %t10 =w phi @exc_fast2 %t8, @exc_slow1 %t9
+    jnz %t10, @exc_propagate4, @exc_continue5
+@exc_propagate4
     ret
-@exc_continue4
-@fn_end5
+@exc_continue5
+    jmp @inline_done0
+@inline_done0
+@fn_end6
     ret
 }
 export function $Chain_release(l %rt, l %p) {
