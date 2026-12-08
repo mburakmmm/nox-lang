@@ -1,0 +1,78 @@
+# C7 (codegen darboğaz planı): `while i < B` döngüsü, döngü öncesi `i >= 0` ve `B <= len(L)` tutarsa sınır denetimsiz gövdeden yürür; tutmazsa
+# bugünkü gövde (IndexError aynı yinelemede, önceki yan etkiler korunur). Negatif başlangıç, kısa liste, `break`/`continue`, `len(X)` ve değişken üst sınır.
+
+def saxpy(a: list[float], c: list[float], n: int) -> float:
+    i: int = 0
+    while i < n:
+        c[i] = 2.5 * a[i] + c[i]
+        i = i + 1
+    return c[0] + c[n - 1]
+
+def xor_bytes(b: list[u8]) -> int:
+    i: int = 0
+    while i < len(b):
+        b[i] = b[i] ^ u8(90)
+        i = i + 1
+    s: int = 0
+    j: int = 0
+    while j < len(b):
+        s += int(b[j])
+        j = j + 1
+    return s
+
+def partial(a: list[int], n: int) -> int:
+    t: int = 0
+    i: int = 0
+    while i < n:
+        t = t + a[i]
+        i = i + 1
+    return t
+
+def from_neg(a: list[int]) -> int:
+    t: int = 0
+    i: int = -2
+    while i < 3:
+        t = t * 10 + a[i]
+        i = i + 1
+    return t
+
+def brk(a: list[int]) -> int:
+    i: int = 0
+    t: int = 0
+    while i < 100:
+        if a[i] < 0:
+            break
+        if a[i] == 0:
+            i = i + 1
+            continue
+        t += a[i]
+        i = i + 1
+    return t
+
+def lit_bound(a: list[int]) -> int:
+    i: int = 0
+    m: int = 0
+    while i < 4:
+        m = max(m, abs(a[i]))
+        i = i + 1
+    return m
+
+af: list[float] = [float(k) for k in range(1000)]
+cf: list[float] = [1.0] * 1000
+print(saxpy(af, cf, 1000))
+bs: list[u8] = [u8(k & 255) for k in range(300)]
+print(xor_bytes(bs), xor_bytes(bs))
+ai: list[int] = [k * 3 for k in range(50)]
+print(partial(ai, 50), partial(ai, 0), partial(ai, -5))
+print(from_neg([1, 2, 3, 4, 5]))
+print(brk([1, 0, 2, 0, 3, -1, 9]))
+print(lit_bound([3, -8, 2, 5, 100]))
+try:
+    print(partial(ai, 51))
+except IndexError as e:
+    print("IndexError", e)
+w: list[int] = [7, 8]
+try:
+    print(lit_bound(w))
+except IndexError as e:
+    print("IndexError", e)

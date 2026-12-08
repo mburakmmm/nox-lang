@@ -1,0 +1,66 @@
+# C6 (codegen darboğaz planı): iş parçacığı/async kullanmayan programda Nox kod üreteci (LLVM) RC artır/azaltı atomik olmadan üretir
+# (QBE'nin mevcut kararıyla aynı). Takas, takma ad, iç içe sahiplik, döngüsel yapı ve `__del__` sırası aynı kalmalı.
+
+class Obj:
+    x: int
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+class Node:
+    v: int
+    nxt: Node | None
+    def __init__(self, v: int) -> None:
+        self.v = v
+        self.nxt = None
+
+class Loud:
+    name: str
+    def __init__(self, name: str) -> None:
+        self.name = name
+    def __del__(self) -> None:
+        print("del", self.name)
+
+objs: list[Obj] = [Obj(k) for k in range(64)]
+acc: int = 0
+for i in range(100000):
+    ia: int = i & 63
+    ib: int = (i + 1) & 63
+    tmp: Obj = objs[ia]
+    objs[ia] = objs[ib]
+    objs[ib] = tmp
+    acc = (acc * 31 + tmp.x + objs[ia].x * 7 + ib) & 1073741823
+print(acc, objs[0].x, objs[63].x)
+
+keep: list[list[Obj]] = []
+for r in range(50):
+    row: list[Obj] = objs
+    keep.append(row)
+print(len(keep), keep[49][5].x)
+
+hd: Node | None = None
+for i in range(1000):
+    n: Node = Node(i)
+    n.nxt = hd
+    hd = n
+s: int = 0
+cur: Node | None = hd
+while cur is not None:
+    s += cur.v
+    cur = cur.nxt
+print(s)
+
+a: Node = Node(1)
+b: Node = Node(2)
+a.nxt = b
+b.nxt = a
+an: Node | None = a.nxt
+bn: Node | None = b.nxt
+if an != None and bn != None:
+    print(an.v, bn.v)
+
+l1: Loud = Loud("a")
+l2: Loud = l1
+l1 = Loud("b")
+print("swap")
+l2 = l1
+print("end")

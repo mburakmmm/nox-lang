@@ -246,6 +246,8 @@ class Cg:
     block_open: bool
     ret_qt: int
     mn_qbe: bool
+    # C6 (codegen darboğaz planı, parite dışı): LLVM'de tek iş parçacıklı programda RC artır/azalt atomik değil (QBE'nin `mn_qbe` kararıyla aynı yüklem).
+    st_rc: bool
     # Alloc taşıma (`alloc_hoist_active`/`hoisted_allocs`) ve soğuk bloklar (`cold_blocks`): Zig işlev sonunda taşınan satırları `alloc_insert_pos`a döndürerek
     # yerleştirir; burada işlev gövdesi `func_header_end`den itibaren AYRI bir arabelleğe (`out`) yazılır, `fn_saved` modül arabelleğidir; `func_end`
     # sırayla taşınanları ve gövdeyi modüle ekler (aynı metin, O(n)).
@@ -413,6 +415,9 @@ class Cg:
     sib_i: int
     be_list: str
     be_idx: str
+    # C7 (codegen darboğaz planı, parite dışı): sürümlenmiş döngünün hızlı gövdesinde sınır denetimi elenen listeler + indeks adı.
+    vl_names: list[str]
+    vl_idx: str
     nonneg: list[str]
     hr_base: list[str]
     hr_idx: list[str]
@@ -615,6 +620,7 @@ class Cg:
         self.block_open = False
         self.ret_qt = 0
         self.mn_qbe = False
+        self.st_rc = False
         self.hoist_active = False
         self.hoisted = []
         self.cold = []
@@ -745,6 +751,8 @@ class Cg:
         self.sib_i = 0
         self.be_list = ""
         self.be_idx = ""
+        self.vl_names = []
+        self.vl_idx = ""
         self.nonneg = []
         self.hr_base = []
         self.hr_idx = []
@@ -1555,8 +1563,8 @@ def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
         op2imm(cg, nw2, QT_L, op, old, imm)
         store_l(cg, nw2, addr)
         return nw2
-    if is_wasm(cg) and not is_wasm_threads(cg):
-        # wasm32-wasi tek iş parçacıklı: düz yükle-işle-sakla (dönüş işlem-sonrası değer).
+    if (is_wasm(cg) and not is_wasm_threads(cg)) or cg.st_rc:
+        # wasm32-wasi tek iş parçacıklı (ve C6: tek iş parçacıklı barındırılan program): düz yükle-işle-sakla (dönüş işlem-sonrası değer).
         p0: str = ll_addr(cg, addr)
         o0: str = new_temp(cg)
         w(cg, "    " + o0 + " = load i64, ptr " + p0 + ", align 8\n")
@@ -4680,6 +4688,9 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     vo.pinned = val.pinned
     vo.fresh = True
     iv: Val = gen_expr(cg, ie)
+    if vl_applies(cg, oe, ie):
+        finish_list_assign(cg, oe, ie, obj, val, vo, ve, iv.text)
+        return
     lt: str = new_temp(cg)
     cg.mem_tag = 1
     load_list_len(cg, lt, obj.text)
@@ -4733,6 +4744,22 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
         store(cg, obj.elem_qt, val.text, ad)
         cg.mem_tag = 0
         finish_mut(cg, mc)
+    release_if_temporary(cg, oe, obj)
+
+# C7: sürümlenmiş döngünün hızlı gövdesinde `L[i] = v` — sınır denetimsiz (yalnız skaler elemanlı, paylaşılmayan liste; `while_version_lists` bunu şart koşar).
+def finish_list_assign(cg: Cg, oe: int, ie: int, obj: Val, val: Val, vo: Val, ve: int, it: str) -> None:
+    mc: MC = enter_mut(cg, oe, obj)
+    if mc.active:
+        raise unsup(cg, "c7:shared")
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
+    dt: str = emit_list_data(cg, mc.text)
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", dt, bo)
+    cg.mem_tag = 2
+    store(cg, obj.elem_qt, val.text, ad)
+    cg.mem_tag = 0
+    finish_mut(cg, mc)
     release_if_temporary(cg, oe, obj)
 
 # Eleman bırakma tipi (`releaseValueIfSet(eh.heap, eh.elem_qtype, eh.class_name, eh.nested, eh.dict_info)`; `eh` yoksa str).
@@ -11331,9 +11358,18 @@ def detect_for_bounds(cg: Cg, f: int) -> None:
 # `boundsElideApplies`.
 def bounds_elide_applies(cg: Cg, oe: int, ie: int) -> bool:
     a: Ast = cg.a
+    if vl_applies(cg, oe, ie):
+        return True
     if cg.be_list == "" or a.n[oe] != {{T:Expr.identifier}} or a.n[ie] != {{T:Expr.identifier}}:
         return False
     return ast_name(cg, oe, 1) == cg.be_list and ast_name(cg, ie, 1) == cg.be_idx
+
+# C7: sürümlenmiş döngünün hızlı gövdesinde `L[i]` (L döngü öncesi `üst <= len(L)` ile denetlendi, `i >= 0`).
+def vl_applies(cg: Cg, oe: int, ie: int) -> bool:
+    a: Ast = cg.a
+    if cg.vl_idx == "" or a.n[oe] != {{T:Expr.identifier}} or a.n[ie] != {{T:Expr.identifier}}:
+        return False
+    return ast_name(cg, ie, 1) == cg.vl_idx and str_in(cg.vl_names, ast_name(cg, oe, 1))
 
 # ---- satır taşıma (`planInvariantRows`): yalnız `list[list[T]]` tabanlı `base[i][k]` satırları ----
 class RW:
@@ -11718,7 +11754,213 @@ def emit_planned_row_hoists(cg: Cg, rows: list[int]) -> None:
         cg.hr_val.append(v)
 
 # `genWhile` (satır taşıma planı ve str uzunluk önbelleği yalnız indeksleme içeren gövdelerde devreye girer: 4.3c — burada indeksleme zaten kapsam dışı).
+# ---- C7 (codegen darboğaz planı, parite dışı): döngü sürümleme ----
+# `while i < B:` (B: int değişmezi, gövdede yeniden atanmayan skaler yerel ya da `len(X)`), gövde `i = i + 1` ile biter ve `i`yi başka yerde
+# atamaz. Gövdede yalnız skaler yereller ve skaler elemanlı yerel listeler okunur/yazılır, çağrı yalnız saf dönüşüm yerleşikleri (int/float/sabit
+# genişlik/abs/min/max/len), iç içe döngü/def/try/raise/return yok: böylece kullanıcı kodu (operatör aşırı yükleme, `__del__`, özellik) çalışamaz ve
+# hiçbir listenin uzunluğu döngüde değişemez. Döngü öncesi `i >= 0` ve her `L[i]` listesi için `B <= len(L)` tutarsa gövde sınır denetimsiz
+# kopyadan, aksi halde bugünkü gövdeden yürür (IndexError aynı yerde). Dönüş: sınırı elenecek liste adları (boş = sürümleme yok).
+VL_PURE: list[str] = ["int", "float", "abs", "min", "max", "len", "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "usize", "isize"]
+
+def vl_scalar_local(cg: Cg, name: str) -> bool:
+    li: int = lv_find(cg, name)
+    if li < 0 or cg.lv_ga[li] != "" or cg.lv_bf[li]:
+        return False
+    return cg.lv_heap[li] == HK_NONE
+
+def vl_scalar_list(cg: Cg, name: str) -> bool:
+    li: int = lv_find(cg, name)
+    if li < 0 or cg.lv_ga[li] != "" or cg.lv_bf[li] or cg.lv_stk[li] or cg.lv_heap[li] != HK_LIST:
+        return False
+    t: TI = cg.lv_ti[li]
+    if t.elem_is_str:
+        return False
+    if t.eh >= 0 and cg.ehs[t.eh].heap != HK_NONE:
+        return False
+    return True
+
+def vl_expr_ok(cg: Cg, e: int, idx: str, out: list[str]) -> bool:
+    a: Ast = cg.a
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}}:
+        return True
+    if expr_rewritten(cg.ck, e):
+        return False
+    if tag == {{T:Expr.identifier}}:
+        return vl_scalar_local(cg, ast_name(cg, e, 1))
+    p: int = a.n[e + 1]
+    if tag == {{T:Expr.unary}}:
+        return vl_expr_ok(cg, a.n[p + {{O:Unary.operand}}], idx, out)
+    if tag == {{T:Expr.binary}}:
+        return vl_expr_ok(cg, a.n[p + {{O:Binary.left}}], idx, out) and vl_expr_ok(cg, a.n[p + {{O:Binary.right}}], idx, out)
+    if tag == {{T:Expr.ternary}}:
+        return vl_expr_ok(cg, a.n[p + {{O:Ternary.cond}}], idx, out) and vl_expr_ok(cg, a.n[p + {{O:Ternary.then_expr}}], idx, out) and vl_expr_ok(cg, a.n[p + {{O:Ternary.else_expr}}], idx, out)
+    if tag == {{T:Expr.index}}:
+        oe: int = a.n[p + {{O:Index.obj}}]
+        ie: int = a.n[p + {{O:Index.index}}]
+        if a.n[oe] != {{T:Expr.identifier}} or not vl_scalar_list(cg, ast_name(cg, oe, 1)):
+            return False
+        if not vl_expr_ok(cg, ie, idx, out):
+            return False
+        if is_ident(cg, ie, idx) and not str_in(out, ast_name(cg, oe, 1)):
+            out.append(ast_name(cg, oe, 1))
+        return True
+    if tag == {{T:Expr.call}}:
+        callee: int = a.n[p + {{O:Call.callee}}]
+        if a.n[callee] != {{T:Expr.identifier}} or a.n[p + {{O:Call.eval_order}}] != {{NONE}}:
+            return False
+        nm: str = ast_name(cg, callee, 1)
+        if not str_in(VL_PURE, nm) or lv_find(cg, nm) >= 0:
+            return False
+        args: int = sl_at(a, p, {{O:Call.args}})
+        for i in range(pky(args)):
+            ae: int = stmt_at(a, args, i)
+            if nm == "len" and a.n[ae] == {{T:Expr.identifier}} and vl_scalar_list(cg, ast_name(cg, ae, 1)):
+                continue
+            if not vl_expr_ok(cg, ae, idx, out):
+                return False
+        return True
+    return False
+
+def vl_stmts_ok(cg: Cg, s: int, idx: str, out: list[str]) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[pay + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}}:
+                if not vl_scalar_local(cg, ast_name(cg, tg, 1)):
+                    return False
+            elif a.n[tg] != {{T:Expr.index}} or not vl_expr_ok(cg, tg, idx, out):
+                return False
+            if not vl_expr_ok(cg, a.n[pay + {{O:Assign.value}}], idx, out):
+                return False
+        elif tag == {{T:StmtKind.var_decl}}:
+            if not vl_scalar_local(cg, ast_name(cg, pay, {{O:VarDecl.name}})):
+                return False
+            if a.n[pay + {{O:VarDecl.value}}] == {{NONE}} or not vl_expr_ok(cg, a.n[pay + {{O:VarDecl.value}}], idx, out):
+                return False
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if not vl_expr_ok(cg, a.n[pay + {{O:IfStmt.cond}}], idx, out) or not vl_stmts_ok(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), idx, out):
+                return False
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                if not vl_expr_ok(cg, a.n[ec + {{O:ElifClause.cond}}], idx, out) or not vl_stmts_ok(cg, sl_at(a, ec, {{O:ElifClause.body}}), idx, out):
+                    return False
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and not vl_stmts_ok(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), idx, out):
+                return False
+        else:
+            return False
+    return True
+
+def while_version_lists(cg: Cg, w: int) -> list[str]:
+    a: Ast = cg.a
+    out: list[str] = []
+    if cg.parity or cg.conc or cg.sg_locks or cg.dbg:
+        return out
+    idx: str = while_lt_index(cg, w)
+    if idx == "" or not vl_scalar_local(cg, idx):
+        return out
+    ce: int = a.n[w + {{O:WhileStmt.cond}}]
+    if expr_rewritten(cg.ck, ce):
+        return out
+    re_: int = a.n[a.n[ce + 1] + {{O:Binary.right}}]
+    body: int = sl_at(a, w, {{O:WhileStmt.body}})
+    if not body_ends_with_inc(cg, body, idx) or bodies_have_nested_def(cg, body):
+        return out
+    ra: list[str] = []
+    collect_reassigned(cg, body, ra)
+    rb: list[str] = []
+    collect_reassigned_range(cg, body, 0, pky(body) - 1, rb)
+    if str_in(rb, idx):
+        return out
+    if a.n[re_] == {{T:Expr.identifier}}:
+        if not vl_scalar_local(cg, ast_name(cg, re_, 1)) or str_in(ra, ast_name(cg, re_, 1)):
+            return out
+    elif a.n[re_] == {{T:Expr.call}}:
+        c: int = a.n[re_ + 1]
+        args: int = sl_at(a, c, {{O:Call.args}})
+        if not is_ident(cg, a.n[c + {{O:Call.callee}}], "len") or lv_find(cg, "len") >= 0 or pky(args) != 1 or a.n[stmt_at(a, args, 0)] != {{T:Expr.identifier}}:
+            return out
+        if not vl_scalar_list(cg, ast_name(cg, stmt_at(a, args, 0), 1)) or str_in(ra, ast_name(cg, stmt_at(a, args, 0), 1)):
+            return out
+    elif a.n[re_] != {{T:Expr.int_lit}}:
+        return out
+    if not vl_stmts_ok(cg, body, idx, out):
+        return []
+    for i in range(len(out)):
+        if str_in(ra, out[i]):
+            return []
+    return out
+
+# C7: döngü öncesi üst sınır değeri (`while_version_lists` biçimleri).
+def vl_bound(cg: Cg, w: int) -> str:
+    a: Ast = cg.a
+    ce: int = a.n[w + {{O:WhileStmt.cond}}]
+    re_: int = a.n[a.n[ce + 1] + {{O:Binary.right}}]
+    if a.n[re_] == {{T:Expr.int_lit}}:
+        return str(a.n[re_ + 1])
+    if a.n[re_] == {{T:Expr.identifier}}:
+        t: str = new_temp(cg)
+        load_l(cg, t, cg.lv_slot[lv_find(cg, ast_name(cg, re_, 1))])
+        return t
+    c: int = a.n[re_ + 1]
+    xn: str = ast_name(cg, stmt_at(a, sl_at(a, c, {{O:Call.args}}), 0), 1)
+    lp: str = new_temp(cg)
+    load_l(cg, lp, cg.lv_slot[lv_find(cg, xn)])
+    ln: str = new_temp(cg)
+    load_list_len(cg, ln, lp)
+    return ln
+
 def gen_while(cg: Cg, w: int) -> None:
+    vls: list[str] = while_version_lists(cg, w)
+    if len(vls) == 0:
+        gen_while_one(cg, w)
+        return
+    idx: str = while_lt_index(cg, w)
+    sa: McSnap = mc_snapshot(cg)
+    sb: McSnap = mc_snapshot(cg)
+    iv: str = new_temp(cg)
+    load_l(cg, iv, cg.lv_slot[lv_find(cg, idx)])
+    ok: str = new_temp(cg)
+    op2imm(cg, ok, QT_W, "csgel", iv, 0)
+    bv: str = vl_bound(cg, w)
+    for i in range(len(vls)):
+        lp: str = new_temp(cg)
+        load_l(cg, lp, cg.lv_slot[lv_find(cg, vls[i])])
+        ln: str = new_temp(cg)
+        load_list_len(cg, ln, lp)
+        c: str = new_temp(cg)
+        op2(cg, c, QT_W, "cslel", bv, ln)
+        o2: str = new_temp(cg)
+        op2(cg, o2, QT_W, "and", ok, c)
+        ok = o2
+    fl: str = new_label(cg, "wver_fast")
+    sl: str = new_label(cg, "wver_slow")
+    jl: str = new_label(cg, "wver_join")
+    jnz(cg, ok, fl, sl)
+    label(cg, sl)
+    mc_restore(cg, sa)
+    gen_while_one(cg, w)
+    jmp(cg, jl)
+    label(cg, fl)
+    mc_restore(cg, sb)
+    pn: list[str] = cg.vl_names
+    pi: str = cg.vl_idx
+    cg.vl_names = vls
+    cg.vl_idx = idx
+    gen_while_one(cg, w)
+    cg.vl_names = pn
+    cg.vl_idx = pi
+    jmp(cg, jl)
+    label(cg, jl)
+
+def gen_while_one(cg: Cg, w: int) -> None:
     a: Ast = cg.a
     hoist_mark: int = len(cg.hr_base)
     body: int = sl_at(a, w, {{O:WhileStmt.body}})
@@ -21574,6 +21816,9 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     # Zig `generateModule`: `mn_qbe = qbe and hosted and !library and (moduleUsesAsync or moduleUsesMulticorePool)`.
     cg.mn_qbe = cg.backend == BK_QBE and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and (module_uses(cg, body, 0) or module_uses(cg, body, 1))
     cg.conc = module_uses(cg, body, 0) or module_uses(cg, body, 1)
+    # C6: QBE'nin atomik olmayan RC koşulu (async/spawn/Channel/`nox.thread`/`nox.http.serve`/havuz yok) LLVM'e de uygulanır; ek olarak yalnız barındırılan,
+    # kütüphane olmayan, wasm olmayan hedefte ve parite kipi kapalıyken. Runtime'ın kendi RC yolları atomik kalır (tek iş parçacığında karışık kullanım güvenli).
+    cg.st_rc = not cg.parity and cg.backend == BK_LLVM and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and not is_wasm(cg) and not cg.conc
     init_class_pos(cg, body)
     gen_classes(cg, body)
     prepare_calls(cg, body)
