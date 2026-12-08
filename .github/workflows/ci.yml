@@ -249,17 +249,18 @@ jobs:
 
       # v2.0.160: WASM `--asyncify` testleri (`wasm-opt --asyncify`: fetch/TCP/postgres/mysql/process/serve host
       # yetenekleri) `wasm-opt` (binaryen) PATH'te yoksa SESSİZCE atlanıyordu — CI'de bu test grubu hiç koşmuyordu.
-      - name: binaryen kur (macOS)
+      # 7.2b/c (v2.2.213): çapraz/wasm/freestanding bağlama Zig'siz `lld` (ld.lld/wasm-ld/lld-link) ile.
+      - name: binaryen + lld kur (macOS)
         if: runner.os == 'macOS'
-        run: brew install binaryen
+        run: brew install binaryen lld
 
-      - name: binaryen kur (Linux)
+      - name: binaryen + lld kur (Linux)
         continue-on-error: true  # v2.1.62: apt aynalarının DNS kesintisi isteğe bağlı kurulumu düşürmesin; araç yoksa testler atlanır
         if: runner.os == 'Linux'
         run: |
           apt_retry() { for i in 1 2 3 4; do if sudo apt-get "$@"; then return 0; fi; echo "apt-get $* başarısız (deneme $i), 15 sn sonra yeniden"; sleep 15; done; return 1; }
           apt_retry update -qq
-          apt_retry install -y -qq binaryen
+          apt_retry install -y -qq binaryen lld
 
       # v2.1.65: WASM yorumlayıcısının farksal test vektörleri Node/V8'e karşı güncel mi (araçlar yoksa atlanır; vektörler depoda olduğundan testler bunlara bağlı değildir).
       - name: WASM farksal vektörleri (Node/V8) güncel mi

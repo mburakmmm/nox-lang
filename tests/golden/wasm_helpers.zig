@@ -56,7 +56,7 @@ pub fn buildAndRunRepeated(allocator: std.mem.Allocator, noxc_path: []const u8, 
     };
     defer allocator.free(build.stdout);
     if (build.term != .exited or build.term.exited != 0) {
-        if (std.mem.indexOf(u8, build.stderr, "zig not found") != null or std.mem.indexOf(u8, build.stderr, "needs 'wasm-opt'") != null) {
+        if (std.mem.indexOf(u8, build.stderr, "not found: cross-compiling") != null or std.mem.indexOf(u8, build.stderr, "needs 'wasm-opt'") != null) {
             allocator.free(build.stderr);
             return .tool_missing;
         }

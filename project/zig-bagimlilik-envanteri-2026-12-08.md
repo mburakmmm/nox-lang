@@ -10,15 +10,15 @@ Zig sürücüsü `compiler/main.zig` ile Nox sürücüsü `selfhost/build.nox` +
 | Yol | Bugün | 7.2 hedefi |
 |---|---|---|
 | C sürücüsü seçimi (`ccDriver` / `cc_driver`) | **v2.2.212 (7.2a) tamam:** Unix `clang`, yoksa QBE + `cc`; Windows MinGW `clang`, yoksa QBE + MinGW `cc` | — |
-| Yerel LLVM exe (`.ll` + runtime) | `clang -O2`, yoksa `zig cc -O2` | yalnız `clang` |
-| Masaüstü `--target` LLVM (`resolveRelease`, `zig cc -target <üçlü>`) | `zig` zorunlu | `clang -target` + `lld`; glibc/macOS hedefleri sysroot ister, musl statik hedefler önceden derlenmiş runtime ile |
-| QBE yolu çapraz hedef (`cc_argv`, `zig cc -target`) | `zig` zorunlu | `clang -target` |
-| Freestanding bağlama (`zig cc -target <arch>-freestanding-none`) | `zig` zorunlu | `clang -target <arch>-none-elf -nostdlib -fuse-ld=lld` |
-| WASM (`zig cc -target wasm32-wasi…`, wasi-libc) | `zig` zorunlu | `clang --target=wasm32-wasi` + wasi-sysroot (dağıtıma eklenir) |
-| `--emit static_lib` arşivi (`zig ar rcs`) | `zig ar` yedek | `ar` / `llvm-ar` |
+| Yerel LLVM exe (`.ll` + runtime) | **v2.2.212 tamam:** yalnız `clang` | — |
+| Masaüstü `--target` LLVM (`resolveRelease`, `zig cc -target <üçlü>`) | **v2.2.213 (7.2b) tamam:** `clang -c -target` + paketteki tarifle `lld` (`lib/sysroot`); macOS ana makinede macOS hedefi sistem `clang` | — |
+| QBE yolu çapraz hedef (`cc_argv`) | **v2.2.213 tamam:** `.s` → `clang -c -target` + tarifle `lld` | — |
+| Freestanding bağlama | **v2.2.213 (7.2c) tamam:** `clang -c -target <arch>-unknown-none-elf` + `ld.lld` tarifi | — |
+| WASM (wasi-libc) | **v2.2.213 (7.2c) tamam:** `clang -c -target wasm32-*` + paketteki wasi-libc/compiler-rt ile `wasm-ld` | — |
+| `--emit static_lib` arşivi | **tamam:** `ar` / `libtool` / `llvm-ar` | — |
 | Mobil (iOS: `xcrun clang`, Android: NDK `clang`) | Zig yok | değişmez |
 | Runtime nesneleri | `lib/noxrt-<hedef>.o` önceden derlenmiş (Zig'de üretilir) | değişmez; v2.2.211'den beri ABI damgalı + manifestli (7.1) |
-| `build.nox` (`buildscript.nox`) araç üçlüsü | `zig cc -target` | `clang -target` |
+| `build.nox` (`buildscript.nox`) araç üçlüsü | **v2.2.213 tamam:** `clang -target` (+ `NOX_C_SYSROOT`) | — |
 
 ## 2. Derleme zamanı (depo geliştiricisi)
 

@@ -30907,6 +30907,29 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.640 v2.2.213 — Aşama 7.2b/7.2c: çapraz, wasm ve freestanding derleme Zig'siz (2026-12-08)
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Kullanıcı kararı (2026-12-08): çapraz bağlama girdileri ("sysroot") pakete gömülür; kullanıcının sistemindeki
+  `clang` + `lld` bağlar; `lld` yoksa açık hata; glibc/macOS başlıkları pakette yoktur. Böylece `noxc`, Zig'e hiçbir derleme yolunda gerek duymaz.
+- **Bağlama tarifleri:** `<kök>/lib/sysroot/<varyant>/link-<exe|shared>.txt` — ilk satır bağlayıcı (`ld.lld`/`lld-link`/`wasm-ld`/`ld64.lld`), sonra satır başına bir
+  argüman; `{S}` varyant dizini, `{OUT}` çıktı, `{INPUTS}` nesneler. Varyantlar: masaüstü `noxrt-{linux-x64,linux-arm64,linux-riscv64,windows-x64,macos-arm64,macos-x64}`,
+  `noxrt-wasm32-{wasi,freestanding}[-asyncify|-threads]`, `freestanding-{x86_64,aarch64,riscv64}`. `scripts/gen_sysroots.py` (`zig build` kurulumunun parçası, yalnız
+  derleyiciyi geliştirenler için) tarifleri Zig'in kendi `zig cc -v` bağlama satırlarından üretir ve gerekli CRT/libc/compiler-rt dosyalarını kopyalar (~47 MB); macOS
+  tarifi `ld64.lld` için Zig'in `libSystem.tbd` taslağı + `compiler_rt.o` ile kurulur. wasm tariflerinde girdiler ilk arşivden önce gelir (wasm-ld arşiv sırası).
+- **Sürücüler** (Zig `llvmTool`/`crossClangArgs`/`crossCompile`/`crossLink`, `selfhost/build.nox` `llvm_tool`/`cross_clang_args`/`cross_compile`/`cross_link`): `.ll`
+  ya da QBE `.s` → `clang -c -O2 -target <üçlü>` (wasm: `wasm32-wasi`/`wasm32-unknown-unknown`, threads `-matomics -mbulk-memory`; freestanding
+  `<arch>-unknown-none-elf -ffreestanding`, riscv64 `-march=rv64gc -mabi=lp64d`) → tarifle bağlama. Kullanıcının `-lm`/`-lc`/`-lpthread`/`-ldl`i tarifte zaten
+  vardır; COFF'ta `-lX` → `-defaultlib:X`; wasm `-Wl,a,b` bayrakları `a b` olarak verilir. Çapraz `--emit-static-lib` `llvm-ar`, `--emit-shared-lib` tarifin
+  `link-shared.txt`si (ELF `--no-undefined`/`--version-script=`, Mach-O `-exported_symbols_list`, COFF `-DEF:`).
+- **macOS ana makinede macOS hedefi** (arm64/x64) sistem `clang -target`/`cc -target` ile bağlanır (SDK hazır); çapraz runtime nesnesinin Zig compiler-rt başvuruları
+  (ör. x86-64 `__zig_probe_stack`) paketteki `compiler_rt.o` ile çözülür.
+- **Araç bulma:** `NOX_LLVM_BIN`, sonra `/opt/homebrew/opt`, `/usr/local/opt`, `/usr/lib` altındaki `llvm`/`lld`/`llvm@*`/`lld@*`/`llvm-*` (sürümsüz önce, sonra en yeni),
+  sonra PATH. Yoksa `<araç> not found: cross-compiling for this target needs LLVM's <araç> (for example: brew install llvm lld, apt install clang lld, or LLVM-MinGW on
+  Windows); set NOX_LLVM_BIN to its directory`; tarif yoksa `cross-link inputs for '<varyant>' are missing (<yol>); reinstall Nox or rebuild them with: zig build`.
+- `resolveRelease`/`buildopts.resolve_release` artık `zig version` yoklamaz: masaüstü `--target` `-g`/`--emit-asm` yoksa LLVM'dir. `build.nox` `c_source` çapraz
+  derlemesi `clang -target` (+ isteğe bağlı `NOX_C_SYSROOT`).
+- Doğrulama: iki sürücüde 6 masaüstü hedef × 2 backend + 6 wasm varyantı + freestanding x86_64/aarch64 + çapraz `.so`/`.dll`/`.a`; macOS ikilileri ve wasm
+  (`noxc run`) çalıştırıldı. CI `lld` kurar (Linux `apt install lld`, macOS `brew install lld`); release paketleri `lib/sysroot`u içerir.
+
 ### 3.639 v2.2.212 — Aşama 7.2a: yerel derleme `zig cc`siz (2026-12-08)
 - **Dil, bellek modeli ve kod üretimi değişmedi.** Kullanıcı kararları (2026-12-08): resmi araç zinciri Unix'te `clang`/`cc`, Windows'ta LLVM-MinGW; çapraz
   derleme/wasm/freestanding için libc/CRT bağlama girdileri pakete gömülür (7.2b/7.2c; o zamana dek bu üç yol `zig cc` kullanır).

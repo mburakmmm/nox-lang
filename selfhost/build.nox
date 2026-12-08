@@ -36,7 +36,6 @@ EMIT_HOST_OBJ: int = 4
 PROFILE_HOSTED: int = 0
 PROFILE_FREESTANDING: int = 1
 CC_CLANG: int = 0
-CC_ZIG: int = 1
 MOBILE_ANDROID: int = 3
 
 
@@ -397,27 +396,155 @@ def link_mobile(env: Env, stem: str, ir: str, info: HostedTargetInfo, emit: int,
     return shared
 
 
-def cc_prefix(info_found: bool, info: HostedTargetInfo, driver: int) -> list[str]:
-    cc: list[str] = []
-    if driver == CC_ZIG:
-        cc = ["zig", "cc", "-O2", "-Wno-override-module"]
-        if info_found:
-            cc.append("-target")
-            cc.append(info.zig_triple)
-        elif host_os() == "windows":
-            cc.append("-target")
-            cc.append("x86_64-windows-gnu")
-    else:
-        cc = ["clang", "-O2", "-Wno-override-module"]
-        if host_os() == "windows":
-            cc.append("-target")
-            cc.append("x86_64-w64-windows-gnu")
+# ---- 7.2b/c (v2.2.213): Zig'siz çapraz derleme (Zig `llvmTool`/`crossClangArgs`/`crossCompile`/`runLlvmTool`/`crossLink`) ----
+# Sürümsüz ad önce, sonra ada göre azalan (en yeni sürüm önce).
+def llvm_dir_before(x: str, y: str) -> bool:
+    xv: bool = x.find("@") >= 0 or x.find("-") >= 0
+    yv: bool = y.find("@") >= 0 or y.find("-") >= 0
+    if xv != yv:
+        return not xv
+    return y < x
+
+
+# LLVM aracı: `NOX_LLVM_BIN`, sonra `/opt/homebrew/opt`, `/usr/local/opt`, `/usr/lib` altındaki `llvm`/`lld`/`llvm@*`/`lld@*`/`llvm-*`, yoksa çıplak ad (PATH).
+def llvm_tool(name: str) -> str:
+    exe: str = name
+    if host_os() == "windows":
+        exe = name + ".exe"
+    if compile.env_has("NOX_LLVM_BIN"):
+        p: str = env_or("NOX_LLVM_BIN") + "/" + exe
+        if exists(p):
+            return p
+    for root in ["/opt/homebrew/opt", "/usr/local/opt", "/usr/lib"]:
+        entries: list[str] = []
+        try:
+            entries = nox.fs.read_dir(root)
+        except FsError as e:
+            continue
+        names: list[str] = []
+        for en in entries:
+            if en == "llvm" or en == "lld" or en.startswith("llvm@") or en.startswith("lld@") or en.startswith("llvm-"):
+                at: int = len(names)
+                names.append(en)
+                while at > 0 and llvm_dir_before(en, names[at - 1]):
+                    names[at] = names[at - 1]
+                    at = at - 1
+                names[at] = en
+        for n in names:
+            p2: str = root + "/" + n + "/bin/" + exe
+            if exists(p2):
+                return p2
+    return name
+
+
+def cross_clang_args(info: HostedTargetInfo, freestanding_arch: str) -> list[str]:
+    if freestanding_arch != "":
+        l: list[str] = ["-target", freestanding_arch + "-unknown-none-elf", "-ffreestanding"]
+        if freestanding_arch == "riscv64":
+            l.append("-march=rv64gc")
+            l.append("-mabi=lp64d")
+        return l
+    if info.wasm:
+        wl: list[str] = ["-target", "wasm32-wasi"]
+        if info.wasm_freestanding:
+            wl = ["-target", "wasm32-unknown-unknown"]
+        if info.wasm_threads:
+            wl.append("-matomics")
+            wl.append("-mbulk-memory")
+        return wl
+    return ["-target", info.llvm_triple_or_zig()]
+
+
+def base_name(p: str) -> str:
+    i: int = len(p) - 1
+    while i >= 0:
+        if p[i] == "/" or p[i] == "\\":
+            return p[i + 1:len(p)]
+        i = i - 1
+    return p
+
+
+def run_llvm_tool(argv: list[str]) -> None:
+    r: ToolResult = run_capture(argv)
+    tool: str = base_name(argv[0])
+    if not r.started:
+        clio.fail(tool + " not found: cross-compiling for this target needs LLVM's " + tool + " (for example: brew install llvm lld, apt install clang lld, or LLVM-MinGW on Windows); set NOX_LLVM_BIN to its directory\n")
+    if r.status != 0:
+        clio.print_err(tool + " failed:\n" + r.stderr + "\n")
+        if r.stderr.find("invalid operand for instruction") >= 0 and r.stderr.find("movsd") >= 0:
+            clio.print_err("hint: this is the upstream QBE 1.3 amd64_win bug. Use the qbe bundled with Nox releases (noxc upgrade) or build the patched one with scripts/build_qbe.sh\n")
+        if tool.startswith("wasm-ld") and r.stderr.find("undefined symbol") >= 0:
+            clio.print_err("note: the wasm32-wasi runtime does not provide every native symbol; an `extern def` from a native library cannot be linked into a .wasm (see docs/tools/platforms.md)\n")
+        clio.exit_build_failed()
+
+
+# `clang -c -O2` ile çapraz nesne (`src`: `.ll` ya da `.s`).
+def cross_compile(targs: list[str], extra: list[str], obj: str, src: str) -> None:
+    argv: list[str] = [llvm_tool("clang"), "-c", "-O2", "-Wno-override-module"]
+    for t in targs:
+        argv.append(t)
+    for x in extra:
+        argv.append(x)
+    for y in ["-o", obj, src]:
+        argv.append(y)
+    run_llvm_tool(argv)
+
+
+# Tarifle bağlar (`<kök>/lib/sysroot/<varyant>/link-<tür>.txt`, `scripts/gen_sysroots.py`): `{S}` → varyant dizini, `{OUT}` → çıktı, `{INPUTS}` → nesneler;
+# `extra` en sona; kullanıcının `-lm`/`-lc`/`-lpthread`/`-ldl`i atlanır, Windows'ta diğer `-lX` → `-defaultlib:X`.
+def cross_link(install_root: str, variant: str, kind: str, out: str, inputs: list[str], extra: list[str]) -> None:
+    d: str = install_root + "/lib/sysroot/" + variant
+    path: str = d + "/link-" + kind + ".txt"
+    text: str = ""
+    try:
+        text = nox.fs.read_to_string(path)
+    except FsError as e:
+        clio.fail("cross-link inputs for '" + variant + "' are missing (" + path + "); reinstall Nox or rebuild them with: zig build\n")
+    argv: list[str] = []
+    first: bool = True
+    coff: bool = False
+    for raw in text.split("\n"):
+        ln: str = raw.strip()
+        if ln == "":
+            continue
+        if first:
+            first = False
+            coff = ln == "lld-link"
+            argv.append(llvm_tool(ln))
+            continue
+        if ln == "{INPUTS}":
+            for i in inputs:
+                argv.append(i)
+            continue
+        argv.append(ln.replace("{S}", d).replace("{OUT}", out))
+    if first:
+        clio.fail("cross-link recipe '" + path + "' is empty\n")
+    for x in extra:
+        if x == "-lm" or x == "-lc" or x == "-lpthread" or x == "-ldl":
+            continue
+        if coff and x.startswith("-l"):
+            argv.append("-defaultlib:" + x[2:len(x)])
+            continue
+        argv.append(x)
+    run_llvm_tool(argv)
+
+
+# 7.2b: macOS ana makinede macOS hedefi sistem `clang`/`cc` ile bağlanır; Zig compiler-rt başvuruları paketteki `compiler_rt.o` ile çözülür (varsa).
+def append_mac_compiler_rt(argv: list[str], install_root: str, variant: str) -> None:
+    p: str = install_root + "/lib/sysroot/" + variant + "/compiler_rt.o"
+    if exists(p):
+        argv.append(p)
+
+
+def cc_prefix() -> list[str]:
+    cc: list[str] = ["clang", "-O2", "-Wno-override-module"]
+    if host_os() == "windows":
+        cc.append("-target")
+        cc.append("x86_64-w64-windows-gnu")
     return cc
 
 
-def clang_missing(driver: int) -> None:
-    if driver == CC_ZIG:
-        clio.fail("zig not found: cross-linking for --target still needs 'zig' on PATH\n")
+def clang_missing() -> None:
     clio.fail("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n")
 
 
@@ -434,25 +561,33 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
     if lk.found:
         target_win = info.is_windows
         target_mac = info.zig_triple.endswith("macos")
-    driver: int = CC_ZIG
-    if not lk.found:
-        driver = buildopts.cc_driver()
+    # 7.2b: macOS ana makinede macOS hedefi sistem `clang -target` ile (SDK hazır); diğer çapraz hedefler `cross`.
+    mac_native: bool = lk.found and target_mac and host_os() == "macos"
+    cross: bool = lk.found and not mac_native
     obj_path: str = base + ".o"
     if emit == EMIT_OBJ and has_out:
         obj_path = out_override
-    cc: list[str] = cc_prefix(lk.found, info, driver)
+    cc: list[str] = cc_prefix()
+    if mac_native:
+        cc = ["clang", "-O2", "-Wno-override-module", "-target", info.llvm_triple_or_zig()]
     if not target_win:
         cc.append("-fPIC")
-    obj_argv: list[str] = []
-    for c in cc:
-        obj_argv.append(c)
-    for c2 in ["-c", "-o", obj_path, ll_path]:
-        obj_argv.append(c2)
-    r: ToolResult = run_capture(obj_argv)
-    if not r.started:
-        clang_missing(driver)
-    if r.status != 0:
-        clio.fail(obj_argv[0] + " failed:\n" + r.stderr + "\n")
+    if cross:
+        pic: list[str] = []
+        if not target_win:
+            pic.append("-fPIC")
+        cross_compile(cross_clang_args(info, ""), pic, obj_path, ll_path)
+    else:
+        obj_argv: list[str] = []
+        for c in cc:
+            obj_argv.append(c)
+        for c2 in ["-c", "-o", obj_path, ll_path]:
+            obj_argv.append(c2)
+        r: ToolResult = run_capture(obj_argv)
+        if not r.started:
+            clang_missing()
+        if r.status != 0:
+            clio.fail(obj_argv[0] + " failed:\n" + r.stderr + "\n")
     if emit == EMIT_OBJ:
         return obj_path
     rt_path: str = env.noxrt_path
@@ -476,8 +611,8 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
         ar: list[str] = ["ar", "rcs", archive]
         if host_os() == "macos" and target_mac:
             ar = ["libtool", "-static", "-o", archive]
-        elif driver == CC_ZIG:
-            ar = ["zig", "ar", "rcs", archive]
+        elif cross:
+            ar = [llvm_tool("llvm-ar"), "rcs", archive]
         elif host_os() == "windows":
             ar = ["llvm-ar", "rcs", archive]
         ar.append(obj_path)
@@ -494,6 +629,28 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
     shared: str = base + "." + ext
     if has_out:
         shared = out_override
+    # 7.2b: çapraz paylaşımlı kütüphane — tarifle `lld` (`link-shared.txt`); bayraklar bağlayıcının kendi sözdizimiyle.
+    if cross:
+        inputs: list[str] = [obj_path, rt_path]
+        if swap_path != "":
+            inputs.append(swap_path)
+        extra: list[str] = []
+        if not target_win and not target_mac:
+            extra.append("--no-undefined")
+        if host_abi and not target_win:
+            lp: str = base + ".exports"
+            if target_mac:
+                write_text(lp, "_nox_host_*\n")
+                extra.append("-exported_symbols_list")
+                extra.append(lp)
+            else:
+                write_text(lp, "{ global: nox_host_*; local: *; };\n")
+                extra.append("--version-script=" + lp)
+        if host_abi and target_win:
+            extra.append("-DEF:" + hostabi.host_def_file(base, obj_path, rt_path))
+        append_extern_link_args(extra, froms, extern_root, clibs_archive_path(env, lk))
+        cross_link(env.install_root, info.runtime_object_name, "shared", shared, inputs, extra)
+        return shared
     ld: list[str] = []
     for c3 in cc:
         ld.append(c3)
@@ -517,14 +674,13 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
         for c5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
             ld.append(c5)
     append_extern_link_args(ld, froms, extern_root, clibs_archive_path(env, lk))
+    if lk.found:
+        append_mac_compiler_rt(ld, env.install_root, info.runtime_object_name)
     lr: ToolResult = run_capture(ld)
     if not lr.started:
-        clang_missing(driver)
+        clang_missing()
     if lr.status != 0:
-        name: str = "clang"
-        if driver == CC_ZIG:
-            name = "zig cc"
-        clio.fail(name + " failed:\n" + lr.stderr + "\n")
+        clio.fail("clang failed:\n" + lr.stderr + "\n")
     return shared
 
 
@@ -576,30 +732,25 @@ def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override
     if not exists(rt_path):
         clio.fail("wasm runtime '" + rt_path + "' is missing; build it with: zig build wasm-rt\n")
     verify_runtime_stamp(rt_path)
-    argv: list[str] = ["zig", "cc", "-target", info.zig_triple, "-O2", "-Wno-override-module", "-o", out_path, ll_path, rt_path]
+    # 7.2c (v2.2.213): `.ll` → `clang -c -target wasm32-*`, bağlama paketteki wasi-libc/compiler-rt girdileriyle `wasm-ld` (`lib/sysroot/<varyant>`); Zig gerekmez.
+    obj_path: str = strip_one_ext(out_path) + ".o"
+    cross_compile(cross_clang_args(info, ""), [], obj_path, ll_path)
+    inputs: list[str] = [obj_path, rt_path]
     if has(ir, "nox_sqlite_"):
         sqlite_path: str = env.install_root + "/lib/" + info.runtime_object_name + "-sqlite3.o"
         if not exists(sqlite_path):
             clio.fail("wasm sqlite object '" + sqlite_path + "' is missing; build it with: zig build wasm-rt\n")
-        argv.append(sqlite_path)
-    if info.wasm_threads:
-        argv.append("-mcpu=generic+atomics+bulk_memory")
+        inputs.append(sqlite_path)
+    # `-Wl,a,b` (clang sürücü biçimi) → `wasm-ld` argümanları `a b`.
+    extra: list[str] = []
     for f in wasm_ld_flags(info, ir):
-        argv.append(f)
-    tmp: list[str] = []
-    append_extern_link_args(tmp, froms, extern_root, "")
-    for x in tmp:
-        if info.wasm_freestanding and x == "-lm":
-            continue
-        argv.append(x)
-    r: ToolResult = run_capture(argv)
-    if not r.started:
-        clio.fail("zig not found: --target wasm32-wasi needs 'zig' on PATH\n")
-    if r.status != 0:
-        clio.print_err("zig cc failed:\n" + r.stderr + "\n")
-        if r.stderr.find("undefined symbol") >= 0:
-            clio.print_err("note: the wasm32-wasi runtime does not provide every native symbol; an `extern def` from a native library cannot be linked into a .wasm (see docs/tools/platforms.md)\n")
-        clio.exit_build_failed()
+        if f.startswith("-Wl,"):
+            for p in f[4:len(f)].split(","):
+                extra.append(p)
+        else:
+            extra.append(f)
+    append_extern_link_args(extra, froms, extern_root, "")
+    cross_link(env.install_root, info.runtime_object_name, "exe", out_path, inputs, extra)
     if info.wasm_asyncify:
         if not buildopts.probe_ok(["wasm-opt", "--version"]):
             clio.fail("--asyncify needs 'wasm-opt' (binaryen) on PATH (brew install binaryen, apt install binaryen)\n")
@@ -744,28 +895,36 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         target_win: bool = host_os() == "windows"
         if cross:
             target_win = lk.info.is_windows
-        driver: int = CC_ZIG
-        if not cross:
-            driver = buildopts.cc_driver()
-        argv: list[str] = []
-        if driver == CC_ZIG:
-            argv = ["zig", "cc", "-O2", "-Wno-override-module"]
-            if cross:
-                argv.append("-target")
-                argv.append(lk.info.zig_triple)
-                if lk.info.zig_triple.endswith("musl"):
-                    argv.append("-static")
-            elif host_os() == "windows":
-                argv.append("-target")
-                argv.append("x86_64-windows-gnu")
-        else:
-            argv = ["clang", "-O2", "-Wno-override-module"]
-            if tsan:
-                argv.append("-fsanitize=thread")
-                argv.append("-g")
-            if host_os() == "windows":
-                argv.append("-target")
-                argv.append("x86_64-w64-windows-gnu")
+        cross_mac: bool = cross and lk.info.zig_triple.endswith("macos")
+        # 7.2b (v2.2.213): macOS ana makinede macOS hedefi sistem `clang -target`; diğer çapraz hedefler `clang -c -target` + paketteki tarifle `lld`.
+        if cross and not (cross_mac and host_os() == "macos"):
+            cextra: list[str] = []
+            clang_extra(cextra)
+            xobj: str = stem + ".o"
+            cross_compile(cross_clang_args(lk.info, ""), cextra, xobj, ll_path)
+            xrt: str = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
+            verify_runtime_stamp(xrt)
+            xin: list[str] = [xobj, xrt]
+            if target_win:
+                xin.append(env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o")
+            for xo in o.extra_link:
+                xin.append(xo)
+            lextra: list[str] = []
+            if not target_win and not cross_mac:
+                lextra.append("--strip-debug")
+            append_extern_link_args(lextra, froms, extern_root, clibs_archive_path(env, lk))
+            cross_link(env.install_root, lk.info.runtime_object_name, "exe", bin_path, xin, lextra)
+            return bin_path
+        argv: list[str] = ["clang", "-O2", "-Wno-override-module"]
+        if tsan:
+            argv.append("-fsanitize=thread")
+            argv.append("-g")
+        if cross:
+            argv.append("-target")
+            argv.append(lk.info.llvm_triple_or_zig())
+        elif host_os() == "windows":
+            argv.append("-target")
+            argv.append("x86_64-w64-windows-gnu")
         clang_extra(argv)
         if cross:
             if lk.info.is_windows:
@@ -803,16 +962,13 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if cross:
             cl = lk
         append_extern_link_args(argv, froms, extern_root, clibs_archive_path(env, cl))
+        if cross:
+            append_mac_compiler_rt(argv, env.install_root, lk.info.runtime_object_name)
         r: ToolResult = run_capture(argv)
         if not r.started:
-            if driver == CC_ZIG:
-                clio.fail("zig not found: cross-linking for --target still needs 'zig' on PATH; alternative: --backend qbe\n")
             clio.fail("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm); alternative: --backend qbe\n")
         if r.status != 0:
-            dn: str = "clang"
-            if driver == CC_ZIG:
-                dn = "zig cc"
-            clio.fail(dn + " failed:\n" + r.stderr + "\n")
+            clio.fail("clang failed:\n" + r.stderr + "\n")
         return bin_path
     ssa_path: str = stem + ".ssa"
     asm_path: str = stem + ".s"
@@ -849,13 +1005,12 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if o.has_target:
             frt = env.install_root + "/lib/noxrt-freestanding-generic-" + farch + ".o"
         verify_runtime_stamp(frt)
-        zargv: list[str] = ["zig", "cc", "-target", farch + "-freestanding-none", "-ffreestanding", "-nostdlib", "-static", "-o", bin_path, asm_path, frt]
-        append_extern_link_args(zargv, froms, extern_root, "")
-        zr: ToolResult = run_capture(zargv)
-        if not zr.started:
-            clio.fail("zig not found: --profile freestanding needs a 'zig' executable on PATH\n")
-        if zr.status != 0:
-            clio.fail("zig cc failed:\n" + zr.stderr + "\n")
+        # 7.2c (v2.2.213): `.s` → `clang -c -target <arch>-unknown-none-elf`, bağlama `ld.lld` (paketteki tarif `lib/sysroot/freestanding-<arch>`); Zig gerekmez.
+        fobj: str = strip_one_ext(asm_path) + ".o"
+        cross_compile(cross_clang_args(lk.info, farch), [], fobj, asm_path)
+        fextra: list[str] = []
+        append_extern_link_args(fextra, froms, extern_root, "")
+        cross_link(env.install_root, "freestanding-" + farch, "exe", bin_path, [fobj, frt], fextra)
         return bin_path
     target_is_windows: bool = host_os() == "windows"
     if lk.found:
@@ -866,13 +1021,26 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         cc = ["clang"]
     if lk.found:
         rto = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
-        cc = ["zig", "cc", "-target", lk.info.zig_triple]
-        if lk.info.zig_triple.endswith("musl"):
-            cc.append("-static")
+        cc = ["cc", "-target", lk.info.llvm_triple_or_zig()]
     verify_runtime_stamp(rto)
     qmac: bool = host_os() == "macos"
     if lk.found:
         qmac = lk.info.zig_triple.endswith("macos")
+    # 7.2b (v2.2.213): çapraz QBE hedefi — `.s` → `clang -c -target`, bağlama paketteki tarifle `lld` (macOS ana makinede macOS hedefi: `cc -target`).
+    if lk.found and not (qmac and host_os() == "macos"):
+        qobj: str = strip_one_ext(asm_path) + ".o"
+        cross_compile(cross_clang_args(lk.info, ""), [], qobj, asm_path)
+        qin: list[str] = [qobj, rto]
+        if target_is_windows:
+            qin.append(env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o")
+        for xq in o.extra_link:
+            qin.append(xq)
+        qextra: list[str] = []
+        if not o.debug_info and not target_is_windows and not qmac:
+            qextra.append("--strip-debug")
+        append_extern_link_args(qextra, froms, extern_root, clibs_archive_path(env, lk))
+        cross_link(env.install_root, lk.info.runtime_object_name, "exe", bin_path, qin, qextra)
+        return bin_path
     if lk.found:
         if qmac:
             cc.append("-Wl,-dead_strip")
@@ -897,6 +1065,8 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         for x5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
             cc.append(x5)
     append_extern_link_args(cc, froms, extern_root, clibs_archive_path(env, lk))
+    if lk.found:
+        append_mac_compiler_rt(cc, env.install_root, lk.info.runtime_object_name)
     cr: ToolResult = run_capture(cc)
     if not cr.started:
         clio.die_error("FileNotFound")

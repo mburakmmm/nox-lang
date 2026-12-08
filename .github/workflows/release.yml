@@ -245,6 +245,8 @@ jobs:
           zig build wasm-rt -Doptimize=ReleaseFast
           cp zig-out/lib/noxrt-wasm32-*.o zig-out/lib/compiler-rt-wasm32*.a "$stage/lib/"
           cp -R zig-out/lib/nox "$stage/lib/"
+          # Aşama 7.2b/c: çapraz/wasm/freestanding bağlama girdileri (`clang` + `lld` ile, Zig'siz).
+          cp -R zig-out/lib/sysroot "$stage/lib/"
           cp README.md LICENSE CHANGELOG.md "$stage/"
           # NNI başlığı (yerel eklenti yazarları için kararlı C ABI)
           cp -R include "$stage/"
@@ -387,6 +389,7 @@ jobs:
           Copy-Item "zig-out\lib\noxrt-wasm32-*.o" "$stage\lib\"
           Copy-Item "zig-out\lib\compiler-rt-wasm32*.a" "$stage\lib\"
           Copy-Item -Recurse "zig-out\lib\nox" "$stage\lib\"
+          Copy-Item -Recurse "zig-out\lib\sysroot" "$stage\lib\"
           Copy-Item README.md, LICENSE, CHANGELOG.md "$stage\"
           Copy-Item -Recurse include "$stage\"
           # Aşama 7.1: runtime yapıt sözleşmesi manifesti (macOS/Linux paketleme adımıyla aynı).

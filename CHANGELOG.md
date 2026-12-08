@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.213] - 2026-12-08
+
+### Değişti
+- Çapraz derleme (`--target linux-*`/`windows-x64`/`macos-*`), wasm32 hedefleri ve `--profile freestanding` artık Zig gerektirmez: `clang -target` + `lld`, bağlama girdileri pakette (`lib/sysroot`).
+- LLVM araçları `NOX_LLVM_BIN`, Homebrew/`/usr/lib` LLVM dizinleri ya da PATH'ten bulunur; `lld` yoksa ne kurulacağını söyleyen açık hata verilir.
+
 ## [2.2.212] - 2026-12-08
 
 ### Değişti

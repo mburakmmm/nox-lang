@@ -39,8 +39,8 @@ fn expectSame(allocator: std.mem.Allocator, tmp_dir: []const u8, name: []const u
     defer allocator.free(native.stdout);
     defer allocator.free(native.stderr);
     if (native.term != .exited or native.term.exited != 0) {
-        // zig/wasm-opt yoksa bağlama başarısız olur ama .ll yazılmış olur; ön yüz karşılaştırması yine yapılabilir. Başka hata gerçek hatadır.
-        if (std.mem.indexOf(u8, native.stderr, "zig cc failed") == null and std.mem.indexOf(u8, native.stderr, "zig not found") == null and std.mem.indexOf(u8, native.stderr, "wasm-opt") == null) {
+        // LLVM araçları/wasm-opt yoksa bağlama başarısız olur ama .ll yazılmış olur; ön yüz karşılaştırması yine yapılabilir. Başka hata gerçek hatadır.
+        if (std.mem.indexOf(u8, native.stderr, "wasm-ld failed") == null and std.mem.indexOf(u8, native.stderr, "not found: cross-compiling") == null and std.mem.indexOf(u8, native.stderr, "wasm-opt") == null) {
             std.debug.print("{s} [{s}]: yerel derleme basarisiz: {s}\n", .{ name, target, native.stderr });
             return error.NativeBuildFailed;
         }

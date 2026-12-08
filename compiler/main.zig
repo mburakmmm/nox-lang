@@ -3072,10 +3072,9 @@ const EmitKind = enum { exe, obj, static_lib, shared_lib, host_obj };
 
 const BackendChoice = enum { auto, qbe, llvm };
 
-/// v2.0 madde 2: LLVM yolunun C sürücüsü. Sıra: PATH'te `clang` -> PATH'te `zig` (`zig cc`, Zig'in kendi
-/// clang'ı + LLD'si; `.ll` girdisini de derler) -> yok (QBE'ye düşülür). `zig cc` Windows'ta da çalışır; bu yüzden
-/// Windows LLVM yolunun tercih edilen sürücüsüdür (MinGW hedefi `-target x86_64-windows-gnu` ile seçilir).
-const CcDriver = enum { clang, zig_cc, none };
+/// LLVM yolunun C sürücüsü (7.2a): yerel `clang` ya da yok (QBE'ye düşülür); Zig kullanılmaz.
+/// `.cross` (7.2b): çapraz hedef — `clang -c -target` + paketteki bağlama girdileri (`lib/sysroot/<varyant>`) ile `lld` (`crossLink`).
+const CcDriver = enum { clang, cross, none };
 
 var g_cc_driver: ?CcDriver = null;
 
@@ -3089,7 +3088,7 @@ fn probeOk(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) bool {
 fn ccDriver(gpa: std.mem.Allocator, io: std.Io) CcDriver {
     if (g_cc_driver) |v| return v;
     // Aşama 7.2a (v2.2.212): yerel derlemede `zig cc` yedeği kaldırıldı (kullanıcı kararı 2026-12-08). Unix: `clang`; Windows: yalnız MinGW hedefli
-    // `clang` (LLVM-MinGW; runtime MinGW ABI'siyle derlenir, MSVC hedefli `clang` bağlayamaz). `.zig_cc` yalnız çapraz/wasm/freestanding bağlamada kalır (7.2b/c).
+    // `clang` (LLVM-MinGW; runtime MinGW ABI'siyle derlenir, MSVC hedefli `clang` bağlayamaz). Çapraz/wasm/freestanding `.cross` (7.2b/c, `crossLink`).
     const found: CcDriver = if (builtin.os.tag == .windows)
         (if (clangIsMingw(gpa, io)) .clang else .none)
     else if (probeOk(gpa, io, &.{ "clang", "--version" })) .clang else .none;
@@ -3128,10 +3127,6 @@ fn resolveRelease(gpa: std.mem.Allocator, io: std.Io, choice: BackendChoice, pro
                     printErr("target '{s}' uses the LLVM backend; --emit-asm and -g are not supported\n", .{t});
                     std.process.exit(1);
                 }
-                if (ccDriver(gpa, io) != .zig_cc and !probeOk(gpa, io, &.{ "zig", "version" })) {
-                    printErr("target '{s}' needs zig on PATH (zig cc links wasi-libc)\n", .{t});
-                    std.process.exit(1);
-                }
                 return true;
             }
             if (info.isMobile()) {
@@ -3149,8 +3144,8 @@ fn resolveRelease(gpa: std.mem.Allocator, io: std.Io, choice: BackendChoice, pro
                 }
                 return true;
             }
-            // v2.0.177 (Faz 11.1): masaüstü `--target` artık LLVM'den de geçer (`.ll` + `zig cc -O2 -target <üçlü>`): çapraz derlenen ikililer de `-O2` hızındadır ve Windows `.exe`
-            // QBE'nin `amd64_win` hatasına bağımlı olmaz. Çapraz bağlama `zig cc` ister (QBE yolu da çapraz hedefte `zig cc` kullanır). `-g` ve `--emit-asm` yalnızca QBE'dedir.
+            // v2.0.177 (Faz 11.1) / 7.2b: masaüstü `--target` LLVM'den de geçer (`clang -c -O2 -target <üçlü>` + `lld`, paketteki bağlama girdileri): çapraz ikililer de
+            // `-O2` hızındadır ve Windows `.exe` QBE'nin `amd64_win` hatasına bağımlı olmaz. `-g` ve `--emit-asm` yalnızca QBE'dedir.
             if (profile == .hosted and info.isDesktop()) {
                 switch (choice) {
                     .qbe => return false,
@@ -3159,13 +3154,10 @@ fn resolveRelease(gpa: std.mem.Allocator, io: std.Io, choice: BackendChoice, pro
                             printErr("--backend llvm does not support -g or --emit-asm for target '{s}' (use --backend qbe)\n", .{t});
                             std.process.exit(1);
                         }
-                        if (!probeOk(gpa, io, &.{ "zig", "version" })) {
-                            printErr("--backend llvm --target {s} needs zig on PATH (zig cc cross-links the .ll file)\n", .{t});
-                            std.process.exit(1);
-                        }
                         return true;
                     },
-                    .auto => return !(debug_info or emit_asm) and probeOk(gpa, io, &.{ "zig", "version" }),
+                    // 7.2b: çapraz bağlama `clang` + `lld` + paketteki bağlama girdileriyle (`lib/sysroot`); Zig gerekmez.
+                    .auto => return !(debug_info or emit_asm),
                 }
             }
         }
@@ -3970,6 +3962,145 @@ fn verifyRuntimeStamp(io: std.Io, a: std.mem.Allocator, path: []const u8) !void 
         printErr("runtime object '{s}' ABI stamp '{s}' does not match this noxc ('{s}'); reinstall or rebuild the runtime\n", .{ path, got, &abi.ABI_HASH_HEX });
         return error.BuildFailed;
     }
+}
+
+/// Aşama 7.2b/c (v2.2.213): çapraz/wasm/freestanding için LLVM aracı (`clang`, `ld.lld`, `lld-link`, `wasm-ld`, `ld64.lld`, `llvm-ar`). Sıra: `NOX_LLVM_BIN`
+/// dizini, bilinen LLVM kurulumları (Homebrew `llvm*`/`lld*`, `/usr/lib/llvm-*`; tüm hedef arka uçlarını içerir — Apple `clang` wasm/riscv içermez), sonra
+/// `PATH` (çıplak ad). Nox karşılığı: `selfhost/build.nox` `llvm_tool`.
+fn llvmTool(io: std.Io, a: std.mem.Allocator, name: []const u8) ![]const u8 {
+    const exe = if (builtin.os.tag == .windows) try std.fmt.allocPrint(a, "{s}.exe", .{name}) else name;
+    if (std.c.getenv("NOX_LLVM_BIN")) |d| {
+        const p = try std.fmt.allocPrint(a, "{s}/{s}", .{ std.mem.span(d), exe });
+        if (std.Io.Dir.accessAbsolute(io, p, .{})) |_| return p else |_| {}
+    }
+    const roots = [_][]const u8{ "/opt/homebrew/opt", "/usr/local/opt", "/usr/lib" };
+    for (roots) |root| {
+        var dir = std.Io.Dir.openDirAbsolute(io, root, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var names: std.ArrayListUnmanaged([]const u8) = .empty;
+        var it = dir.iterate();
+        while (it.next(io) catch null) |e| {
+            if (std.mem.eql(u8, e.name, "llvm") or std.mem.eql(u8, e.name, "lld") or std.mem.startsWith(u8, e.name, "llvm@") or
+                std.mem.startsWith(u8, e.name, "lld@") or std.mem.startsWith(u8, e.name, "llvm-")) try names.append(a, try a.dupe(u8, e.name));
+        }
+        // Belirli sıra: sürümsüz önce, sonra ada göre azalan (en yeni sürüm önce).
+        std.mem.sort([]const u8, names.items, {}, struct {
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                const xv = std.mem.indexOfAny(u8, x, "@-") != null;
+                const yv = std.mem.indexOfAny(u8, y, "@-") != null;
+                if (xv != yv) return !xv;
+                return std.mem.lessThan(u8, y, x);
+            }
+        }.lt);
+        for (names.items) |n| {
+            const p = try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}", .{ root, n, exe });
+            if (std.Io.Dir.accessAbsolute(io, p, .{})) |_| return p else |_| {}
+        }
+    }
+    return name;
+}
+
+/// Çapraz/wasm/freestanding hedefin `clang -target` üçlüsü ve ek bayrakları (`.ll` ya da QBE `.s` → nesne).
+fn crossClangArgs(a: std.mem.Allocator, info: ?qbe_target.HostedTargetInfo, freestanding_arch: ?[]const u8) ![]const []const u8 {
+    var l: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (freestanding_arch) |arch| {
+        try l.appendSlice(a, &.{ "-target", try std.fmt.allocPrint(a, "{s}-unknown-none-elf", .{arch}), "-ffreestanding" });
+        if (std.mem.eql(u8, arch, "riscv64")) try l.appendSlice(a, &.{ "-march=rv64gc", "-mabi=lp64d" });
+        return l.items;
+    }
+    const ht = info.?;
+    if (ht.wasm) {
+        try l.appendSlice(a, &.{ "-target", if (ht.wasm_freestanding) "wasm32-unknown-unknown" else "wasm32-wasi" });
+        if (ht.wasm_threads) try l.appendSlice(a, &.{ "-matomics", "-mbulk-memory" });
+        return l.items;
+    }
+    try l.appendSlice(a, &.{ "-target", ht.llvmTriple() });
+    return l.items;
+}
+
+/// `clang -c -O2` ile çapraz nesne (`src`: `.ll` ya da `.s`).
+fn crossCompile(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, targs: []const []const u8, extra: []const []const u8, obj: []const u8, src: []const u8) !void {
+    var argv: std.ArrayListUnmanaged([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ try llvmTool(io, a, "clang"), "-c", "-O2", "-Wno-override-module" });
+    try argv.appendSlice(a, targs);
+    try argv.appendSlice(a, extra);
+    try argv.appendSlice(a, &.{ "-o", obj, src });
+    try runLlvmTool(gpa, io, argv.items);
+}
+
+fn runLlvmTool(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) !void {
+    const r = std.process.run(gpa, io, .{ .argv = argv }) catch |err| {
+        if (err == error.FileNotFound) {
+            printErr("{s} not found: cross-compiling for this target needs LLVM's {s} (for example: brew install llvm lld, apt install clang lld, or LLVM-MinGW on Windows); set NOX_LLVM_BIN to its directory\n", .{ std.fs.path.basename(argv[0]), std.fs.path.basename(argv[0]) });
+            return error.BuildFailed;
+        }
+        return err;
+    };
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    if (r.term != .exited or r.term.exited != 0) {
+        printErr("{s} failed:\n{s}\n", .{ std.fs.path.basename(argv[0]), r.stderr });
+        // Stok QBE 1.3'ün `amd64_win` arka ucu geçersiz bir `movsd %r10, ...` üretir (upstream hatası); Nox'un release arşivleriyle gelen `bin/qbe` yamalıdır.
+        if (std.mem.indexOf(u8, r.stderr, "invalid operand for instruction") != null and std.mem.indexOf(u8, r.stderr, "movsd") != null) {
+            printErr("hint: this is the upstream QBE 1.3 amd64_win bug. Use the qbe bundled with Nox releases (noxc upgrade) or build the patched one with scripts/build_qbe.sh\n", .{});
+        }
+        if (std.mem.startsWith(u8, std.fs.path.basename(argv[0]), "wasm-ld") and std.mem.indexOf(u8, r.stderr, "undefined symbol") != null) {
+            printErr("note: the wasm32-wasi runtime does not provide every native symbol; an `extern def` from a native library cannot be linked into a .wasm (see docs/tools/platforms.md)\n", .{});
+        }
+        return error.BuildFailed;
+    }
+}
+
+/// Tarif dosyasıyla bağlar (`<kök>/lib/sysroot/<varyant>/link-<tür>.txt`, `scripts/gen_sysroots.py`): `{S}` → varyant dizini, `{OUT}` → çıktı,
+/// `{INPUTS}` → nesneler; `extra` en sona eklenir. Kullanıcının `-lm`/`-lc`/`-lpthread`/`-ldl`i tarifte zaten vardır ve atlanır; Windows'ta diğer
+/// `-lX` → `-defaultlib:X`.
+fn crossLink(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, install_root: []const u8, variant: []const u8, kind: []const u8, out: []const u8, inputs: []const []const u8, extra: []const []const u8) !void {
+    const dir = try std.fmt.allocPrint(a, "{s}/lib/sysroot/{s}", .{ install_root, variant });
+    const path = try std.fmt.allocPrint(a, "{s}/link-{s}.txt", .{ dir, kind });
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1024 * 1024)) catch {
+        printErr("cross-link inputs for '{s}' are missing ({s}); reinstall Nox or rebuild them with: zig build\n", .{ variant, path });
+        return error.BuildFailed;
+    };
+    var argv: std.ArrayListUnmanaged([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    var coff = false;
+    while (lines.next()) |raw| {
+        const ln = std.mem.trim(u8, raw, " \r\t");
+        if (ln.len == 0) continue;
+        if (first) {
+            first = false;
+            coff = std.mem.eql(u8, ln, "lld-link");
+            try argv.append(a, try llvmTool(io, a, ln));
+            continue;
+        }
+        if (std.mem.eql(u8, ln, "{INPUTS}")) {
+            try argv.appendSlice(a, inputs);
+            continue;
+        }
+        const s1 = try std.mem.replaceOwned(u8, a, ln, "{S}", dir);
+        try argv.append(a, try std.mem.replaceOwned(u8, a, s1, "{OUT}", out));
+    }
+    if (first) {
+        printErr("cross-link recipe '{s}' is empty\n", .{path});
+        return error.BuildFailed;
+    }
+    for (extra) |x| {
+        if (std.mem.eql(u8, x, "-lm") or std.mem.eql(u8, x, "-lc") or std.mem.eql(u8, x, "-lpthread") or std.mem.eql(u8, x, "-ldl")) continue;
+        if (coff and std.mem.startsWith(u8, x, "-l")) {
+            try argv.append(a, try std.fmt.allocPrint(a, "-defaultlib:{s}", .{x[2..]}));
+            continue;
+        }
+        try argv.append(a, x);
+    }
+    try runLlvmTool(gpa, io, argv.items);
+}
+
+/// 7.2b: macOS ana makinede macOS hedefi sistem `clang`/`cc` ile bağlanır; çapraz çalışma zamanı nesnesinin Zig compiler-rt başvuruları (ör. x86-64
+/// `__zig_probe_stack`) paketteki `lib/sysroot/<varyant>/compiler_rt.o` ile çözülür (varsa).
+fn appendMacCompilerRt(io: std.Io, a: std.mem.Allocator, argv: *std.ArrayListUnmanaged([]const u8), install_root: []const u8, variant: []const u8) !void {
+    const p = try std.fmt.allocPrint(a, "{s}/lib/sysroot/{s}/compiler_rt.o", .{ install_root, variant });
+    if (std.Io.Dir.accessAbsolute(io, p, .{})) |_| try argv.append(a, p) else |_| {}
 }
 
 /// Nesne baytlarında ardından 16 küçük onaltılık hane gelen ilk `NOXRT-ABI:` damgasının özet kısmı; yoksa `null`. Önek tek başına da
@@ -6007,7 +6138,6 @@ fn linkMobile(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []
     return error.BuildFailed;
 }
 
-/// `--target wasm32-wasi`: LLVM IR'ı `zig cc -target wasm32-wasi` ile wasi-libc + `noxrt-wasm32-wasi.o`ya bağlar, `.wasm` üretir.
 /// UR-013: bir COFF nesnesinin (x64/x86) TANIMLI dış sembollerinden `prefix` ile başlayanları `out`a ekler (sıradan 18 baytlık sembol girdileri; kısa adlar satır içi, uzunlar dize tablosunda).
 fn coffDefinedExterns(a: std.mem.Allocator, bytes: []const u8, prefix: []const u8, out: *std.ArrayListUnmanaged([]const u8)) !void {
     if (bytes.len < 20) return;
@@ -6046,31 +6176,29 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = ll_path, .data = ir });
     const target_win = if (info) |ht| ht.is_windows else builtin.os.tag == .windows;
     const target_mac = if (info) |ht| std.mem.endsWith(u8, ht.zig_triple, "macos") else builtin.os.tag == .macos;
-    const driver: CcDriver = if (info != null) .zig_cc else ccDriver(gpa, io);
+    // 7.2b: macOS ana makinede macOS hedefi sistem `clang -target` ile (SDK hazır); diğer çapraz hedefler `.cross`.
+    const mac_native = info != null and target_mac and builtin.os.tag == .macos;
+    const driver: CcDriver = if (info != null and !mac_native) .cross else ccDriver(gpa, io);
     const obj_path = if (emit == .obj and output_override != null) output_override.? else try std.fmt.allocPrint(a, "{s}.o", .{base});
 
     var cc: std.ArrayListUnmanaged([]const u8) = .empty;
-    switch (driver) {
-        .zig_cc => {
-            try cc.appendSlice(a, &.{ "zig", "cc", "-O2", "-Wno-override-module" });
-            if (info) |ht| try cc.appendSlice(a, &.{ "-target", ht.zig_triple }) else if (builtin.os.tag == .windows) try cc.appendSlice(a, &.{ "-target", "x86_64-windows-gnu" });
-        },
-        .clang, .none => {
-            try cc.appendSlice(a, &.{ "clang", "-O2", "-Wno-override-module" });
-            if (builtin.os.tag == .windows) try cc.appendSlice(a, &.{ "-target", "x86_64-w64-windows-gnu" });
-        },
-    }
+    try cc.appendSlice(a, &.{ "clang", "-O2", "-Wno-override-module" });
+    if (mac_native) try cc.appendSlice(a, &.{ "-target", info.?.llvmTriple() }) else if (builtin.os.tag == .windows) try cc.appendSlice(a, &.{ "-target", "x86_64-w64-windows-gnu" });
     if (!target_win) try cc.append(a, "-fPIC");
-    var obj_argv: std.ArrayListUnmanaged([]const u8) = .empty;
-    try obj_argv.appendSlice(a, cc.items);
-    try obj_argv.appendSlice(a, &.{ "-c", "-o", obj_path, ll_path });
-    runTool(gpa, io, obj_argv.items) catch |err| {
-        if (err == error.FileNotFound) {
-            if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
-            return error.BuildFailed;
-        }
-        return err;
-    };
+    if (driver == .cross) {
+        try crossCompile(gpa, io, a, try crossClangArgs(a, info, null), if (target_win) &.{} else &.{"-fPIC"}, obj_path, ll_path);
+    } else {
+        var obj_argv: std.ArrayListUnmanaged([]const u8) = .empty;
+        try obj_argv.appendSlice(a, cc.items);
+        try obj_argv.appendSlice(a, &.{ "-c", "-o", obj_path, ll_path });
+        runTool(gpa, io, obj_argv.items) catch |err| {
+            if (err == error.FileNotFound) {
+                printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
+                return error.BuildFailed;
+            }
+            return err;
+        };
+    }
     if (emit == .obj) return obj_path;
 
     const rt_path: []const u8 = if (info) |ht| try std.fmt.allocPrint(a, "{s}/lib/{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }) else resource_dirs.noxrt_path;
@@ -6082,8 +6210,8 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
         var ar: std.ArrayListUnmanaged([]const u8) = .empty;
         if (builtin.os.tag == .macos and target_mac) {
             try ar.appendSlice(a, &.{ "libtool", "-static", "-o", archive });
-        } else if (driver == .zig_cc) {
-            try ar.appendSlice(a, &.{ "zig", "ar", "rcs", archive });
+        } else if (driver == .cross) {
+            try ar.appendSlice(a, &.{ try llvmTool(io, a, "llvm-ar"), "rcs", archive });
         } else if (builtin.os.tag == .windows) {
             try ar.appendSlice(a, &.{ "llvm-ar", "rcs", archive });
         } else {
@@ -6096,6 +6224,28 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     }
     const ext: []const u8 = if (target_win) "dll" else if (target_mac) "dylib" else "so";
     const shared = output_override orelse try std.fmt.allocPrint(a, "{s}.{s}", .{ base, ext });
+    // 7.2b: çapraz paylaşımlı kütüphane — tarifle `lld` (`link-shared.txt`); bayraklar bağlayıcının kendi sözdizimiyle.
+    if (driver == .cross) {
+        var inputs: std.ArrayListUnmanaged([]const u8) = .empty;
+        try inputs.appendSlice(a, &.{ obj_path, rt_path });
+        if (swap_path) |sp| try inputs.append(a, sp);
+        var extra: std.ArrayListUnmanaged([]const u8) = .empty;
+        if (!target_win and !target_mac) try extra.append(a, "--no-undefined");
+        if (g_host_abi and !target_win) {
+            const list_path = try std.fmt.allocPrint(a, "{s}.exports", .{base});
+            if (target_mac) {
+                try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = list_path, .data = "_nox_host_*\n" });
+                try extra.appendSlice(a, &.{ "-exported_symbols_list", list_path });
+            } else {
+                try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = list_path, .data = "{ global: nox_host_*; local: *; };\n" });
+                try extra.append(a, try std.fmt.allocPrint(a, "--version-script={s}", .{list_path}));
+            }
+        }
+        if (g_host_abi and target_win) try extra.append(a, try std.fmt.allocPrint(a, "-DEF:{s}", .{try writeHostAbiDef(gpa, io, a, base, obj_path, rt_path)}));
+        try appendExternLinkArgs(io, a, &extra, module, extern_root, try clibsArchivePath(a, resource_dirs, info));
+        try crossLink(gpa, io, a, resource_dirs.install_root, info.?.runtime_object_name, "shared", shared, inputs.items, extra.items);
+        return shared;
+    }
     var ld: std.ArrayListUnmanaged([]const u8) = .empty;
     try ld.appendSlice(a, cc.items);
     try ld.append(a, "-shared");
@@ -6114,40 +6264,17 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     }
     // UR-013 (Windows COFF): `--host-abi` DLL'i YALNIZCA `nox_host_*` sembollerini dışa açar (mingw'in "hepsini dışa aç" varsayılanı yerine açık `.def` dışa aktarım listesi). Liste, nesne + çalışma zamanı
     // nesnesinin COFF sembol tablolarından okunur (araç bağımsız: `nm`/`dumpbin` gerekmez); `.lib` içe aktarma kitaplığı da aynı liste ile üretilir.
-    var def_path: ?[]const u8 = null;
-    if (g_host_abi and target_win) {
-        var names: std.ArrayListUnmanaged([]const u8) = .empty;
-        for ([_][]const u8{ obj_path, rt_path }) |obj_file| {
-            const bytes = std.Io.Dir.cwd().readFileAlloc(io, obj_file, gpa, .limited(256 * 1024 * 1024)) catch continue;
-            defer gpa.free(bytes);
-            try coffDefinedExterns(a, bytes, "nox_host_", &names);
-        }
-        std.mem.sort([]const u8, names.items, {}, struct {
-            fn lt(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.lt);
-        var def: std.ArrayListUnmanaged(u8) = .empty;
-        try def.appendSlice(a, "EXPORTS\n");
-        var prev: []const u8 = "";
-        for (names.items) |n| {
-            if (std.mem.eql(u8, n, prev)) continue;
-            prev = n;
-            try def.appendSlice(a, try std.fmt.allocPrint(a, "    {s}\n", .{n}));
-        }
-        const dp = try std.fmt.allocPrint(a, "{s}.def", .{base});
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = dp, .data = def.items });
-        def_path = dp;
-    }
+    const def_path: ?[]const u8 = if (g_host_abi and target_win) try writeHostAbiDef(gpa, io, a, base, obj_path, rt_path) else null;
     try ld.appendSlice(a, &.{ "-o", shared, obj_path, rt_path });
     if (def_path) |dp| try ld.append(a, dp);
     if (swap_path) |sp| try ld.append(a, sp);
     try ld.append(a, "-lm");
     if (target_win) try ld.appendSlice(a, &.{ "-lntdll", "-lws2_32", "-lcrypt32" });
     try appendExternLinkArgs(io, a, &ld, module, extern_root, try clibsArchivePath(a, resource_dirs, info));
+    if (info) |ht| try appendMacCompilerRt(io, a, &ld, resource_dirs.install_root, ht.runtime_object_name);
     const r = std.process.run(gpa, io, .{ .argv = ld.items }) catch |err| {
         if (err == error.FileNotFound) {
-            if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
+            printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
             return error.BuildFailed;
         }
         return err;
@@ -6155,10 +6282,37 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     defer gpa.free(r.stdout);
     defer gpa.free(r.stderr);
     if (r.term != .exited or r.term.exited != 0) {
-        printErr("{s} failed:\n{s}\n", .{ if (driver == .zig_cc) "zig cc" else "clang", r.stderr });
+        printErr("clang failed:\n{s}\n", .{r.stderr});
         return error.BuildFailed;
     }
     return shared;
+}
+
+/// UR-013 (Windows COFF): `--host-abi` DLL'i YALNIZCA `nox_host_*` sembollerini dışa açar (mingw'in "hepsini dışa aç" varsayılanı yerine açık `.def` dışa aktarım
+/// listesi). Liste, nesne + çalışma zamanı nesnesinin COFF sembol tablolarından okunur (araç bağımsız: `nm`/`dumpbin` gerekmez). `<base>.def` yolunu döndürür.
+fn writeHostAbiDef(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, base: []const u8, obj_path: []const u8, rt_path: []const u8) ![]const u8 {
+    var names: std.ArrayListUnmanaged([]const u8) = .empty;
+    for ([_][]const u8{ obj_path, rt_path }) |obj_file| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, obj_file, gpa, .limited(256 * 1024 * 1024)) catch continue;
+        defer gpa.free(bytes);
+        try coffDefinedExterns(a, bytes, "nox_host_", &names);
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    var def: std.ArrayListUnmanaged(u8) = .empty;
+    try def.appendSlice(a, "EXPORTS\n");
+    var prev: []const u8 = "";
+    for (names.items) |n| {
+        if (std.mem.eql(u8, n, prev)) continue;
+        prev = n;
+        try def.appendSlice(a, try std.fmt.allocPrint(a, "    {s}\n", .{n}));
+    }
+    const dp = try std.fmt.allocPrint(a, "{s}.def", .{base});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = dp, .data = def.items });
+    return dp;
 }
 
 fn linkWasm(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []const u8, ir: []const u8, info: qbe_target.HostedTargetInfo, output_override: ?[]const u8, resource_dirs: project.ResourceDirs, module: ast.Module, extern_root: ?[]const u8) ![]const u8 {
@@ -6172,8 +6326,11 @@ fn linkWasm(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []co
         return error.BuildFailed;
     }
     try verifyRuntimeStamp(io, a, rt_path);
-    var argv: std.ArrayListUnmanaged([]const u8) = .empty;
-    try argv.appendSlice(a, &.{ "zig", "cc", "-target", info.zig_triple, "-O2", "-Wno-override-module", "-o", out_path, ll_path, rt_path });
+    // 7.2c (v2.2.213): `.ll` → `clang -c -target wasm32-*`, bağlama paketteki wasi-libc/compiler-rt girdileriyle `wasm-ld` (`lib/sysroot/<varyant>`); Zig gerekmez.
+    const obj_path = try std.fmt.allocPrint(a, "{s}.o", .{stripOneExt(out_path)});
+    try crossCompile(gpa, io, a, try crossClangArgs(a, info, null), &.{}, obj_path, ll_path);
+    var inputs: std.ArrayListUnmanaged([]const u8) = .empty;
+    try inputs.appendSlice(a, &.{ obj_path, rt_path });
     // Bağlanacak nesneler ve bayraklar `compiler/wasm_link.zig`de planlanır (tarayıcıdaki WASM derleyici ile ortak, spec §3.353).
     const link_plan = try wasm_link.plan(a, info, ir);
     // SQLite amalgamation'ı ayrı bir nesne olarak kurulur; yalnızca `nox_sqlite_*` çağıran programlara bağlanır (diğerleri büyümez).
@@ -6183,37 +6340,19 @@ fn linkWasm(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem: []co
             printErr("wasm sqlite object '{s}' is missing; build it with: zig build wasm-rt\n", .{sqlite_path});
             return error.BuildFailed;
         }
-        try argv.append(a, sqlite_path);
+        try inputs.append(a, sqlite_path);
     }
-    if (link_plan.threads_features) try argv.append(a, "-mcpu=generic+atomics+bulk_memory");
-    try argv.appendSlice(a, link_plan.ld_flags);
-    if (info.wasm_freestanding) {
-        // libc/libm yok: `from "m"` bildirimleri çalışma zamanındaki (`wasm_libc.zig`/compiler-rt) tanımlara çözülür; `-lm` verilmez.
-        var tmp: std.ArrayListUnmanaged([]const u8) = .empty;
-        try appendExternLinkArgs(io, a, &tmp, module, extern_root, null);
-        for (tmp.items) |arg| {
-            if (std.mem.eql(u8, arg, "-lm")) continue;
-            try argv.append(a, arg);
-        }
-    } else {
-        try appendExternLinkArgs(io, a, &argv, module, extern_root, null);
+    var extra: std.ArrayListUnmanaged([]const u8) = .empty;
+    // `-Wl,a,b` (zig cc/clang sürücü biçimi) → `wasm-ld` argümanları `a b`.
+    for (link_plan.ld_flags) |f| {
+        if (std.mem.startsWith(u8, f, "-Wl,")) {
+            var it = std.mem.splitScalar(u8, f["-Wl,".len..], ',');
+            while (it.next()) |p| try extra.append(a, p);
+        } else try extra.append(a, f);
     }
-    const result = std.process.run(gpa, io, .{ .argv = argv.items }) catch |err| {
-        if (err == error.FileNotFound) {
-            printErr("zig not found: --target wasm32-wasi needs 'zig' on PATH\n", .{});
-            return error.BuildFailed;
-        }
-        return err;
-    };
-    defer gpa.free(result.stdout);
-    defer gpa.free(result.stderr);
-    if (result.term != .exited or result.term.exited != 0) {
-        printErr("zig cc failed:\n{s}\n", .{result.stderr});
-        if (std.mem.indexOf(u8, result.stderr, "undefined symbol") != null) {
-            printErr("note: the wasm32-wasi runtime does not provide every native symbol; an `extern def` from a native library cannot be linked into a .wasm (see docs/tools/platforms.md)\n", .{});
-        }
-        return error.BuildFailed;
-    }
+    // libc/libm: `from "m"` bildirimleri wasi-libc'ye (wasi) ya da çalışma zamanındaki (`wasm_libc.zig`/compiler-rt) tanımlara çözülür; `-lm` verilmez.
+    try appendExternLinkArgs(io, a, &extra, module, extern_root, null);
+    try crossLink(gpa, io, a, resource_dirs.install_root, info.runtime_object_name, "exe", out_path, inputs.items, extra.items);
     if (info.wasm_asyncify) {
         // Asyncify (ADR-014): bağlanmış modülün çağrı zinciri `wasm-opt --asyncify` ile çözülüp sarılabilir hâle getirilir. Sürücü (`nox_asyncify_run_main`) dönüşümden muaftır.
         if (!probeOk(gpa, io, &.{ "wasm-opt", "--version" })) {
@@ -6541,26 +6680,34 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         const ir_out: []const u8 = if (g_tsan) try std.mem.replaceOwned(u8, a, ir, ") nounwind {", ") nounwind sanitize_thread {") else ir;
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = ll_path, .data = ir_out });
 
-        // v2.0.177: masaüstü `--target` (çapraz) hedefinde bağlayıcı `zig cc -target <üçlü>`dür; hedefin işletim sistemi/çalışma zamanı nesnesi ana makineninkinden bağımsız seçilir.
+        // v2.0.177 / 7.2b (v2.2.213): masaüstü `--target`: macOS ana makinede macOS hedefi sistem `clang -target <üçlü>` ile (SDK hazır); diğer çapraz hedefler
+        // `clang -c -target` + paketteki bağlama girdileriyle `lld` (`crossLink`, `lib/sysroot/<varyant>`). Zig gerekmez.
         const cross: ?qbe_target.HostedTargetInfo = if (hosted_info) |ht| (if (ht.isDesktop()) ht else null) else null;
         const target_win = if (cross) |ht| ht.is_windows else builtin.os.tag == .windows;
-        const driver: CcDriver = if (cross != null) .zig_cc else ccDriver(gpa, io);
+        const cross_mac = if (cross) |ht| std.mem.endsWith(u8, ht.zig_triple, "macos") else false;
+        if (cross) |ht| if (!(cross_mac and builtin.os.tag == .macos)) {
+            var cextra: std.ArrayListUnmanaged([]const u8) = .empty;
+            if (std.c.getenv("NOX_CLANG_EXTRA")) |extra| {
+                var it = std.mem.tokenizeScalar(u8, std.mem.span(extra), ' ');
+                while (it.next()) |tok| try cextra.append(a, tok);
+            }
+            const obj_path = try std.fmt.allocPrint(a, "{s}.o", .{stem});
+            try crossCompile(gpa, io, a, try crossClangArgs(a, ht, null), cextra.items, obj_path, ll_path);
+            const rt_path = try std.fmt.allocPrint(a, "{s}/lib/{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name });
+            try verifyRuntimeStamp(io, a, rt_path);
+            var inputs: std.ArrayListUnmanaged([]const u8) = .empty;
+            try inputs.appendSlice(a, &.{ obj_path, rt_path });
+            if (target_win) try inputs.append(a, try std.fmt.allocPrint(a, "{s}/lib/swap_asm-{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }));
+            var lextra: std.ArrayListUnmanaged([]const u8) = .empty;
+            if (!target_win and !cross_mac) try lextra.append(a, "--strip-debug");
+            try appendExternLinkArgs(io, a, &lextra, module, extern_root, try clibsArchivePath(a, resource_dirs, cross));
+            try crossLink(gpa, io, a, resource_dirs.install_root, ht.runtime_object_name, "exe", bin_path, inputs.items, lextra.items);
+            return bin_path;
+        };
         var clang_argv: std.ArrayListUnmanaged([]const u8) = .empty;
-        switch (driver) {
-            .zig_cc => {
-                try clang_argv.appendSlice(a, &.{ "zig", "cc", "-O2", "-Wno-override-module" });
-                if (cross) |ht| {
-                    try clang_argv.appendSlice(a, &.{ "-target", ht.zig_triple });
-                    // musl üçlüsü statik bağlanır (QBE yoluyla aynı): qemu-user sysroot olmadan çalıştırır.
-                    if (std.mem.endsWith(u8, ht.zig_triple, "musl")) try clang_argv.append(a, "-static");
-                } else if (builtin.os.tag == .windows) try clang_argv.appendSlice(a, &.{ "-target", "x86_64-windows-gnu" });
-            },
-            .clang, .none => {
-                try clang_argv.appendSlice(a, &.{ "clang", "-O2", "-Wno-override-module" });
-                if (g_tsan) try clang_argv.appendSlice(a, &.{ "-fsanitize=thread", "-g" });
-                if (builtin.os.tag == .windows) try clang_argv.appendSlice(a, &.{ "-target", "x86_64-w64-windows-gnu" });
-            },
-        }
+        try clang_argv.appendSlice(a, &.{ "clang", "-O2", "-Wno-override-module" });
+        if (g_tsan) try clang_argv.appendSlice(a, &.{ "-fsanitize=thread", "-g" });
+        if (cross) |ht| try clang_argv.appendSlice(a, &.{ "-target", ht.llvmTriple() }) else if (builtin.os.tag == .windows) try clang_argv.appendSlice(a, &.{ "-target", "x86_64-w64-windows-gnu" });
         // v2.2.188: `NOX_CLANG_EXTRA` (yalnız ölçüm/geliştirme; `--selfhost-obj` yoluyla aynı) masaüstü LLVM yolunda da uygulanır — ör. mutant turları `-O0` ile
         // derler (`noxc-nox` derlemesinin ~%70'i `clang -O2`). Ortam değişkeni yoksa davranış değişmez.
         if (std.c.getenv("NOX_CLANG_EXTRA")) |extra| {
@@ -6585,10 +6732,11 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         try clang_argv.append(a, "-lm");
         if (target_win) try clang_argv.appendSlice(a, &.{ "-lntdll", "-lws2_32", "-lcrypt32" });
         try appendExternLinkArgs(io, a, &clang_argv, module, extern_root, try clibsArchivePath(a, resource_dirs, cross));
+        if (cross) |ht| try appendMacCompilerRt(io, a, &clang_argv, resource_dirs.install_root, ht.runtime_object_name);
 
         const clang_result = std.process.run(gpa, io, .{ .argv = clang_argv.items }) catch |err| {
             if (err == error.FileNotFound) {
-                if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH; alternative: --backend qbe\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm); alternative: --backend qbe\n", .{});
+                printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm); alternative: --backend qbe\n", .{});
                 return error.BuildFailed;
             }
             return err;
@@ -6596,7 +6744,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         defer gpa.free(clang_result.stdout);
         defer gpa.free(clang_result.stderr);
         if (clang_result.term != .exited or clang_result.term.exited != 0) {
-            printErr("{s} failed:\n{s}\n", .{ if (driver == .zig_cc) "zig cc" else "clang", clang_result.stderr });
+            printErr("clang failed:\n{s}\n", .{clang_result.stderr});
             return error.BuildFailed;
         }
         return bin_path;
@@ -6673,14 +6821,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         return asm_path;
     }
 
-    // Faz R.3+F.1 tamamlama (bkz. plan dosyası): `--profile freestanding`
-    // İKEN linker sürücüsü ARTIK host `cc` DEĞİL, `zig cc` (Zig'in KENDİ
-    // evrensel LLD'si) — `tests/golden/freestanding_link_test.zig`nin
-    // (Faz F.1) ZATEN KANITLADIĞI, TEK yol: macOS'un KENDİ NATİF `ld`si
-    // ELF nesne dosyalarını HİÇ işleyemiyor. `linker_visibility_args`/`-lm`
-    // BİLİNÇLİ olarak ATLANIR (dead-strip bayrakları macOS'un native
-    // `ld`sine ÖZGÜ, `zig cc`nin İÇ LLD'si FARKLI bir sözdizimi
-    // bekleyebilir — v1 basitliği İçİn, AYRI bir gelecekteki iyileştirme).
+    // Faz R.3+F.1 / 7.2c: `--profile freestanding` bağlayıcısı host `cc` değil `ld.lld`dir (macOS'un `ld`si ELF işleyemez): `.s` → `clang -c -target
+    // <arch>-unknown-none-elf`, bağlama paketteki tarifle (`lib/sysroot/freestanding-<arch>`). `linker_visibility_args`/`-lm` bilinçli olarak atlanır.
     if (profile == .freestanding) {
         // v2.0 madde 8: `target` VARSA (`--target x86_64`/`aarch64`) SABİT
         // hedefli `noxrt-freestanding-generic-{arch}.o`ya (bkz. build.zig'in
@@ -6688,37 +6830,22 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         // SIFIR davranış değişikliği) `builtin.cpu.arch`in HOST-arch'lı
         // `resource_dirs.noxrt_freestanding_path`ine.
         const freestanding_arch_name: []const u8 = target orelse @tagName(builtin.cpu.arch);
-        const freestanding_triple = try std.fmt.allocPrint(a, "{s}-freestanding-none", .{freestanding_arch_name});
         const freestanding_runtime_path: []const u8 = if (target != null)
             try std.fmt.allocPrint(a, "{s}/lib/noxrt-freestanding-generic-{s}.o", .{ resource_dirs.install_root, freestanding_arch_name })
         else
             resource_dirs.noxrt_freestanding_path;
         try verifyRuntimeStamp(io, a, freestanding_runtime_path);
-        var zig_argv: std.ArrayListUnmanaged([]const u8) = .empty;
-        try zig_argv.appendSlice(a, &.{
-            "zig", "cc",     "-target", freestanding_triple,       "-ffreestanding", "-nostdlib", "-static",
-            "-o",  bin_path, asm_path,  freestanding_runtime_path,
-        });
-        try appendExternLinkArgs(io, a, &zig_argv, module, extern_root, null);
-
-        const zig_result = std.process.run(gpa, io, .{ .argv = zig_argv.items }) catch |err| {
-            if (err == error.FileNotFound) {
-                printErr("zig not found: --profile freestanding needs a 'zig' executable on PATH\n", .{});
-                return error.BuildFailed;
-            }
-            return err;
-        };
-        defer gpa.free(zig_result.stdout);
-        defer gpa.free(zig_result.stderr);
-        if (zig_result.term != .exited or zig_result.term.exited != 0) {
-            printErr("zig cc failed:\n{s}\n", .{zig_result.stderr});
-            return error.BuildFailed;
-        }
+        // 7.2c (v2.2.213): `.s` → `clang -c -target <arch>-unknown-none-elf`, bağlama `ld.lld` (paketteki tarif `lib/sysroot/freestanding-<arch>`); Zig gerekmez.
+        const fobj = try std.fmt.allocPrint(a, "{s}.o", .{stripOneExt(asm_path)});
+        try crossCompile(gpa, io, a, try crossClangArgs(a, null, freestanding_arch_name), &.{}, fobj, asm_path);
+        var fextra: std.ArrayListUnmanaged([]const u8) = .empty;
+        try appendExternLinkArgs(io, a, &fextra, module, extern_root, null);
+        try crossLink(gpa, io, a, resource_dirs.install_root, try std.fmt.allocPrint(a, "freestanding-{s}", .{freestanding_arch_name}), "exe", bin_path, &.{ fobj, freestanding_runtime_path }, fextra.items);
         return bin_path;
     }
 
-    // v2.0 madde 8: `hosted_target` VARSA (`--target linux-x64`/vb.)
-    // `zig cc -target <triple>` İLE ÇAPRAZ-derlenmiş linkleme; YOKSA
+    // v2.0 madde 8 / 7.2b: `hosted_target` VARSA (`--target linux-x64`/vb.)
+    // `clang -c -target` + `lld` İLE ÇAPRAZ-derlenmiş linkleme; YOKSA
     // (VARSAYILAN, SIFIR davranış değişikliği) host `cc` + `resource_
     // dirs.noxrt_path`. `-lntdll`/`-lws2_32`/`-lcrypt32`/`swap_asm`
     // eklemeleri `builtin.os.tag == .windows` (HOST) YERİNE `target_is_
@@ -6745,10 +6872,21 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     else
         resource_dirs.noxrt_path;
     try verifyRuntimeStamp(io, a, runtime_object_path);
+    // 7.2b (v2.2.213): çapraz QBE hedefi — `.s` → `clang -c -target`, bağlama paketteki tarifle `lld` (macOS ana makinede macOS hedefi: `cc -target`).
+    if (hosted_target) |ht| if (!(std.mem.endsWith(u8, ht.zig_triple, "macos") and builtin.os.tag == .macos)) {
+        const qobj = try std.fmt.allocPrint(a, "{s}.o", .{stripOneExt(asm_path)});
+        try crossCompile(gpa, io, a, try crossClangArgs(a, ht, null), &.{}, qobj, asm_path);
+        var qin: std.ArrayListUnmanaged([]const u8) = .empty;
+        try qin.appendSlice(a, &.{ qobj, runtime_object_path });
+        if (target_is_windows) try qin.append(a, try std.fmt.allocPrint(a, "{s}/lib/swap_asm-{s}.o", .{ resource_dirs.install_root, ht.runtime_object_name }));
+        var qextra: std.ArrayListUnmanaged([]const u8) = .empty;
+        if (!debug_info and !target_is_windows and !std.mem.endsWith(u8, ht.zig_triple, "macos")) try qextra.append(a, "--strip-debug");
+        try appendExternLinkArgs(io, a, &qextra, module, extern_root, try clibsArchivePath(a, resource_dirs, hosted_target));
+        try crossLink(gpa, io, a, resource_dirs.install_root, ht.runtime_object_name, "exe", bin_path, qin.items, qextra.items);
+        return bin_path;
+    };
     if (hosted_target) |ht| {
-        try cc_argv.appendSlice(a, &.{ "zig", "cc", "-target", ht.zig_triple });
-        // musl üçlüsü statik bağlanır: qemu-user sysroot olmadan çalıştırır.
-        if (std.mem.endsWith(u8, ht.zig_triple, "musl")) try cc_argv.append(a, "-static");
+        try cc_argv.appendSlice(a, &.{ "cc", "-target", ht.llvmTriple() });
     } else {
         // 7.2a: Windows'ta MinGW hedefli `clang` (LLVM-MinGW) varsa o, yoksa MinGW `cc`; Unix'te `cc`.
         try cc_argv.append(a, if (builtin.os.tag == .windows and ccDriver(gpa, io) == .clang) "clang" else "cc");
@@ -6782,6 +6920,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
     // doğrulandı).
     if (target_is_windows) try cc_argv.appendSlice(a, &.{ "-lntdll", "-lws2_32", "-lcrypt32" });
     try appendExternLinkArgs(io, a, &cc_argv, module, extern_root, try clibsArchivePath(a, resource_dirs, hosted_target));
+    if (hosted_target) |ht| try appendMacCompilerRt(io, a, &cc_argv, resource_dirs.install_root, ht.runtime_object_name);
 
     const cc_result = try std.process.run(gpa, io, .{
         .argv = cc_argv.items,

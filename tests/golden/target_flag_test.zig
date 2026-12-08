@@ -279,7 +279,7 @@ fn buildLlvmCross(allocator: std.mem.Allocator, io: std.Io, target: []const u8, 
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) {
-        if (std.mem.indexOf(u8, result.stderr, "needs zig on PATH") != null) return error.SkipZigTest;
+        if (std.mem.indexOf(u8, result.stderr, "not found: cross-compiling") != null) return error.SkipZigTest;
         std.debug.print("noxc build --backend llvm --target {s} basarisiz: {s}\n", .{ target, result.stderr });
         return error.NoxcBuildFailed;
     }

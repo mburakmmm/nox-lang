@@ -229,7 +229,7 @@ def clang_is_mingw() -> bool:
 
 
 # Zig `ccDriver` (süreç başına bir kez). Aşama 7.2a: yerel derlemede `zig cc` yedeği yok; Unix `clang`, Windows yalnız MinGW hedefli `clang`.
-# `CC_ZIG` yalnız çapraz/wasm/freestanding bağlamada kalır (7.2b/c).
+# Çapraz/wasm/freestanding `build.cross_link` (7.2b/c).
 def cc_driver() -> int:
     global BUILDOPTS_CC
     if BUILDOPTS_CC != CC_UNKNOWN:
@@ -259,8 +259,6 @@ def resolve_release(choice: int, profile: int, has_target: bool, target: str, em
                     clio.fail("--backend qbe does not support target '" + target + "' (WASM is only compiled through the LLVM backend; AGENTS invariant #5)\n")
                 if emit_asm or debug_info:
                     clio.fail("target '" + target + "' uses the LLVM backend; --emit-asm and -g are not supported\n")
-                if cc_driver() != CC_ZIG and not probe_ok(["zig", "version"]):
-                    clio.fail("target '" + target + "' needs zig on PATH (zig cc links wasi-libc)\n")
                 return True
             if info.is_mobile():
                 if choice == BACKEND_QBE:
@@ -276,10 +274,9 @@ def resolve_release(choice: int, profile: int, has_target: bool, target: str, em
                 if choice == BACKEND_LLVM:
                     if debug_info or emit_asm:
                         clio.fail("--backend llvm does not support -g or --emit-asm for target '" + target + "' (use --backend qbe)\n")
-                    if not probe_ok(["zig", "version"]):
-                        clio.fail("--backend llvm --target " + target + " needs zig on PATH (zig cc cross-links the .ll file)\n")
                     return True
-                return (not (debug_info or emit_asm)) and probe_ok(["zig", "version"])
+                # 7.2b: çapraz bağlama `clang` + `lld` + paketteki bağlama girdileriyle (`lib/sysroot`); Zig gerekmez.
+                return not (debug_info or emit_asm)
     if choice == BACKEND_QBE:
         return False
     if choice == BACKEND_LLVM:

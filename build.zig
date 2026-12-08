@@ -1136,6 +1136,11 @@ pub fn build(b: *std.Build) void {
         else => {},
     }
     b.getInstallStep().dependOn(&install_noxrt.step);
+    // Aşama 7.2b/c (v2.2.213): çapraz/wasm/freestanding bağlama girdileri (`<prefix>/lib/sysroot/<varyant>/`, `scripts/gen_sysroots.py`). Zig'in kendi bağlayıcı
+    // çağrısından yakalanır; kullanıcı makinesinde `clang` + `lld` bunlarla bağlar (Zig gerekmez). Damga (`.stamp`: Zig sürümü + betik özeti) değişmedikçe hızlı geçer.
+    const gen_sysroot = b.addSystemCommand(&.{ if (builtin.os.tag == .windows) "python" else "python3", "scripts/gen_sysroots.py", "--zig", b.graph.zig_exe, "--out", b.pathJoin(&.{ b.install_prefix, "lib", "sysroot" }) });
+    gen_sysroot.has_side_effects = true;
+    b.getInstallStep().dependOn(&gen_sysroot.step);
 
     // Faz LL.6: `swap_asm.o`nun Windows'taki AYRI kurulumu — bkz. yukarıdaki
     // belge notu. `compiler/project.zig`nin `ResourceDirs.swap_asm_path`ıyla
@@ -2751,6 +2756,10 @@ pub fn build(b: *std.Build) void {
     });
     wasm_target_test.step.dependOn(wasm_fast_rt);
     wasm_target_test.step.dependOn(&wasm_fast_stdlib.step);
+    // 7.2c: bu kökün de bağlama tarifi olmalı (yalnız kendi varyantı).
+    const wasm_fast_sysroot = b.addSystemCommand(&.{ if (builtin.os.tag == .windows) "python" else "python3", "scripts/gen_sysroots.py", "--zig", b.graph.zig_exe, "--out", b.pathJoin(&.{ b.install_prefix, "wasm-rt-fast", "lib", "sysroot" }), "--only", "noxrt-wasm32-freestanding-asyncify" });
+    wasm_fast_sysroot.has_side_effects = true;
+    wasm_target_test.step.dependOn(&wasm_fast_sysroot.step);
     const wasm_target_run = addTimedTestRun(b, wasm_target_test, win_test_timeout_s);
     test_step.dependOn(&wasm_target_run.step);
     const wasm_test_step = b.step("wasm-test", "wasm32-wasi ve wasm32-freestanding duman testleri (node + zig gerekir) — 'test'in alt kümesi");

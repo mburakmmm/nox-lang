@@ -720,18 +720,22 @@ def file_text(path: str) -> str:
 
 
 def cc_base(target: str, has_target: bool) -> list[str]:
+    # 7.2b: çapraz C derlemesi LLVM `clang -target` ile; başlıklar pakette yoktur, gerekiyorsa `NOX_C_SYSROOT` hedefin sysroot'unu verir.
     if has_target and target != "":
-        return ["zig", "cc", "-target", target_zig_triple(target)]
+        argv: list[str] = [build.llvm_tool("clang"), "-target", target_llvm_triple(target)]
+        if compile.env_has("NOX_C_SYSROOT"):
+            argv.append("--sysroot=" + compile.env_get("NOX_C_SYSROOT"))
+        return argv
     if build.host_os() == "windows":
         return ["clang", "-target", "x86_64-w64-windows-gnu"]
     return ["cc"]
 
 
-def target_zig_triple(target: str) -> str:
+def target_llvm_triple(target: str) -> str:
     lk: TargetLookup = qbe_target.hosted_target_info(target)
     if not lk.found or not lk.info.is_desktop():
         clio.fail("c_source: target '" + target + "' is not a desktop target (C sources are compiled for desktop targets only)\n")
-    return lk.info.zig_triple
+    return lk.info.llvm_triple_or_zig()
 
 
 class CJob:

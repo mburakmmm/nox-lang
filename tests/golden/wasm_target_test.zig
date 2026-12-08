@@ -760,7 +760,7 @@ fn runThreadsNet(mode: []const u8) !?[]u8 {
     };
     defer allocator.free(res.stderr);
     if (res.term != .exited or res.term.exited != 0) {
-        if (std.mem.indexOf(u8, res.stderr, "zig not found") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) {
+        if (std.mem.indexOf(u8, res.stderr, "not found: cross-compiling") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) {
             allocator.free(res.stdout);
             return null;
         }
@@ -878,7 +878,7 @@ fn runTcpDriver(mode: []const u8) !?[]u8 {
     };
     defer allocator.free(res.stderr);
     if (res.term != .exited or res.term.exited != 0) {
-        const missing = std.mem.indexOf(u8, res.stderr, "openssl") != null or std.mem.indexOf(u8, res.stderr, "zig not found") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null;
+        const missing = std.mem.indexOf(u8, res.stderr, "openssl") != null or std.mem.indexOf(u8, res.stderr, "not found: cross-compiling") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null;
         if (missing) {
             allocator.free(res.stdout);
             return null;
@@ -942,7 +942,7 @@ fn expectPostgresProgram(resource_dir: ?[]const u8) !void {
     defer allocator.free(res.stderr);
     if (std.mem.eql(u8, std.mem.trim(u8, res.stdout, "\n "), "SKIP")) return error.SkipZigTest;
     if (res.term != .exited or res.term.exited != 0) {
-        if (std.mem.indexOf(u8, res.stderr, "zig not found") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) return error.SkipZigTest;
+        if (std.mem.indexOf(u8, res.stderr, "not found: cross-compiling") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) return error.SkipZigTest;
         std.debug.print("pg: surucu basarisiz: {s}\n{s}\n", .{ res.stderr, res.stdout });
         return error.ProgramFailed;
     }
@@ -996,7 +996,7 @@ test "wasm32-freestanding --asyncify: nox.mysql gerçek bir MySQL sunucusuna kar
     defer allocator.free(res.stderr);
     if (std.mem.eql(u8, std.mem.trim(u8, res.stdout, "\n "), "SKIP")) return error.SkipZigTest;
     if (res.term != .exited or res.term.exited != 0) {
-        if (std.mem.indexOf(u8, res.stderr, "zig not found") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) return error.SkipZigTest;
+        if (std.mem.indexOf(u8, res.stderr, "not found: cross-compiling") != null or std.mem.indexOf(u8, res.stderr, "wasm-opt") != null) return error.SkipZigTest;
         std.debug.print("mysql: surucu basarisiz: {s}\n{s}\n", .{ res.stderr, res.stdout });
         return error.ProgramFailed;
     }

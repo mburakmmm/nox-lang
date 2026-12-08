@@ -89,7 +89,7 @@ The installer is not code-signed yet, so Windows SmartScreen may show a warning 
 irm https://noxlang.com/install.ps1 | iex
 ```
 
-This installs `noxc.exe` and friends under `%USERPROFILE%\.nox-lang` (override with `NOX_INSTALL_DIR`) and checks for a C toolchain. Install [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) and put its `bin` on `PATH`: its MinGW-targeting `clang` is the default LLVM path on Windows (without it Nox uses QBE + a MinGW `cc`). Cross-compiling with `--target` still uses `zig cc` until the bundled sysroots land (Stage 7.2b).
+This installs `noxc.exe` and friends under `%USERPROFILE%\.nox-lang` (override with `NOX_INSTALL_DIR`) and checks for a C toolchain. Install [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) and put its `bin` on `PATH`: its MinGW-targeting `clang` is the default LLVM path on Windows (without it Nox uses QBE + a MinGW `cc`). Cross-compiling (`--target`), wasm32 targets and `--profile freestanding` use LLVM `clang` + `lld` with the link inputs bundled under `lib/sysroot`; LLVM-MinGW ships both.
 
 ## From a release archive
 
