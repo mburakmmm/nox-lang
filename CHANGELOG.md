@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.209] - 2026-12-08
+
+### Değişti
+- Nox kod üreteci (`noxc-nightly`/`noxc-nox`): işlev içindeki yakalamasız lambda, iç `def` ve `defer` her kurulumda bellek ayırmıyor; statik blok kullanılıyor. 5M lambda çağrısı LLVM 20–40 → 7–8 ms, QBE 27–53 → 14 ms.
+
 ## [2.2.208] - 2026-12-08
 
 ### Değişti

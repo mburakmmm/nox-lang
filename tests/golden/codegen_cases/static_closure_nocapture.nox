@@ -1,0 +1,63 @@
+# C8 (v2.2.209): yakalamasız kapanış (lambda / iç `def` / `defer`) her kurulumda yığından ayrılmaz;
+# statik, sabitlenmiş blok + dengeli retain kullanılır. Döngüde kurulum, listede saklama, üst düzey işleve geçirme,
+# döndürme ve `defer` aynı sonucu vermeli; sızıntı yok.
+
+def apply_fn(f: (int) -> int, x: int) -> int:
+    return f(x)
+
+def make_doubler() -> (int) -> int:
+    def dbl(x: int) -> int:
+        return x * 2
+    return dbl
+
+def with_defer(n: int) -> int:
+    defer print("defer", n)
+    return n + 1
+
+def no_cap_defer() -> int:
+    defer print("defer0")
+    return 3
+
+def local_uses(n: int) -> int:
+    total: int = 0
+    i: int = 0
+    while i < n:
+        total = total + apply_fn(lambda x: (x * 3) ^ 1, i)
+        i = i + 1
+    fs: list[(int) -> int] = []
+    for _ in range(3):
+        fs.append(lambda x: x + 100)
+    for f in fs:
+        total = total + f(1)
+    k: (int) -> int = lambda y: y - 1
+    k2: (int) -> int = k
+    k = lambda y: y + 1
+    return total + k(10) * 1000 + k2(10) * 100000
+
+print("local", local_uses(1000), local_uses(3))
+print("defer0-ret", no_cap_defer())
+total: int = 0
+i: int = 0
+while i < 1000:
+    total = total + apply_fn(lambda x: (x * 3) ^ 1, i)
+    i = i + 1
+print("loop", total)
+
+fs: list[(int) -> int] = []
+j: int = 0
+while j < 4:
+    fs.append(lambda x: x + 100)
+    j = j + 1
+acc: int = 0
+for f in fs:
+    acc = acc + f(1)
+print("list", acc)
+
+d: (int) -> int = make_doubler()
+d2: (int) -> int = make_doubler()
+print("ret", d(21), d2(5))
+print("defer-ret", with_defer(7))
+k: (int) -> int = lambda y: y - 1
+k2: (int) -> int = k
+k = lambda y: y + 1
+print("rebind", k(10), k2(10))

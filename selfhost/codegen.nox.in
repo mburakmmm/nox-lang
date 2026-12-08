@@ -286,6 +286,8 @@ class Cg:
     # Tur C: `fnval_static` (yakalamasız üst düzey işlev değerleri; ilk kullanım sırası, tekrarsız).
     fnv: list[str]
     fnv_key: list[int]
+    # C8: statik bloklu yakalamasız kapanışlar (`<ad>__sclo`).
+    sclo: list[str]
     reg_n: int
     decl_names: list[str]
     decl_lines: list[str]
@@ -703,6 +705,7 @@ class Cg:
         self.clo_q = []
         self.clo_done = []
         self.fnv_key = []
+        self.sclo = []
         self.reg_n = 0
         self.lrq_key = []
         self.leq_key = []
@@ -2042,6 +2045,16 @@ def emit_data_section(cg: Cg) -> None:
                 w(cg, fl.replace(" constant ", " global "))
             else:
                 w(cg, "@" + fv + "__fnval_static = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + fv + "__fnval to i64), i64 ptrtoint (ptr @" + fv + "__fnval_release to i64)]\n")
+    # C8: yakalamasız kapanışların statik blokları (sayaç yazılabilir: `global`).
+    for k2 in range(len(cg.sclo)):
+        sv: str = cg.sclo[k2]
+        if cg.backend == BK_QBE:
+            w(cg, "data $" + sv + "__sclo = { l " + str(FNVAL_STATIC_REFCOUNT) + ", l $" + sv + ", l $" + sv + "_release }\n")
+        elif is_wasm(cg):
+            sl: str = wasm_word_line(sv + "__sclo", [str(FNVAL_STATIC_REFCOUNT), "$" + sv, "$" + sv + "_release"])
+            w(cg, sl.replace(" constant ", " global "))
+        else:
+            w(cg, "@" + sv + "__sclo = private unnamed_addr global [3 x i64] [i64 " + str(FNVAL_STATIC_REFCOUNT) + ", i64 ptrtoint (ptr @" + sv + " to i64), i64 ptrtoint (ptr @" + sv + "_release to i64)]\n")
 
 def ll_is_defined(cg: Cg, name: str) -> bool:
     for i in range(len(cg.defined)):
@@ -15723,8 +15736,9 @@ class Snap:
     prw: int
     hsw: int
     thw: int
+    scl: int
 
-    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int, thw: int) -> None:
+    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int, thw: int, scl: int) -> None:
         self.out_n = out_n
         self.sd = sd
         self.fd = fd
@@ -15736,9 +15750,10 @@ class Snap:
         self.prw = prw
         self.hsw = hsw
         self.thw = thw
+        self.scl = scl
 
 def snap(cg: Cg) -> Snap:
-    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n), len(cg.thw_n))
+    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n), len(cg.thw_n), len(cg.sclo))
 
 def restore(cg: Cg, s: Snap) -> None:
     if cg.hoist_active:
@@ -15753,6 +15768,8 @@ def restore(cg: Cg, s: Snap) -> None:
         cg.ch_key.pop()
         cg.ch_sn.pop()
         cg.ch_fn.pop()
+    while len(cg.sclo) > s.scl:
+        cg.sclo.pop()
     while len(cg.sd_sym) > s.sd:
         cg.sd_sym.pop()
         cg.sd_off.pop()
@@ -18534,11 +18551,19 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
             sp.names.append(nm)
             sp.tis.append(cg.lv_ti[li])
     blk: str = new_temp(cg)
-    call(cg, blk, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(CLOSURE_HEADER_SIZE + 8 * len(sp.names))])
-    store_l(cg, "$" + mangled, blk)
-    ra: str = new_temp(cg)
-    op2imm(cg, ra, QT_L, "add", blk, CLOSURE_RELEASE_FN_PTR_OFFSET)
-    store_l(cg, "$" + mangled + "_release", ra)
+    if not cg.parity and len(sp.names) == 0:
+        # C8 (parite dışı): yakalamasız kapanış (lambda/iç `def`/`defer`) her kurulumda yığından ayrılmaz; modül düzeyinde
+        # sabitlenmiş statik blok (`<ad>__sclo`, `__fnval_static` ile aynı düzen) + dengeli retain (bırakma onu hiç sıfıra indirmez).
+        if not str_in(cg.sclo, mangled):
+            cg.sclo.append(mangled)
+        op2imm(cg, blk, QT_L, "add", "$" + mangled + "__sclo", ARC_HEADER_SIZE)
+        emit_inline_retain(cg, blk, HK_CLOSURE)
+    else:
+        call(cg, blk, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(CLOSURE_HEADER_SIZE + 8 * len(sp.names))])
+        store_l(cg, "$" + mangled, blk)
+        ra: str = new_temp(cg)
+        op2imm(cg, ra, QT_L, "add", blk, CLOSURE_RELEASE_FN_PTR_OFFSET)
+        store_l(cg, "$" + mangled + "_release", ra)
     for i in range(len(sp.names)):
         ad: str = new_temp(cg)
         op2imm(cg, ad, QT_L, "add", blk, CLOSURE_HEADER_SIZE + 8 * i)
