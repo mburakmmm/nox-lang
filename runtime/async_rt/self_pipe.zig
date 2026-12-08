@@ -101,6 +101,11 @@ pub fn closeSelfPipeFd(fd: posix.fd_t) void {
     }
 }
 
+/// Uyandırma sağlayıcısı (wasm iş parçacıkları vb.) kurulu mu? Kuruluysa çağıranlar sinyali koşulsuz göndermeli (sağlayıcı kendi bekleme ilkelini kullanır).
+pub fn hasWakeProvider() bool {
+    return g_wake_provider.load(.monotonic) != null;
+}
+
 pub fn signalWakeFd(fd: posix.fd_t) void {
     if (g_wake_provider.load(.monotonic)) |p| {
         p.vtable.signal(p.ctx, fd);

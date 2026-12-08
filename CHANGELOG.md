@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.205] - 2026-12-08
+
+### Değişti
+- M:N zamanlayıcı: başka bir işçideki fiber uyandırılırken, hedef işçi meşgulse uyandırma borusuna artık `write` yapılmıyor; yalnız bloke olan işçi uyandırılıyor (`Scheduler.parked`, kayıp uyandırmaya karşı kilit altında yeniden denetim). 50k bloke fiberli kanal deseninde kararlı süre 32 → 18,9 ms.
+- Runtime darboğaz planı (`project/runtime-darbogaz-plani-2026-12-08.md`): `nox-perf-suite` v2.2.204 ile yeniden ölçüldü; `fs_stream_32mb` ve `gc_real_cycle_live_10000_gc1` farkları regresyon değil.
+
 ## [2.2.204] - 2026-12-08
 
 ### Belgeler

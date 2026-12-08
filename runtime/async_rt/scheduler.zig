@@ -325,6 +325,9 @@ pub const Scheduler = struct {
     /// `null` kalır.
     wake_read_fd: ?posix.fd_t = null,
     wake_write_fd: ?posix.fd_t = null,
+    /// Runtime darboğaz planı R1 (v2.2.205): bu zamanlayıcı uyandırma borusunda/reaktörde BLOKE mi (`parkBegin`/`parkEnd`). Yabancı `markReady` yalnız `true` iken
+    /// boruya bayt yazar; meşgul bir işçiye her çapraz uyandırmada bir `write` sistem çağrısı (bloke eden 50k fiber deseninde ~%40 süre) artık yapılmaz.
+    parked: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// Wake-fd'nin reaktöre KAYDI İçİn sahte, ASLA GERÇEKTEN resume EDİLMEYEN
     /// bir "fiber" yer tutucusu — `markReady` bunun ADRESİNİ gördüğünde hazır
     /// kuyruğa EKLEMEK yerine SADECE byte'ı tüketip fd'yi YENİDEN kaydeder
@@ -572,7 +575,10 @@ pub const Scheduler = struct {
             // İLANI, GÖZLEM PENCERESİ boyunca BU artışın OLMADIĞINI
             // KANITLAMAK ZORUNDA kalacak.
             if (self.pool_activity_epoch) |epoch| _ = epoch.fetchAdd(1, .release);
-            if (self.wake_write_fd) |fd| self_pipe.signalWakeFd(fd);
+            // R1: yalnız hedef bloke ise (ya da boruyu kendi yöneten bir uyandırma sağlayıcısı varsa) sinyal; bkz. `parkBegin`.
+            if (self.wake_write_fd) |fd| {
+                if (self.parked.load(.seq_cst) or self_pipe.hasWakeProvider()) self_pipe.signalWakeFd(fd);
+            }
         }
     }
 
@@ -799,6 +805,21 @@ pub const Scheduler = struct {
     /// OLMADIĞINI da kontrol et — DOLUYSA, BU deadlock DEĞİL, SADECE
     /// worker'ın run() döngüsünün BAŞINA DÖNÜP `ready`den POP ETMESİ
     /// GEREKEN bir an.
+    /// Bloke olmadan ÖNCE: `parked = true`, SONRA hazır kuyruğa `ready_lock` altında yeniden bakılır. `markReady` önce kilit altında ekleyip SONRA `parked`ı okur;
+    /// iki kilit bölümünden hangisi önce gelirse gelsin biri diğerini görür (kayıp uyandırma yok): iş varsa `false` döner ve işçi bloke olmaz.
+    fn parkBegin(self: *Scheduler) bool {
+        self.parked.store(true, .seq_cst);
+        if (self.hasLocalReadyWork()) {
+            self.parked.store(false, .seq_cst);
+            return false;
+        }
+        return true;
+    }
+
+    fn parkEnd(self: *Scheduler) void {
+        self.parked.store(false, .seq_cst);
+    }
+
     fn hasLocalReadyWork(self: *Scheduler) bool {
         self.ready_lock.lock();
         defer self.ready_lock.unlock();
@@ -845,7 +866,10 @@ pub const Scheduler = struct {
             // Aksi halde her el değiştirme 1 ms'lik uyku granülünü bekler ve iki işçiye yayılmış bir üretici/tüketici çifti mesaj başına ~1 ms'ye düşerdi.
             if (comptime !is_freestanding) {
                 if (self.wake_read_fd) |wfd| {
-                    if (!self_pipe.waitAndDrain(wfd, 1)) sleepMs(1);
+                    if (!self.parkBegin()) return false;
+                    const waited = self_pipe.waitAndDrain(wfd, 1);
+                    self.parkEnd();
+                    if (!waited) sleepMs(1);
                 } else sleepMs(1);
             } else sleepMs(1);
             if (self.hasLocalReadyWork()) return false;
@@ -975,7 +999,10 @@ pub const Scheduler = struct {
                         // ile AYNI zamanlayıcı KAYDOLUR/uyandırılır, bkz.
                         // onun belge notu — bir fiber PINLENDIKTEN sonra
                         // KENDİ G/Ç uyandırması HİÇ göç ETMEZ).
-                        _ = self.reactor.poll(self) catch @panic("kqueue poll failed");
+                        if (self.parkBegin()) {
+                            _ = self.reactor.poll(self) catch @panic("kqueue poll failed");
+                            self.parkEnd();
+                        }
                         continue;
                     }
                     if (self.poolWideDeadlockCheck()) {
