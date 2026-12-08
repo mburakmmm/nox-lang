@@ -2600,9 +2600,12 @@ pub fn build(b: *std.Build) void {
     // linker-script/boot-nesnesi/runtime-nesnesi/kernel-kaynağı) TEK bir
     // yerden (bu dosyadan) geçirir — testin KENDİSİ bu yolları İKİNCİ KEZ
     // hardcode ETMEZ.
+    // Aşama 6.3: `-Dnoxc-bin=<yol>` ikili üzerinden çalışan test gruplarını (kernel/dogfood/target_flag/wasm/frontend) başka bir `noxc` ile koşar
+    // (ör. `scripts/bootstrap.sh`in stage3 Nox derleyicisi; `scripts/selfhost_corpus.sh`). `tests/cli` için karşılığı `NOXC_BIN`.
+    const noxc_bin = b.option([]const u8, "noxc-bin", "İkili üzerinden çalışan testlerin kullanacağı noxc (varsayılan zig-out/bin/noxc)") orelse "zig-out/bin/noxc";
     const kernel_boot_options = b.addOptions();
     kernel_boot_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    kernel_boot_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+    kernel_boot_options.addOption([]const u8, "noxc_path", noxc_bin);
     kernel_boot_options.addOption([]const u8, "kernel_ld_path", "runtime/freestanding/x86_64/kernel.ld");
     kernel_boot_options.addOption([]const u8, "boot_obj_path", "runtime/freestanding/x86_64/boot_x86_64.o");
     kernel_boot_options.addOption([]const u8, "noxrt_kernel_obj_path", "zig-out/lib/noxrt-freestanding-x86_64.o");
@@ -2632,7 +2635,7 @@ pub fn build(b: *std.Build) void {
     // v2.1.151 (TODO 1.11): aarch64 + riscv64 QEMU `virt` boot testleri (`tests/golden/kernel_boot_qemu_test.zig`; qbe/qemu yoksa atlanır).
     const kernel_boot_qemu_options = b.addOptions();
     kernel_boot_qemu_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    kernel_boot_qemu_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+    kernel_boot_qemu_options.addOption([]const u8, "noxc_path", noxc_bin);
     const kernel_boot_qemu_mod = b.createModule(.{
         .root_source_file = b.path("tests/golden/kernel_boot_qemu_test.zig"),
         .target = target,
@@ -2661,7 +2664,7 @@ pub fn build(b: *std.Build) void {
     // freestanding derlemesi İçİn KULLANILIR) EKLENMESİ.
     const dogfood_options = b.addOptions();
     dogfood_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    dogfood_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+    dogfood_options.addOption([]const u8, "noxc_path", noxc_bin);
     dogfood_options.addOption([]const u8, "kernel_ld_path", "runtime/freestanding/x86_64/kernel.ld");
     dogfood_options.addOption([]const u8, "boot_obj_path", "runtime/freestanding/x86_64/boot_x86_64.o");
     dogfood_options.addOption([]const u8, "noxrt_kernel_obj_path", "zig-out/lib/noxrt-freestanding-x86_64.o");
@@ -2689,7 +2692,7 @@ pub fn build(b: *std.Build) void {
     // `--emit-asm` bayraklarının GERÇEK `noxc build` çağrılarıyla
     // doğrulanması — `kernel_boot_options`nin AYNI `noxc_path` deseni.
     const target_flag_options = b.addOptions();
-    target_flag_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+    target_flag_options.addOption([]const u8, "noxc_path", noxc_bin);
     // v2.0.175: CI (ve release), `scripts/build_qbe.sh` ile yamalı QBE kurar ve `-Drequire-patched-qbe=true` verir; bu durumda yamasız bir QBE `--target windows-x64` tam
     // derlemesinde testi ATLATMAZ, DÜŞÜRÜR (yamanın sessizce kaybolmasını önler). Yerel geliştirmede (stok QBE) test atlanır.
     target_flag_options.addOption(bool, "require_patched_qbe", b.option(bool, "require-patched-qbe", "windows-x64 çapraz bağlama testinde yamasız QBE'yi atlamak yerine başarısız say (CI)") orelse false);
@@ -2712,7 +2715,7 @@ pub fn build(b: *std.Build) void {
     // Faz 10 (WASM): `--target wasm32-wasi` uçtan uca — hem hızlı bir duman kümesi (`test`in parçası; `node`/`zig` yoksa atlar) hem TÜM korpus
     // (opt-in, yavaş: `zig build wasm-corpus-test`).
     const wasm_options = b.addOptions();
-    wasm_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+    wasm_options.addOption([]const u8, "noxc_path", noxc_bin);
     wasm_options.addOption([]const u8, "runner_path", "compiler/wasm_host.mjs");
     wasm_options.addOption([]const u8, "fetch_driver_path", "tests/golden/wasm_fetch_driver.mjs");
     wasm_options.addOption([]const u8, "signal_driver_path", "tests/golden/wasm_signal_driver.mjs");
@@ -2768,7 +2771,7 @@ pub fn build(b: *std.Build) void {
     // v2.0.151 (spec §3.353): tarayıcıda çalışan derleyici ön yüzü, yerel `noxc` ile byte-birebir aynı IR'ı üretmeli.
     {
         const fe_options = b.addOptions();
-        fe_options.addOption([]const u8, "noxc_path", "zig-out/bin/noxc");
+        fe_options.addOption([]const u8, "noxc_path", noxc_bin);
         fe_options.addOption([]const u8, "frontend_wasm_path", "zig-out/lib/noxc-frontend.wasm");
         fe_options.addOption([]const u8, "frontend_driver_path", "tests/golden/wasm_frontend_driver.mjs");
         const fe_test_mod = b.createModule(.{

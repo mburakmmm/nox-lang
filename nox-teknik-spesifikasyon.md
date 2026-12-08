@@ -30907,6 +30907,17 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.641 v2.2.214 — Aşama 6.1–6.3: selfhost sabit noktası (2026-12-08)
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Kullanıcı kararları (2026-12-08): önce Aşama 6.1–6.3, sonra 7.3; 7.3 tohum değişimi onaylandı ("Zig tohumu
+  süresiz" kararı kalkar, Zig tohumu arşiv yedeği olur). Yayınlanan derleyici LLVM yapısıdır; QBE sabit noktası doğruluk kapısıdır.
+- **6.1 `scripts/bootstrap.sh [--backend llvm|qbe] [--budget X]`:** stage0 (Zig `noxc`) → stage1 → stage2 → stage3 (`selfhost/driver.nox`); stage2 ≡ stage3 ikili ve IR
+  (`.ll`/`.ssa`) bayt-bayt. Her aşama aynı çıktı yoluna derlenip kendi dizinine kopyalanır: Mach-O bağlayıcısı nesne yolunu (debug map) ve ad-hoc imza kimliğini
+  ikiliye gömer. Ölçüm (M-serisi macOS): LLVM aşama başına ~60 sn, ikili 9,6 MB; QBE ~220 sn (çoğu büyük `.s`in assembler'ında), ikili 25,9 MB.
+- **6.2:** CI `bootstrap-fixed-point` işi (ubuntu, iki backend); bütçe Nox `noxc` / Zig `noxc` derleme süresi ≤ 2× (ölçülen LLVM 0,93×, QBE 0,90×).
+- **6.3 `scripts/selfhost_corpus.sh`:** `zig build test -Dnoxc-bin=<stage3>` + `NOXC_BIN=<stage3>` — ikili üzerinden çalışan gruplar (`tests/cli`, kernel/dogfood/
+  target_flag/wasm/frontend) Nox ile derlenmiş `noxc` ile; süreç içi Zig testleri aynen. `cg_e2e` (`CG_E2E_NOXC`) iki backend 692/692 aynı. `wasm_frontend_test`
+  yerel derlemeyi `NOX_CG_PARITY=1` ile çağırır (tarayıcı ön yüzüyle bayt karşılaştırması parite kipinde; Zig `noxc` değişkeni yok sayar).
+
 ### 3.640 v2.2.213 — Aşama 7.2b/7.2c: çapraz, wasm ve freestanding derleme Zig'siz (2026-12-08)
 - **Dil, bellek modeli ve kod üretimi değişmedi.** Kullanıcı kararı (2026-12-08): çapraz bağlama girdileri ("sysroot") pakete gömülür; kullanıcının sistemindeki
   `clang` + `lld` bağlar; `lld` yoksa açık hata; glibc/macOS başlıkları pakette yoktur. Böylece `noxc`, Zig'e hiçbir derleme yolunda gerek duymaz.

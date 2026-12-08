@@ -214,9 +214,9 @@ Ayrıntılı plan (K1–K6 onaylı, 2026-12-04): `project/selfhost-asama5-plani-
 
 ## 9. Aşama 6 — Sabit nokta ve devralma
 
-- [ ] 6.1 `scripts/bootstrap.sh`: stage0 (Zig'li noxc) → stage1 (stage0 ile derlenmiş Nox noxc) → stage2 (stage1 ile) → stage3; **stage2 ≡ stage3 bayt-bayt**.
-- [ ] 6.2 CI'da zorunlu sabit-nokta testi; ikili boyut ve derleme süresi bütçesi (Nox-noxc ≤ 2× Zig-noxc süresi).
-- [ ] 6.3 Nox-noxc'nin `zig build test` korpusunun tamamını geçmesi (iki backend).
+- [x] 6.1 (v2.2.214) `scripts/bootstrap.sh`: stage0 (Zig'li noxc) → stage1 (stage0 ile derlenmiş Nox noxc) → stage2 (stage1 ile) → stage3; **stage2 ≡ stage3 bayt-bayt**.
+- [x] 6.2 (v2.2.214; CI `bootstrap-fixed-point`, ölçüm: LLVM 0,93×, QBE 0,90×) CI'da zorunlu sabit-nokta testi; ikili boyut ve derleme süresi bütçesi (Nox-noxc ≤ 2× Zig-noxc süresi).
+- [x] 6.3 (v2.2.214; `scripts/selfhost_corpus.sh`: `zig build test` ikili grupları `-Dnoxc-bin`/`NOXC_BIN` ile stage3, `cg_e2e` iki backend 692/692) Nox-noxc'nin `zig build test` korpusunun tamamını geçmesi (iki backend).
 - [ ] 6.4 Üretim varsayılanına geçiş kararı `[K]` (Zig tohumu bootstrap-only kalır).
 - [ ] 6.5 Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi.
 - [ ] 6.6 `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi; o güne dek derleyici `build.zig` ile kalır.
@@ -239,10 +239,11 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
 - [x] 7.0 (v2.2.211, envanter + kabul ölçütü: `project/zig-bagimlilik-envanteri-2026-12-08.md`) Zig bağımlılık envanterinin tamamlanması (derleme / test / dağıtım / kullanıcı zamanı) ve "Zig'siz" kabul ölçütünün yazılması.
 - [x] 7.1 (v2.2.211; imza yerine şimdilik SHA256 manifesti, kullanıcı kararı 2026-12-08) Runtime yapıtları sürüm sözleşmesi: hedef matrisi sürüm yayınına eklenir (SHA256 + imza); her nesneye `abi_layout` sürüm/hash damgası;
   `noxc` bağlamadan önce damgayı doğrular, uyumsuzsa açık hata (sessizce yanlış runtime bağlanmaz).
-- [ ] 7.2 `zig cc` kullanımının kaldırılması: Unix'te `clang`/`cc` tek resmi sürücü; çapraz derleme `clang -target` + sysroot ya da yalnız önceden
+- [x] 7.2 (v2.2.212–213) `zig cc` kullanımının kaldırılması: Unix'te `clang`/`cc` tek resmi sürücü; çapraz derleme `clang -target` + sysroot ya da yalnız önceden
   derlenmiş runtime + hedef bağlayıcı. `[K]` Windows ve çapraz hedefler için resmi araç zinciri (ör. LLVM-MinGW). **Karar (2026-12-08):** Unix `clang`/`cc`, Windows LLVM-MinGW, çapraz `clang -target` (+ sysroot); çapraz/wasm/freestanding libc/CRT bağlama girdileri pakete gömülür. Alt adımlar: **7.2a (v2.2.212, tamam)** yerel derleme `zig cc`siz; **7.2b (v2.2.213, tamam)** sysroot yapıtları (`lib/sysroot`, `scripts/gen_sysroots.py`) + masaüstü çapraz `clang`+`lld`; **7.2c (v2.2.213, tamam)** wasm + freestanding.
 - [ ] 7.3 Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
-  Zig tohumu yalnız arşiv yedeği. `[K]` `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir.
+  Zig tohumu yalnız arşiv yedeği. `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir — **kullanıcı onayladı (2026-12-08).**
+  Sıra kararı (2026-12-08): önce Aşama 6.1–6.3, sonra 7.3; selfhost hız/RSS fazı sonraya.
 - [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
   özgü Zig birim testleri runtime işinde kalır.
 - [ ] 7.5 CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
@@ -251,6 +252,22 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
 - [ ] 7.7 (Uzun vade, ayrı onay) Runtime'ın Nox'a taşınması (native-runtime readiness R4+) — tamamlanınca Zig "runtime build" işinden de düşer.
 
 **Sıra:** 7.0 → 7.1 + 7.2 (Aşama 6'dan bağımsız, hemen başlayabilir) → Aşama 6 sabit nokta → 7.3 → 7.4 + 7.5 → 7.6 → 7.7.
+
+## 9.6 Aşama 8 — Gömülü araç zinciri (selfhost sonrası)
+
+Kaynak karar: kullanıcı, 2026-12-08. **Hedef:** kullanıcı Nox dışında hiçbir şey kurmaz (`clang`/`lld`/`cc` yok); hız kaybı sıfır (LLVM `-O2` hattı
+aynen korunur). Rust modeli (LLVM derleyiciyle birlikte, `rust-lld`). Aşama 6–7'den bağımsızdır; selfhost bittikten sonra yapılır. Sysroot (7.2b/c,
+`lib/sysroot`) hazırdır. İstisnalar: iOS (Apple SDK dağıtılamaz → Xcode), Android (NDK), `build.nox` `c_source`/bindgen (gerçek C derleyicisi, isteğe bağlı `clang`).
+
+**Kural (şimdiden geçerli):** sürücüye eklenen her harici araç çağrısı ortak yardımcılardan geçer — Zig `llvmTool`/`crossCompile`/`crossLink`, Nox
+`llvm_tool`/`cross_compile`/`cross_link`. Yeni bir yerde doğrudan `"clang"`/`"ld"`/`"cc"` yazılmaz; Aşama 8'deki değişiklik tek noktada kalır.
+
+- [ ] 8.0 Ölçüm: Clang'sız `nox-llvm` (LLVM opt + kod üretimi x86-64/AArch64/RISC-V/WebAssembly + MC + lld ELF/COFF/Mach-O/wasm + `llvm-ar`) açılmış/sıkıştırılmış
+  boyut, ilk çalıştırma ve derleme süresi; `clang -O2` ile çıktı eşitliği (aynı LLVM sürümü). Hazır statik LLVM kaynağı seçimi (zig-bootstrap / LLVM sürümleri / kendi derlemesi).
+- [ ] 8.1 `nox-llvm` tek ikili: küçük C++ sürücü (`.ll` → nesne `-O2`, `.s` → nesne, bağlama tarifleri, arşiv); 5 ana makine için CI derlemesi + önbellek.
+- [ ] 8.2 Dağıtım `[K]`: ana pakete gömme ya da ilk kullanımda indirme (`noxc toolchain install`, SHA256 manifestli); `llvmTool` önce paketteki ikiliye bakar.
+- [ ] 8.3 QBE yolu `cc`siz: `.s` → `nox-llvm` MC; yerel (çapraz olmayan) derleme de paketteki sysroot ile.
+- [ ] 8.4 (Uzun vade, ayrı onay) QBE'ye yerel nesne üretici; Nox ile `nox-ld`/`nox-ar`; LLVM bağımlılığının QBE yolunda tamamen kalkması.
 
 ## 10. Performans/bellek bütçeleri (kapı ölçütleri)
 
@@ -292,5 +309,5 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
 | 5 Sürücü | 9 | 9 | **bitti (v2.2.185–v2.2.204; ayrıntı `project/selfhost-asama5-plani-2026-12-04.md`)** — sıradaki: runtime darboğazları + selfhost hız/RSS fazı, sonra Aşama 6 |
-| 7 Zig bağımsızlığı | 8 | 0 | açık — eklendi 2026-12-01 (kullanıcı kararı); 7.1/7.2 Aşama 6'dan bağımsız başlayabilir |
-| 6 Sabit nokta | 5 | 0 | açık |
+| 7 Zig bağımsızlığı | 8 | 3 | 7.0–7.2 bitti (v2.2.211–213); sıradaki 7.3 (onaylı) |
+| 6 Sabit nokta | 6 | 3 | 6.1–6.3 bitti (v2.2.214); 6.4–6.6 açık |

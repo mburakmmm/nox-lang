@@ -35,6 +35,8 @@ fn noxcPath(a: std.mem.Allocator) ![]const u8 {
 /// belge notu).
 fn noxcAbsPath(io: std.Io, a: std.mem.Allocator) ![]const u8 {
     const cwd = try std.process.currentPathAlloc(io, a);
+    // `NOXC_BIN` mutlak olabilir (ör. bootstrap stage3, `scripts/selfhost_corpus.sh`): `noxc_bin.abs` onu olduğu gibi bırakır.
+    if (std.fs.path.isAbsolute(try noxcPath(a))) return noxcPath(a);
     return std.fs.path.join(a, &.{ cwd, try noxcPath(a) });
 }
 

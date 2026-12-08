@@ -3,15 +3,17 @@
 # (`noxc-nightly build --codegen nox`) ile derleyip çalıştırır; çıkış kodu + stdout birebir olmalı ve Nox derlemesi Zig'e DÜŞMEMELİ.
 # CG_E2E_BACKEND=qbe|llvm iki backend'i ayrı koşar.
 # Zig'in reddettiği (kasıtlı `rejected_*`, harici `.o` gerektiren) fikstürler atlanır (ZIGFAIL). Kullanım: python3 scripts/cg_e2e.py [çıktı_dizini]
-import sys, subprocess, os, glob, re, tempfile
+import sys, subprocess, os, glob, re, tempfile, shutil, atexit
 from concurrent.futures import ThreadPoolExecutor
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 O=sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='cg_e2e_')
+# Çıktı dizini verilmediyse geçici dizin iş bitince silinir (her koşu ~1400 ikili bırakıyordu; 2026-12-08'de diski doldurdu).
+if len(sys.argv) <= 1: atexit.register(shutil.rmtree, O, True)
 os.makedirs(O, exist_ok=True)
 BK=os.environ.get('CG_E2E_BACKEND', '')  # boş: varsayılan (LLVM); 'qbe' / 'llvm'
 BA=['--backend', BK] if BK else []
-# CG_E2E_DRIVER=nox: Nox derlemesi bağımsız `noxc-nox build` ile (Aşama 5.1b, köprüsüz sürücü); varsayılan `noxc-nightly build --codegen nox`.
-NEWCMD=[R+'/zig-out/bin/noxc-nox','build'] if os.environ.get('CG_E2E_DRIVER','')=='nox' else [R+'/zig-out/bin/noxc-nightly','build','--codegen','nox']
+# CG_E2E_DRIVER=nox: Nox derlemesi bağımsız `noxc-nox build` ile (Aşama 5.1b, köprüsüz sürücü; CG_E2E_NOXC başka bir ikili, ör. bootstrap stage3); varsayılan `noxc-nightly build --codegen nox`.
+NEWCMD=[os.environ.get('CG_E2E_NOXC') or R+'/zig-out/bin/noxc-nox','build'] if os.environ.get('CG_E2E_DRIVER','')=='nox' else [R+'/zig-out/bin/noxc-nightly','build','--codegen','nox']
 files=sorted(glob.glob(R+'/tests/golden/codegen_cases/*.nox'))+sorted(glob.glob(R+'/tests/golden/ownership_cases/*.nox'))
 def run(exe, cwd):
     try:

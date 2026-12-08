@@ -18,7 +18,12 @@ const fixtures = [_]struct { name: []const u8, source: []const u8 }{
 };
 
 fn run(allocator: std.mem.Allocator, argv: []const []const u8) !?std.process.RunResult {
-    return std.process.run(allocator, std.testing.io, .{ .argv = argv, .stdout_limit = .limited(64 * 1024 * 1024) }) catch |err| {
+    // Aşama 6.3: `-Dnoxc-bin` Nox ile derlenmiş bir `noxc` verirse, onun IR'ı Zig ön yüzüyle yalnız parite kipinde bayt-birebir (Nox'a özgü iyileştirmeler
+    // kapalı; `cli_diff` ile aynı sözleşme). Zig `noxc` bu değişkeni yok sayar.
+    var env_map = try std.testing.environ.createMap(allocator);
+    defer env_map.deinit();
+    try env_map.put("NOX_CG_PARITY", "1");
+    return std.process.run(allocator, std.testing.io, .{ .argv = argv, .stdout_limit = .limited(64 * 1024 * 1024), .environ_map = &env_map }) catch |err| {
         if (err == error.FileNotFound) return null;
         return err;
     };
