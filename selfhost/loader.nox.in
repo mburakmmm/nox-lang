@@ -19,15 +19,17 @@ class LoadError(Exception):
 
 
 # --- dize ve dilim yardımcıları ---
+# 5.7 (v2.2.203): kaynak dilimi tek runtime kopyası (önceden bayt başına `list[int]` + `str_from_list`).
+extern def nox_str_from_addr(base: int, n: int) -> str from "zig-out/lib/noxrt.o" with_rt
+
+
 def sget(a: Ast, x: int, y: int) -> str:
-    bs: list[int] = []
     if x >= 0:
-        for i in range(y - x):
-            bs.append(at(a.src, x + i))
-    else:
-        b: int = -x - 1
-        for i in range(y):
-            bs.append(a.sb[b + i])
+        return nox_str_from_addr(a.src + x, y - x)
+    bs: list[int] = []
+    b: int = -x - 1
+    for i in range(y):
+        bs.append(a.sb[b + i])
     return nox.bytes.str_from_list(bs)
 
 

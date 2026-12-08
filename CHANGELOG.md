@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.203] - 2026-12-08
+
+### Değişti
+- Selfhost Aşama 5.7: `noxc-nox build` perf + bellek kapanışı. Büyük programda (noxc-nox'un kendisi) sürücünün tepe belleği 4,2 GB'tan 0,98 GB'a indi (Zig `noxc` 1,7 GB). Süre oranı 2,4×'ten 1,5×'e indi. IR tamponu ve yükleyici kaynak dilimleri artık bayt başına `list[int]` yerine tek runtime kopyasıyla metne çevriliyor (`nox_u8list_to_str`, `nox_str_from_addr`).
+
+### Eklendi
+- `scripts/cli_perf.py`: `noxc-nox` ↔ `noxc` uçtan uca ve sürücü-tek süre/RSS kapısı (≤ 2×) ve `NOX_RC_STATS` sızıntı denetimi.
+
 ## [2.2.202] - 2026-12-08
 
 ### Eklendi

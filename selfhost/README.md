@@ -68,4 +68,6 @@ CLI paritesi (5.5): `NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test` (yalnız 
 
 Derleme betiği (5.6): `buildscript.nox` elle yazılmıştır (Zig karşılığı yok, K1). Proje kökündeki `build.nox`u kısıtlı profilde derleyip ayrı süreçte çalıştırır, sürüm-1 grafik metnini doğrular ve yürütür: `--plan`, `-D`, `--prefix`, `-j`, bağımlılık betiği onayı (`build.nox.lock`). API: `stdlib/nox/build.nox`. Fikstürler: `tests/cli/buildnox/`.
 
+Perf + bellek (5.7): `python3 scripts/cli_perf.py` (ReleaseFast ikililer) `noxc-nox build`i `noxc build` ile karşılaştırır. Uçtan uca ve sürücü-tek (sahte araç zinciri) kiplerde süre/RSS ≤ 2× olmalı; ayrıca `NOX_RC_STATS` ile alloc == free denetlenir. Büyük tamponları metne çevirirken bayt başına `list[int]` kurmayın: `list[u8]` için `nox_u8list_to_str`, ham adres dilimi için `nox_str_from_addr` (selfhost içi extern'ler; `formatter.nox.in`, `loader.nox.in`).
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).

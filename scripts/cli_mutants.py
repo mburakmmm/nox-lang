@@ -399,6 +399,10 @@ MUTANTS = [
     ('bs-timeout-env', "buildscript.nox", 'compile.env_get("NOX_BUILD_SCRIPT_TIMEOUT_MS")', 'compile.env_get("NOX_BUILD_TIMEOUT_MS")'),
     ('bs-codegen-out', "buildscript.nox", '    dst: str = CACHE_DIR + "/gen/" + nd.fields[1]', '    dst: str = CACHE_DIR + "/gen/x" + nd.fields[1]'),
     ('bs-script-invoke', "buildscript.nox", '    for a in args:\n        if a.endswith(".nox"):\n            return False', '    for a in args:\n        if a.endswith(".no"):\n            return False'),
+    # 5.7 perf: tek-kopya metin dönüşümleri (IR tamponu, yükleyici kaynak dilimi).
+    ('pf-u8-text', "build.nox", '    return nox_u8list_to_str(xs)', '    return nox_u8list_to_str(xs)[0:len(xs) - 1]'),
+    ('pf-sget-len', "loader.nox", 'return nox_str_from_addr(a.src + x, y - x)', 'return nox_str_from_addr(a.src + x, y - x - 1)'),
+    ('pf-sget-base', "loader.nox", 'return nox_str_from_addr(a.src + x, y - x)', 'return nox_str_from_addr(a.src + x + 1, y - x)'),
 ]
 
 

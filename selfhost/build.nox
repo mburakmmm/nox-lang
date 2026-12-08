@@ -21,7 +21,7 @@ from compile import Env, UserModule
 from loader import Resolved, LoadError
 from buildopts import BuildOpts
 from qbe_target import TargetLookup, HostedTargetInfo
-from formatter import nox_u8list_extend_from_str
+from formatter import nox_u8list_extend_from_str, nox_u8list_to_str
 from nox.fs import FsError, FileMetadata
 from nox.process import Command, Output, ProcessError
 
@@ -87,11 +87,9 @@ def write_text(path: str, text: str) -> None:
 
 
 # IR baytları → bayt-tam `str` (QBE veri literalleri geçersiz UTF-8 içerebilir; `bytes.decode()` reddederdi).
+# 5.7 (v2.2.203): tek runtime kopyası (önceden bayt başına `list[int]` + `str_from_list`; IR'ın 8 katı geçici bellek).
 def u8_text(xs: list[u8]) -> str:
-    ys: list[int] = []
-    for i in range(len(xs)):
-        ys.append(int(xs[i]))
-    return nox.bytes.str_from_list(ys)
+    return nox_u8list_to_str(xs)
 
 
 def exists(p: str) -> bool:

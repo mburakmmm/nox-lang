@@ -1591,6 +1591,57 @@ pub export fn nox_u8list_extend_from_str(rt: ?*anyopaque, list: ?*anyopaque, s: 
     arc.nox_u8list_extend_from_bytes(rt, list, @intCast(@intFromPtr(p)), n);
 }
 
+/// Selfhost 5.7 (v2.2.203): `list[u8]` → BAYT-TAM `str` tek kopyada (gömülü NUL / geçersiz UTF-8 aynen korunur). `noxc-nox`un IR tamponunu (`codegen.cg_ir()`) metne
+/// çevirmesi için; önceki yol bayt başına `list[int]`e genişletip `nox_bytes_str_from_list_raw` çağırıyordu (IR boyutunun 8 katı geçici bellek + bayt başına döngü).
+pub export fn nox_u8list_to_str(rt: ?*anyopaque, list: ?*anyopaque) ?[*:0]u8 {
+    const b: [*]u8 = @ptrCast(list orelse return nox_str_from_bytes(rt, ""));
+    const len = abi_layout.listLen(b);
+    return nox_str_from_bytes(rt, abi_layout.listData(b)[0..len]);
+}
+
+/// Selfhost 5.7 (v2.2.203): `base` adresindeki `n` bayttan BAYT-TAM `str` (taban `int` olarak gelir; `nox_u8list_extend_from_bytes` ile aynı sözleşme). `noxc-nox`
+/// yükleyicisinin kaynak dilimi okuması (`loader.sget`) için: önceden bayt başına `list[int]` + `nox_bytes_str_from_list_raw` (iki ara tahsis) kullanılıyordu.
+pub export fn nox_str_from_addr(rt: ?*anyopaque, base: i64, n: i64) ?[*:0]u8 {
+    if (n <= 0 or base == 0) return nox_str_from_bytes(rt, "");
+    const p: [*]const u8 = @ptrFromInt(@as(usize, @intCast(base)));
+    return nox_str_from_bytes(rt, p[0..@intCast(n)]);
+}
+
+test "nox_str_from_addr slices raw memory byte-exact" {
+    const asap = @import("alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const raw = [_]u8{ 'x', 0, 0xfe, 'y', 'z' };
+    const s = nox_str_from_addr(rt, @intCast(@intFromPtr(&raw)), 4) orelse return error.AllocFailed;
+    defer nox_str_release(rt, s);
+    try std.testing.expectEqual(@as(u64, 4), strByteLen(s));
+    try std.testing.expectEqualSlices(u8, raw[0..4], s[0..4]);
+    const e = nox_str_from_addr(rt, @intCast(@intFromPtr(&raw)), 0) orelse return error.AllocFailed;
+    defer nox_str_release(rt, e);
+    try std.testing.expectEqual(@as(u64, 0), strByteLen(e));
+}
+
+test "nox_u8list_to_str copies bytes verbatim (embedded NUL, invalid UTF-8, grown buffer)" {
+    const asap = @import("alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const list = arc.nox_list_new(rt, 0, 1) orelse return error.AllocFailed;
+    defer arc.nox_list_free_payload(rt, list, 1);
+    const empty = nox_u8list_to_str(rt, list) orelse return error.AllocFailed;
+    try std.testing.expectEqual(@as(usize, 0), strByteLen(empty));
+    nox_str_release(rt, empty);
+    const raw = [_]u8{ 'a', 0, 0xff, 'z' };
+    arc.nox_u8list_extend_from_bytes(rt, list, @intCast(@intFromPtr(&raw)), raw.len);
+    var big: [5000]u8 = undefined;
+    for (&big, 0..) |*c, i| c.* = @intCast(i % 251);
+    arc.nox_u8list_extend_from_bytes(rt, list, @intCast(@intFromPtr(&big)), big.len);
+    const s = nox_u8list_to_str(rt, list) orelse return error.AllocFailed;
+    defer nox_str_release(rt, s);
+    try std.testing.expectEqual(@as(usize, raw.len + big.len), strByteLen(s));
+    try std.testing.expectEqualSlices(u8, &raw, s[0..raw.len]);
+    try std.testing.expectEqualSlices(u8, &big, s[raw.len .. raw.len + big.len]);
+}
+
 /// R2 (v2.2.62): lexer tek/çift tırnaklı dize gövdesi taraması. `start` konumundan başlayıp ilk KAÇIRILMAMIŞ `q` baytının dizinini döner; kaçış (`\`) sonraki baytı atlar; bulunamazsa `n` (veya taşma
 /// durumunda `n`ye indirgenmiş değer). Önceki Nox döngüsüyle (bayt başına `at()`) aynı anlam; uzun dizelerde bayt başına çağrı yerine vektörlü arama.
 pub export fn nox_scan_str_end(base: i64, start: i64, n: i64, q: i64) i64 {

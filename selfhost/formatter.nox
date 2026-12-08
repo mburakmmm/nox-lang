@@ -29,6 +29,8 @@ class Pr:
 # R2-F (v2.2.55): dize tek toplu kopya (önceden karakter başına `append(ord(s[i]))`). Tüm `w(pr, ...)` argümanları ASCII'dir (literaller ve `str(float)`), bu yüzden bayt dizisi birebir aynıdır;
 # ASCII dışı bir argüman artık kod noktası değil UTF-8 baytları yazar (doğru olan budur).
 extern def nox_u8list_extend_from_str(out: list[u8], s: str) -> None from "zig-out/lib/noxrt.o" with_rt
+# Selfhost 5.7 (v2.2.203): `list[u8]` → bayt-tam `str` tek kopyada (sürücünün IR tamponu için).
+extern def nox_u8list_to_str(xs: list[u8]) -> str from "zig-out/lib/noxrt.o" with_rt
 
 def w(pr: Pr, s: str) -> None:
     nox_u8list_extend_from_str(pr.out, s)
