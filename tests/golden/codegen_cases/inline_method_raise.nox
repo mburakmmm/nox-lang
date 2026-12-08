@@ -1,0 +1,82 @@
+# C8b (v2.2.210): sanal olmayan küçük metotlar ve hata yükseltebilen küçük işlevler satır içi açılır (try/finally/defer/arena dışında).
+# Açılan gövdeden yükselen hata çağıranın yayılımıyla aynı yoldan gider: aynı satır, yereller bırakılır, sızıntı yok.
+
+class Buf:
+    data: list[u8]
+    hits: int
+    name: str
+
+    def __init__(self, n: int, name: str) -> None:
+        d: list[u8] = []
+        for i in range(n):
+            d.append(u8(i))
+        self.data = d
+        self.hits = 0
+        self.name = name
+
+    def get(self, i: int) -> u8:
+        self.hits = self.hits + 1
+        return self.data[i]
+
+    def set(self, i: int, v: u8) -> None:
+        self.data[i] = v
+
+    def label(self, suffix: str) -> str:
+        return self.name + suffix
+
+    def checked(self, i: int) -> int:
+        if i < 0:
+            raise ValueError("negative")
+        return int(self.data[i]) * 2
+
+def pick(xs: list[int], i: int) -> int:
+    return xs[i] + 1
+
+def xor_all(b: Buf, n: int) -> int:
+    s: int = 0
+    i: int = 0
+    while i < n:
+        v: u8 = b.get(i)
+        b.set(i, v ^ u8(0x5A))
+        s = s + int(b.get(i))
+        i = i + 1
+    return s
+
+def oob(b: Buf, i: int) -> int:
+    tmp: list[int] = [1, 2, 3]
+    r: int = int(b.get(i))
+    return r + tmp[0]
+
+def neg(b: Buf, i: int) -> int:
+    t: str = b.label("!")
+    return b.checked(i) + len(t)
+
+def in_try(b: Buf, i: int) -> int:
+    try:
+        return int(b.get(i))
+    except IndexError:
+        return -1
+
+def lists(xs: list[int], i: int) -> int:
+    return pick(xs, i) * 10
+
+b: Buf = Buf(16, "buf")
+print("xor", xor_all(b, 16), b.hits)
+print("label", b.label("-x"))
+try:
+    print(oob(b, 99))
+except IndexError as e:
+    print("oob", e.message, e.line)
+try:
+    print(neg(b, -1))
+except ValueError as e:
+    print("neg", e.message, e.line)
+print("neg-ok", neg(b, 3))
+print("try", in_try(b, 2), in_try(b, 50))
+xs: list[int] = [5, 6, 7]
+print("pick", lists(xs, 1))
+try:
+    print(lists(xs, 9))
+except IndexError as e:
+    print("pick-oob", e.message, e.line)
+print("hits", b.hits)

@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.210] - 2026-12-08
+
+### Değişti
+- Nox kod üreteci: küçük metotlar (`buf.get(i)`, `buf.set(i, v)`) ve hata yükseltebilen küçük işlevler çağrı yerine satır içi açılıyor (QBE dahil); yerleşik hata kurulumları tek bir soğuk yardımcıya taşındı, LLVM küçük işlevleri artık kendisi de satır içine alıyor. `Buffer` üzerinden 10M bayt XOR: LLVM 14 → 3–5 ms, QBE 29 → 6–7 ms.
+- `noxc-nox` LLVM IR yazımında dize birleştirme ve karakter ayırma azaltıldı (çıktı aynı).
+
 ## [2.2.209] - 2026-12-08
 
 ### Değişti
