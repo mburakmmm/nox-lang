@@ -1,0 +1,320 @@
+struct Span
+  start_byte u64 = 0
+  end_byte u64 = 0
+  start_line u32 = 0
+  start_col u32 = 0
+  end_line u32 = 0
+  end_col u32 = 0
+union TypeExpr
+  simple str
+  generic Generic
+  func_type FuncTypeExpr
+  optional ptr(TypeExpr)
+  qualified slice(str)
+struct Generic
+  name str
+  args slice(TypeExpr)
+struct FuncTypeExpr
+  params slice(TypeExpr)
+  return_type ptr(TypeExpr)
+struct Param
+  name str
+  variadic bool = false
+  var_kw bool = false
+  kw_only bool = false
+  pos_only bool = false
+  type_expr TypeExpr
+  self_inferred bool = false
+  default opt(Expr) = null
+enum UnaryOp neg not_ invert
+enum BinaryOp add sub mul div floordiv mod pow eq ne lt le gt ge and_ or_ bit_and bit_or bit_xor shl shr in_ not_in
+struct Kwarg
+  name str
+  value ptr(Expr)
+struct Ternary
+  cond ptr(Expr)
+  then_expr ptr(Expr)
+  else_expr ptr(Expr)
+struct Slice
+  obj ptr(Expr)
+  lo opt(ptr(Expr))
+  hi opt(ptr(Expr))
+  step opt(ptr(Expr))
+struct CompForClause
+  var_name str
+  iterable Expr
+union CompClause
+  for_clause CompForClause
+  if_clause Expr
+struct Lambda
+  params slice(str)
+  body ptr(Expr)
+struct ListComp
+  elem ptr(Expr)
+  clauses slice(CompClause)
+  result_type opt(TypeExpr) = null
+  is_genexpr bool = false
+struct DictComp
+  key ptr(Expr)
+  value ptr(Expr)
+  clauses slice(CompClause)
+  result_type opt(TypeExpr) = null
+union Expr
+  int_lit i64
+  float_lit f64
+  bool_lit bool
+  string_lit str
+  none_lit void
+  identifier str
+  unary Unary
+  binary Binary
+  call Call
+  attribute Attribute
+  index Index
+  list_lit slice(Expr)
+  dict_lit slice(DictPair)
+  await_expr ptr(Expr)
+  spawn_expr ptr(Expr)
+  generic_construct GenericConstruct
+  ternary Ternary
+  kwarg Kwarg
+  slice Slice
+  lambda Lambda
+  tuple_lit slice(Expr)
+  list_comp ListComp
+  dict_comp DictComp
+  bytes_lit str
+struct Unary
+  op UnaryOp
+  operand ptr(Expr)
+struct Binary
+  op BinaryOp
+  left ptr(Expr)
+  right ptr(Expr)
+  is_form bool = false
+  fstring bool = false
+  opt_eq bool = false
+  spread bool = false
+struct Call
+  callee ptr(Expr)
+  args slice(Expr)
+  fstring bool = false
+  set_lit bool = false
+  eval_order opt(str) = null
+  raise_from bool = false
+  spread_lit bool = false
+struct Attribute
+  obj ptr(Expr)
+  attr str
+struct Index
+  obj ptr(Expr)
+  index ptr(Expr)
+struct GenericConstruct
+  name str
+  type_args slice(TypeExpr)
+  args slice(Expr)
+  resolved_class_name ptr(opt(str))
+struct DictPair
+  key Expr
+  value Expr
+struct ElifClause
+  cond Expr
+  body slice(Stmt)
+struct IfStmt
+  cond Expr
+  then_body slice(Stmt)
+  elif_clauses slice(ElifClause)
+  else_body opt(slice(Stmt))
+  is_assert bool = false
+  match_origin opt(ptr(MatchOrigin)) = null
+  is_else_tail bool = false
+struct MatchPatternArg
+  keyword opt(str) = null
+  bind opt(str) = null
+  sub opt(ptr(MatchCase)) = null
+  literal opt(Expr) = null
+struct MatchCase
+  path slice(str) = []
+  args slice(MatchPatternArg) = []
+  has_parens bool = false
+  wildcard bool = false
+  scalars slice(Expr) = []
+  capture opt(str) = null
+  guard opt(Expr) = null
+  prefix u64 = 0
+  line u32 = 0
+struct MatchOrigin
+  subject Expr
+  cases slice(MatchCase)
+struct WhileStmt
+  cond Expr
+  body slice(Stmt)
+  else_origin opt(ptr(LoopElseOrigin)) = null
+struct LoopElseOrigin
+  body slice(Stmt)
+  else_body slice(Stmt)
+struct TryElseOrigin
+  try_body slice(Stmt)
+  except_clauses slice(ExceptClause)
+  else_body slice(Stmt)
+  finally_body opt(slice(Stmt))
+struct ForHoist
+  name str
+  type_expr TypeExpr
+struct ForStmt
+  var_name str
+  iterable Expr
+  body slice(Stmt)
+  hoist opt(ForHoist) = null
+  is_async bool = false
+  else_origin opt(ptr(LoopElseOrigin)) = null
+struct Decorator
+  name str
+  args slice(Expr)
+  line u32 = 0
+struct FuncDef
+  name str
+  type_params slice(str) = []
+  params slice(Param)
+  return_type TypeExpr
+  ret_omitted bool = false
+  body slice(Stmt)
+  is_async bool = false
+  decorators slice(Decorator) = []
+  link_name opt(str) = null
+  nonlocals slice(str) = []
+  globals slice(str) = []
+  allow_await bool = false
+  line u32 = 0
+struct FieldDecl
+  name str
+  type_expr TypeExpr
+  line u32 = 0
+struct ConstDecl
+  name str
+  type_expr TypeExpr
+  value Expr
+  line u32 = 0
+  owner opt(str) = null
+  promoted bool = false
+struct EnumVariant
+  name str
+  tag i64
+  fields slice(FieldDecl) = []
+  has_parens bool = false
+  line u32 = 0
+struct ClassDef
+  name str
+  consts slice(ConstDecl) = []
+  doc opt(str) = null
+  base opt(str) = null
+  extra_bases slice(str) = []
+  base_args slice(TypeExpr) = []
+  mixins slice(str) = []
+  type_params slice(str) = []
+  methods slice(FuncDef)
+  fields slice(FieldDecl) = []
+  decorators slice(Decorator) = []
+  enum_variants slice(EnumVariant) = []
+struct ProtocolDef
+  name str
+  methods slice(FuncDef)
+struct ExternDef
+  name str
+  params slice(Param)
+  return_type TypeExpr
+  from_lib str
+  needs_rt bool = false
+  retains slice(str) = []
+  decorators slice(Decorator) = []
+struct VarDecl
+  name str
+  type_expr TypeExpr
+  value Expr
+  class_attr opt(ClassAttrRef) = null
+  is_match_temp bool = false
+  unpack_origin opt(ptr(UnpackOrigin)) = null
+  infer_assign bool = false
+struct UnpackTarget
+  expr opt(Expr) = null
+  star bool = false
+  nested opt(slice(UnpackTarget)) = null
+struct UnpackOrigin
+  targets slice(UnpackTarget)
+  rhs Expr
+  skip u32
+struct TypeAliasStmt
+  name str
+  target TypeExpr
+struct ClassAttrRef
+  class str
+  name str
+struct Assign
+  target Expr
+  value Expr
+  ann opt(TypeExpr) = null
+struct ExceptClause
+  class_name opt(str)
+  bind_name opt(str)
+  body slice(Stmt)
+  synth_bind bool = false
+  synth_class bool = false
+struct TryStmt
+  try_body slice(Stmt)
+  except_clauses slice(ExceptClause)
+  finally_body opt(slice(Stmt))
+  else_origin opt(ptr(TryElseOrigin)) = null
+struct LowLevelStmt
+  body slice(Stmt)
+struct WithStmt
+  ctx_expr Expr
+  binding opt(str)
+  body slice(Stmt)
+  is_async bool = false
+  uid u32 = 0
+struct DeferStmt
+  call Call
+struct ImportStmt
+  segments slice(str)
+  alias opt(str) = null
+struct FromImportName
+  name str
+  alias opt(str) = null
+struct FromImportStmt
+  segments slice(str)
+  names slice(FromImportName)
+union StmtKind
+  expr_stmt Expr
+  var_decl VarDecl
+  type_alias TypeAliasStmt
+  assign Assign
+  if_stmt IfStmt
+  while_stmt WhileStmt
+  for_stmt ForStmt
+  func_def FuncDef
+  class_def ClassDef
+  protocol_def ProtocolDef
+  extern_def ExternDef
+  return_stmt opt(Expr)
+  raise_stmt Expr
+  try_stmt TryStmt
+  lowlevel_stmt LowLevelStmt
+  import_stmt ImportStmt
+  from_import_stmt FromImportStmt
+  pass_stmt void
+  break_stmt void
+  continue_stmt void
+  del_stmt Expr
+  with_stmt WithStmt
+  defer_stmt DeferStmt
+struct Stmt
+  kind StmtKind
+  line u32 = 0
+  span Span = zero
+struct ModuleExports
+  module str
+  names slice(str)
+struct Module
+  body slice(Stmt)
+  expr_spans skip = zero
+  exports slice(ModuleExports) = []

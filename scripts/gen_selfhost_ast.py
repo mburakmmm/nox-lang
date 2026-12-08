@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
-"""noxc-nightly Aşama 2.A: `noxc ast --schema` (ast.zig'nin comptime yansıması) çıktısından `selfhost/ast_schema.nox` üretir.
+"""noxc-nightly Aşama 2.A: AST şemasından (`selfhost/ast_schema.txt`) `selfhost/ast_schema.nox` üretir.
+
+Aşama 7.4 (v2.2.218): Zig derleyicisi dondurulduğundan şemanın tek kaynağı `selfhost/ast_schema.txt`dir (ilk kez Zig `noxc ast --schema` ile alındı;
+AST'yi değiştiren iş bu dosyayı ve Nox ayrıştırıcısını birlikte günceller). Metin `AST_SCHEMA_TEXT` olarak da gömülür: Nox `noxc ast --schema` onu basar.
 
 Üretilenler (tek kaynaktan; elle çoğaltılmaz, `--check` precheck/CI'da): Nox AST'sinin düz-dizi (struct-of-arrays) şeması, tür/alan sabitleri, her tür için oluşturucu (`mk_*`) ve Zig'in `noxc ast --full` dökümünü
 BİREBİR üreten `d_*` yazıcıları (+ test için `nox_ast_*` C ABI'si). Temsil kuralları: project/selfhost-ast-tasarimi-2026-11.md §2.
 
-  Kullanım: scripts/gen_selfhost_ast.py            (selfhost/ast_schema.nox'u yazar; zig-out/bin/noxc gerekir)
+  Kullanım: scripts/gen_selfhost_ast.py            (selfhost/ast_schema.nox'u yazar)
             scripts/gen_selfhost_ast.py --check    (güncel değilse çıkış 1)
 """
 import os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NOXC = os.path.join(ROOT, "zig-out/bin/noxc")
+SCHEMA = os.path.join(ROOT, "selfhost/ast_schema.txt")
 OUT = os.path.join(ROOT, "selfhost/ast_schema.nox")
 NONE = -4611686018427387904  # isteğe bağlı dize/dilim "yok" işareti (`opt(str)`/`opt(slice)` ilk tamsayısı)
 
-HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: `noxc ast --schema` (compiler/parser/ast.zig'nin yansıması) → scripts/gen_selfhost_ast.py.
+HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/ast_schema.txt (AST şeması) → scripts/gen_selfhost_ast.py.
 # Yeniden üretmek için: scripts/gen_selfhost_ast.py   (güncel mi: --check)
 """
 
 
 def load_schema():
-    text = subprocess.run([NOXC, "ast", "--schema"], capture_output=True, text=True, check=True).stdout
+    text = open(SCHEMA, encoding="utf-8").read()
     types = {}  # ad -> {"kind", "fields": [(ad, tür, varsayılan)], "names": [...]}
     cur = None
     for line in text.splitlines():
@@ -581,11 +584,10 @@ def nox_ast_out_buffer() -> int:
 
 
 def main():
-    if not os.path.exists(NOXC):
-        print("gen_selfhost_ast: zig-out/bin/noxc yok (önce `zig build`)", file=sys.stderr)
-        return 2
     types = load_schema()
-    text = Gen(types).gen()
+    raw = open(SCHEMA, encoding="utf-8").read()
+    lit = raw.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    text = Gen(types).gen() + '\n# `noxc ast --schema` (Aşama 7.4): şema metni, selfhost/ast_schema.txt ile aynı.\nAST_SCHEMA_TEXT: str = "' + lit + '"\n\n\ndef ast_schema_text() -> str:\n    return AST_SCHEMA_TEXT\n'
     if "--check" in sys.argv:
         cur = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
         if cur != text:

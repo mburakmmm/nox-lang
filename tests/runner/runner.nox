@@ -1,0 +1,435 @@
+# Aşama 7.4: Nox test koşucusu — Zig test koşucularının (`tests/golden/*.zig`, `tests/cli/*.zig`) yerini alır.
+# Test girdileri veri dosyalarıdır; koşucu her durumu verilen `noxc` ikilisine karşı çalıştırır.
+#
+# Kullanım (depo kökünden):
+#   noxc run tests/runner/runner.nox -- [--noxc <yol>] [--suite a,b] [-j N] [--filter <alt-dizgi>] [--fast] [--update] [--list] [-v]
+#   --noxc     sınanan derleyici (varsayılan: $NOXC, yoksa PATH'teki `noxc`)
+#   --suite    yalnız bu paketler (`tests/suites/<ad>.suite`); varsayılan: hepsi
+#   --fast     `!slow` işaretli durumlar atlanır (NOX_TEST_FAST=1 ile aynı)
+#   --update   beklenen dosyaları gerçek çıktıyla yeniden yazar (yalnız bilinçli davranış değişikliğinde)
+#
+# Paket dosyası biçimi (satır satır; `#` yorum):
+#   @mode check|run          kip (aşağıda)
+#   @flags <bayrak...>       sonraki durumlara eklenen `noxc` bayrakları (boş: bayrak yok)
+#   @backends qbe llvm       `run` kipinde her durum her backend'de ayrı koşar (boş: noxc varsayılanı)
+#   @timeout <ms>            durum başına süre sınırı (varsayılan 120000)
+#   @cmd <alt komut...>      `out` kipinin noxc alt komutu ve bayrakları
+#   @suffix <uzantı>         `out` kipinin beklenen dosya uzantısı (varsayılan `.expected`)
+#   <yol.nox> [!slow] [!skip-windows] [!exception] [!exception-stderr]
+# Kipler:
+#   fmt    `noxc fmt --stdout <yol>` → `<taban>.fmt.expected` ile aynı; ayrıca beklenen dosyanın kendisi biçimlenince değişmez (idempotent).
+#   out    `noxc <@cmd> <yol>` (ör. `@cmd ast --ownership`) → çıkış 0 ve stdout `<taban><@suffix>` ile aynı (varsayılan `.expected`).
+#   check  `noxc check <bayraklar> <yol>` → "OK" ya da "ERROR <Kod>: <ileti>"; `<taban>.expected` ile karşılaştırılır.
+#   run    `noxc run <bayraklar> <yol>` (çalışma dizini: depo kökü, Zig koşucularıyla aynı) → stdout `<taban>.expected` ile aynı olmalı;
+#          varsayılan: çıkış 0 ve boş stderr (sızıntı denetimi); `!exception`: çıkış ≠ 0; `!exception-stderr`: ek olarak stderr
+#          `<taban>.stderr.expected` ile aynı.
+import nox.os
+import nox.fs
+import nox.process
+from nox.process import Command, Child, Output
+
+
+class Case:
+    suite: str
+    mode: str
+    path: str
+    flags: list[str]
+    backend: str
+    expect: str
+    slow: bool
+    skip_windows: bool
+    timeout_ms: int
+    expected: str
+    cmd: list[str]
+    suffix: str
+
+    def __init__(self, suite: str, mode: str, path: str) -> None:
+        self.suite = suite
+        self.mode = mode
+        self.path = path
+        self.flags = []
+        self.backend = ""
+        self.expect = "ok"
+        self.slow = False
+        self.skip_windows = False
+        self.timeout_ms = 120000
+        self.expected = ""
+        self.cmd = []
+        self.suffix = ".expected"
+
+    def label(self) -> str:
+        if self.backend != "":
+            return self.suite + ":" + self.path + " [" + self.backend + "]"
+        return self.suite + ":" + self.path
+
+
+class Opts:
+    noxc: str
+    suites: list[str]
+    jobs: int
+    filter: str
+    fast: bool
+    update: bool
+    list_only: bool
+    verbose: bool
+
+    def __init__(self) -> None:
+        self.noxc = ""
+        self.suites = []
+        self.jobs = 8
+        self.filter = ""
+        self.fast = False
+        self.update = False
+        self.list_only = False
+        self.verbose = False
+
+
+def die(msg: str) -> None:
+    nox.os.write_stderr("runner: " + msg + "\n")
+    nox.os.exit(2)
+
+
+def env_or(name: str, default: str) -> str:
+    env: dict[str, str] = nox.os.environ()
+    if name in env:
+        return env[name]
+    return default
+
+
+def is_windows() -> bool:
+    return env_or("OS", "") == "Windows_NT"
+
+
+def parse_args() -> Opts:
+    o: Opts = Opts()
+    o.noxc = env_or("NOXC", "noxc")
+    o.fast = env_or("NOX_TEST_FAST", "") != ""
+    n: int = nox.os.arg_count()
+    i: int = 1
+    while i < n:
+        a: str = nox.os.arg(i)
+        if a == "--noxc" or a == "--suite" or a == "-j" or a == "--filter":
+            if i + 1 >= n:
+                die(a + " expects a value")
+            v: str = nox.os.arg(i + 1)
+            i += 1
+            if a == "--noxc":
+                o.noxc = v
+            elif a == "--suite":
+                o.suites = v.split(",")
+            elif a == "--filter":
+                o.filter = v
+            else:
+                o.jobs = int(v)
+                if o.jobs < 1:
+                    die("-j expects a positive number")
+        elif a == "--fast":
+            o.fast = True
+        elif a == "--update":
+            o.update = True
+        elif a == "--list":
+            o.list_only = True
+        elif a == "-v":
+            o.verbose = True
+        else:
+            die("unknown argument: " + a)
+        i += 1
+    return o
+
+
+def words(s: str) -> list[str]:
+    out: list[str] = []
+    for w in s.split(" "):
+        if w != "":
+            out.append(w)
+    return out
+
+
+def load_suite(name: str, out: list[Case]) -> None:
+    path: str = "tests/suites/" + name + ".suite"
+    if not nox.fs.is_file(path):
+        die("no such suite: " + path)
+    mode: str = ""
+    flags: list[str] = []
+    backends: list[str] = [""]
+    timeout_ms: int = 120000
+    cmd_words: list[str] = []
+    suffix: str = ".expected"
+    ln: int = 0
+    for raw in nox.fs.read_to_string(path).split("\n"):
+        ln += 1
+        line: str = raw.strip()
+        if line == "" or line.startswith("#"):
+            continue
+        ws: list[str] = words(line)
+        if ws[0] == "@mode":
+            if len(ws) != 2 or (ws[1] != "check" and ws[1] != "run" and ws[1] != "fmt" and ws[1] != "out"):
+                die(path + ":" + str(ln) + ": @mode expects check, run, fmt or out")
+            mode = ws[1]
+        elif ws[0] == "@flags":
+            flags = ws[1:]
+        elif ws[0] == "@backends":
+            backends = ws[1:]
+            if len(backends) == 0:
+                backends = [""]
+        elif ws[0] == "@cmd":
+            cmd_words = ws[1:]
+        elif ws[0] == "@suffix":
+            suffix = ws[1]
+        elif ws[0] == "@timeout":
+            timeout_ms = int(ws[1])
+        elif ws[0].startswith("@"):
+            die(path + ":" + str(ln) + ": unknown directive " + ws[0])
+        else:
+            if mode == "":
+                die(path + ":" + str(ln) + ": case before @mode")
+            bks: list[str] = backends
+            if mode != "run":
+                bks = [""]
+            if mode == "fmt":
+                fexp: str = base_of(ws[0]) + ".fmt.expected"
+                again: Case = Case(name, mode, fexp)
+                again.expected = fexp
+                again.flags = flags
+                out.append(again)
+            for bk in bks:
+                c: Case = Case(name, mode, ws[0])
+                c.flags = flags
+                c.backend = bk
+                c.timeout_ms = timeout_ms
+                c.cmd = cmd_words
+                c.suffix = suffix
+                for opt in ws[1:]:
+                    if opt == "!slow":
+                        c.slow = True
+                    elif opt == "!skip-windows":
+                        c.skip_windows = True
+                    elif opt == "!exception":
+                        c.expect = "exception"
+                    elif opt == "!exception-stderr":
+                        c.expect = "exception-stderr"
+                    else:
+                        die(path + ":" + str(ln) + ": unknown option " + opt)
+                out.append(c)
+
+
+def all_suites() -> list[str]:
+    names: list[str] = []
+    for f in nox.fs.read_dir("tests/suites"):
+        if f.endswith(".suite"):
+            names.append(f[0:len(f) - 6])
+    names.sort()
+    return names
+
+
+def base_of(path: str) -> str:
+    if path.endswith(".nox"):
+        return path[0:len(path) - 4]
+    return path
+
+
+def dir_of(path: str) -> str:
+    k: int = path.rfind("/")
+    if k < 0:
+        return "."
+    return path[0:k]
+
+
+def file_of(path: str) -> str:
+    return path[path.rfind("/") + 1:]
+
+
+def command_for(c: Case, o: Opts, root: str) -> Command:
+    cmd: Command = Command(o.noxc)
+    if c.mode == "out":
+        cmd.arg_list(c.cmd)
+    else:
+        cmd.arg(c.mode)
+    if c.mode == "fmt":
+        cmd.arg("--stdout")
+    if c.backend != "":
+        cmd.arg("--backend")
+        cmd.arg(c.backend)
+    cmd.arg_list(c.flags)
+    cmd.arg(c.path)
+    cmd.set_cwd(root)
+    cmd.set_timeout(c.timeout_ms)
+    return cmd
+
+
+# `noxc check` tanısını Zig golden biçimine çevirir: `type error (Kod): ileti` → `ERROR Kod: ileti`.
+def check_text(r: Output) -> str:
+    if r.status == 0:
+        return "OK\n"
+    all_out: str = r.stdout + r.stderr
+    k: int = all_out.find("type error (")
+    if k < 0:
+        return "RAW (exit " + str(r.status) + ")\n" + all_out
+    rest: str = all_out[k + 12:]
+    close: int = rest.find("): ")
+    if close < 0:
+        return "RAW (exit " + str(r.status) + ")\n" + all_out
+    msg: str = rest[close + 3:]
+    nl: int = msg.find("\n")
+    if nl >= 0:
+        msg = msg[0:nl]
+    return "ERROR " + rest[0:close] + ": " + msg + "\n"
+
+
+def trim_end(s: str) -> str:
+    return s.rstrip()
+
+
+def read_or_empty(path: str) -> str:
+    if nox.fs.is_file(path):
+        return nox.fs.read_to_string(path)
+    return ""
+
+
+def first_diff(want: str, got: str) -> str:
+    wl: list[str] = want.split("\n")
+    gl: list[str] = got.split("\n")
+    n: int = len(wl)
+    if len(gl) > n:
+        n = len(gl)
+    for i in range(n):
+        w: str = "<eof>"
+        g: str = "<eof>"
+        if i < len(wl):
+            w = wl[i]
+        if i < len(gl):
+            g = gl[i]
+        if w != g:
+            return "line " + str(i + 1) + ":\n    want: " + w[0:300] + "\n    got:  " + g[0:300]
+    return "(whitespace only)"
+
+
+# Bir durumun sonucunu değerlendirir; boş dizgi = geçti, değilse hata açıklaması.
+def judge(c: Case, r: Output, o: Opts) -> str:
+    base: str = base_of(c.path)
+    if c.mode == "fmt":
+        fexp: str = c.expected
+        if fexp == "":
+            fexp = base + ".fmt.expected"
+        if r.status != 0:
+            return "fmt failed (exit " + str(r.status) + ")\n" + r.stderr[0:2000]
+        if o.update and c.expected == "":
+            nox.fs.write_string(fexp, r.stdout)
+            return ""
+        fwant: str = read_or_empty(fexp)
+        if fwant != r.stdout:
+            what: str = "fmt output differs, "
+            if c.expected != "":
+                what = "fmt is not idempotent, "
+            return what + first_diff(fwant, r.stdout)
+        return ""
+    if c.mode == "out":
+        if r.status != 0:
+            return "exit " + str(r.status) + " (expected 0)\nstderr: " + r.stderr[0:2000]
+        opath: str = base + c.suffix
+        if o.update:
+            nox.fs.write_string(opath, r.stdout)
+            return ""
+        owant: str = read_or_empty(opath)
+        if owant != r.stdout:
+            return "output differs, " + first_diff(owant, r.stdout)
+        return ""
+    if c.mode == "check":
+        got: str = check_text(r)
+        exp_path: str = base + ".expected"
+        if o.update:
+            nox.fs.write_string(exp_path, got)
+            return ""
+        want: str = read_or_empty(exp_path)
+        if trim_end(want) != trim_end(got):
+            return "check output differs, " + first_diff(trim_end(want), trim_end(got))
+        return ""
+    if r.status == -1 or (r.status != 0 and r.stderr.find("timed out") >= 0):
+        return "timed out or killed (exit " + str(r.status) + ")\n" + r.stderr[0:2000]
+    if c.expect == "ok":
+        if r.status != 0:
+            return "exit " + str(r.status) + " (expected 0)\nstderr: " + r.stderr[0:2000]
+        if r.stderr != "" and not o.update:
+            return "unexpected stderr (possible leak):\n" + r.stderr[0:2000]
+    else:
+        if r.status == 0:
+            return "exit 0 (expected an uncaught exception)"
+    out_path: str = base + ".expected"
+    err_path: str = base + ".stderr.expected"
+    if o.update:
+        nox.fs.write_string(out_path, r.stdout)
+        if c.expect == "exception-stderr":
+            nox.fs.write_string(err_path, r.stderr)
+        return ""
+    want_out: str = read_or_empty(out_path)
+    if want_out != r.stdout:
+        return "stdout differs, " + first_diff(want_out, r.stdout)
+    if c.expect == "exception-stderr":
+        want_err: str = read_or_empty(err_path)
+        if want_err != r.stderr:
+            return "stderr differs, " + first_diff(want_err, r.stderr)
+    return ""
+
+
+class Running:
+    case: Case
+    child: Child
+
+    def __init__(self, case: Case, child: Child) -> None:
+        self.case = case
+        self.child = child
+
+
+def finish(rn: Running, o: Opts, fails: list[str]) -> None:
+    r: Output = rn.child.wait()
+    why: str = judge(rn.case, r, o)
+    if why != "":
+        fails.append("FAIL " + rn.case.label() + ": " + why)
+        nox.os.write_stdout("FAIL " + rn.case.label() + "\n  " + why + "\n")
+    elif o.verbose:
+        nox.os.write_stdout("ok   " + rn.case.label() + "\n")
+
+
+def main_runner() -> None:
+    o: Opts = parse_args()
+    if not nox.fs.is_dir("tests/suites"):
+        die("run from the repository root (tests/suites not found)")
+    root: str = nox.os.current_dir()
+    names: list[str] = o.suites
+    if len(names) == 0:
+        names = all_suites()
+    cases: list[Case] = []
+    for nm in names:
+        load_suite(nm, cases)
+    todo: list[Case] = []
+    skipped: int = 0
+    win: bool = is_windows()
+    for c in cases:
+        if o.filter != "" and c.path.find(o.filter) < 0:
+            continue
+        if (c.slow and o.fast) or (c.skip_windows and win):
+            skipped += 1
+            continue
+        todo.append(c)
+    if o.list_only:
+        for c in todo:
+            nox.os.write_stdout(c.label() + "\n")
+        return
+    fails: list[str] = []
+    running: list[Running] = []
+    for c in todo:
+        if len(running) >= o.jobs:
+            finish(running[0], o, fails)
+            running = running[1:]
+        running.append(Running(c, command_for(c, o, root).start()))
+    for rn in running:
+        finish(rn, o, fails)
+    verdict: str = "PASS"
+    if len(fails) > 0:
+        verdict = "FAIL"
+    nox.os.write_stdout("VERDICT: " + verdict + " (" + str(len(todo)) + " cases, " + str(len(fails)) + " failed, " + str(skipped) + " skipped; suites: " + ",".join(names) + ")\n")
+    if len(fails) > 0:
+        nox.os.exit(1)
+
+
+main_runner()

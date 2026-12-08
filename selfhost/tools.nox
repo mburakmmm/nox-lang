@@ -13,8 +13,13 @@ import loader
 import codegen
 import formatter
 import buildcmd
+import lexer
+import syntax_report
+import ast_schema
+from lexer import Lx
+from ast_schema import Ast
 from compile import Env, UserModule
-from loader import Resolved
+from loader import Resolved, LoadError
 from buildopts import BuildOpts
 from buildcmd import RunSlot, Parts
 from clio import BuildAbort
@@ -83,6 +88,187 @@ def cmd_fmt(args: list[str]) -> None:
         nox.os.write_stdout(text)
         return
     buildcmd.write_text(path, text)
+
+
+# ---- tokens / ast (Aşama 7.4: Zig `cmdTokens` / `cmdAst` karşılığı; golden koşucusu bunları kullanır) ----
+# Zig `writeEscaped`: `"`, `\\`, `\n`, `\r`, `\t` ve <0x20 / 0x7f baytları `\u00xx`; diğer baytlar olduğu gibi.
+def escaped(src: list[u8], start: int, end: int) -> str:
+    out: list[u8] = []
+    out.append(u8(34))
+    hexd: str = "0123456789abcdef"
+    for i in range(start, end):
+        c: int = int(src[i])
+        if c == 34:
+            out.append(u8(92))
+            out.append(u8(34))
+        elif c == 92:
+            out.append(u8(92))
+            out.append(u8(92))
+        elif c == 10:
+            out.append(u8(92))
+            out.append(u8(110))
+        elif c == 13:
+            out.append(u8(92))
+            out.append(u8(114))
+        elif c == 9:
+            out.append(u8(92))
+            out.append(u8(116))
+        elif c < 32 or c == 127:
+            for ch in "\\u00":
+                out.append(u8(ord(ch)))
+            out.append(u8(ord(hexd[c // 16])))
+            out.append(u8(ord(hexd[c % 16])))
+        else:
+            out.append(u8(c))
+    out.append(u8(34))
+    return buildcmd.u8_text(out)
+
+
+def lex_error_name(code: int) -> str:
+    if code >= 1 and code <= 4:
+        return LEX_NAMES[code - 1]
+    return "OutOfMemory"
+
+
+def cmd_tokens(args: list[str]) -> None:
+    json: bool = False
+    with_trivia: bool = False
+    path: str = ""
+    has_path: bool = False
+    for arg in args:
+        if arg == "--json":
+            json = True
+        elif arg == "--trivia":
+            with_trivia = True
+        else:
+            path = arg
+            has_path = True
+    if not has_path:
+        clio.eprint("usage: noxc tokens [--json] [--trivia] <file.nox>\n")
+        nox.os.exit(1)
+    src: list[u8] = []
+    try:
+        src = loader.read_source(path)
+    except LoadError:
+        clio.eprint("tokens: cannot read " + path + "\n")
+        nox.os.exit(1)
+    lx: Lx = Lx(loader.buf_addr(src), len(src), with_trivia)
+    code: int = lexer.lex(lx)
+    o: list[str] = []
+    if code != 0:
+        nm: str = lex_error_name(code)
+        if json:
+            if with_trivia:
+                o.append("{\"error\":\"" + nm + "\"}\n")
+            else:
+                o.append("{\"error\":\"" + nm + "\",\"line\":" + str(lx.err_line) + ",\"col\":" + str(lx.err_col) + ",\"start\":" + str(lx.err_byte) + ",\"end\":" + str(lx.err_byte + 1) + "}\n")
+        elif with_trivia:
+            o.append("ERROR " + nm + "\n")
+        else:
+            o.append("ERROR " + nm + " " + str(lx.err_line) + ":" + str(lx.err_col) + " " + str(lx.err_byte) + "-" + str(lx.err_byte + 1) + "\n")
+        nox.os.write_stdout("".join(o))
+        nox.os.exit(1)
+    tk: list[int] = lx.out
+    if json:
+        o.append("{\"tokens\":[")
+    for i in range(len(tk) // 5):
+        k: int = tk[i * 5]
+        ln: int = tk[i * 5 + 1]
+        col: int = tk[i * 5 + 2]
+        sb: int = tk[i * 5 + 3]
+        eb: int = tk[i * 5 + 4]
+        if json:
+            if i != 0:
+                o.append(",")
+            o.append("{\"kind\":\"" + syntax_report.token_kind_name(k) + "\",\"lexeme\":" + escaped(src, sb, eb) + ",\"line\":" + str(ln) + ",\"col\":" + str(col) + ",\"start\":" + str(sb) + ",\"end\":" + str(eb) + "}")
+        else:
+            o.append(str(ln) + ":" + str(col) + " " + syntax_report.token_kind_name(k) + " " + str(sb) + "-" + str(eb) + " " + escaped(src, sb, eb) + "\n")
+    if json:
+        o.append("]")
+    if with_trivia:
+        tv: list[int] = lx.trivia
+        if json:
+            o.append(",\"trivia\":[")
+        for j in range(len(tv) // 5):
+            kind: str = "blank_line"
+            if tv[j * 5] == 0:
+                kind = "comment"
+            trailing: str = "false"
+            if tv[j * 5 + 2] != 0:
+                trailing = "true"
+            text: str = escaped(src, tv[j * 5 + 3], tv[j * 5 + 4])
+            if json:
+                if j != 0:
+                    o.append(",")
+                o.append("{\"kind\":\"" + kind + "\",\"line\":" + str(tv[j * 5 + 1]) + ",\"trailing\":" + trailing + ",\"text\":" + text + "}")
+            else:
+                o.append("TRIVIA " + kind + " line " + str(tv[j * 5 + 1]) + " trailing " + trailing + " " + text + "\n")
+        if json:
+            o.append("]")
+    if json:
+        o.append("}\n")
+    nox.os.write_stdout("".join(o))
+
+
+# `noxc ast [--full] [--resolved] [--schema] [--ownership] <dosya>`: Zig `cmdAst` + Nox'a özgü `--ownership` (tip denetimi + yalnız kullanıcı deyimlerinin
+# sahiplik raporu; `tests/golden/ownership_cases`). Kısa döküm yalnız ayrıştırır (tip denetimi yok).
+def cmd_ast(env: Env, args: list[str]) -> None:
+    full: bool = False
+    schema: bool = False
+    resolved: bool = False
+    ownership: bool = False
+    path: str = ""
+    has_path: bool = False
+    for arg in args:
+        if arg == "--full":
+            full = True
+        elif arg == "--schema":
+            schema = True
+        elif arg == "--resolved":
+            resolved = True
+        elif arg == "--ownership":
+            ownership = True
+        else:
+            path = arg
+            has_path = True
+    if schema:
+        nox.os.write_stdout(ast_schema.ast_schema_text())
+        return
+    if not has_path:
+        clio.eprint("usage: noxc ast [--full] [--resolved] <file.nox>\n")
+        nox.os.exit(1)
+    src: list[u8] = []
+    try:
+        src = loader.read_source(path)
+    except LoadError:
+        clio.eprint("ast: cannot read " + path + "\n")
+        nox.os.exit(1)
+    um: UserModule = compile.parse_user(src, path)
+    bs: int = um.body_start
+    bl: int = um.body_len
+    es: int = 0
+    el: int = 0
+    if resolved or ownership:
+        rs: Resolved = compile.resolve_imports_for_build(env, um, path)
+        bs = rs.body_start
+        bl = rs.body_len
+        es = rs.exp_start
+        el = rs.exp_len
+        if ownership:
+            o: BuildOpts = buildopts.parse_build_opts([path])
+            compile.type_check_or_exit(env, um, rs, o)
+            nox.os.write_stdout(codegen.cg_ownership_text(um.ast, bs, bl, um.body_len))
+            return
+    if full:
+        a: Ast = um.ast
+        a.o = []
+        ast_schema.dump_module(a, bs, bl, es, el)
+        out: list[u8] = []
+        for b in a.o:
+            out.append(u8(b))
+        nox.os.write_stdout(buildcmd.u8_text(out))
+        return
+    nox.os.write_stdout(codegen.cg_ast_text(um.ast, bs, bl))
 
 
 # ---- init ----

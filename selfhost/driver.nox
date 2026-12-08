@@ -416,7 +416,15 @@ def run_cli() -> None:
         uenv.progress_live = detect_live_progress()
         upgrade.cmd_upgrade(uenv, rest)
         return
-    if sub == "bindgen" or sub == "tokens" or sub == "ast":
+    if sub == "tokens":
+        tools.cmd_tokens(rest)
+        return
+    if sub == "ast":
+        aenv: Env = Env()
+        aenv.deny_capabilities = cli.deny_capabilities
+        tools.cmd_ast(aenv, rest)
+        return
+    if sub == "bindgen":
         print_err(cli, "noxc-nox: '" + sub + "' is not part of noxc-nox (use the stable noxc)\n")
         nox.os.exit(1)
     # Aşama 5.5: `subcommand_of`un döndürdüğü her ad yukarıda karşılanır (5.0–5.3 dilimleri tamam); buraya düşüş yoktur.

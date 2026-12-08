@@ -58,10 +58,19 @@ version --vfs-dir /x --build-info
 @nox-only rc=0 err~"noxc 2." :: --frontend nox version
 @nox-only rc=0 err~"noxc 2." :: --checker=nox version
 @nox-only rc=0 err~"Subcommands:" :: --codegen nox --checker nox help
-# K3/K5: bindgen ve geliştirme dökümleri noxc-nox'ta yok.
+# K3: bindgen noxc-nox'ta henüz yok (7.6). Aşama 7.4: `tokens` / `ast` dökümleri Nox'ta (Zig ile birebir).
 @nox-only rc=1 err~"'bindgen' is not part of noxc-nox" :: bindgen x.h
-@nox-only rc=1 err~"'tokens' is not part of noxc-nox" :: tokens x.nox
-@nox-only rc=1 err~"'ast' is not part of noxc-nox" :: ast x.nox
+tokens tests/golden/frontend_bytes_literals/ok1.nox
+tokens --json --trivia tests/golden/fmt_cases/kitchen_sink.nox
+tokens tests/golden/cases/var_arith.nox --trivia
+tokens
+tokens nosuch.nox
+ast tests/golden/cases/async_spawn_await_channel.nox
+ast --full tests/golden/codegen_cases/bytes_type.nox
+ast --resolved tests/golden/codegen_cases/fibonacci.nox
+ast --schema
+ast
+ast nosuch.nox
 
 # stderr terminal iken renkli hata yolu (`printErr`); `NO_COLOR` kapatır, yardım ekranı her zaman renksiz.
 @pty --deny-capability

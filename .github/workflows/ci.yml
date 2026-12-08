@@ -927,7 +927,7 @@ jobs:
   bootstrap-fixed-point:
     name: Selfhost sabit noktası (LLVM + QBE)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-zig
@@ -939,6 +939,9 @@ jobs:
       # ve 6.2 derleme süresi bütçesini (Nox noxc ≤ 2× Zig noxc) denetler.
       - name: Sabit nokta (LLVM, yayımlanmış tohum)
         run: python3 scripts/bootstrap.py --backend llvm --seed release
+      # Aşama 7.4: golden paketleri (tests/suites/*.suite) Nox koşucusuyla, yayımlanacak derleyiciye (stage3) karşı.
+      - name: Nox test paketleri (stage3 noxc)
+        run: NOXC=zig-out/bootstrap/llvm/stage3/bin/noxc sh scripts/nox_test.sh -j 8
       - name: Sabit nokta (QBE, Zig tohumu + bütçe)
         run: python3 scripts/bootstrap.py --backend qbe --seed zig
 

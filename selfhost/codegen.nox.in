@@ -13,7 +13,7 @@ from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_by
 from types import sym_intern_list
 from typecheck import Ck, Map2, ck_current, ty_str, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
-from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, float_from_bits
+from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, nox_u8list_to_str, float_from_bits
 from nox.strings import nox_str_byte_at, nox_str_byte_len
 
 # QBE tipleri (`abi.QbeType` alt kümesi): yok / w / l / d.
@@ -25314,7 +25314,12 @@ def ad_expr(cg: Cg, o: list[str], e: int) -> None:
     elif tag == {{T:Expr.string_lit}}:
         o.append("(string_lit \"" + ast_name(cg, e, 1) + "\")")
     elif tag == {{T:Expr.bytes_lit}}:
-        o.append("(bytes_lit \"" + ast_name(cg, e, 1) + "\")")
+        # Zig `ast_dump`: bytes değeri ham baytlarla yazılır (geçersiz UTF-8 dahil); sembol tablosu kodlama çözdüğünden doğrudan kaynak baytları okunur.
+        braw: list[u8] = []
+        bref: int = pk(cg.a.n[e + 1], cg.a.n[e + 2])
+        for bi in range(sref_len(bref)):
+            braw.append(u8(sref_byte(cg.a, bref, bi)))
+        o.append("(bytes_lit \"" + nox_u8list_to_str(braw) + "\")")
     elif tag == {{T:Expr.none_lit}}:
         o.append("(none_lit)")
     elif tag == {{T:Expr.identifier}}:
@@ -26347,9 +26352,21 @@ def ow_dump_scope(o: list[str], s: OwS) -> None:
             o.append("    free: " + fe + "\n")
 
 def ow_report(cg: Cg, body: int, o: list[str]) -> None:
+    ow_report_impl(cg, body, o, True)
+
+def ow_report_user(cg: Cg, body: int, o: list[str]) -> None:
+    ow_report_impl(cg, body, o, False)
+
+# `with_inst = False`: jenerik örnekler (`ck.inst_fds/inst_cds`) ne indekslenir ne dökülür (Zig `analyze`e boş örnek listesi verilmesiyle aynı).
+def ow_report_impl(cg: Cg, body: int, o: list[str], with_inst: bool) -> None:
     a: Ast = cg.a
     ck: Ck = cg.ck
     w: OwA = OwA(cg)
+    i_fds: list[int] = []
+    i_cds: list[int] = []
+    if with_inst:
+        i_fds = ck.inst_fds
+        i_cds = ck.inst_cds
     for i in range(pky(body)):
         kn: int = kind_of(cg, stmt_at(a, body, i))
         if a.n[kn] != {{T:StmtKind.extern_def}}:
@@ -26390,9 +26407,9 @@ def ow_report(cg: Cg, body: int, o: list[str]) -> None:
             ms: int = sl_at(a, p, {{O:ClassDef.methods}})
             for m in range(pky(ms)):
                 ow_index_nested(w, sl_at(a, stmt_at(a, ms, m), {{O:FuncDef.body}}))
-    for fd in ck.inst_fds:
+    for fd in i_fds:
         ow_index_func(w, fd_name(cg, fd), sl_at(a, fd, {{O:FuncDef.params}}), sl_at(a, fd, {{O:FuncDef.body}}))
-    for cd in ck.inst_cds:
+    for cd in i_cds:
         ms2: int = sl_at(a, cd, {{O:ClassDef.methods}})
         for m2 in range(pky(ms2)):
             ow_index_nested(w, sl_at(a, stmt_at(a, ms2, m2), {{O:FuncDef.body}}))
@@ -26422,14 +26439,33 @@ def ow_report(cg: Cg, body: int, o: list[str]) -> None:
             for m3 in range(pky(ms3)):
                 mf: int = stmt_at(a, ms3, m3)
                 ow_dump_scope(o, ow_scope(w, "method " + cn + "." + fd_name(cg, mf), sl_at(a, mf, {{O:FuncDef.params}}), sl_at(a, mf, {{O:FuncDef.body}})))
-    for fd2 in ck.inst_fds:
+    for fd2 in i_fds:
         ow_dump_scope(o, ow_scope(w, "function " + fd_name(cg, fd2), sl_at(a, fd2, {{O:FuncDef.params}}), sl_at(a, fd2, {{O:FuncDef.body}})))
-    for cd2 in ck.inst_cds:
+    for cd2 in i_cds:
         cn2: str = cd_name(cg, cd2)
         ms4: int = sl_at(a, cd2, {{O:ClassDef.methods}})
         for m4 in range(pky(ms4)):
             mf2: int = stmt_at(a, ms4, m4)
             ow_dump_scope(o, ow_scope(w, "method " + cn2 + "." + fd_name(cg, mf2), sl_at(a, mf2, {{O:FuncDef.params}}), sl_at(a, mf2, {{O:FuncDef.body}})))
+
+# Aşama 7.4: `noxc ast <dosya>` (Zig `ast_dump.dumpModule`): tip denetimi olmadan kısa AST dökümü (`build --dump`ın AST bölümüyle aynı biçim).
+def cg_ast_text(a: Ast, body_start: int, body_len: int) -> str:
+    global G_CG
+    G_CG = Cg(a, ck_current(), 0, 0)
+    o: list[str] = ["(module\n"]
+    ad_body(G_CG, o, pk(body_start, body_len), 1)
+    o.append(")\n")
+    return "".join(o)
+
+# Aşama 7.4: `noxc ast --ownership <dosya>`: denetlenmiş birleşik modülün yalnız KULLANICI deyimlerinin (son `user_len`) sahiplik raporu, jenerik
+# örnekler olmadan — Zig `ownership.analyze(module, &.{}, ...)` + `dumpToAlloc` golden biçimi (`tests/golden/ownership_cases`).
+def cg_ownership_text(a: Ast, body_start: int, body_len: int, user_len: int) -> str:
+    global G_CG
+    ck: Ck = ck_current()
+    G_CG = Cg(a, ck, ck.cfg_backend, 0)
+    o: list[str] = []
+    ow_report_user(G_CG, pk(body_start + body_len - user_len, user_len), o)
+    return "".join(o)
 
 # noxc-nox `build -v/--dump` (Zig `buildOne` `verbose`): denetlenmiş birleşik modülün sahiplik raporu + kısa AST dökümü; metin `cg_ir()`de.
 def cg_dump_ast(a: Ast, body_start: int, body_len: int) -> int:

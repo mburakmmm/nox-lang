@@ -30907,6 +30907,16 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.643 v2.2.218 — Aşama 7.4a: Nox test koşucusu; golden paketleri Zig'den çıktı (2026-12-09)
+
+- **Karar (kullanıcı, 2026-12-09):** `runtime/` dışındaki Zig dondurulur; Zig `noxc` yalnız yedek tohumdur, yeni dil işi yalnız Nox derleyicisinde yapılır. Test koşucusu bir Nox programıdır; Zig dosyalarına gömülü test girdileri bir kez veri dosyalarına çıkarılır.
+- `tests/runner/runner.nox` (+ `scripts/nox_test.sh`): `tests/suites/*.suite` paketlerini verilen `noxc` ikilisiyle paralel koşar. Kipler: `check` (`ERROR <Kod>: <ileti>` / `OK`), `run` (iki backend, depo kökünden; boş stderr = sızıntı yok; `!exception`, `!exception-stderr`), `fmt` (çıktı + idempotentlik), `out` (`@cmd` alt komutunun stdout'u). `--update` beklenenleri yeniden yazar; `!slow` `--fast`ta atlanır.
+- Taşınan paketler: `typecheck` (352), `fixtures` (671 × QBE/LLVM + kitchen_sink biçim-davranış denetimi), `ast` (12), `ownership` (12), `fmt` (103 × 2; satır içi Zig girdileri `fmt_cases/inline/`). Silinen Zig dosyaları: `golden_test`, `typecheck_golden_test`, `ownership_golden_test`, `fmt_golden_test`, `backend_differential_corpus_test`; `codegen_golden_test`in fikstür döngüsü.
+- Nox `noxc`ye Zig `cmdTokens`/`cmdAst` karşılığı: `noxc tokens [--json] [--trivia]`, `noxc ast [--full] [--resolved] [--schema]` (depodaki 2005 `.nox` dosyasında Zig ile bayt-bayt aynı) ve Nox'a özgü `noxc ast --ownership` (yalnız kullanıcı deyimlerinin sahiplik raporu, jenerik örnekler olmadan). Kısa AST dökümünde `bytes` değeri ham baytlarla yazılır.
+- AST şemasının tek kaynağı `selfhost/ast_schema.txt`dir (Zig `ast.zig` dondu); `gen_selfhost_ast.py` oradan okur ve metni `ast_schema_text()` olarak gömer.
+- `check_fixture_registration.py` paket dosyalarını tarar (codegen + typecheck); `test-fast.sh` kalan Zig testlerinden sonra Nox koşucusunu çalıştırır; CI `bootstrap-fixed-point` işi paketleri stage3 `noxc` ile koşar.
+- Değişmez ilkeler: ihlal yok (dil davranışı değişmedi).
+
 ### 3.642 v2.2.217 — Aşama 6.6: `noxc` kendi `build.nox`uyla derlenir (2026-12-09)
 
 - `selfhost/build.nox` derleyicinin derleme betiğidir: `cd selfhost && noxc build [-Dtarget=… -Doptimize=release|debug -Dbackend=llvm|qbe -Dcommit=… -Dzig=…]` → `nox-out/bin/noxc`. Eski `build` alt komutu modülü `selfhost/buildcmd.nox` adını aldı.

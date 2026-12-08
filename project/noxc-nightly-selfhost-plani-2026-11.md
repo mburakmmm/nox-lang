@@ -250,9 +250,17 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
   özgü Zig birim testleri runtime işinde kalır. **Karar (kullanıcı, 2026-12-09):** `runtime/` dışındaki Zig (derleyici, Zig `noxc`, koşucular)
   DONDURULUR; yeni dil özelliği/düzeltme yalnız Nox derleyicisinde yapılır ("önce Zig'de" kuralı kalkar), Zig `noxc` yalnız yedek tohumdur.
   Golden dosyaları veri olarak kalır, koşucu `noxc` ikilisine karşı çalışır. Geçiş yayın kapısı: `selfhost_corpus.sh` + `cli_diff` + `bootstrap.py` (llvm+qbe) + precheck.
-- [ ] 7.5 CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
+  **Kararlar (kullanıcı, 2026-12-09):** koşucu bir **Nox programıdır** (`tests/runner/`, `noxc` ile derlenir); Zig dosyalarına gömülü test girdileri bir kez
+  `.nox` + `.expected` veri dosyalarına çıkarılır, beklenen çıktı bugünkü (Zig ile parite kanıtlı) `noxc` ile kilitlenir, Zig test dosyaları silinir.
+  Ölçek: `tests/golden` 11,2k, `tests/cli` 12,4k, `tests/compat` 8,3k, `tests/unit`+`fuzz`+`support` 2,1k satır Zig. Ön ölçüm: 352 typecheck golden'ı
+  Nox `noxc check` (+`--backend llvm --strict-spawn-shared` / `--profile freestanding`) ile 352/352 birebir. Alt adımlar: 7.4a koşucu + golden grupları,
+  7.4b `tests/cli`, 7.4c compat/unit/fuzz (runtime'a özgü Zig birim testleri runtime işinde kalır), 7.4d wasm/kernel/freestanding/target/bindgen grupları.
+  - [x] 7.4a (v2.2.218) Nox koşucusu (`tests/runner/runner.nox`, `scripts/nox_test.sh`) + paketler `typecheck`/`fixtures`/`ast`/`ownership`/`fmt`; Nox `noxc tokens`/`ast`
+    (`--full`/`--resolved`/`--schema`/`--ownership`); şema kaynağı `selfhost/ast_schema.txt`; ilgili Zig test dosyaları silindi.
+  - [ ] 7.4b `llvm_golden`, `backend_conformance`, `codegen_golden` IR testleri, `codegen_ir_diff` (IR anlık görüntüleri), `tests/cli` (49 dosya).
+- [ ] 7.5 (**karar 2026-12-09:** runtime yapıtları GitHub release varlığı `runtime-<abi_hash>`, manifest+SHA256 ile sabitlenir) CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
   "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
-- [ ] 7.6 `[K]` LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).
+- [ ] 7.6 (**karar 2026-12-09: Nox'a taşınır**, tam geçiş kuralıyla) LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).
 - [ ] 7.7 (Uzun vade, ayrı onay) Runtime'ın Nox'a taşınması (native-runtime readiness R4+) — tamamlanınca Zig "runtime build" işinden de düşer.
 
 **Sıra:** 7.0 → 7.1 + 7.2 (Aşama 6'dan bağımsız, hemen başlayabilir) → Aşama 6 sabit nokta → 7.3 → 7.4 + 7.5 → 7.6 → 7.7.

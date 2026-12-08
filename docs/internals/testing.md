@@ -5,24 +5,36 @@ Nox is tested far more heavily than a typical language implementation of its siz
 ## Running them
 
 ```sh
-zig build test --summary all                 # the whole default suite (a few minutes)
-zig build test --summary all > out.txt 2>&1  # and read the output before committing
+sh scripts/nox_test.sh                       # golden suites with the Nox compiler (tests/suites/*.suite)
+sh scripts/nox_test.sh --suite typecheck -j 8 --filter err_
+zig build test --summary all                 # the remaining Zig test steps (runtime, CLI, compat)
 ```
 
-The default `zig build test` is the gate every change must pass. After intentionally changing code generation, run it **twice**: the first run regenerates changed IR snapshots, the second verifies them.
+The compiler is written in Nox and the Zig compiler is frozen as a backup seed, so the golden suites run against a `noxc` binary through the Nox test runner (`tests/runner/runner.nox`). `scripts/nox_test.sh` builds the runner with `$NOXC` (default `zig-out/bin/noxc-nox`; CI uses the bootstrap stage3 compiler, the one that is released) and runs every suite. Each `.suite` file lists cases and a mode:
+
+| Mode | Command | Compared with |
+|---|---|---|
+| `check` | `noxc check <flags> <file>` | `<base>.expected`: `OK` or `ERROR <Code>: <message>` |
+| `run` | `noxc run [--backend qbe/llvm] <file>` from the repository root | `<base>.expected` (stdout); exit 0 and empty stderr (leak check), or `!exception` / `!exception-stderr` (`<base>.stderr.expected`) |
+| `fmt` | `noxc fmt --stdout <file>` | `<base>.fmt.expected`; formatting the expected file again must not change it |
+| `out` | `noxc <@cmd> <file>` (e.g. `ast`, `ast --ownership`) | `<base><@suffix>` |
+
+`--update` rewrites the expected files from the actual output: use it only for an intended behaviour change and review the diff. `--fast` (or `NOX_TEST_FAST=1`) skips cases marked `!slow`. `scripts/check_fixture_registration.py` (part of the pre-commit check) fails if a `codegen_cases` or `typecheck_cases` fixture is not listed in a suite.
+
+`zig build test` still covers what has not moved yet (stage 7.4 of the self-hosting plan): runtime unit tests, the CLI and compat suites, IR snapshots and the WASM/freestanding groups. After intentionally changing code generation, run it **twice**: the first run regenerates changed IR snapshots, the second verifies them.
 
 ## Suites
 
 | Suite | Location | What it proves |
 |---|---|---|
 | Unit tests | `test` blocks next to the Zig code | each runtime/compiler function (with leak/double-free detection) |
-| Typecheck goldens | `tests/golden/typecheck_cases/` + `typecheck_golden_test.zig` | the checker accepts valid programs and rejects invalid ones with the expected error kind |
-| Codegen goldens | `tests/golden/codegen_cases/*.nox` + `.expected`, registered in `fixture_corpus.zig` | source → program output, **on both back ends** |
+| Typecheck goldens | `tests/golden/typecheck_cases/`, suite `typecheck` | the checker accepts valid programs and rejects invalid ones with the expected error kind |
+| Codegen goldens | `tests/golden/codegen_cases/*.nox` + `.expected`, suite `fixtures` | source → program output, **on both back ends** |
+| AST goldens | `tests/golden/cases/*.ast.expected`, suite `ast` | the parser's AST (`noxc ast`) |
 | IR snapshots | `tests/golden/ir_snapshots/` | byte-exact generated IR per fixture |
-| Ownership goldens | `tests/golden/ownership_cases/` | the escape/allocation decisions |
-| Formatter goldens | `tests/golden/fmt_cases/` | the formatter's output and idempotence |
+| Ownership goldens | `tests/golden/ownership_cases/`, suite `ownership` (`noxc ast --ownership`) | the escape/allocation decisions |
+| Formatter goldens | `tests/golden/fmt_cases/` (`inline/` holds the former in-Zig inputs), suite `fmt` | the formatter's output and idempotence |
 | Conformance | `backend_conformance_test.zig`, `conformance_cases/` | both back ends agree on tricky semantics (overflow, evaluation order, …) |
-| Differential corpus | `backend_differential_corpus_test.zig` (`zig build backend-differential-corpus-test`) | the *entire* fixture corpus produces identical output on LLVM and QBE |
 | Compat | `tests/compat/` | real C, Zig, WASM and NNI extensions; real HTTP/TLS/WebSocket servers over sockets |
 | CLI | `tests/cli/` | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins |
 | Fuzz | `tests/fuzz/` | the lexer, parser and checker never crash on random input; the WASM parser likewise |
@@ -37,13 +49,12 @@ The default `zig build test` is the gate every change must pass. After intention
 | `zig build concurrency-torture-test`, `concurrency-torture2-test` | seed-driven concurrency torture including thread channels and list transfers |
 | `zig build http-soak-test` | a multi-core and TLS server under sustained load |
 | `zig build worker-pool-test`, `async-rt-test` | the scheduler in isolation (the latter also runs on Windows CI) |
-| `zig build backend-differential-corpus-test` | the full two-back-end comparison |
 
 These run in a separate workflow and in the release gate.
 
 ## Writing a test for a change
 
-1. A language feature: add a `.nox` fixture plus `.expected` under `codegen_cases/` and register it (the corpus runs it on both back ends); add typecheck goldens for each new error.
+1. A language feature: add a `.nox` fixture plus `.expected` under `codegen_cases/` and list it in `tests/suites/fixtures.suite` (it runs on both back ends); add typecheck goldens for each new error to `tests/suites/typecheck.suite`.
 2. A memory change: a leak test and a double-free test, with the debug allocator on.
 3. An error-handling change: success path, failure path and a `finally`/`with` interaction.
 4. A foreign-code change: a test against a real extension in `tests/compat`.

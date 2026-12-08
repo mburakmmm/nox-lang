@@ -1820,10 +1820,6 @@ pub fn build(b: *std.Build) void {
         "tests/cli/binary_size_test.zig",
         "tests/cli/lowlevel_manual_test.zig",
         "tests/fuzz/lexer_parser_checker_fuzz.zig",
-        "tests/golden/golden_test.zig",
-        "tests/golden/typecheck_golden_test.zig",
-        "tests/golden/ownership_golden_test.zig",
-        "tests/golden/fmt_golden_test.zig",
         "tests/golden/codegen_ir_diff_test.zig",
         "tests/golden/llvm_golden_test.zig",
         "tests/golden/backend_conformance_test.zig",
@@ -1853,7 +1849,7 @@ pub fn build(b: *std.Build) void {
             // YÜZDEN dosya-başına özel durum AYIRT ETMEK yerine TÜMÜNE
             // uygulanır.
             .link_libc = true,
-            .imports = if (std.mem.endsWith(u8, path, "fmt_golden_test.zig") or std.mem.endsWith(u8, path, "llvm_golden_test.zig") or std.mem.endsWith(u8, path, "backend_conformance_test.zig"))
+            .imports = if (std.mem.endsWith(u8, path, "llvm_golden_test.zig") or std.mem.endsWith(u8, path, "backend_conformance_test.zig"))
                 &.{
                     .{ .name = "nox", .module = nox_mod },
                     .{ .name = "sys_compat", .module = sys_compat_mod },
@@ -2567,21 +2563,6 @@ pub fn build(b: *std.Build) void {
     // genişletilmiş hâli. Fixture başına 2 backend × (QBE: qbe+cc, LLVM:
     // clang) alt-süreç zinciri GEREKTİRDİĞİNDEN (HTTP soak/concurrency
     // torture İLE AYNI gerekçeyle) 'test' adımının PARÇASI DEĞİLDİR — opt-in.
-    const backend_differential_corpus_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/backend_differential_corpus_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const backend_differential_corpus_test = b.addTest(.{ .root_module = backend_differential_corpus_test_mod });
-    backend_differential_corpus_test.step.dependOn(b.getInstallStep());
-    const backend_differential_corpus_test_step = b.step("backend-differential-corpus-test", "codegen_cases korpusunun TAMAMını QBE/LLVM'de çalıştırıp fark testine tabi tutar — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
-    backend_differential_corpus_test_step.dependOn(&addTimedTestRun(b, backend_differential_corpus_test, win_test_timeout_s).step);
 
     // Faz F.1 (bkz. plan dosyası "Cross-compile İSKELETİ"): QBE'nin çıktısı
     // freestanding, statik bir ELF olarak linklenebiliyor mu deneyini
