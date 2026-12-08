@@ -1,0 +1,109 @@
+# tests/cli/sqlite_test.zig yerine (Aşama 7.4b-2): `nox.sqlite` gerçek libsqlite3'e karşı (`from "sqlite3"` → -lsqlite3 otomatik).
+# Veritabanı yolu göreli (çalışma dizini $T): Windows yolundaki `\n` kaçış tuzağı yok.
+
+=== tablo oluştur + parametreli INSERT (int/float/str/NULL) + SELECT + tip/NULL doğrulama
+file prog.nox
+<<<
+from nox.sqlite import open, Connection
+from nox.db import Row, Statement
+
+conn: Connection = open("test.db")
+conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, score REAL, bio TEXT)")
+
+stmt: Statement = conn.prepare("INSERT INTO users (name, score, bio) VALUES (?, ?, ?)")
+stmt.bind_str(0, "Ayse")
+stmt.bind_float(1, 95.5)
+stmt.bind_null(2)
+stmt.execute()
+print(conn.last_insert_rowid())
+print(conn.changes())
+
+stmt2: Statement = conn.prepare("INSERT INTO users (name, score, bio) VALUES (?, ?, ?)")
+stmt2.bind_str(0, "Mehmet")
+stmt2.bind_float(1, 88.0)
+stmt2.bind_str(2, "merhaba")
+stmt2.execute()
+
+rows: list[Row] = conn.query("SELECT id, name, score, bio FROM users ORDER BY id")
+print(len(rows))
+i: int = 0
+while i < len(rows):
+    row: Row = rows[i]
+    print(row.get_int(0))
+    print(row.get_str(1))
+    print(row.get_float(2))
+    print(row.is_null(3))
+    i = i + 1
+conn.close()
+>>>
+run noxc run prog.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+1
+1
+2
+1
+Ayse
+95.5
+True
+2
+Mehmet
+88.0
+False
+>>>
+
+=== bozuk SQL SqliteError fırlatır, try/except yakalar; boş tablo boş liste döner
+file prog2.nox
+<<<
+from nox.sqlite import open, Connection, SqliteError
+from nox.db import Row
+
+conn: Connection = open("test2.db")
+try:
+    conn.execute("THIS IS NOT VALID SQL")
+except SqliteError as e:
+    print("caught")
+
+conn.execute("CREATE TABLE empty_t (id INTEGER)")
+rows: list[Row] = conn.query("SELECT id FROM empty_t")
+print(len(rows))
+conn.close()
+>>>
+run noxc run prog2.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+caught
+0
+>>>
+
+=== nox.db.DbConnection protokolü nox.sqlite.Connection'ı yapısal olarak karşılıyor
+file prog3.nox
+<<<
+from nox.sqlite import open, Connection
+from nox.db import DbConnection
+
+def close_via_protocol(conn: DbConnection) -> None:
+    conn.close()
+
+conn: Connection = open("test3.db")
+conn.execute("CREATE TABLE t (id INTEGER)")
+close_via_protocol(conn)
+print("kapatildi")
+>>>
+run noxc run prog3.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+kapatildi
+>>>

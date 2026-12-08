@@ -1,0 +1,58 @@
+# tests/cli/extern_path_test.zig yerine (Aşama 7.4b-2; v2.0.178 Faz 11.9): `extern def ... from "göreli/yol.o"` çalışma dizininde
+# yoksa derlenen kaynağın PROJE KÖKÜNDE (`nox.json`un dizini) aranır; arama proje kökünde DURUR, `nox.json` yoksa hiçbir şey
+# değişmez. Native nesne `cc -c` ile üretilir. `$NOX_HOME` yalıtılır.
+require posix cmd:cc
+mkdir home
+env NOX_HOME=$T/home
+file native/helper.c
+<<<
+long long helper_add_one(long long x) { return x + 1; }
+>>>
+run cc -c -O2 -o native/helper.o native/helper.c
+exit 0
+
+=== çalışma dizininde yoksa proje kökünde bulunur (örnek klasöründen çalıştırma)
+text nox.json {"name":"demo","entry":"examples/app/main.nox"}
+file examples/app/main.nox
+<<<
+extern def helper_add_one(x: int) -> int from "native/helper.o"
+
+print(helper_add_one(41))
+>>>
+# Proje kökünden (dosya çalışma dizininde var).
+run noxc run examples/app/main.nox
+stdout-eq
+<<<
+42
+>>>
+# Örnek klasöründen (dosya çalışma dizininde YOK): proje kökünde bulunur.
+cd examples/app
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+42
+>>>
+
+=== arama proje kökünde durur (üst dizine çıkılmaz) ve nox.json yoksa hiçbir şey değişmez
+# `nox.json` app/'te; native nesne ONUN ÜSTÜNDE ($T/native): bulunmamalı.
+text app/nox.json {"name":"demo","entry":"src/main.nox"}
+file app/src/main.nox
+<<<
+extern def helper_add_one(x: int) -> int from "native/helper.o"
+
+print(helper_add_one(41))
+>>>
+cd app/src
+run noxc run main.nox
+exit nonzero
+# `nox.json` hiç yok: üst dizindeki nesne yine bulunmaz.
+file loose/sub/main.nox
+<<<
+extern def helper_add_one(x: int) -> int from "native/helper.o"
+
+print(helper_add_one(41))
+>>>
+cd loose/sub
+run noxc run main.nox
+exit nonzero

@@ -1,0 +1,42 @@
+# tests/cli/lowlevel_manual_test.zig yerine (Aşama 7.4b-2): manuel bellek yerleşikleri lowlevel: dışında check ve build'de reddedilir.
+=== ptr_read_int lowlevel dışında reddedilir
+file prog.nox
+<<<
+p: ptr = ptr_from_int(0)
+v: int = ptr_read_int(p)
+print(v)
+>>>
+run noxc check $T/prog.nox
+exit 1
+stderr-has LowlevelRequired
+run noxc build $T/prog.nox -o $T/prog_bin
+exit 1
+stderr-has LowlevelRequired
+
+=== detach lowlevel dışında reddedilir
+file prog.nox
+<<<
+xs: list[int] = [1, 2, 3]
+p: ptr = detach(xs)
+print(ptr_to_int(p))
+>>>
+run noxc check $T/prog.nox
+exit 1
+stderr-has LowlevelRequired
+run noxc build $T/prog.nox -o $T/prog_bin
+exit 1
+stderr-has LowlevelRequired
+
+=== adopt lowlevel dışında reddedilir
+file prog.nox
+<<<
+p: ptr = ptr_from_int(0)
+x: int = adopt(p)
+print(x)
+>>>
+run noxc check $T/prog.nox
+exit 1
+stderr-has LowlevelRequired
+run noxc build $T/prog.nox -o $T/prog_bin
+exit 1
+stderr-has LowlevelRequired

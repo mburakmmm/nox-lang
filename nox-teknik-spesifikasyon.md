@@ -30907,6 +30907,13 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.645 v2.2.220 — Aşama 7.4b-2a: CLI testleri Nox koşucusunda (2026-12-09)
+
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Koşucu `cli` kipi: `tests/runner/clitest.nox` `.clitest` senaryolarını ayrıştırır; koşucu her senaryo için kendini `--exec-cli <dosya> <sıra> <geçici> <noxc> <kök>` ile yeniden çalıştırır (paralel, yalıtılmış). Başarısız senaryonun geçici dizini korunur; başarılıda `rm -rf` ile silinir (`nox.fs.remove_dir_all` sembolik bağları izlediğinden senaryolarda `ln -s` güvenli değildir).
+- Atlama: `require <koşul>…` ya da `skip-exit <n>` alt süreci 77 ile bitirir; koşucu bunu "skipped" sayar (VERDICT'te). Gerçek sunucu probları (`scripts/*_probe.py`) araç yoksa 77 döner.
+- 29 Zig dosyası taşındı; kalan 19 dosya (yerel paket sunucusu gerektirenler dahil) 7.4b-2b'dedir.
+- Değişmez ilkeler: ihlal yok.
+
 ### 3.644 v2.2.219 — Aşama 7.4b-1: kod üretimi testleri Nox koşucusunda; CI kırmızıları (2026-12-09)
 
 - **Dil, bellek modeli ve kod üretimi değişmedi.** Koşucu (`tests/runner/runner.nox`) `ir` kipi: `noxc build --backend <b> [--emit-asm] -o <geçici>` ile üretilen IR'da `@contains`/`@forbid`, `@snapshots <dizin>` (bayt-bayt), `!check=<f>.ircheck` (`in <işlev>` kapsamı, `has`/`not`/`count <n>`) ve `!reject=<metin>` (derleme başarısız olmalı). `!only-windows` seçeneği.

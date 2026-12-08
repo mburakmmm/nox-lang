@@ -1,0 +1,88 @@
+# tests/cli/explain_test.zig yerine (Aşama 7.4b-2; HH.3): `noxc explain <dosya>` — her senaryo bir (karar, gerekçe) çiftini kanıtlar.
+
+=== sabit-boyutlu, kaçmayan bir sınıf örneği stack'e (doğru gerekçeyle) tahsis edilir
+file prog.nox
+<<<
+class Point:
+    def __init__(self: Point, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+def compute() -> int:
+    p: Point = Point(3, 4)
+    return p.x + p.y
+
+print(compute())
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-has allocation: stack
+stdout-has does not escape
+stdout-has frame budget
+
+=== heap-yönetimli bir alan içeren sınıf örneği ARC'a tahsis edilir
+file prog.nox
+<<<
+class Bag:
+    def __init__(self: Bag, label: str) -> None:
+        self.label = label
+
+def compute() -> str:
+    b: Bag = Bag("x")
+    return b.label
+
+print(compute())
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-has allocation: ARC
+stdout-has heap-managed
+
+=== bir sonraki deyimde döndürülen (kaçan) bir yerel ARC'ta kalır
+file prog.nox
+<<<
+class Point:
+    def __init__(self: Point, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+def make() -> Point:
+    p: Point = Point(1, 2)
+    return p
+
+print(make().x)
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-has allocation: ARC
+stdout-has escapes (the local is used unsafely after its declaration)
+
+=== .append() ile büyüyen, kaçmayan bir liste büyüyebilir-arena'ya tahsis edilir
+file prog.nox
+<<<
+def compute(n: int) -> int:
+    xs: list[int] = []
+    i: int = 0
+    while i < n:
+        xs.append(i)
+        i = i + 1
+    return len(xs)
+
+print(compute(5))
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-has allocation: arena
+stdout-has growable-arena candidate
+
+=== yalnızca kullanıcının kendi dosyasındaki yerelleri raporlar (core.nox/stdlib sızmaz)
+file prog.nox
+<<<
+xs: list[int] = [1, 2, 3]
+print(xs)
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-starts $T/prog.nox:1  xs\n
+stdout-count 1 prog.nox:
+stdout-not core.nox

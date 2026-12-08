@@ -1,0 +1,62 @@
+# tests/cli/tokens_ast_test.zig yerine (Aşama 7.4b-2; noxc-nightly Aşama 0.4/0.5): geliştirici komutları `noxc tokens` / `noxc ast`.
+
+=== tokens: metin dökümü satır:sütun kind bayt-aralığı lexeme
+text t.nox x: str = "a\\n\\\"b"  # c\n
+run noxc tokens $T/t.nox
+exit 0
+stdout-starts 1:1 identifier 0-1 "x"\n1:2 colon 1-2 ":"\n1:4 identifier 3-6 "str"\n1:8 assign 7-8 "="\n1:10 string_lit 
+stdout-has  eof 
+
+=== tokens: --json ve sözcük hatası (çıkış 1, stdout'ta ERROR)
+text ok.nox a = 1\n
+text bad.nox x = $\n
+run noxc tokens --json $T/ok.nox
+stdout-starts {"tokens":[{"kind":"identifier","lexeme":"a","line":1,"col":1,"start":0,"end":1}
+run noxc tokens $T/bad.nox
+exit 1
+stdout-eq
+<<<
+ERROR UnexpectedCharacter 1:5 4-5
+>>>
+
+=== ast: yalnızca ayrıştırır ve AST dökümünü basar; --frontend nox kabul, --frontend zig reddedilir (Nox sürücüsü)
+file a.nox
+<<<
+def f(x: int) -> int:
+    return x
+>>>
+run noxc ast $T/a.nox
+exit 0
+stdout-starts (module\n  (def f (x:int) int\n
+run noxc --frontend nox tokens $T/a.nox
+exit 0
+stdout-starts 1:1 kw_def 0-3 "def"
+run noxc --frontend zig tokens $T/a.nox
+exit 1
+stderr-has has no Zig frontend components
+
+=== CRLF: trivia satır numaraları doğru, yorum metni \r taşımaz, fmt karışık satır sonu üretmez
+text c.nox x = 1\r\n\r\n# c1\r\ny = 2  # t\r\n
+run noxc tokens --trivia $T/c.nox
+stdout-has TRIVIA blank_line line 2 trailing false ""\nTRIVIA comment line 3 trailing false "# c1"\nTRIVIA comment line 4 trailing true "# t"\n
+run noxc fmt $T/c.nox
+exit 0
+file-has c.nox x = 1\n\n# c1\ny = 2  # t\n
+file-not c.nox \r
+
+=== ast --full: tüm alanlar (spread bayrağı, unpack_origin, span) ve deterministik çıktı
+file f.nox
+<<<
+def f(a: int) -> int:
+    xs: list[int] = [a, *[a]]
+    p, *q = xs
+    return p
+>>>
+run noxc ast --full $T/f.nox
+exit 0
+run noxc ast --full $T/f.nox
+stdout-same
+stdout-starts {body=[\n{kind=(func_def {name="f" 
+stdout-has spread=true
+stdout-has unpack_origin={targets=[
+stdout-has span={start_byte=

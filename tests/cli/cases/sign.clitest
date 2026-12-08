@@ -1,0 +1,37 @@
+# tests/cli/sign_test.zig yerine (Aşama 7.4b-2): `noxc sign` (ADR-011) anahtar üretimi, imzalama, güven, iptal ve doğrulama; izole NOX_HOME.
+
+=== imza akışı: keygen, lock, güvenilmeyen, trust, tamam, değişiklik, iptal
+mkdir home
+text proj/nox.lock {"packages":[{"alias":"a","repo":"github.com/x/a","ref":"v1","resolved":"abc"}]}
+env NOX_HOME=$T/home
+run noxc sign keygen pub
+exit 0
+# üzerine yazılmaz
+run noxc sign keygen pub
+exit 1
+# imza yok
+run noxc sign verify $T/proj
+exit 1
+run noxc sign lock --key pub $T/proj
+exit 0
+# imzalayan güvenilir değil
+run noxc sign verify $T/proj
+exit 1
+run noxc sign trust $T/home/keys/pub.pub
+exit 0
+run noxc sign verify $T/proj
+exit 0
+# kilit değişirse imza geçersiz
+text proj/nox.lock {"packages":[{"alias":"a","repo":"github.com/x/a","ref":"v1","resolved":"abc"}]}\n
+run noxc sign verify $T/proj
+exit 1
+stderr-has does not match
+# eski kilit + iptal
+text proj/nox.lock {"packages":[{"alias":"a","repo":"github.com/x/a","ref":"v1","resolved":"abc"}]}
+run noxc sign trust $T/home/keys/pub.pub
+capture FP stderr "trusted key "
+run noxc sign revoke ${FP}
+exit 0
+run noxc sign verify $T/proj
+exit 1
+stderr-has revoked

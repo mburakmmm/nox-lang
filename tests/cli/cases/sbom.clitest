@@ -1,0 +1,41 @@
+# tests/cli/sbom_test.zig yerine (Aşama 7.4b-2): `noxc sbom` CycloneDX 1.5 çıktısı.
+=== deterministik CycloneDX 1.5, native proje işaretlenir, kilitli bağımlılık purl taşır
+file nox.json
+<<<
+{"name": "demo", "entry": "main.nox", "requires": []}
+>>>
+file main.nox
+<<<
+extern def sqrt(x: float) -> float from "libm"
+print(sqrt(4.0))
+>>>
+file nox.lock
+<<<
+{"packages": [{"alias": "zeta", "repo": "github.com/o/zeta", "ref": "v1", "resolved": "0123456789abcdef0123456789abcdef01234567"}, {"alias": "alpha", "repo": "github.com/o/alpha", "ref": "v2", "resolved": "89abcdef0123456789abcdef0123456789abcdef"}]}
+>>>
+run noxc sbom $T
+exit 0
+run noxc sbom $T
+exit 0
+stdout-same
+stdout-has "bomFormat": "CycloneDX",
+stdout-has "specVersion": "1.5",
+stdout-has "components": [\n    {"type": "library", "bom-ref": "pkg:github/o/alpha@89abcdef0123456789abcdef0123456789abcdef", "name": "alpha",
+stdout-has \n    {"type": "library", "bom-ref": "pkg:github/o/zeta@0123456789abcdef0123456789abcdef01234567", "name": "zeta", "version": "v1", "purl": "pkg:github/o/zeta@0123456789abcdef0123456789abcdef01234567",
+stdout-has "nox:extern-libs", "value": "libm"
+stdout-has "nox:native", "value": "true"
+stdout-has "nox:scanned", "value": "false"
+
+=== yalnız bin bildiren saf Nox paketi: nox:native=false, nox:bin=true
+file nox.json
+<<<
+{"name": "demo", "entry": "main.nox", "bin": {"name": "demo", "path": "main.nox"}, "requires": []}
+>>>
+file main.nox
+<<<
+print(1)
+>>>
+run noxc sbom $T
+exit 0
+stdout-has "nox:native", "value": "false"
+stdout-has "nox:bin", "value": "true"

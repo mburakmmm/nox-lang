@@ -1,7 +1,7 @@
 //! `noxc install`/`uninstall`/`list` (bkz. plan dosyası "GLOBAL paket
 //! kurulumu" bölümü + `compiler/pkg/install.zig`nin modül üstü notu)
 //! uçtan uca testleri — kurulu `zig-out/bin/noxc`yi GERÇEK bir alt süreç
-//! olarak çalıştırır (`tests/cli/sqlite_test.zig`/`upgrade_test.zig` İLE
+//! olarak çalıştırır (`upgrade_test.zig` İLE
 //! AYNI desen). `tests/unit/fetch_test.zig`nin YEREL git-fixture deseni
 //! (`git init` + tek commit, `std.testing.tmpDir` İçinde) İLE — GERÇEK
 //! `github.com`a ASLA dokunulmaz. `NOX_HOME` HER test İçin AYRI, İZOLE

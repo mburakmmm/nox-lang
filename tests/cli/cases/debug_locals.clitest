@@ -1,0 +1,14 @@
+# tests/cli/debug_locals_test.zig yerine (Aşama 7.4b-2): `-g --emit-asm` skaler yerel adını .s'ye yazar.
+=== build -g --emit-asm: skaler yerel adı .s içinde
+file slot.nox
+<<<
+def add(x: int) -> int:
+    slot_local: int = x + 1
+    return slot_local
+
+print(add(2))
+>>>
+run noxc build -g --emit-asm -o $T/slot $T/slot.nox
+exit 0
+file-has slot.s slot_local
+file-has slot.s debug_str

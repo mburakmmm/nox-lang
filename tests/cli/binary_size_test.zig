@@ -1,7 +1,7 @@
 //! Faz FFI.3 (bkz. nox-teknik-spesifikasyon.md §3.148): `-rdynamic`
 //! (blanket) → dar, 5-sembol dinamik export + linker dead-stripping
 //! değişikliğinin uçtan-uca kanıtı — GERÇEK `noxc` alt süreci ile
-//! (`tests/cli/help_screen_test.zig`/`explain_test.zig`nin AYNI deseni).
+//! (`tests/cli/cases/explain.clitest`in AYNI deseni).
 //!
 //! Üç kanıt:
 //! 1. Negatif kanıt: `nox.smtp`/`nox.postgres` KULLANMAYAN basit bir

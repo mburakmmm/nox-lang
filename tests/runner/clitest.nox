@@ -1,0 +1,503 @@
+# Aşama 7.4b-2: Nox test koşucusunun `cli` kipi — `tests/cli/*_test.zig` alt süreç testlerinin yerini alan senaryo dosyaları (`.clitest`).
+#
+# Biçim (satır satır; `#` ile başlayan satır yorum):
+#   === <ad>                 yeni senaryo; her senaryo boş bir geçici dizinde ($T) koşar. İlk `===`den önceki adımlar her senaryonun başına eklenir.
+#   file <yol>               $T altına dosya yazar; içerik sonraki `<<<` … `>>>` satırları arasıdır (birebir, her satır `\n` ile biter).
+#   filesub <yol>            `file` gibi, içerikte $T/$ROOT/$NOXC yerine konur.
+#   text <yol> <içerik>      tek satırlık içerikle dosya yazar; \n \r \t \\ kaçışları (CRLF gibi baytlar için).
+#   mkdir <yol>              $T altına dizin (ara dizinlerle).
+#   env <AD>=<değer>         bu senaryonun sonraki `run`larına ortam değişkeni (boş değer = boş dizge).
+#   cd <yol>                 sonraki `run`ların çalışma dizini ($T'ye göre; mutlak yol olabilir).
+#   run <argv…>              ilk sözcük `noxc` ise sınanan derleyici; argümanlar boşlukla ayrılır, "…" içinde \" \\ \n \t kaçışları geçerlidir.
+#   exit <n>|nonzero         son `run`ın çıkış kodu.
+#   stdout-has|stdout-not|stderr-has|stderr-not|out-has|out-not <metin>   son `run`ın çıktısında (out = stdout+stderr) alt dizge var / yok.
+#   capture <AD> stdout|stderr [<önek>]   son `run` çıktısında önekten sonraki satır parçasını (kırpılmış) `${AD}`ye yakalar.
+#   stdout-count <n> <metin> son `run`ın stdout'unda metin tam olarak n kez geçer.
+#   stdout-starts <metin>    son `run`ın stdout'u bu metinle başlar.
+#   stdout-eq|stderr-eq      son `run`ın çıktısı tam olarak sonraki `<<<` … `>>>` bloğu.
+#   stdout-same              son `run`ın stdout'u bir önceki `run`ınkiyle aynı (deterministiklik).
+#   size-gt <yol> <bayt>     dosya boyutu verilen bayttan büyük.
+#   exists|missing <yol>     $T'ye göre dosya/dizin var / yok.
+#   file-has|file-not <yol> <metin>   dosya içeriğinde alt dizge var / yok.
+#   require <koşul>…         koşullardan biri sağlanmazsa senaryo ATLANIR (çıkış 77): posix, macos, linux, windows,
+#                            cmd:<program> (PATH'te var), env:<AD> (ortamda tanımlı, boş değil), file:<yol> (depo köküne göre var).
+#   skip-exit <n>            son `run` <n> ile çıktıysa senaryo atlanır (ör. probun "araç yok" kodu 77).
+# `*-has`/`*-not` metinlerinde `\n` ve `\t` satır sonu / sekmedir.
+# Bütün argüman ve metinlerde $T (geçici dizin), $ROOT (depo kökü), $NOXC (sınanan derleyicinin mutlak yolu), $HOME, $UID (senaryoya özgü sayı),
+# ${env:AD} (ortam değişkeni) ve ${AD} (`capture`) yerine konur.
+import nox.os
+import nox.fs
+import nox.time
+from nox.fs import FsError
+from nox.process import Command, Output, ProcessError
+
+
+class Step:
+    kind: str
+    arg: str
+    body: str
+    line: int
+
+    def __init__(self, kind: str, arg: str, line: int) -> None:
+        self.kind = kind
+        self.arg = arg
+        self.body = ""
+        self.line = line
+
+
+class Scenario:
+    name: str
+    steps: list[Step]
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.steps = []
+
+
+def needs_block(kind: str) -> bool:
+    return kind == "file" or kind == "filesub" or kind == "stdout-eq" or kind == "stderr-eq"
+
+
+# Dosyayı senaryolara ayırır; biçim hatası `err`e yazılır (boş liste döner).
+def parse(path: str, err: list[str]) -> list[Scenario]:
+    out: list[Scenario] = []
+    prelude: list[Step] = []
+    cur: Scenario = Scenario("")
+    in_scenario: bool = False
+    lines: list[str] = nox.fs.read_to_string(path).split("\n")
+    i: int = 0
+    while i < len(lines):
+        raw: str = lines[i]
+        ln: int = i + 1
+        i += 1
+        line: str = raw.strip()
+        if line == "" or line.startswith("#"):
+            continue
+        if line.startswith("=== "):
+            cur = Scenario(line[4:].strip())
+            for p in prelude:
+                cur.steps.append(p)
+            out.append(cur)
+            in_scenario = True
+            continue
+        sp: int = line.find(" ")
+        kind: str = line
+        arg: str = ""
+        if sp >= 0:
+            kind = line[0:sp]
+            arg = line[sp + 1:].strip()
+        st: Step = Step(kind, arg, ln)
+        if needs_block(kind):
+            if i >= len(lines) or lines[i].strip() != "<<<":
+                err.append(path + ":" + str(ln) + ": '" + kind + "' expects a '<<<' block on the next line")
+                return []
+            i += 1
+            body: str = ""
+            closed: bool = False
+            while i < len(lines):
+                if lines[i] == ">>>":
+                    closed = True
+                    i += 1
+                    break
+                body = body + lines[i] + "\n"
+                i += 1
+            if not closed:
+                err.append(path + ":" + str(ln) + ": unterminated '<<<' block")
+                return []
+            st.body = body
+        if in_scenario:
+            cur.steps.append(st)
+        else:
+            prelude.append(st)
+    return out
+
+
+# `text` içeriği: \n \r \t \\ kaçışları.
+def unescape(s: str) -> str:
+    out: str = ""
+    i: int = 0
+    while i < len(s):
+        ch: str = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            nx: str = s[i + 1]
+            if nx == "n":
+                out = out + "\n"
+            elif nx == "r":
+                out = out + "\r"
+            elif nx == "t":
+                out = out + "\t"
+            else:
+                out = out + nx
+            i += 2
+            continue
+        out = out + ch
+        i += 1
+    return out
+
+
+def known(kind: str) -> bool:
+    for k in ["file", "filesub", "mkdir", "env", "cd", "run", "exit", "stdout-has", "stdout-not", "stderr-has", "stderr-not", "out-has", "out-not", "stdout-eq", "stderr-eq", "stdout-same", "exists", "missing", "file-has", "file-not", "require", "skip-exit", "text", "stdout-starts", "capture", "size-gt", "stdout-count"]:
+        if k == kind:
+            return True
+    return False
+
+
+def is_windows() -> bool:
+    return env_or("OS", "") == "Windows_NT"
+
+
+def env_or(name: str, dflt: str) -> str:
+    try:
+        return nox.os.getenv(name)
+    except nox.os.OsError as e:
+        return dflt
+
+
+# `cmd:<program>`: PATH dizinlerinden birinde program (Windows'ta .exe ile) var mı.
+def on_path(prog: str) -> bool:
+    win: bool = is_windows()
+    sep: str = ":"
+    if win:
+        sep = ";"
+    for d in env_or("PATH", "").split(sep):
+        if d == "":
+            continue
+        if nox.fs.exists(d + "/" + prog):
+            return True
+        if win and nox.fs.exists(d + "/" + prog + ".exe"):
+            return True
+    return False
+
+
+# `require` koşulu; boş dizge = sağlandı, değilse atlama gerekçesi.
+def unmet(cond: str) -> str:
+    if cond == "windows":
+        if is_windows():
+            return ""
+        return "needs windows"
+    if cond == "posix":
+        if not is_windows():
+            return ""
+        return "needs posix"
+    if cond == "macos":
+        if not is_windows() and nox.fs.is_dir("/System/Library"):
+            return ""
+        return "needs macos"
+    if cond == "linux":
+        if not is_windows() and nox.fs.is_dir("/proc/self"):
+            return ""
+        return "needs linux"
+    if cond.startswith("cmd:"):
+        if on_path(cond[4:]):
+            return ""
+        return "'" + cond[4:] + "' not on PATH"
+    if cond.startswith("file:"):
+        if nox.fs.exists(cond[5:]):
+            return ""
+        return cond[5:] + " missing"
+    if cond.startswith("env:"):
+        if env_or(cond[4:], "") != "":
+            return ""
+        return cond[4:] + " not set"
+    return "unknown require condition '" + cond + "'"
+
+
+def find_from(s: str, sub: str, start: int) -> int:
+    j: int = s[start:].find(sub)
+    if j < 0:
+        return -1
+    return j + start
+
+
+def subst(s: str, t: str, root: str, noxc: str, vars: dict[str, str]) -> str:
+    r: str = s.replace("$UID", vars["$UID"]).replace("$T", t).replace("$ROOT", root).replace("$NOXC", noxc)
+    if r.find("$HOME") >= 0:
+        r = r.replace("$HOME", env_or("HOME", env_or("USERPROFILE", "")))
+    # `${env:AD}` ortam değişkeni (yoksa boş), `${AD}` `capture` ile yakalanan değer.
+    k: int = r.find("${")
+    while k >= 0:
+        e: int = r[k:].find("}")
+        if e < 0:
+            break
+        e = e + k
+        name: str = r[k + 2:e]
+        val: str = ""
+        if name.startswith("env:"):
+            val = env_or(name[4:], "")
+        elif name in vars:
+            val = vars[name]
+        else:
+            k = find_from(r, "${", e)
+            continue
+        r = r[0:k] + val + r[e + 1:]
+        k = find_from(r, "${", k + len(val))
+    return r
+
+
+# Kabuk benzeri argüman ayırma: boşluk ayırır; "…" içinde boşluk korunur, \" \\ \n \t kaçışları.
+def split_args(s: str) -> list[str]:
+    out: list[str] = []
+    cur: str = ""
+    have: bool = False
+    quoted: bool = False
+    i: int = 0
+    while i < len(s):
+        ch: str = s[i]
+        if quoted:
+            if ch == "\\" and i + 1 < len(s):
+                nx: str = s[i + 1]
+                if nx == "n":
+                    cur = cur + "\n"
+                elif nx == "t":
+                    cur = cur + "\t"
+                else:
+                    cur = cur + nx
+                i += 2
+                continue
+            if ch == "\"":
+                quoted = False
+            else:
+                cur = cur + ch
+        elif ch == "\"":
+            quoted = True
+            have = True
+        elif ch == " " or ch == "\t":
+            if have:
+                out.append(cur)
+                cur = ""
+                have = False
+        else:
+            cur = cur + ch
+            have = True
+        i += 1
+    if have:
+        out.append(cur)
+    return out
+
+
+def abs_in(t: str, p: str) -> str:
+    if p.startswith("/") or (len(p) > 1 and p[1] == ":"):
+        return p
+    return t + "/" + p
+
+
+def parent_of(p: str) -> str:
+    k: int = p.rfind("/")
+    if k <= 0:
+        return ""
+    return p[0:k]
+
+
+def snippet(s: str) -> str:
+    if len(s) > 1500:
+        return s[0:1500] + "…"
+    return s
+
+
+def show(o: Output) -> str:
+    return "\n    exit: " + str(o.status) + "\n    stdout: " + snippet(o.stdout) + "\n    stderr: " + snippet(o.stderr)
+
+
+# Senaryoyu çalıştırır; boş dizge = geçti, değilse hata açıklaması.
+def run_scenario(sc: Scenario, t: str, root: str, noxc: str) -> str:
+    cwd: str = t
+    envs: list[str] = []
+    last: Output = Output(0, "", "")
+    prev: Output = Output(0, "", "")
+    ran: bool = False
+    vars: dict[str, str] = {}
+    vars["$UID"] = str(nox.time.now_ns() // 1000 % 10000000)
+    for st in sc.steps:
+        where: str = "line " + str(st.line) + " (" + st.kind + "): "
+        a: str = subst(st.arg, t, root, noxc, vars)
+        if st.kind.endswith("-has") or st.kind.endswith("-not") or st.kind == "stdout-starts" or st.kind == "stdout-count":
+            a = a.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r")
+        if st.kind == "file" or st.kind == "filesub":
+            fp: str = abs_in(t, a)
+            par: str = parent_of(fp)
+            if par != "":
+                nox.fs.create_dir_all(par)
+            content: str = st.body
+            if st.kind == "filesub":
+                content = subst(content, t, root, noxc, vars)
+            nox.fs.write_string(fp, content)
+        elif st.kind == "mkdir":
+            nox.fs.create_dir_all(abs_in(t, a))
+        elif st.kind == "text":
+            tsp: int = a.find(" ")
+            if tsp <= 0:
+                return where + "expects <path> <content>"
+            tp: str = abs_in(t, a[0:tsp])
+            if parent_of(tp) != "":
+                nox.fs.create_dir_all(parent_of(tp))
+            nox.fs.write_string(tp, unescape(st.arg[st.arg.find(" ") + 1:]))
+        elif st.kind == "require":
+            for cond in split_args(a):
+                miss: str = unmet(cond)
+                if miss.startswith("unknown"):
+                    return where + miss
+                if miss != "":
+                    return "SKIP: " + miss
+        elif st.kind == "env":
+            eq: int = a.find("=")
+            if eq <= 0:
+                return where + "expects NAME=value"
+            envs.append(a[0:eq])
+            envs.append(a[eq + 1:])
+        elif st.kind == "cd":
+            cwd = abs_in(t, a)
+        elif st.kind == "run":
+            argv: list[str] = split_args(a)
+            if len(argv) == 0:
+                return where + "empty command"
+            prog: str = argv[0]
+            if prog == "noxc":
+                prog = noxc
+            cmd: Command = Command(prog)
+            cmd.arg_list(argv[1:])
+            cmd.set_cwd(cwd)
+            cmd.set_timeout(300000)
+            k: int = 0
+            while k + 1 < len(envs):
+                cmd.env(envs[k], envs[k + 1])
+                k += 2
+            prev = last
+            try:
+                last = cmd.run()
+            except ProcessError as e:
+                return where + "could not start '" + prog + "'"
+            ran = True
+        elif not ran and (st.kind.startswith("std") or st.kind.startswith("out") or st.kind == "exit" or st.kind == "skip-exit" or st.kind == "capture"):
+            return where + "no previous 'run'"
+        elif st.kind == "size-gt":
+            zw: list[str] = split_args(a)
+            if len(zw) != 2:
+                return where + "expects <path> <bytes>"
+            zp: str = abs_in(t, zw[0])
+            if not nox.fs.exists(zp):
+                return where + zw[0] + " missing"
+            zn: int = len(nox.fs.read_to_string(zp))
+            if zn <= int(zw[1]):
+                return where + zw[0] + " is " + str(zn) + " bytes, expected > " + zw[1]
+        elif st.kind == "capture":
+            cw: list[str] = split_args(a)
+            if len(cw) < 2 or (cw[1] != "stdout" and cw[1] != "stderr"):
+                return where + "expects NAME stdout|stderr [prefix]"
+            src: str = last.stdout
+            if cw[1] == "stderr":
+                src = last.stderr
+            if len(cw) > 2:
+                pk: int = src.find(cw[2])
+                if pk < 0:
+                    return where + "'" + cw[2] + "' not in " + cw[1] + show(last)
+                src = src[pk + len(cw[2]):]
+            nl: int = src.find("\n")
+            if nl >= 0:
+                src = src[0:nl]
+            vars[cw[0]] = src.strip()
+        elif st.kind == "stdout-count":
+            csp: int = a.find(" ")
+            if csp <= 0:
+                return where + "expects <n> <text>"
+            want_n: int = int(a[0:csp])
+            needle: str = a[csp + 1:]
+            got_n: int = 0
+            rest: str = last.stdout
+            j: int = rest.find(needle)
+            while j >= 0:
+                got_n += 1
+                rest = rest[j + len(needle):]
+                j = rest.find(needle)
+            if got_n != want_n:
+                return where + "'" + needle + "' occurs " + str(got_n) + " times, expected " + str(want_n) + show(last)
+        elif st.kind == "stdout-starts":
+            if not last.stdout.startswith(a):
+                return where + "stdout does not start with: " + a + show(last)
+        elif st.kind == "skip-exit":
+            if last.status == int(a):
+                return "SKIP: exit " + a + show(last)
+        elif st.kind == "exit":
+            if a == "nonzero":
+                if last.status == 0:
+                    return where + "exit 0, expected non-zero" + show(last)
+            elif last.status != int(a):
+                return where + "exit " + str(last.status) + ", expected " + a + show(last)
+        elif st.kind == "stdout-has" and last.stdout.find(a) < 0:
+            return where + "stdout does not contain: " + a + show(last)
+        elif st.kind == "stdout-not" and last.stdout.find(a) >= 0:
+            return where + "stdout contains: " + a + show(last)
+        elif st.kind == "stderr-has" and last.stderr.find(a) < 0:
+            return where + "stderr does not contain: " + a + show(last)
+        elif st.kind == "stderr-not" and last.stderr.find(a) >= 0:
+            return where + "stderr contains: " + a + show(last)
+        elif st.kind == "out-has" and (last.stdout + last.stderr).find(a) < 0:
+            return where + "output does not contain: " + a + show(last)
+        elif st.kind == "out-not" and (last.stdout + last.stderr).find(a) >= 0:
+            return where + "output contains: " + a + show(last)
+        elif st.kind == "stdout-eq" and last.stdout != subst(st.body, t, root, noxc, vars):
+            return where + "stdout differs" + show(last)
+        elif st.kind == "stderr-eq" and last.stderr != subst(st.body, t, root, noxc, vars):
+            return where + "stderr differs" + show(last)
+        elif st.kind == "stdout-same" and last.stdout != prev.stdout:
+            return where + "stdout differs from the previous run" + show(last)
+        elif st.kind == "exists" and not nox.fs.exists(abs_in(t, a)):
+            return where + "missing: " + a
+        elif st.kind == "missing" and nox.fs.exists(abs_in(t, a)):
+            return where + "exists: " + a
+        elif st.kind == "file-has" or st.kind == "file-not":
+            sp: int = a.find(" ")
+            if sp < 0:
+                return where + "expects <path> <text>"
+            fpath: str = abs_in(t, a[0:sp])
+            if not nox.fs.is_file(fpath):
+                return where + "no such file: " + a[0:sp]
+            found: bool = nox.fs.read_to_string(fpath).find(a[sp + 1:]) >= 0
+            if st.kind == "file-has" and not found:
+                return where + a[0:sp] + " does not contain: " + a[sp + 1:]
+            if st.kind == "file-not" and found:
+                return where + a[0:sp] + " contains: " + a[sp + 1:]
+        elif not known(st.kind):
+            return where + "unknown step '" + st.kind + "'"
+    return ""
+
+
+# Geçici dizini siler. POSIX'te `rm -rf` (sembolik bağları İZLEMEZ; `nox.fs.remove_dir_all` izler ve bağın hedefini de
+# siler — senaryolar `ln -s` kullanabilir). Windows'ta `nox.fs.remove_dir_all`.
+def wipe(t: str) -> None:
+    if is_windows():
+        nox.fs.remove_dir_all(t)
+        return
+    c: Command = Command("rm")
+    c.arg_list(["-rf", t])
+    try:
+        c.run()
+    except ProcessError as e:
+        nox.fs.remove_dir_all(t)
+
+# `--exec-cli <dosya> <sıra> <geçici dizin> <noxc> <kök>`: tek senaryoyu koşar (koşucu her senaryoyu ayrı süreçte paralel çalıştırır).
+def exec_main() -> None:
+    path: str = nox.os.arg(2)
+    idx: int = int(nox.os.arg(3))
+    t: str = nox.os.arg(4)
+    noxc: str = nox.os.arg(5)
+    root: str = nox.os.arg(6)
+    err: list[str] = []
+    scs: list[Scenario] = parse(path, err)
+    if len(err) > 0:
+        nox.os.write_stderr(err[0] + "\n")
+        nox.os.exit(1)
+    if idx >= len(scs):
+        nox.os.write_stderr("no scenario " + str(idx) + " in " + path + "\n")
+        nox.os.exit(1)
+    if nox.fs.exists(t):
+        wipe(t)
+    nox.fs.create_dir_all(t)
+    why: str = run_scenario(scs[idx], t, root, noxc)
+    if why.startswith("SKIP: "):
+        wipe(t)
+        nox.os.write_stderr(why[6:] + "\n")
+        nox.os.exit(77)
+    if why != "":
+        nox.os.write_stderr(why + "\n    (temp dir kept: " + t + ")\n")
+        nox.os.exit(1)
+    wipe(t)

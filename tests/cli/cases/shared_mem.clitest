@@ -1,0 +1,69 @@
+# tests/cli/shared_mem_test.zig yerine (Aşama 7.4b-2): `nox.sharedmem` — iki BAĞIMSIZ `noxc run` süreci aynı isimli paylaşımlı
+# bellek bölgesini görür; var olmayan segment sıfır başlar. Segment adı senaryoya özgüdür ($UID; macOS adı 31 baytla sınırlar).
+
+=== iki bağımsız noxc run süreci aynı isimli paylaşımlı bellek bölgesini görür
+filesub writer.nox
+<<<
+from nox.sharedmem import open as shm_open, SharedBuffer
+
+buf: SharedBuffer = shm_open("nox_test_shm_cli_$UID", 64)
+buf.lock()
+buf.write_int(0, 123456789)
+buf.write_str(8, "paylasimli")
+buf.unlock()
+buf.close()
+print("yazildi")
+>>>
+filesub reader.nox
+<<<
+from nox.sharedmem import open as shm_open, unlink as shm_unlink, SharedBuffer
+
+buf: SharedBuffer = shm_open("nox_test_shm_cli_$UID", 64)
+buf.lock()
+result: int = buf.read_int(0)
+s: str = buf.read_str(8, 10)
+buf.unlock()
+print(result)
+print(s)
+buf.close()
+shm_unlink("nox_test_shm_cli_$UID")
+>>>
+run noxc run $T/writer.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+yazildi
+>>>
+run noxc run $T/reader.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+123456789
+paylasimli
+>>>
+
+=== var olmayan bir segment açılırsa boş/sıfır başlar (O_CREAT semantiği)
+filesub fresh.nox
+<<<
+from nox.sharedmem import open as shm_open, unlink as shm_unlink, SharedBuffer
+
+buf: SharedBuffer = shm_open("nox_test_shm_fresh_$UID", 32)
+print(buf.read_int(0))
+buf.close()
+shm_unlink("nox_test_shm_fresh_$UID")
+>>>
+run noxc run $T/fresh.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+0
+>>>

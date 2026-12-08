@@ -1,0 +1,56 @@
+# tests/cli/deny_capability_test.zig yerine (Aşama 7.4b-2; v2.0.144, spec §3.346): `--deny-capability <liste>` /
+# `--deny-capability=<liste>` / `NOX_DENY_CAPABILITY` profilin sağladığı bir yeteneği elle geri alır.
+file prog.nox
+<<<
+import nox.http
+print(1)
+>>>
+
+=== check --deny-capability net: ağ isteyen modül reddedilir, mesaj yeteneği ve bayrağı söyler
+run noxc check --deny-capability net $T/prog.nox
+exit 1
+stderr-has module 'nox.http' cannot be used
+stderr-has 'network' is denied (--deny-capability)
+# Yasak yokken aynı program geçer.
+run noxc check $T/prog.nox
+exit 0
+
+=== her yerde ve her biçimde: '=' biçimi, alt komuttan önce, NOX_DENY_CAPABILITY, takma adlar
+run noxc check --deny-capability=fs,net $T/prog.nox
+exit 1
+stderr-has is denied (--deny-capability)
+run noxc --deny-capability network check $T/prog.nox
+exit 1
+stderr-has is denied (--deny-capability)
+env NOX_DENY_CAPABILITY=net
+run noxc check $T/prog.nox
+exit 1
+stderr-has is denied (--deny-capability)
+env NOX_DENY_CAPABILITY=filesystem, network
+run noxc check $T/prog.nox
+exit 1
+stderr-has is denied (--deny-capability)
+
+=== ilgisiz bir yasak programı etkilemez; bilinmeyen yetenek adı sessizce yok sayılmaz
+run noxc check --deny-capability fs $T/prog.nox
+exit 0
+run noxc check --deny-capability netwrok $T/prog.nox
+exit 1
+stderr-has unknown capability
+stderr-has netwrok
+# Değer verilmemiş bayrak.
+run noxc check $T/prog.nox --deny-capability
+exit 1
+stderr-has expects
+
+=== entropy: sembol düzeyinde @capability.requires çağrısı da reddedilir
+file prog.nox
+<<<
+import nox.crypto
+print(nox.crypto.secure_random_hex(4))
+>>>
+run noxc check --deny-capability entropy $T/prog.nox
+exit 1
+stderr-has 'entropy' is denied (--deny-capability)
+run noxc check $T/prog.nox
+exit 0

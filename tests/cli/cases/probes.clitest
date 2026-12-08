@@ -1,0 +1,44 @@
+# tests/cli/{postgres_diagnostics,redis,redis_cluster,terminal_pty,grpc,http_multicore_factory}_test.zig yerine (Aşama 7.4b-2):
+# gerçek sunucu/pty probları (scripts/*_probe.py). Araç yoksa prob 77 ile çıkar → senaryo atlanır.
+require posix cmd:python3
+cd $ROOT
+
+=== postgres: SQLSTATE kind, statement_timeout, Transaction ve Pool gerçek sunucuda
+run python3 scripts/postgres_native_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== redis: komutlar, Streams, betik, AUTH/ACL ve reconnect gerçek sunucuda
+run python3 scripts/redis_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== redis_cluster: yuva hesabı, MOVED ve ASK gerçek kümede
+run python3 scripts/redis_cluster_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== terminal: gerçek bir pty'de boyut, ham mod ve ham girdi/çıktı
+run python3 scripts/terminal_pty_probe.py $NOXC tests/golden/terminal_pty_probe.nox
+skip-exit 77
+exit 0
+
+=== grpc: unary, akış, hata, üst veri ve akış denetimi gerçek sunucuda
+run python3 scripts/grpc_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== grpc_server: unary, akışlar, hata durumu ve büyük mesajlar grpcio istemcisine karşı
+run python3 scripts/grpc_server_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== serve_multicore: fabrika her worker'da bir kez çağrılır, durum worker'a özeldir
+run python3 scripts/http_factory_probe.py $NOXC
+skip-exit 77
+exit 0
+
+=== serve_multicore: configure(ip_family) IPv6 dual-stack ve yalnızca-IPv6
+run python3 scripts/http_ipv6_probe.py $NOXC
+skip-exit 77
+exit 0

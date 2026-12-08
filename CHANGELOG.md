@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.220] - 2026-12-09
+
+### Eklendi
+- Aşama 7.4b-2a: Nox test koşucusuna `cli` kipi. `.clitest` dosyasının her `=== ad` senaryosu ayrı süreçte, boş bir geçici dizinde koşar: `file`/`filesub`/`text`/`mkdir`/`env`/`cd`, `run noxc …` (ya da herhangi bir program), denetimler `exit`, `stdout-has`/`-not`/`-eq`/`-starts`/`-count`/`-same`, `stderr-*`, `out-*`, `exists`/`missing`, `file-has`/`-not`, `size-gt`; `capture` ile önceki çıktıdan değer; `require posix|macos|linux|windows|cmd:<p>|env:<A>|file:<y>` ve `skip-exit <n>` araç yoksa senaryoyu atlar (biçim `tests/runner/clitest.nox` başında).
+- `cli` paketi: 29 Zig CLI test dosyası 24 `.clitest` dosyasına taşındı (gerçek sunucu probları — postgres, redis, redis_cluster, pty, gRPC, çok çekirdekli HTTP — `probes.clitest`te).
+
+### Değişti
+- Silinen Zig test dosyaları (`tests/cli/`): match_scalar, help_screen, module_globals, sbom, path_confine, debug_locals, lowlevel_manual, postgres_diagnostics, redis, redis_cluster, terminal_pty, grpc, http_multicore_factory, sandbox_run, no_zig_cc, http_handler_check, orm, tokens_ast, sign, run_script_args, extern_path, desktop_lib_emit, deny_capability, freestanding_build, shared_mem, nni, explain, sqlite, backend_default (`tokens_ast` artık Nox sürücüsünün `--frontend` davranışını sınar).
+- `tests/compat/wasm_ext/addone.wasm` depoya eklendi (Nox `fixtures` paketindeki wasm fikstürü CI'da onu arıyordu).
+
 ## [2.2.219] - 2026-12-09
 
 ### Eklendi

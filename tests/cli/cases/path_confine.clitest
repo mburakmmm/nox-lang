@@ -1,0 +1,45 @@
+# tests/cli/path_confine_test.zig yerine (Aşama 7.4b-2): nox.path.safe_join sembolik bağlar ve bağlantılı kök (POSIX).
+=== safe_join: sembolik bağlar ve bağlantılı kök
+mkdir home
+file data/a.txt
+<<<
+a
+>>>
+file dataevil/secret
+<<<
+s
+>>>
+run ln -s ../dataevil data/link
+exit 0
+run ln -s data rootlink
+exit 0
+file t.nox
+<<<
+import nox.path
+
+def attempt(label: str, root: str, req: str) -> None:
+    try:
+        r: str = nox.path.safe_join(root, req)
+        print(label, "ok", nox.path.basename(r))
+    except nox_path_PathError:
+        print(label, "reddedildi")
+
+attempt("dosya", "data", "a.txt")
+attempt("kacan baglanti", "data", "link/secret")
+attempt("kacan baglanti kendisi", "data", "link")
+attempt("baglantili kok, ic dosya", "rootlink", "a.txt")
+attempt("baglantili kok, nokta nokta", "rootlink", "../dataevil/secret")
+attempt("baglantili kok, kardes", "rootlink", "../dataevil")
+>>>
+env NOX_HOME=$T/home
+run noxc run t.nox
+exit 0
+stdout-eq
+<<<
+dosya ok a.txt
+kacan baglanti reddedildi
+kacan baglanti kendisi reddedildi
+baglantili kok, ic dosya ok a.txt
+baglantili kok, nokta nokta reddedildi
+baglantili kok, kardes reddedildi
+>>>

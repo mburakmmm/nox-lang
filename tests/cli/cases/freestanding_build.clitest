@@ -1,0 +1,56 @@
+# tests/cli/freestanding_build_test.zig yerine (Aşama 7.4b-2; Faz R.3+F.1): `noxc build --profile freestanding` gerçek bir
+# ELF'e derleyip linkler (çalıştırılmaz; ELF magic + e_type == ET_EXEC denetlenir).
+
+=== spawn/await/Task[int] içeren bir program gerçek bir ELF'e derlenip linklenir
+require posix
+file prog.nox
+<<<
+async def worker(x: int) -> int:
+    return x + 1
+
+t: Task[int] = spawn worker(41)
+result: int = await t
+print(result)
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+run head -c 4 $T/prog_bin
+stdout-has ELF
+run sh -c "od -An -tx1 -j16 -N2 prog_bin | tr -d ' \n'"
+stdout-has 0200
+
+=== spawn'sız basit bir program gerçek bir ELF'e derlenip linklenir
+require posix
+file prog.nox
+<<<
+x: int = 21
+y: int = x + x
+print(y)
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+run head -c 4 $T/prog_bin
+stdout-has ELF
+run sh -c "od -An -tx1 -j16 -N2 prog_bin | tr -d ' \n'"
+stdout-has 0200
+
+=== --release --profile freestanding açık hata ile reddedilir
+file prog.nox
+<<<
+print("hic calismamali")
+>>>
+run noxc build --release --profile freestanding $T/prog.nox
+exit 1
+stderr-has freestanding
+stderr-has release
+
+=== yasaklı bir stdlib modülü (nox.http) checker aşamasında reddedilir (F.2)
+file prog.nox
+<<<
+import nox.http
+
+print("hic calismamali")
+>>>
+run noxc build --profile freestanding $T/prog.nox
+exit 1
+stderr-has nox.http

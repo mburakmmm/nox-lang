@@ -24,6 +24,7 @@
 # Kipler:
 #   fmt    `noxc fmt --stdout <yol>` → `<taban>.fmt.expected` ile aynı; ayrıca beklenen dosyanın kendisi biçimlenince değişmez (idempotent).
 #   out    `noxc <@cmd> <yol>` (ör. `@cmd ast --ownership`) → çıkış 0 ve stdout `<taban><@suffix>` ile aynı (varsayılan `.expected`).
+#   cli    her satır bir `.clitest` senaryo dosyası (biçim: tests/runner/clitest.nox); her `=== ad` senaryosu ayrı bir durumdur, boş geçici dizinde koşar.
 #   ir     `noxc build --backend <b> [--emit-asm] -o <geçici>` → üretilen `.ssa` (QBE) / `.ll` (LLVM): @contains/@forbid + anlık görüntü.
 #   check  `noxc check <bayraklar> <yol>` → "OK" ya da "ERROR <Kod>: <ileti>"; `<taban>.expected` ile karşılaştırılır.
 #   run    `noxc run <bayraklar> <yol>` (çalışma dizini: depo kökü, Zig koşucularıyla aynı) → stdout `<taban>.expected` ile aynı olmalı;
@@ -32,7 +33,9 @@
 import nox.os
 import nox.fs
 import nox.process
+import nox.time
 from nox.process import Command, Child, Output
+import clitest
 
 
 class Case:
@@ -55,6 +58,8 @@ class Case:
     out: str
     check: str
     reject: str
+    cli_index: int
+    cli_name: str
 
     def __init__(self, suite: str, mode: str, path: str) -> None:
         self.suite = suite
@@ -76,8 +81,12 @@ class Case:
         self.out = ""
         self.check = ""
         self.reject = ""
+        self.cli_index = -1
+        self.cli_name = ""
 
     def label(self) -> str:
+        if self.cli_index >= 0:
+            return self.suite + ":" + self.path + " # " + self.cli_name
         if self.backend != "":
             return self.suite + ":" + self.path + " [" + self.backend + "]"
         return self.suite + ":" + self.path
@@ -186,8 +195,8 @@ def load_suite(name: str, out: list[Case]) -> None:
             continue
         ws: list[str] = words(line)
         if ws[0] == "@mode":
-            if len(ws) != 2 or (ws[1] != "check" and ws[1] != "run" and ws[1] != "fmt" and ws[1] != "out" and ws[1] != "ir"):
-                die(path + ":" + str(ln) + ": @mode expects check, run, fmt, out or ir")
+            if len(ws) != 2 or (ws[1] != "check" and ws[1] != "run" and ws[1] != "fmt" and ws[1] != "out" and ws[1] != "ir" and ws[1] != "cli"):
+                die(path + ":" + str(ln) + ": @mode expects check, run, fmt, out, ir or cli")
             mode = ws[1]
         elif ws[0] == "@flags":
             flags = ws[1:]
@@ -224,6 +233,31 @@ def load_suite(name: str, out: list[Case]) -> None:
             bks: list[str] = backends
             if mode != "run" and mode != "ir":
                 bks = [""]
+            if mode == "cli":
+                perr: list[str] = []
+                scs: list[clitest.Scenario] = clitest.parse(ws[0], perr)
+                if len(perr) > 0:
+                    die(perr[0])
+                if len(scs) == 0:
+                    die(ws[0] + ": no '=== name' scenario")
+                si: int = 0
+                for sc in scs:
+                    cc: Case = Case(name, mode, ws[0])
+                    cc.timeout_ms = timeout_ms
+                    cc.cli_index = si
+                    cc.cli_name = sc.name
+                    for opt2 in ws[1:]:
+                        if opt2 == "!slow":
+                            cc.slow = True
+                        elif opt2 == "!skip-windows":
+                            cc.skip_windows = True
+                        elif opt2 == "!only-windows":
+                            cc.only_windows = True
+                        else:
+                            die(path + ":" + str(ln) + ": unknown option " + opt2)
+                    out.append(cc)
+                    si += 1
+                continue
             if mode == "fmt":
                 fexp: str = base_of(ws[0]) + ".fmt.expected"
                 again: Case = Case(name, mode, fexp)
@@ -289,6 +323,19 @@ def file_of(path: str) -> str:
 
 
 def command_for(c: Case, o: Opts, root: str) -> Command:
+    if c.mode == "cli":
+        noxc_abs: str = o.noxc
+        if noxc_abs.find("/") >= 0 and not noxc_abs.startswith("/") and not (len(noxc_abs) > 1 and noxc_abs[1] == ":"):
+            noxc_abs = root + "/" + noxc_abs
+        ccmd: Command = Command(nox.os.executable_path())
+        ccmd.arg_list(["--exec-cli", c.path, str(c.cli_index), c.out, noxc_abs, root])
+        ccmd.set_cwd(root)
+        ccmd.set_timeout(c.timeout_ms)
+        # Senaryolar başka çalışma dizininde koşar: göreli kaynak dizini depo köküne göre mutlaklaştırılır.
+        rd: str = env_or("NOX_RESOURCE_DIR", "")
+        if rd != "" and not rd.startswith("/") and not (len(rd) > 1 and rd[1] == ":"):
+            ccmd.env("NOX_RESOURCE_DIR", root + "/" + rd)
+        return ccmd
     cmd: Command = Command(o.noxc)
     if c.mode == "out":
         cmd.arg_list(c.cmd)
@@ -483,6 +530,10 @@ def judge_ir(c: Case, r: Output, o: Opts) -> str:
 # Bir durumun sonucunu değerlendirir; boş dizgi = geçti, değilse hata açıklaması.
 def judge(c: Case, r: Output, o: Opts) -> str:
     base: str = base_of(c.path)
+    if c.mode == "cli":
+        if r.status != 0:
+            return "scenario failed (exit " + str(r.status) + ")\n  " + r.stderr[0:4000]
+        return ""
     if c.mode == "ir":
         why: str = judge_ir(c, r, o)
         clean_out(c)
@@ -560,8 +611,14 @@ class Running:
         self.child = child
 
 
-def finish(rn: Running, o: Opts, fails: list[str]) -> None:
+def finish(rn: Running, o: Opts, fails: list[str], skips: list[str]) -> None:
     r: Output = rn.child.wait()
+    if rn.case.mode == "cli" and r.status == 77:
+        # `require`/`skip-exit` adımı: ortam koşulu yok (çıkış 77) → atlandı sayılır.
+        skips.append(rn.case.label())
+        if o.verbose:
+            nox.os.write_stdout("skip " + rn.case.label() + " (" + r.stderr.strip() + ")\n")
+        return
     why: str = judge(rn.case, r, o)
     if why != "":
         fails.append("FAIL " + rn.case.label() + ": " + why)
@@ -571,6 +628,9 @@ def finish(rn: Running, o: Opts, fails: list[str]) -> None:
 
 
 def main_runner() -> None:
+    if nox.os.arg_count() > 1 and nox.os.arg(1) == "--exec-cli":
+        clitest.exec_main()
+        return
     o: Opts = parse_args()
     if not nox.fs.is_dir("tests/suites"):
         die("run from the repository root (tests/suites not found)")
@@ -585,7 +645,7 @@ def main_runner() -> None:
     skipped: int = 0
     win: bool = is_windows()
     for c in cases:
-        if o.filter != "" and c.path.find(o.filter) < 0:
+        if o.filter != "" and c.path.find(o.filter) < 0 and c.cli_name.find(o.filter) < 0:
             continue
         if (c.slow and o.fast) or (c.skip_windows and win) or (c.only_windows and not win):
             skipped += 1
@@ -596,23 +656,34 @@ def main_runner() -> None:
             nox.os.write_stdout(c.label() + "\n")
         return
     fails: list[str] = []
+    skips: list[str] = []
     running: list[Running] = []
     tmp: str = root + "/.nox-test-tmp"
     nox.fs.create_dir_all(tmp)
+    sys_tmp: str = env_or("TMPDIR", env_or("TEMP", "/tmp"))
+    if sys_tmp.endswith("/") or sys_tmp.endswith("\\"):
+        sys_tmp = sys_tmp[0:len(sys_tmp) - 1]
+    cli_tmp: str = sys_tmp + "/nox-cli-" + str(nox.time.now_ns())
     idx: int = 0
     for c in todo:
         idx += 1
         c.out = tmp + "/c" + str(idx)
+        if c.mode == "cli":
+            if not nox.fs.exists(cli_tmp):
+                nox.fs.create_dir_all(cli_tmp)
+            c.out = cli_tmp + "/c" + str(idx)
         if len(running) >= o.jobs:
-            finish(running[0], o, fails)
+            finish(running[0], o, fails, skips)
             running = running[1:]
         running.append(Running(c, command_for(c, o, root).start()))
     for rn in running:
-        finish(rn, o, fails)
+        finish(rn, o, fails, skips)
+    if nox.fs.is_dir(cli_tmp) and len(nox.fs.read_dir(cli_tmp)) == 0:
+        nox.fs.remove_dir(cli_tmp)
     verdict: str = "PASS"
     if len(fails) > 0:
         verdict = "FAIL"
-    nox.os.write_stdout("VERDICT: " + verdict + " (" + str(len(todo)) + " cases, " + str(len(fails)) + " failed, " + str(skipped) + " skipped; suites: " + ",".join(names) + ")\n")
+    nox.os.write_stdout("VERDICT: " + verdict + " (" + str(len(todo)) + " cases, " + str(len(fails)) + " failed, " + str(skipped + len(skips)) + " skipped; suites: " + ",".join(names) + ")\n")
     if len(fails) > 0:
         nox.os.exit(1)
 

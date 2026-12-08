@@ -1,0 +1,77 @@
+# tests/cli/run_script_args_test.zig yerine (Aşama 7.4b-2; v2.0.175 betik modu): `noxc run <betik> a b` betik yolundan sonraki her
+# argümanı programa iletir (`--` isteğe bağlı) ve `#!/usr/bin/env -S noxc run` shebang'li betik doğrudan çalışır.
+mkdir home
+env NOX_HOME=$T/home
+
+=== noxc run: betik yolundan sonraki argümanlar -- olmadan da programa iletilir
+file s.nox
+<<<
+import nox.os
+print(nox.os.arg_count())
+for i in range(1, nox.os.arg_count()):
+    print(nox.os.arg(i))
+>>>
+# 1) -- olmadan: iki argüman.
+run noxc run $T/s.nox a b
+stdout-eq
+<<<
+3
+a
+b
+>>>
+# 2) Betik bayrakları (derleyici bayrağıyla çakışanlar dahil) programa gider.
+run noxc run $T/s.nox --help -g --release
+stdout-eq
+<<<
+4
+--help
+-g
+--release
+>>>
+# 3) Eski biçim (-- ile) hâlâ çalışır; ilk -- yutulur.
+run noxc run $T/s.nox -- a b
+stdout-eq
+<<<
+3
+a
+b
+>>>
+# 4) Derleyici bayrağı betik yolundan ÖNCE verilir ve programa sızmaz.
+run noxc run --backend qbe $T/s.nox z
+stdout-eq
+<<<
+2
+z
+>>>
+# 5) Argümansız çağrı.
+run noxc run $T/s.nox
+stdout-eq
+<<<
+1
+>>>
+
+=== shebang: #!/usr/bin/env -S noxc run betiği doğrudan çalıştırılabilir
+require posix
+file tool.nox
+<<<
+#!/usr/bin/env -S noxc run
+import nox.os
+print(nox.os.arg_count())
+for i in range(1, nox.os.arg_count()):
+    print(nox.os.arg(i))
+>>>
+run chmod +x $T/tool.nox
+exit 0
+mkdir bin
+# `env -S noxc` için noxc PATH'te olmalı.
+run ln -s $NOXC $T/bin/noxc
+exit 0
+env PATH=$T/bin:${env:PATH}
+run $T/tool.nox x y
+exit 0
+stdout-eq
+<<<
+3
+x
+y
+>>>

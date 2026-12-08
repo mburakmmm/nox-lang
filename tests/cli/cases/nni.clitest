@@ -1,0 +1,96 @@
+# tests/cli/nni_test.zig yerine (Aşama 7.4b-2): NNI v1 — gerçek bir C eklentisi (`tests/compat/nni_ext/plugin.c`,
+# `include/nox_nni.h`) `cc -shared` ile derlenir, Nox programı onu `nox.native` ile yükleyip çağırır (iki arka uç).
+require posix cmd:cc
+
+=== NNI v1: gerçek bir C eklentisi yüklenir, çağrılır, hata ve iplik olayları çalışır
+run cc -shared -fPIC -DNOX_NNI_CONTAINERS -I $ROOT/include -o $T/libnni_test.so $ROOT/tests/compat/nni_ext/plugin.c -lpthread
+exit 0
+filesub prog.nox
+<<<
+from nox.native import open_plugin, Plugin, Event, NativeError
+
+p: Plugin = open_plugin("$T/libnni_test.so")
+p.arg_int(1)
+p.arg_int(2)
+p.arg_int(39)
+print(p.call_int("add"))
+xs: list[int] = p.call_int_list("build_list")
+print(xs[0] + xs[1] + xs[2])
+d: dict[str, int] = p.call_str_int_dict("build_dict")
+print(d["a"] + d["b"])
+p.arg_float(21.0)
+p.arg_bool(True)
+print(p.call_float("scale"))
+p.arg_str("dünya")
+print(p.call_str("greet"))
+try:
+    p.call("fail")
+except NativeError as e:
+    print("hata:", e.message)
+try:
+    p.call("yok")
+except NativeError as e:
+    print("hata:", e.message)
+p.arg_int(3)
+p.call("start_thread")
+got: int = 0
+done: bool = False
+while not done:
+    ev: Event | None = p.wait_event(2000)
+    if ev == None:
+        print("zaman asimi")
+        done = True
+    else:
+        if ev.kind == 7:
+            got += ev.int_value
+        else:
+            print(ev.str_value, got)
+            done = True
+p.close()
+try:
+    open_plugin("$T/yok.so")
+except NativeError as e:
+    print("acilamadi")
+>>>
+run noxc run --backend llvm $T/prog.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+42
+60
+3
+42.0
+merhaba, dünya! (6 bayt)
+hata: fail: bilerek basarisiz
+hata: yok: no registered native function with that name
+bitti 30
+acilamadi
+>>>
+run noxc run --backend qbe $T/prog.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-same
+
+=== NNI v1 öneki: eski başlık yeni hostta skaler çağrı yapar
+run cc -shared -fPIC -o $T/libnni_prefix.so $ROOT/tests/compat/nni_ext/plugin_v1_prefix.c
+exit 0
+filesub prog.nox
+<<<
+from nox.native import open_plugin, Plugin
+
+p: Plugin = open_plugin("$T/libnni_prefix.so")
+p.arg_int(21)
+print(p.call_int("twice"))
+p.close()
+>>>
+run noxc run $T/prog.nox
+exit 0
+stdout-eq
+<<<
+42
+>>>

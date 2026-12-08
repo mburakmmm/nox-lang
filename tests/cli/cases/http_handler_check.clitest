@@ -1,0 +1,66 @@
+# tests/cli/http_handler_check_test.zig yerine (Aşama 7.4b-2; Faz B.2): `nox.http.serve*`e verilen closure handler'ının
+# derleme zamanı reddi (`noxc check`, stdlib importlu).
+
+=== serve_multicore: closure handler derleme zamanında reddedilir (ayrı RuntimeState)
+file main.nox
+<<<
+import nox.http
+
+def make_handler(tag: str) -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+    def handle(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
+        return nox_http_HttpResponse(200, tag, {"x": "y"})
+    return handle
+
+h: (nox_http_HttpRequest) -> nox_http_HttpResponse = make_handler("a")
+nox.http.serve_multicore(8080, h, 2)
+>>>
+run noxc check main.nox
+exit nonzero
+stderr-has a closure handler is NOT supported
+
+=== serve: yanlış imzalı closure handler reddedilir
+file main.nox
+<<<
+import nox.http
+
+def make_handler(n: int) -> (int) -> int:
+    def handle(x: int) -> int:
+        return x + n
+    return handle
+
+h: (int) -> int = make_handler(1)
+nox.http.serve(8080, h)
+>>>
+run noxc check main.nox
+exit nonzero
+stderr-has the parameter of 'handle' must be 'HttpRequest'
+
+=== serve_multicore: işleyici FABRİKASI (parametresiz, closure döndüren) kabul edilir
+file main.nox
+<<<
+import nox.http
+
+def make_handler() -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+    def handle(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
+        return nox_http_HttpResponse(200, "ok", {"x": "y"})
+    return handle
+
+nox.http.serve_multicore(8080, make_handler, 2)
+>>>
+run noxc check main.nox
+exit 0
+
+=== serve_multicore: parametreli fabrika reddedilir (fabrika sıfır parametre alır)
+file main.nox
+<<<
+import nox.http
+
+def make_handler(tag: str) -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+    def handle(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
+        return nox_http_HttpResponse(200, tag, {"x": "y"})
+    return handle
+
+nox.http.serve_multicore(8080, make_handler, 2)
+>>>
+run noxc check main.nox
+exit nonzero

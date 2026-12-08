@@ -1,0 +1,48 @@
+# tests/cli/help_screen_test.zig yerine (Aşama 7.4b-2): yardım ekranı, dil seçimi, bilinmeyen komut ipucu.
+=== argümansız: LANG=tr_TR ile Türkçe yardım
+env LANG=tr_TR.UTF-8
+env LC_ALL=tr_TR.UTF-8
+run noxc
+stderr-has Kullanım
+stderr-has Alt komutlar
+stderr-has   login 
+stderr-has   logout 
+stderr-has   whoami 
+
+=== argümansız: LANG=en_US ile İngilizce yardım
+env LANG=en_US.UTF-8
+env LC_ALL=en_US.UTF-8
+run noxc
+stderr-has Usage
+stderr-has Subcommands
+stderr-has   login 
+stderr-has   logout 
+stderr-has   whoami 
+
+=== --help, -h ve help aynı yardımı gösterir
+run noxc --help
+exit 0
+stderr-has noxc
+run noxc -h
+exit 0
+stderr-has noxc
+run noxc help
+exit 0
+stderr-has noxc
+
+=== bilinmeyen komut: ham hata yerine ipucu, çıkış 1
+env LANG=en_US.UTF-8
+env LC_ALL=en_US.UTF-8
+run noxc totallyunknowncommand
+exit 1
+stderr-has unknown command or file
+stderr-has --help
+stderr-not std.zig
+
+=== gerçekten eksik .nox: bilinmeyen-komut ipucu yerine dosya bulunamadı
+env LANG=en_US.UTF-8
+env LC_ALL=en_US.UTF-8
+run noxc kesinlikle-yok-boyle-bir-dosya.nox
+exit 1
+stderr-has file not found
+stderr-not unknown command

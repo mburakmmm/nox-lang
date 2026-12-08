@@ -1,0 +1,105 @@
+# tests/cli/backend_default_test.zig yerine (Aşama 7.4b-2; v1.143.0): `noxc build`in varsayılan backend'i LLVM (`.ll` + `clang`);
+# QBE (`.ssa`) `--backend qbe` ile ya da `--emit-asm`/`-g` ile seçilir. Hangi ara dosyanın üretildiği backend'i ayırt eder.
+file prog.nox
+<<<
+print(6 * 7)
+>>>
+
+=== varsayılan backend LLVM (.ll), Windows dışında
+require posix
+run noxc build -o $T/prog_bin $T/prog.nox
+exit 0
+exists prog_bin.ll
+missing prog_bin.ssa
+run $T/prog_bin
+stdout-eq
+<<<
+42
+>>>
+
+=== --backend qbe: QBE yolu (.ssa), aynı çıktı
+run noxc build --backend qbe -o $T/prog_bin $T/prog.nox
+exit 0
+exists prog_bin.ssa
+missing prog_bin.ll
+run $T/prog_bin
+stdout-eq
+<<<
+42
+>>>
+
+=== --backend llvm ve eski --release: LLVM yolu (.ll)
+require posix
+mkdir a
+mkdir b
+run noxc build --backend llvm -o $T/a/prog_bin $T/prog.nox
+exit 0
+exists a/prog_bin.ll
+missing a/prog_bin.ssa
+run $T/a/prog_bin
+stdout-eq
+<<<
+42
+>>>
+run noxc build --release -o $T/b/prog_bin $T/prog.nox
+exit 0
+exists b/prog_bin.ll
+missing b/prog_bin.ssa
+run $T/b/prog_bin
+stdout-eq
+<<<
+42
+>>>
+
+=== --emit-asm: varsayılan olarak QBE yolu (LLVM --emit-asm'i desteklemez)
+run noxc build --emit-asm -o $T/prog_bin $T/prog.nox
+exit 0
+exists prog_bin.ssa
+missing prog_bin.ll
+
+=== --backend <bilinmeyen>: açık hata, çıkış kodu 1
+run noxc build --backend cranelift x.nox
+exit 1
+stderr-has cranelift
+
+=== -g: varsayılan backend QBE'ye düşer (DWARF yalnızca orada üretilir)
+run noxc build -g -o $T/prog_bin $T/prog.nox
+exit 0
+exists prog_bin.ssa
+missing prog_bin.ll
+run $T/prog_bin
+stdout-eq
+<<<
+42
+>>>
+
+=== -g --backend llvm: açık hata (LLVM hata ayıklama bilgisi üretmez)
+run noxc build -g --backend llvm x.nox
+exit 1
+stderr-has --backend qbe -g
+
+=== --backend llvm --target <bilinmeyen>: açık hata (yanlış platform ikilisi üretilmez)
+run noxc build --backend llvm --target plan9-x64 x.nox
+exit 1
+stderr-has unknown or unsupported target 'plan9-x64'
+
+=== --backend llvm --target windows-x64 -g / --emit-asm: açık hata (yalnızca QBE)
+run noxc build --backend llvm --target windows-x64 -g x.nox
+exit 1
+stderr-has does not support -g or --emit-asm for target 'windows-x64'
+run noxc build --backend llvm --target windows-x64 --emit-asm x.nox
+exit 1
+stderr-has does not support -g or --emit-asm for target 'windows-x64'
+
+=== --target linux-arm64: varsayılan olarak LLVM (.ll), --backend qbe ile QBE (.ssa)
+require cmd:zig
+mkdir a
+mkdir b
+run noxc build --target linux-arm64 -o $T/a/prog_bin $T/prog.nox
+exit 0
+exists a/prog_bin.ll
+missing a/prog_bin.ssa
+run noxc build --backend qbe --target linux-arm64 -o $T/b/prog_bin $T/prog.nox
+exit 0
+exists b/prog_bin.ssa
+missing b/prog_bin.ll

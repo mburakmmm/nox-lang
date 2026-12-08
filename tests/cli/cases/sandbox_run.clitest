@@ -1,0 +1,43 @@
+# tests/cli/sandbox_run_test.zig yerine (Aşama 7.4b-2): `noxc run --sandbox` (ADR-010). macOS'ta `sandbox-exec`; Linux `bwrap`
+# birim testleri derleyici tarafındadır.
+
+=== sandbox ev dizinine yazmayı ve ağı reddeder, sandbox'sız program yazar
+require macos
+file probe.nox
+<<<
+import nox.fs
+import nox.os
+import nox.http
+from nox.fs import FsError
+from nox.http import HttpError, HttpResponse
+
+probe: str = nox.os.getenv("NOX_SANDBOX_PROBE")
+try:
+    nox.fs.write_string(probe, "x")
+    print("yazildi")
+except FsError:
+    print("yazilamadi")
+try:
+    r: HttpResponse = nox.http.get("http://127.0.0.1:9/", {})
+    print("ag acik")
+except HttpError:
+    print("ag kapali")
+>>>
+run rm -f $HOME/.nox_sandbox_probe_clitest
+env NOX_SANDBOX_PROBE=$HOME/.nox_sandbox_probe_clitest
+run noxc run --sandbox $T/probe.nox
+stdout-eq
+<<<
+yazilamadi
+ag kapali
+>>>
+missing $HOME/.nox_sandbox_probe_clitest
+run noxc run $T/probe.nox
+stdout-has yazildi\n
+exists $HOME/.nox_sandbox_probe_clitest
+run rm -f $HOME/.nox_sandbox_probe_clitest
+
+=== sandbox bayrakları --sandbox olmadan reddedilir
+run noxc run --allow-net x.nox
+exit nonzero
+stderr-has only apply together with --sandbox

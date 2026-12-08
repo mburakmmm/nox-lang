@@ -1,0 +1,55 @@
+# tests/cli/desktop_lib_emit_test.zig yerine (Aşama 7.4b-2; UR-001): masaüstünde `--emit-obj` / `--emit-static-lib` /
+# `--emit-shared-lib` (LLVM, PIC). Nesne `main` taşımaz; arşiv `noxrt.o`yu içerir; QBE açık hatayla reddedilir.
+require posix
+file prog.nox
+<<<
+@export
+def nox_add(a: int, b: int) -> int:
+    return a + b
+>>>
+
+=== desktop --emit-obj produces a relocatable object without main
+run noxc build --backend llvm --emit-obj -o $T/prog.o $T/prog.nox
+exit 0
+exists prog.o
+run nm -g $T/prog.o
+exit 0
+stdout-has nox_add
+stdout-not T _main
+stdout-not T main\n
+
+=== desktop --emit-static-lib packs the runtime (macOS --emit-shared-lib)
+require macos
+run noxc build --backend llvm --emit-static-lib -o $T/libprog.a $T/prog.nox
+exit 0
+# noxrt.o dahil (yalnız nesne birkaç KB'tır)
+size-gt libprog.a 1048576
+run noxc build --backend llvm --emit-shared-lib -o $T/libprog.dylib $T/prog.nox
+exit 0
+exists libprog.dylib
+
+=== desktop --emit-static-lib packs the runtime (Linux --emit-shared-lib)
+require linux
+run noxc build --backend llvm --emit-static-lib -o $T/libprog.a $T/prog.nox
+exit 0
+size-gt libprog.a 1048576
+run noxc build --backend llvm --emit-shared-lib -o $T/libprog.so $T/prog.nox
+exit 0
+exists libprog.so
+
+=== desktop library emit rejects the qbe backend with a clear message
+run noxc build --backend qbe --emit-obj $T/prog.nox
+exit nonzero
+stderr-has need the LLVM backend
+
+=== cross --emit-shared-lib links a PIC runtime for linux-x64 and linux-arm64
+require file:zig-out/lib/noxrt-linux-x64.o
+require file:zig-out/lib/noxrt-linux-arm64.o
+run noxc build --backend llvm --emit-shared-lib --target linux-x64 -o $T/lib_x64.so $T/prog.nox
+exit 0
+run head -c 4 $T/lib_x64.so
+stdout-has ELF
+run noxc build --backend llvm --emit-shared-lib --target linux-arm64 -o $T/lib_arm64.so $T/prog.nox
+exit 0
+run head -c 4 $T/lib_arm64.so
+stdout-has ELF

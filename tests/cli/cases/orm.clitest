@@ -1,0 +1,71 @@
+# tests/cli/orm_test.zig yerine (Aşama 7.4b-2; Faz STD.6): `nox.orm` gerçek SQLite'a karşı uçtan uca (`from "sqlite3"` → -lsqlite3).
+
+=== Table/Column tanımla + create_table + parametreli insert/select/update/delete
+file prog.nox
+<<<
+import nox.orm
+from nox.orm import Table, Column, Value
+from nox.sqlite import open, Connection
+from nox.db import Row
+
+users_table: Table = Table("users", [Column("id", 0, True), Column("name", 1, False), Column("age", 0, False), Column("score", 2, False)])
+
+conn: Connection = open("orm_test.db")
+nox.orm.create_table(conn, users_table)
+
+v1: dict[str, Value] = {}
+v1["name"] = nox.orm.val_str("Ayse")
+v1["age"] = nox.orm.val_int(30)
+v1["score"] = nox.orm.val_float(9.5)
+n1: int = nox.orm.insert(conn, users_table, v1)
+print(n1)
+
+v2: dict[str, Value] = {}
+v2["name"] = nox.orm.val_str("Mehmet")
+v2["age"] = nox.orm.val_int(25)
+v2["score"] = nox.orm.val_null()
+n2: int = nox.orm.insert(conn, users_table, v2)
+print(n2)
+
+all_rows: list[Row] = nox.orm.select(conn, users_table, "", [])
+print(len(all_rows))
+
+filtered: list[Row] = nox.orm.select(conn, users_table, "age > ?", [nox.orm.val_int(26)])
+print(len(filtered))
+print(filtered[0].get_str(1))
+
+upd_vals: dict[str, Value] = {}
+upd_vals["age"] = nox.orm.val_int(31)
+updated: int = nox.orm.update(conn, users_table, upd_vals, "name = ?", [nox.orm.val_str("Ayse")])
+print(updated)
+
+check: list[Row] = nox.orm.select(conn, users_table, "name = ?", [nox.orm.val_str("Ayse")])
+print(check[0].get_int(2))
+print(check[0].is_null(3))
+
+deleted: int = nox.orm.delete(conn, users_table, "name = ?", [nox.orm.val_str("Mehmet")])
+print(deleted)
+
+remaining: list[Row] = nox.orm.select(conn, users_table, "", [])
+print(len(remaining))
+conn.close()
+>>>
+run noxc run prog.nox
+exit 0
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+1
+1
+2
+1
+Ayse
+1
+31
+False
+1
+1
+>>>
+exists orm_test.db

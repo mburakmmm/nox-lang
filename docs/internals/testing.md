@@ -19,6 +19,7 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | `fmt` | `noxc fmt --stdout <file>` | `<base>.fmt.expected`; formatting the expected file again must not change it |
 | `out` | `noxc <@cmd> <file>` (e.g. `ast`, `ast --ownership`) | `<base><@suffix>` |
 | `ir` | `noxc build --backend <b> [--emit-asm] -o <tmp> <file>` | the generated `.ssa`/`.ll`: `@contains` / `@forbid` texts, a `!check=<file>` (`.ircheck`) and, with `@snapshots <dir>`, `<dir>/<name>.ssa` byte for byte; `!reject=<text>`: the build must fail with that text |
+| `cli` | every `=== name` scenario of a `.clitest` file, each in its own process and empty temp directory | the scenario's own steps: write files, set `env`/`cd`, `run noxc …` (or any program), then `exit`, `stdout-has`/`-not`, `stdout-eq` blocks, `exists`/`missing`, `file-has`, … (format at the top of `tests/runner/clitest.nox`); `require <cond>` or `skip-exit <n>` skips a scenario whose tools are missing |
 
 `--update` rewrites the expected files from the actual output: use it only for an intended behaviour change and review the diff. `--fast` (or `NOX_TEST_FAST=1`) skips cases marked `!slow`. `scripts/check_fixture_registration.py` (part of the pre-commit check) fails if a `codegen_cases` or `typecheck_cases` fixture is not listed in a suite.
 
@@ -39,7 +40,7 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | Formatter goldens | `tests/golden/fmt_cases/` (`inline/` holds the former in-Zig inputs), suite `fmt` | the formatter's output and idempotence |
 | Conformance | `tests/golden/conformance_cases/`, suite `conformance` | both back ends agree on tricky semantics (overflow, evaluation order, …) |
 | Compat | `tests/compat/` | real C, Zig, WASM and NNI extensions; real HTTP/TLS/WebSocket servers over sockets |
-| CLI | `tests/cli/` | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins |
+| CLI | `tests/cli/cases/*.clitest`, suite `cli` (the rest still in `tests/cli/*_test.zig`) | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins, real-server probes |
 | Fuzz | `tests/fuzz/` | the lexer, parser and checker never crash on random input; the WASM parser likewise |
 | Freestanding | `freestanding_*_test.zig`, `kernel_boot_x86_64_test.zig` | the kernel path, including booting a real image in QEMU |
 | Docs | `scripts/check_docs.py` | every code block in these docs compiles and its output matches |

@@ -1,0 +1,100 @@
+# tests/cli/module_globals_test.zig yerine (Aşama 7.4b-2): modül düzeyi değişkenler ve tür takma adları modül başına ayrıdır (iki backend).
+file nox.json
+<<<
+{"name":"proj","entry":"main.nox"}
+>>>
+file ga.nox
+<<<
+G: list[int] = [1]
+COUNT: int = 5
+
+def bump() -> int:
+    global G
+    G = [11, 12]
+    return len(G) + COUNT
+>>>
+file gb.nox
+<<<
+G: list[int] = [7, 8, 9]
+COUNT: int = 6
+
+def size() -> int:
+    return len(G) * 100 + COUNT
+>>>
+file main.nox
+<<<
+import ga
+import gb
+from gb import COUNT as GB_COUNT
+
+print(ga.bump(), gb.size())
+G: int = 99
+print(G)
+print(GB_COUNT)
+>>>
+file ta.nox
+<<<
+type Id = int
+G: Id = 1
+
+def get() -> Id:
+    def inner() -> Id:
+        return G + 10
+    return inner()
+>>>
+file tb.nox
+<<<
+type Id = str
+G: Id = "x"
+
+def get() -> Id:
+    def inner() -> Id:
+        return G + "y"
+    return inner()
+>>>
+file alias.nox
+<<<
+import ta
+import tb
+
+print(ta.get())
+print(tb.get())
+>>>
+
+=== modül değişkenleri modül başına ayrı (llvm)
+run noxc run --backend llvm $T/main.nox
+exit 0
+stdout-eq
+<<<
+7 306
+99
+6
+>>>
+
+=== modül değişkenleri modül başına ayrı (qbe)
+run noxc run --backend qbe $T/main.nox
+exit 0
+stdout-eq
+<<<
+7 306
+99
+6
+>>>
+
+=== tür takma adı + closure modül izolasyonu (llvm)
+run noxc run --backend llvm $T/alias.nox
+exit 0
+stdout-eq
+<<<
+11
+xy
+>>>
+
+=== tür takma adı + closure modül izolasyonu (qbe)
+run noxc run --backend qbe $T/alias.nox
+exit 0
+stdout-eq
+<<<
+11
+xy
+>>>

@@ -1,0 +1,26 @@
+# tests/cli/no_zig_cc_test.zig yerine (Aşama 7.4b-2; Aşama 7.2a): yerel derleme `zig cc`ye DÜŞMEZ. PATH'te `zig`, `cc`, `qbe` var
+# ama `clang` yokken `noxc build` QBE notunu basıp QBE + `cc` ile bağlamalı (`.ll` üretilmez) ve program çalışmalı.
+
+=== PATH'te clang yokken zig cc kullanılmaz, QBE + cc ile derler ve çalışır
+require posix
+require cmd:cc
+require cmd:qbe
+mkdir noclang
+# Linux'ta GCC sürücüsü `as`/`ld`yi PATH'te arar; varsa onlar da bağlanır.
+run sh -c "for t in zig cc qbe sh as ld; do p=$(command -v $t) && ln -s \"$p\" noclang/$t; done; true"
+exit 0
+file prog.nox
+<<<
+print(6 * 7)
+>>>
+env PATH=$T/noclang
+run noxc build -o $T/prog_bin $T/prog.nox
+exit 0
+stderr-has clang not found, using the QBE backend
+missing prog_bin.ll
+exists prog_bin.ssa
+run $T/prog_bin
+stdout-eq
+<<<
+42
+>>>
