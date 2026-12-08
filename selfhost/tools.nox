@@ -92,7 +92,18 @@ def join_if_needed(d: str, name: str) -> str:
     return d + "/" + name
 
 
-def cmd_init(args: list[str]) -> None:
+# Aşama 5.6: `noxc init --build-nox [ad]` ek olarak bir `build.nox` şablonu yazar (yalnız noxc-nox; Zig `noxc init`te bu bayrak yoktur).
+BUILD_NOX_TEMPLATE: str = "from nox.build import Build, Artifact\n\n\n# `noxc build` bu betiği kısıtlı profilde çalıştırır (yalnız nox.build/json/strings; dosya/ağ/süreç yok) ve bildirilen adımları yürütür.\n# `noxc build --plan` grafiği yürütmeden gösterir. Ayrıntı: docs/stdlib/build.md\ndef build(b: Build) -> None:\n    target: str = b.standard_target()\n    opt: str = b.standard_optimize()\n    app: Artifact = b.exe(\"NAME\", \"main.nox\")\n    if target != \"\":\n        app.set_target(target)\n    app.set_optimize(opt)\n    b.install(app)\n"
+
+
+def cmd_init(raw: list[str]) -> None:
+    with_script: bool = False
+    args: list[str] = []
+    for a0 in raw:
+        if a0 == "--build-nox":
+            with_script = True
+        else:
+            args.append(a0)
     has_name: bool = len(args) > 0 and args[0] != ""
     target_dir: str = "."
     name: str = ""
@@ -109,13 +120,29 @@ def cmd_init(args: list[str]) -> None:
     manifest_path: str = join_if_needed(target_dir, "nox.json")
     if nox.fs.exists(manifest_path):
         clio.fail("init: '" + manifest_path + "' already exists, not overwriting\n")
+    script_path: str = join_if_needed(target_dir, "build.nox")
+    if with_script and nox.fs.exists(script_path):
+        clio.fail("init: '" + script_path + "' already exists, not overwriting\n")
     build.write_text(manifest_path, "{\n  \"name\": \"" + name + "\",\n  \"entry\": \"main.nox\"\n}\n")
     main_path: str = join_if_needed(target_dir, "main.nox")
     build.write_text(main_path, "print(\"merhaba, nox!\")\n")
     gi: str = join_if_needed(target_dir, ".gitignore")
+    if not with_script:
+        if not nox.fs.exists(gi):
+            build.write_text(gi, ".nox/\nmain\n")
+        clio.print_ok("created: " + manifest_path + ", " + main_path + "\n")
+        return
+    bin_name: str = ""
+    for ch in name:
+        ok: bool = (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" or ch == "-"
+        if ok:
+            bin_name = bin_name + ch
+    if bin_name == "":
+        bin_name = "app"
+    build.write_text(script_path, BUILD_NOX_TEMPLATE.replace("NAME", bin_name))
     if not nox.fs.exists(gi):
-        build.write_text(gi, ".nox/\nmain\n")
-    clio.print_ok("created: " + manifest_path + ", " + main_path + "\n")
+        build.write_text(gi, ".nox/\nmain\n.nox-build/\nnox-out/\n")
+    clio.print_ok("created: " + manifest_path + ", " + main_path + ", " + script_path + "\n")
 
 
 # ---- test ----

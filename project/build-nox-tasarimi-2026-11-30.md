@@ -1,6 +1,6 @@
 # `build.nox` — programlanabilir derleme sistemi (Aşama 5 planı, 2026-11-30)
 
-> Durum: **plan** (kullanıcı kararı 2026-11-30: Aşama 5'te yapılacak; önce planlanıp selfhost planına eklendi). Mimari kararlar `[K]` ile işaretli
+> Durum: **UYGULANDI v2.2.202** (2026-12-08; bkz. §7). İlk durum: plan (kullanıcı kararı 2026-11-30: Aşama 5'te yapılacak; önce planlanıp selfhost planına eklendi). Mimari kararlar `[K]` ile işaretli
 > ve uygulamaya geçmeden önce kullanıcı onayı ister (AGENTS §16). Aşama 4 (codegen) bu işten etkilenmez.
 > Bağlantılar: `project/noxc-nightly-selfhost-plani-2026-11.md` §8 (5.6) ve §9 (6.6); güven sınırı AGENTS §9.5; paket sistemi Faz O.
 
@@ -90,3 +90,17 @@ Aşama 6 bağlantısı (6.6): `noxc`nin kendisinin `build.nox` ile derlenmesi se
 - `[K3]` `run` adımında beyan edilmiş harici araçlar (`build.tools[]`) kabul mü, yoksa yalnız grafik içi artefakt mı (öneri: beyanlı araçlar, kilitli hash ile).
 - `[K4]` Bağımlılık betiği onayı varsayılan mı, yoksa `--allow-build-scripts` mı (öneri: ilk sürümde açık onay).
 - `[K5]` Grafik değişim biçimi (öneri: satır tabanlı, sürümlü metin; JSON'a ek bağımlılık yok).
+
+## 7. Uygulama (v2.2.202, 2026-12-08)
+
+Kullanıcı (2026-12-08): "5.5 işini bitirip yayınladıktan sonra 5.6'yı da tamamla". Kullanıcı başında olmadığı için `[K1]–[K5]` bu belgenin önerileriyle uygulandı:
+K1 Nox'ta; K2 `clock` izinli, `entropy` yasak; K3 beyanlı araçlar (`nox.json` `build.tools.<ad>.{path,sha256}`); K4 açık onay; K5 satır tabanlı sürüm-1 metin.
+Belgeden sapmalar (gerekçeli):
+- (1) Onaylar `nox.lock` yerine ayrı `build.nox.lock` dosyasında. `nox.lock` her `fetch`/`update`te `Lockfile`den yeniden yazılır ve ek alan düşerdi; ayrıca biçimi Zig ile paylaşılıyor.
+- (2) `--deny-capability` kullanıcı `extern def`ini kapsamadığı için ek statik denetim var: içe aktarma beyaz listesi `nox.build`/`nox.json`/`nox.strings`; `extern`/`lowlevel`/`wasm_call`/ham işaretçi yerleşikleri yasak.
+- (3) Bağımlılık betikleri yalnız `c_source` + `provide`/`provide_system` bildirebilir; sağlananlar tüketen projenin `exe`lerine bağlanır.
+- (4) `link`/`link_system` ilk sürümde yalnız `exe`de.
+- (5) Paralellik C derlemelerinde (`-j`, `nox.process` `Command.start`/`Child.wait`). Nox derlemeleri sıralıdır, çünkü derleyici durumu süreç içindedir.
+- (6) Adım çıktılarının içerik-adresli önbelleği proje kaynaklarının tamamını anahtara katar (bugünkü `noxc run` önbelleğiyle aynı ilke).
+
+Uygulama ayrıntıları spec §3.629'dadır.

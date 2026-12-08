@@ -617,9 +617,15 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
             clio.fail("file not found: " + path_arg + "\n")
         clio.fail("unknown command or file: '" + path_arg + "' — for commands, run: noxc --help\n")
     src: list[u8] = compile.read_user_file(path_arg)
+    if o.src_append != "":
+        nox_u8list_extend_from_str(src, o.src_append)
     um: UserModule = compile.parse_user(src, path_arg)
     hostabi.host_prepare(env, o, um, path_arg)
-    rs: Resolved = compile.resolve_imports_for_build(env, um, path_arg)
+    rs: Resolved = Resolved(0, 0, 0, 0)
+    if o.stdlib_only:
+        rs = compile.resolve_stdlib_only(env, um)
+    else:
+        rs = compile.resolve_imports_for_build(env, um, path_arg)
     compile.type_check_release(env, um, rs, o, release)
     if o.verbose:
         codegen.cg_dump_ast(um.ast, rs.body_start, rs.body_len)
@@ -740,6 +746,8 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
             if cross:
                 sp = env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o"
             argv.append(sp)
+        for xl in o.extra_link:
+            argv.append(xl)
         argv.append("-lm")
         if target_win:
             for x3 in ["-lntdll", "-lws2_32", "-lcrypt32"]:
@@ -829,6 +837,8 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if lk.found:
             sp2 = env.install_root + "/lib/swap_asm-" + lk.info.runtime_object_name + ".o"
         cc.append(sp2)
+    for xl2 in o.extra_link:
+        cc.append(xl2)
     cc.append("-lm")
     if target_is_windows:
         for x5 in ["-lntdll", "-lws2_32", "-lcrypt32"]:

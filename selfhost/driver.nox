@@ -13,6 +13,7 @@ import hostabi
 import pkg
 import sign
 import upgrade
+import buildscript
 from compile import Env
 from nox.os import OsError
 
@@ -333,7 +334,9 @@ def run_cli() -> None:
         benv: Env = Env()
         benv.deny_capabilities = cli.deny_capabilities
         benv.progress_live = detect_live_progress()
-        if sub == "build":
+        if sub == "build" and buildscript.is_script_invocation(rest):
+            buildscript.cmd_build_script(benv, rest)
+        elif sub == "build":
             build.cmd_build(benv, rest, "usage: noxc build [--dump|-v] [-o <output>] <file.nox>\n")
         elif sub == "legacy":
             build.cmd_build(benv, rest, "usage: noxc [--dump|-v] <file.nox>  (for commands: noxc --help)\n")

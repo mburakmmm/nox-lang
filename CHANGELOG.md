@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.202] - 2026-12-08
+
+### Eklendi
+- Selfhost Aşama 5.6: programlanabilir derleme betiği `build.nox` (`noxc-nox build`; `nox.json` manifest olarak kalır). Kapsam:
+  - `nox.build` API'si: `exe`/`lib`/`obj`/`c_source`/`install`/`test`/`run`/`tool`/`codegen`/`step`, `-D` seçenekleri, `standard_target`/`standard_optimize`.
+  - Kısıtlı profil: yalnız `nox.build`/`nox.json`/`nox.strings` içe aktarılır; `extern`/`lowlevel`/ham işaretçi yasak; dosya/ağ/süreç yeteneği yok; zaman aşımı.
+  - `noxc build --plan`.
+  - İçerik-adresli önbellek (`.nox-build/`) ve `-j` ile paralel C derlemesi.
+  - Bağımlılık `build.nox` betikleri için `build.nox.lock` onayı (`--approve-build-scripts`).
+  - `noxc init --build-nox`.
+  - Spec §3.629, `docs/stdlib/build.md`.
+- `nox.process`: `Command.start()` / `Child.wait()`, süreci beklemeden başlatır; birden çok çocuk aynı anda çalışır.
+
 ## [2.2.201] - 2026-12-08
 
 ### Eklendi

@@ -1,0 +1,23 @@
+from nox.build import Build, Artifact, CSource, Step, Generated
+
+
+def build(b: Build) -> None:
+    target: str = b.standard_target()
+    opt: str = b.standard_optimize()
+    greet: bool = b.option_bool("greet", "print a greeting while planning", False)
+    name: str = b.option_str("name", "installed executable name", "app")
+    if greet:
+        print("hello from build.nox")
+    shim: CSource = b.c_source("native/add.c", ["-O2", "-Wall", "-DNOX_DEMO=1"])
+    app: Artifact = b.exe(name, "src/main.nox")
+    if target != "":
+        app.set_target(target)
+    app.set_optimize(opt)
+    app.link(shim)
+    b.install(app)
+    run: Step = b.run(app, ["x", "y"])
+    b.step("run", "run the app").depends_on(run)
+    b.test("src/main_test.nox")
+    lib: Artifact = b.lib("util", "src/util.nox")
+    b.install(lib)
+    b.step("objs", "only the object file").depends_on(b.obj("utilobj", "src/util.nox").step())

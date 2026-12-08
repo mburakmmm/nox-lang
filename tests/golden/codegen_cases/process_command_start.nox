@@ -1,0 +1,55 @@
+import nox.os
+import nox.fs
+import nox.path
+import nox.time
+from nox.process import Command, Child, Output, ProcessError
+
+# v2.2.202: `Command.start()` süreci beklemeden başlatır, `Child.wait()` `Output` döner. Eşzamanlılık deterministik sınanır: "waiter" çocuğu
+# "maker" çocuğunun yazacağı dosyayı bekler; ikisi sırayla çalışsaydı waiter 10 sn içinde dosyayı görmeden 9 ile biterdi. `wait()` tekrar
+# çağrılabilir; başlatılamayan program `wait()`te `ProcessError`; hiç beklenmeyen `Child` `__del__`de beklenip bırakılır.
+def flag_path(name: str) -> str:
+    return nox.path.dirname(nox.os.executable_path()) + "/" + name
+
+
+if nox.os.arg_count() > 2 and nox.os.arg(1) == "waiter":
+    p: str = nox.os.arg(2)
+    i: int = 0
+    while not nox.fs.exists(p) and i < 2000:
+        nox.time.sleep_ms(5)
+        i = i + 1
+    if nox.fs.exists(p):
+        print("waiter saw flag")
+        nox.os.exit(0)
+    print("waiter timed out")
+    nox.os.exit(9)
+elif nox.os.arg_count() > 2 and nox.os.arg(1) == "maker":
+    nox.fs.write_string(nox.os.arg(2), "x")
+    print("maker done")
+    nox.os.exit(4)
+else:
+    exe: str = nox.os.executable_path()
+    flag: str = flag_path("nox_golden_start_flag.txt")
+    flag2: str = flag_path("nox_golden_start_flag2.txt")
+    for f in [flag, flag2]:
+        if nox.fs.exists(f):
+            nox.fs.remove_file(f)
+    a: Child = Command(exe).arg("waiter").arg(flag).start()
+    b: Child = Command(exe).arg("maker").arg(flag).start()
+    ob: Output = b.wait()
+    oa: Output = a.wait()
+    print("waiter", oa.status, oa.stdout.replace("\n", ""))
+    print("maker", ob.status, ob.stdout.replace("\n", ""))
+    print("again", a.wait().status, a.wait().stdout.replace("\n", ""))
+    missing: str = "ok"
+    try:
+        Command(nox.path.dirname(exe) + "/definitely-not-a-program-xyz").start().wait()
+    except ProcessError as e:
+        missing = "ProcessError"
+    print("missing", missing)
+    dropped: Child = Command(exe).arg("maker").arg(flag2).start()
+    dropped = Command(exe).arg("maker").arg(flag2).start()
+    last: Output = dropped.wait()
+    print("dropped", last.status, nox.fs.exists(flag2))
+    for f2 in [flag, flag2]:
+        if nox.fs.exists(f2):
+            nox.fs.remove_file(f2)

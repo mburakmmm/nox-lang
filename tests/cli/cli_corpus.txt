@@ -721,3 +721,72 @@ logout --help
 LANG=tr_TR.UTF-8 frobnicate
 LANG=tr_TR.UTF-8 nosuch.nox
 @nox-only rc=0 err~"noxc " :: --frontend nox version
+
+# --- 5.6: build.nox derleme betiği çalıştırıcısı (K1: yalnız noxc-nox; Zig `noxc build` dosyasız kullanım hatası verir → @nox-only) ---
+# Dosya verilen `build` build.nox olan dizinde de eski yolu izler (iki ikili aynı):
+@tree=tests/cli/buildnox/basic build -o u src/util.nox
+@tree=tests/cli/buildnox/basic @nox-only rc=0 out~"-Doptimize=release" out~"c_source native/add.c" out~"flag -DNOX_DEMO=1" out~"link [" out~"step run" :: build --plan
+@tree=tests/cli/buildnox/basic @nox-only rc=0 err~"installed: nox-out/bin/app" err~"installed: nox-out/lib/libutil.a" :: build
+@tree=tests/cli/buildnox/basic @nox-only rc=0 out~"sum=42 args=2" :: build run
+@tree=tests/cli/buildnox/basic @nox-only rc=0 out~"test ok" :: build test
+@tree=tests/cli/buildnox/basic @nox-only rc=0 :: build objs -j 1
+@tree=tests/cli/buildnox/basic @nox-only rc=0 err~"installed: out2/bin/bin2" :: build -Dname=bin2 --prefix out2
+@tree=tests/cli/buildnox/basic @nox-only rc=0 out~"hello from build.nox" :: build --plan -Dgreet
+@tree=tests/cli/buildnox/basic @nox-only rc=0 err~"installed: nox-out/bin/app" :: build install -Doptimize=debug -Dgreet=false
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"expects true or false, got 'maybe'" :: build -Dgreet=maybe
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"expects release or debug" :: build -Doptimize=fast
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"unknown build option -Dnope (declared options: target, optimize, greet, name)" :: build -Dnope=1
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"unknown build step 'nosuch' (steps: install, test, run, objs)" :: build nosuch
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"unknown flag for a build.nox project: --frob" :: build --frob
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"-D expects" :: build -D
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"-j expects" :: build -j 0
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"-j expects" :: build -jx
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"--prefix expects" :: build --prefix
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"not a desktop target" :: build -Dtarget=bogus
+@tree=tests/cli/buildnox/parallel @nox-only rc=0 err~"installed: nox-out/bin/par" :: build -j 8
+# Kısıtlı profil (K2): yalnız nox.build/json/strings içe aktarılır; extern/lowlevel/wasm_call/ham işaretçi yasak.
+@tree=tests/cli/buildnox/esc_fs @nox-only rc=1 err~"import of 'nox.fs' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_proc @nox-only rc=1 err~"import of 'nox.process' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_local @nox-only rc=1 err~"import of 'helper' is not allowed" :: build --plan
+@tree=tests/cli/buildnox/esc_extern @nox-only rc=1 err~"'extern def' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_lowlevel @nox-only rc=1 err~"build.nox:5: 'lowlevel' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_fstr @nox-only rc=1 err~"build.nox:5: 'wasm_call' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_ptr @nox-only rc=1 err~"'ptr_from_int' is not allowed" :: build
+@tree=tests/cli/buildnox/esc_cap @nox-only rc=0 out~"step install" :: build --plan
+@tree=tests/cli/buildnox/words_ok @nox-only rc=0 out~"step hello" :: build --plan
+@tree=tests/cli/buildnox/nobuild @nox-only rc=1 err~"no top-level 'def build(b: Build) -> None' found" :: build
+@tree=tests/cli/buildnox/syntax @nox-only rc=1 err~"syntax error" :: build
+@tree=tests/cli/buildnox/timeout @nox-only rc=1 err~"timed out (limit 1500 ms" :: NOX_BUILD_SCRIPT_TIMEOUT_MS=1500 build
+@tree=tests/cli/buildnox/raise @nox-only rc=1 err~"build.nox failed (exit code 1)" :: build
+@tree=tests/cli/buildnox/dupopt @nox-only rc=1 err~"build option 'x' is declared twice" :: build
+# Grafik doğrulaması (yol/ad/bayrak/döngü).
+@tree=tests/cli/buildnox/cycle @nox-only rc=1 err~"dependency cycle" :: build a
+@tree=tests/cli/buildnox/badpath @nox-only rc=1 err~"root '../outside.nox' must be a relative path" :: build
+@tree=tests/cli/buildnox/abspath @nox-only rc=1 err~"root '/etc/passwd.nox' must be a relative path" :: build
+@tree=tests/cli/buildnox/badname @nox-only rc=1 err~"artifact name '../app' may only contain" :: build
+@tree=tests/cli/buildnox/badflag @nox-only rc=1 err~"C flag '-fplugin=evil.so' is not allowed" :: build --plan
+@tree=tests/cli/buildnox/badflag_wl @nox-only rc=1 err~"C flag '-Wl,-z,now' is not allowed" :: build
+@tree=tests/cli/buildnox/liblink @nox-only rc=1 err~"supported on exe artifacts only" :: build
+@tree=tests/cli/buildnox/dupstep @nox-only rc=1 err~"step 'x' is declared twice" :: build
+@tree=tests/cli/buildnox/missingroot @nox-only rc=1 err~"root not found: nope.nox" :: build
+@tree=tests/cli/buildnox/missingroot @nox-only rc=0 out~"exe app (nope.nox)" :: build --plan
+@tree=tests/cli/buildnox/missingc @nox-only rc=1 err~"c_source not found: nope.c" :: build
+@tree=tests/cli/buildnox/cfail @nox-only rc=1 err~"C compilation failed (bad.c)" :: build
+@tree=tests/cli/buildnox/runfail @nox-only rc=1 err~"run app failed (exit code 3)" :: build go
+@tree=tests/cli/buildnox/testfail @nox-only rc=1 err~"test t_test.nox failed (exit code 1)" :: build test
+# codegen / tool (K3)
+@tree=tests/cli/buildnox/codegen @nox-only rc=0 err~"installed: nox-out/bin/gapp" :: build
+@tree=tests/cli/buildnox/codegen_esc @nox-only rc=1 err~"gen.nox: import of 'nox.fs' is not allowed" :: build g
+@tree=tests/cli/buildnox/tool @nox-only rc=1 err~"sha256 mismatch for tool.sh" :: build t
+@tree=tests/cli/buildnox/tool @nox-only rc=1 err~"tool 'other' is not declared in nox.json" :: build u
+# Bağımlılık betikleri (K4: açık onay, build.nox.lock)
+@tree=tests/cli/buildnox/depuse @nox-only rc=1 err~"dependency build scripts need approval" err~"approve them with: noxc build --approve-build-scripts" :: NOX_HOME={tmp}/nh build
+@tree=tests/cli/buildnox/depuse @nox-only rc=0 out~"NOT APPROVED, sha256 0792c7fde6b1859e4420b7122c9556b4e362c4474bbfdbd593362f9fbe56b234" out~"provides c_source native/dep.c -O2" out~"provides link_system m" :: NOX_HOME={tmp}/nh build --plan
+@tree=tests/cli/buildnox/depuse @nox-only rc=0 err~"approved build script of dependency 'dep' (sha256 0792c7fde6b1859e4420b7122c9556b4e362c4474bbfdbd593362f9fbe56b234) in build.nox.lock" err~"installed: nox-out/bin/app" :: NOX_HOME={tmp}/nh build --approve-build-scripts
+@tree=tests/cli/buildnox/depapproved @nox-only rc=0 err~"installed: nox-out/bin/app" :: NOX_HOME={tmp}/nh build
+@tree=tests/cli/buildnox/depbad @nox-only rc=1 err~"a dependency build script may only declare c_source/provide/provide_system" :: NOX_HOME={tmp}/nh build --approve-build-scripts
+@tree=tests/cli/buildnox/depesc @nox-only rc=1 err~"C source '../../../../../../secret.c' must be a relative path" :: NOX_HOME={tmp}/nh build --approve-build-scripts
+@tree=tests/cli/buildnox/depnocache @nox-only rc=1 err~"dependency 'dep' is not in the package cache; run: noxc fetch" :: NOX_HOME={tmp}/nh build
+# noxc init --build-nox (yalnız noxc-nox)
+@nox-only rc=0 err~"created: proj/nox.json, proj/main.nox, proj/build.nox" :: init --build-nox proj
+@tree=tests/cli/buildnox/basic @nox-only rc=1 err~"init: 'build.nox' already exists, not overwriting" :: init --build-nox

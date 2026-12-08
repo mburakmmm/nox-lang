@@ -1,0 +1,8 @@
+from nox.build import Build, Artifact, CSource, Step, Generated
+
+
+def build(b: Build) -> None:
+    g: Generated = b.codegen("gen/make.nox", "table.nox")
+    app: Artifact = b.exe("gapp", g.path)
+    app.uses(g)
+    b.install(app)

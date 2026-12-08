@@ -1,0 +1,263 @@
+# nox.build — `build.nox` derleme betiği API'si (selfhost Aşama 5.6, spec §3.629).
+#
+# Bir projenin kökündeki isteğe bağlı `build.nox`, `def build(b: Build) -> None` tanımlar. `noxc build` (adım adı ya da hiç argümanla,
+# `.nox` dosyası verilmeden) betiği KISITLI profilde derleyip ayrı bir süreçte çalıştırır: betik yalnız `nox.build`i içe aktarabilir,
+# `extern def`/`lowlevel`/`wasm_call`/ham işaretçi yerleşikleri yasaktır ve `filesystem`/`network`/`process`/`shared_memory`/`dynamic_code`/
+# `entropy`/`threads` yetenekleri reddedilir. Betik hiçbir yan etkiyi kendisi YÜRÜTMEZ: bu modülün çağrıları bir adım grafiği (DAG)
+# BİLDİRİR, güvenilir çalıştırıcı (`noxc`) grafiği doğrular ve yürütür. `noxc build --plan` grafiği yürütmeden döker.
+#
+# Grafik değişim biçimi (sürüm 1): `_finish` stdout'a önce `\x01nox-build-graph\t1` işaret satırını, ardından sekmeyle ayrılmış satırları
+# yazar (alanlarda `\\`, `\t`, `\n` kaçışlıdır). İşaretten önceki stdout (betikteki `print`ler) kullanıcıya olduğu gibi gösterilir.
+#   opt <ad> <bool|str> <değer> <açıklama>      bildirilen seçenek ve çözülmüş değeri
+#   node <id> <tür> <alan>...                   tür: exe|lib|obj|csrc|install|test|run|tool|gen|step
+#   dep <id> <id2>                              <id>, <id2>'den sonra yürütülür
+#   link <id> <csrc-id>   sys <id> <kütüphane>  flag <id> <bayrak>   arg <id> <argüman>
+#   provide <csrc-id>     provide_sys <kütüphane>   (yalnız bağımlılık betiklerinde anlamlı)
+import nox.os
+
+GRAPH_MARKER: str = "\x01nox-build-graph\t1"
+
+
+class BuildError(Exception):
+    pass
+
+
+def _esc(s: str) -> str:
+    out: str = ""
+    for ch in s:
+        if ch == "\\":
+            out = out + "\\\\"
+        elif ch == "\t":
+            out = out + "\\t"
+        elif ch == "\n":
+            out = out + "\\n"
+        else:
+            out = out + ch
+    return out
+
+
+class Build:
+    lines: list[str]
+    next_id: int
+    given: dict[str, str]
+    declared: list[str]
+    install_id: int
+    test_id: int
+
+    def __init__(self) -> None:
+        self.lines = []
+        self.next_id = 0
+        self.given = {}
+        self.declared = []
+        i: int = 1
+        n: int = nox.os.arg_count()
+        while i < n:
+            a: str = nox.os.arg(i)
+            if a.startswith("-D"):
+                kv: str = a[2:len(a)]
+                eq: int = kv.find("=")
+                if eq < 0:
+                    self.given[kv] = "true"
+                else:
+                    self.given[kv[0:eq]] = kv[eq + 1:len(kv)]
+            i = i + 1
+        self.install_id = self.node("step", ["install", "build and install every artifact passed to b.install (default step)"])
+        self.test_id = self.node("step", ["test", "run every test declared with b.test"])
+
+    def node(self, kind: str, fields: list[str]) -> int:
+        id: int = self.next_id
+        self.next_id = self.next_id + 1
+        line: str = "node\t" + str(id) + "\t" + kind
+        for f in fields:
+            line = line + "\t" + _esc(f)
+        self.lines.append(line)
+        return id
+
+    def edge(self, tag: str, id: int, value: str) -> None:
+        self.lines.append(tag + "\t" + str(id) + "\t" + _esc(value))
+
+    def declare(self, name: str, kind: str, value: str, desc: str) -> None:
+        for d in self.declared:
+            if d == name:
+                raise BuildError("build option '" + name + "' is declared twice")
+        self.declared.append(name)
+        self.lines.append("opt\t" + _esc(name) + "\t" + kind + "\t" + _esc(value) + "\t" + _esc(desc))
+
+    # `-D<ad>=true|false` (yalnız `-D<ad>` = true). Başka değer hatadır.
+    def option_bool(self, name: str, desc: str, default: bool) -> bool:
+        v: bool = default
+        if name in self.given:
+            g: str = self.given[name]
+            if g == "true":
+                v = True
+            elif g == "false":
+                v = False
+            else:
+                raise BuildError("build option -D" + name + " expects true or false, got '" + g + "'")
+        sv: str = "false"
+        if v:
+            sv = "true"
+        self.declare(name, "bool", sv, desc)
+        return v
+
+    def option_str(self, name: str, desc: str, default: str) -> str:
+        v: str = default
+        if name in self.given:
+            v = self.given[name]
+        self.declare(name, "str", v, desc)
+        return v
+
+    # `-Dtarget=<hedef>`; boş = ana makine. Değer `noxc build --target` ile aynı kümeden doğrulanır (çalıştırıcıda).
+    def standard_target(self) -> str:
+        return self.option_str("target", "compilation target (noxc build --target values; empty: host)", "")
+
+    # `-Doptimize=release|debug`; release = varsayılan `noxc build`, debug = `-g` (QBE, hata ayıklama bilgisi).
+    def standard_optimize(self) -> str:
+        v: str = self.option_str("optimize", "optimization mode: release (default) or debug", "release")
+        if v != "release" and v != "debug":
+            raise BuildError("build option -Doptimize expects release or debug, got '" + v + "'")
+        return v
+
+    def artifact(self, kind: str, name: str, root: str) -> Artifact:
+        id: int = self.node(kind, [name, root])
+        return Artifact(self, id)
+
+    def exe(self, name: str, root: str) -> Artifact:
+        return self.artifact("exe", name, root)
+
+    def lib(self, name: str, root: str) -> Artifact:
+        return self.artifact("lib", name, root)
+
+    def obj(self, name: str, root: str) -> Artifact:
+        return self.artifact("obj", name, root)
+
+    # C kaynağı: `cc -c` (çalıştırıcının C sürücüsü); bayraklar beyaz listededir (çalıştırıcı doğrular).
+    def c_source(self, path: str, flags: list[str]) -> CSource:
+        id: int = self.node("csrc", [path])
+        for f in flags:
+            self.edge("flag", id, f)
+        return CSource(id)
+
+    def install(self, a: Artifact) -> None:
+        id: int = self.node("install", [])
+        self.edge("dep", id, str(a.id))
+        self.edge("dep", self.install_id, str(id))
+
+    def test(self, root: str) -> Step:
+        id: int = self.node("test", [root])
+        self.edge("dep", self.test_id, str(id))
+        return Step(self, id)
+
+    # Grafikteki bir artefaktı çalıştırır (proje kökünde).
+    def run(self, a: Artifact, args: list[str]) -> Step:
+        id: int = self.node("run", [])
+        self.edge("dep", id, str(a.id))
+        for x in args:
+            self.edge("arg", id, x)
+        return Step(self, id)
+
+    # `nox.json` `build.tools` altında yol + sha256 ile beyan edilmiş harici aracı çalıştırır.
+    def tool(self, name: str, args: list[str]) -> Step:
+        id: int = self.node("tool", [name])
+        for x in args:
+            self.edge("arg", id, x)
+        return Step(self, id)
+
+    # Nox ile yazılmış üreteç (`root`, aynı kısıtlı profilde derlenir); stdout'u `.nox-build/gen/<output>`a yazılır.
+    def codegen(self, root: str, output: str) -> Generated:
+        id: int = self.node("gen", [root, output])
+        return Generated(self, id, ".nox-build/gen/" + output)
+
+    def step(self, name: str, desc: str) -> Step:
+        return Step(self, self.node("step", [name, desc]))
+
+    def install_step(self) -> Step:
+        return Step(self, self.install_id)
+
+    def test_step(self) -> Step:
+        return Step(self, self.test_id)
+
+    # Bağımlılık betikleri: bu C kaynağı / sistem kütüphanesi, paketi kullanan projenin her `exe`sine bağlanır.
+    def provide(self, c: CSource) -> None:
+        self.lines.append("provide\t" + str(c.id))
+
+    def provide_system(self, lib: str) -> None:
+        self.lines.append("provide_sys\t" + _esc(lib))
+
+
+class Step:
+    b: Build
+    id: int
+
+    def __init__(self, b: Build, id: int) -> None:
+        self.b = b
+        self.id = id
+
+    def depends_on(self, other: Step) -> Step:
+        self.b.edge("dep", self.id, str(other.id))
+        return self
+
+
+class CSource:
+    id: int
+
+    def __init__(self, id: int) -> None:
+        self.id = id
+
+
+class Generated:
+    b: Build
+    id: int
+    path: str
+
+    def __init__(self, b: Build, id: int, path: str) -> None:
+        self.b = b
+        self.id = id
+        self.path = path
+
+    def step(self) -> Step:
+        return Step(self.b, self.id)
+
+
+class Artifact:
+    b: Build
+    id: int
+
+    def __init__(self, b: Build, id: int) -> None:
+        self.b = b
+        self.id = id
+
+    def set_target(self, target: str) -> None:
+        self.b.edge("target", self.id, target)
+
+    def set_optimize(self, mode: str) -> None:
+        if mode != "release" and mode != "debug":
+            raise BuildError("set_optimize expects release or debug, got '" + mode + "'")
+        self.b.edge("optimize", self.id, mode)
+
+    def link(self, c: CSource) -> None:
+        self.b.edge("link", self.id, str(c.id))
+
+    def link_system(self, lib: str) -> None:
+        self.b.edge("sys", self.id, lib)
+
+    # Üretilmiş bir dosyaya bağımlılık (ör. `codegen` çıktısını içe aktaran kök).
+    def uses(self, g: Generated) -> None:
+        self.b.edge("dep", self.id, str(g.id))
+
+    def step(self) -> Step:
+        return Step(self.b, self.id)
+
+
+# Çalıştırıcının betiğe eklediği giriş: `BuildError` iletisini stderr'e yazıp 1 ile çıkar.
+def _fail(msg: str) -> None:
+    nox.os.write_stderr("error: " + msg + "\n")
+    nox.os.exit(1)
+
+
+# Çalıştırıcının betiğe eklediği giriş: `build(b)` sonrası grafiği yazar. Betik içinden çağrılmaz.
+def _finish(b: Build) -> None:
+    out: str = GRAPH_MARKER + "\n"
+    for ln in b.lines:
+        out = out + ln + "\n"
+    nox.os.write_stdout(out)

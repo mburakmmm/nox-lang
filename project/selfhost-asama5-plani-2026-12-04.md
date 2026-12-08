@@ -64,7 +64,7 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
 - **5.1d Araç komutları:** 5.1d-1 [x] v2.2.190 (`explain`/`fmt`/`init`/`test` + `--dump/-v`); 5.1d-2 [x] v2.2.192 (`--host-abi`/`--export-*`/`--specialize`/`--strict-export`/`--module-name`, `public-api`, `expand`; `selfhost/hostabi.nox` + `hostast.nox`). `checkNoLowlevelEscape` portu [x] v2.2.193 (spec §3.624).
   - `test` (`pkg/test_runner`), `fmt` (zaten Nox biçimlendiricisi), `explain`, `expand`, `public-api`, `init`.
   - Kapı: ilgili `tests/cli/*_test.zig`.
-- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b [x] v2.2.195 (`publish`/`login`/`logout`/`whoami` + `sign`/`sbom`; `selfhost/sign.nox`, spec §3.626; `nox.ed25519.public_key`/`sign`/`public_key_valid`). 5.3 [x] v2.2.198 (`upgrade`; `selfhost/upgrade.nox`, spec §3.627; `nox.tar.unpack_modes`, `nox.gzip.decompress_binary`, `nox.http.stream_error_name`, `nox.fs.set_mode`; `sign`/`sbom`/`attest` 5.2b'de bitti). 5.5 [x] v2.2.201 (CLI davranış paritesi; `zig build cli-test` + `NOXC_BIN`, `cli_diff` 5.5 bölümü, spec §3.628). Sırada: 5.6 `build.nox`.
+- **5.2 Paket sistemi:** 5.2a [x] v2.2.194 (`search`/`add`/`delete`/`fetch`/`update`/`install`/`uninstall`/`list`/`refresh`/`cache`; `selfhost/pkg.nox`, spec §3.625; `pj-lock-empty` geri eklendi). 5.2b [x] v2.2.195 (`publish`/`login`/`logout`/`whoami` + `sign`/`sbom`; `selfhost/sign.nox`, spec §3.626; `nox.ed25519.public_key`/`sign`/`public_key_valid`). 5.3 [x] v2.2.198 (`upgrade`; `selfhost/upgrade.nox`, spec §3.627; `nox.tar.unpack_modes`, `nox.gzip.decompress_binary`, `nox.http.stream_error_name`, `nox.fs.set_mode`; `sign`/`sbom`/`attest` 5.2b'de bitti). 5.5 [x] v2.2.201 (CLI davranış paritesi; `zig build cli-test` + `NOXC_BIN`, `cli_diff` 5.5 bölümü, spec §3.628). 5.6 [x] v2.2.202 (`build.nox`: `selfhost/buildscript.nox` + `nox.build`, kısıtlı profil, önbellek, paralel C, bağımlılık betiği onayı; spec §3.629). Sırada: 5.7 perf + bellek kapanışı.
   - `fetch/update/add/delete/install/uninstall/list/refresh/cache/search/publish/login/logout/whoami`, kilit dosyası, kimlik bilgileri, ilerleme göstergesi.
   - Kapı: `install_test`, `noxpkg_auth_smoke.py`, yerel kayıt sunucusuna karşı uçtan uca.
 - **5.3 Yükseltme/imza/SBOM:**
@@ -78,7 +78,7 @@ Her dilim tek bir sürüm olarak çıkar (tur akışı: ölç → port → parit
   - `noxc-nox build` uçtan uca süre ≤ 2× `noxc` (ReleaseFast; C/qbe süresi dahil). RSS ≤ 2×.
   - `NOX_RC_STATS=1` ile sızıntı yok.
 - **5.8 Belge:** spec, CHANGELOG, `selfhost/README.md`, nightly planında §8 [x].
-- **5.6 `build.nox`:** K4 kararına göre ayrı tur.
+- **5.6 `build.nox` [x] v2.2.202:** K1–K5 belge önerileriyle (kullanıcı gözetimsiz tamamlanmasını istedi); ayrıntı `project/build-nox-tasarimi-2026-11-30.md` §7.
 
 ## 4. Kapılar (her dilimde)
 

@@ -78,6 +78,7 @@ Some names are available **without any import**: `print`, `len`, `range`, `sorte
 | [`nox.path`](path.md) | path manipulation |
 | [`nox.os`](os.md) | arguments, environment variables, working directory, exit |
 | [`nox.process`](process.md) | run external programs |
+| [`nox.build`](build.md) | the `build.nox` API: declare a build graph that `noxc build` runs |
 | [`nox.signal`](signal.md) | `SIGINT`/`SIGTERM`/… as flags a task can poll |
 | [`nox.terminal`](terminal.md) | TTY detection, size, raw mode, echo, raw input/output |
 | [`nox.timezone`](timezone.md) | IANA time zones: offset, abbreviation, DST, local ↔ UTC conversion |

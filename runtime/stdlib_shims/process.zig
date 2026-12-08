@@ -41,6 +41,7 @@ const abi_layout = @import("abi_layout");
 const str_mod = @import("../str.zig");
 
 const dupeToNoxStr = http_client.dupeToNoxStr;
+const CompletionFd = @import("../async_rt/completion_pipe.zig").Fd;
 const FIELD_SLOT_SIZE = abi_layout.FIELD_SLOT_SIZE;
 
 fn containsNul(s: []const u8) bool {
@@ -110,6 +111,8 @@ const RunCtx = struct {
     write_fd: posix.fd_t,
     /// v2.2.189 `Command.status()`: stdio ebeveynden miras alınır (çıktı yakalanmaz), yalnız çıkış kodu döner.
     inherit: bool = false,
+    /// v2.2.202 `Command.start()`: tamamlanma borusunun okuma ucu; `null` = beklendi (ya da hiç beklenmeyecek, `run`/`status`).
+    pending_read: ?CompletionFd = null,
 
     ok: bool = false,
     status: i64 = -1,
@@ -230,11 +233,38 @@ export fn nox_process_run_env_raw(
 /// v2.2.189 `Command.status()`: stdio miras alınarak çalıştırır (stdout/stderr yakalanmaz; `noxc run` gibi), bitmesini bekler. Tutamaç `nox_process_output_*` ile okunur
 /// (stdout/stderr boş); sinyalle biten süreçte durum -1. Ortam çiftleri ve PATH araması `nox_process_run_env_raw` ile aynı.
 export fn nox_process_status_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
-    return runImplMode(rt, program, args, cwd, 0, env_pairs, true);
+    return runImplMode(rt, program, args, cwd, 0, env_pairs, true, true);
+}
+
+/// v2.2.202 `Command.start()`: `nox_process_run_env_raw` ile aynı (çıktı yakalanır, zaman aşımı, ortam çiftleri) ama BEKLEMEDEN döner; işçi iş parçacığı
+/// arka planda çalışır. Tutamaç `nox_process_wait_raw` ile beklenmeden `nox_process_output_*` okunmaz (Nox `Child.wait()` bunu garanti eder).
+/// Böylece birden çok süreç aynı anda çalışabilir (`noxc build` C derlemelerini paralel yürütür).
+export fn nox_process_start_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    return runImplMode(rt, program, args, cwd, timeout_ms, env_pairs, false, false);
+}
+
+/// `nox_process_start_raw` tutamacının bitmesini bekler (fiber içindeyse zamanlayıcıyı kilitlemeden). İkinci çağrı ve `null` etkisizdir.
+export fn nox_process_wait_raw(h: ?*anyopaque) callconv(.c) void {
+    const ctx: *RunCtx = @ptrCast(@alignCast(h orelse return));
+    const fd = ctx.pending_read orelse return;
+    waitCompletion(fd);
+    ctx.pending_read = null;
+}
+
+fn waitCompletion(fd: CompletionFd) void {
+    if (bridge.currentFiberScheduler()) |scheduler| {
+        // Faz [YENİ] — bkz. http_client.zig'nin AYNI notu.
+        var buf: [1]u8 = undefined;
+        _ = io_mod.nonBlockingReadOnce(scheduler, fd, &buf) catch {};
+    } else {
+        var buf: [1]u8 = undefined;
+        http_client.readSelfPipe(fd, &buf);
+    }
+    http_client.closeFd(fd);
 }
 
 fn runImpl(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) ?*anyopaque {
-    return runImplMode(rt, program, args, cwd, timeout_ms, env_pairs, false);
+    return runImplMode(rt, program, args, cwd, timeout_ms, env_pairs, false, true);
 }
 
 fn runImplMode(
@@ -245,6 +275,7 @@ fn runImplMode(
     timeout_ms: i64,
     env_pairs: ?*anyopaque,
     inherit: bool,
+    wait: bool,
 ) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const gpa = state.allocator();
@@ -325,16 +356,11 @@ fn runImplMode(
     };
     thread.detach();
 
-    if (bridge.currentFiberScheduler()) |scheduler| {
-        // Faz [YENİ] — bkz. http_client.zig'nin AYNI notu.
-        var buf: [1]u8 = undefined;
-        _ = io_mod.nonBlockingReadOnce(scheduler, fds[0], &buf) catch {};
-    } else {
-        var buf: [1]u8 = undefined;
-        http_client.readSelfPipe(fds[0], &buf);
+    if (!wait) {
+        ctx.pending_read = fds[0];
+        return ctx;
     }
-    http_client.closeFd(fds[0]);
-
+    waitCompletion(fds[0]);
     return ctx;
 }
 
@@ -360,6 +386,11 @@ export fn nox_process_output_stderr_raw(rt: ?*anyopaque, h: ?*anyopaque) callcon
 
 export fn nox_process_output_free_raw(h: ?*anyopaque) callconv(.c) void {
     const ctx: *RunCtx = @ptrCast(@alignCast(h orelse return));
+    // Beklenmemiş bir `start` tutamacı: işçi hâlâ `ctx`ye yazıyor olabilir — önce bitmesi beklenir.
+    if (ctx.pending_read) |fd| {
+        waitCompletion(fd);
+        ctx.pending_read = null;
+    }
     const gpa = ctx.allocator;
     ctx.destroyOwned();
     gpa.destroy(ctx);

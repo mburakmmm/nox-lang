@@ -25,6 +25,29 @@ A builder: every setter returns the same `Command`, so calls chain.
 | `set_timeout(ms)` | kills the program if it runs longer than `ms` milliseconds (`0` means no limit) |
 | `run()` | runs it **synchronously** and returns an `Output` |
 | `status()` | runs it synchronously with the parent's stdin/stdout/stderr (output is not captured) and returns the exit code (`-1` if a signal ended it); `set_timeout` does not apply. Not available on wasm32 targets (`ProcessError`) |
+| `start()` | starts it **in the background** like `run()` (output captured, `set_timeout`/`env`/`set_cwd` apply) and returns a `Child` at once; several children run at the same time |
+
+## `Child`
+
+| Method | Description |
+|---|---|
+| `wait()` | waits for the program to finish and returns its `Output`; may be called again (same result). Raises `ProcessError` in the same cases as `run()` (on wasm32 targets always) |
+
+A `Child` that is dropped without `wait()` is waited for and released automatically.
+
+```nox
+from nox.process import Command, Child, Output
+
+a: Child = Command("sh").arg("-c").arg("echo first").start()
+b: Child = Command("sh").arg("-c").arg("echo second; exit 2").start()
+ob: Output = b.wait()
+oa: Output = a.wait()
+print(oa.stdout.strip(), oa.status, ob.stdout.strip(), ob.status)
+```
+
+```output
+first 0 second 2
+```
 
 ## `Output`
 

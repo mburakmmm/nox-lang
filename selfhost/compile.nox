@@ -113,6 +113,20 @@ def report_import_syntax(L: Ld) -> None:
     clio.exit_build_failed()
 
 
+# Aşama 5.6: `build.nox` betikleri/üreteçleri yalnız stdlib'e karşı çözülür (`nox.json` bağımlılıkları yüklenmez, ağa çıkılmaz).
+def resolve_stdlib_only(env: Env, um: UserModule) -> Resolved:
+    L: Ld = Ld(um.ast, env.stdlib_dir)
+    try:
+        return loader.resolve(L, um.body_start, um.body_len)
+    except LoadError as e:
+        if e.message == "ModuleNotFound":
+            clio.fail("import: stdlib module not found (searched under " + env.stdlib_dir + ")\n")
+        if e.message == "SyntaxError":
+            report_import_syntax(L)
+        clio.die_error(e.message)
+    return Resolved(0, 0, 0, 0)
+
+
 # Zig `resolveImportsForBuild`. `build`/`check`/`run`/... aynı birleştirmeyi kullanır.
 def resolve_imports_for_build(env: Env, um: UserModule, path_arg: str) -> Resolved:
     L: Ld = Ld(um.ast, env.stdlib_dir)

@@ -43,6 +43,23 @@ export fn nox_process_status_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args:
     return out;
 }
 
+/// v2.2.202 `Command.start()`: bu hedefte süreç başlatılamaz — `ok=false` tutamaç (Nox `Child.wait()` `ProcessError` verir).
+export fn nox_process_start_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    _ = rt;
+    _ = program;
+    _ = args;
+    _ = cwd;
+    _ = timeout_ms;
+    _ = env_pairs;
+    const out = gpa.create(Out) catch return null;
+    out.* = .{};
+    return out;
+}
+
+export fn nox_process_wait_raw(h: ?*anyopaque) callconv(.c) void {
+    _ = h;
+}
+
 fn joinNul(out: *std.ArrayListUnmanaged(u8), list: ?*anyopaque) bool {
     const a = list orelse return true;
     const bytes: [*]u8 = @ptrCast(a);

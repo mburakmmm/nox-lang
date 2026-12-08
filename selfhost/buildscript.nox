@@ -1,0 +1,1154 @@
+# noxc-nox (selfhost Aşama 5.6): `build.nox` derleme betiği çalıştırıcısı (ELLE yazılmıştır; Zig karşılığı YOKTUR — K1, yeni bileşen doğrudan Nox'ta).
+# Tasarım: `project/build-nox-tasarimi-2026-11-30.md`, spec §3.629. Akış: betik statik denetim → kısıtlı profilde derleme (önbellekli) → ayrı süreçte
+# zaman aşımıyla çalıştırma → grafik metni (sürüm 1) ayrıştırma + doğrulama → (`--plan`: döküm) → istenen adımların sıralı, içerik-adresli önbellekli yürütülmesi.
+import nox.os
+import nox.fs
+import nox.json
+import nox.crypto
+import nox.strings
+import clio
+import compile
+import build
+import project
+import loader
+import qbe_target
+from compile import Env, UserModule
+from build import Parts, ToolResult
+from qbe_target import TargetLookup
+from project import Lockfile, ManifestError
+from buildopts import BuildOpts
+from nox.fs import FsError
+from nox.json import JsonValue, JsonError
+from nox.process import Command, Output, ProcessError, Child
+
+EMIT_EXE: int = 0
+EMIT_OBJ: int = 1
+EMIT_STATIC: int = 2
+GRAPH_MARKER: str = "\x01nox-build-graph\t1"
+# K2: betik ve üreteçler bu yetenekler reddedilerek derlenir (`clock` izinli; `entropy` determinizm için yasak).
+RESTRICTED_CAPS: str = "filesystem,network,process,shared_memory,dynamic_code,entropy,threads"
+SCRIPT_TIMEOUT_MS: int = 120000
+DEFAULT_JOBS: int = 8
+CACHE_DIR: str = ".nox-build"
+
+
+def script_timeout_ms() -> int:
+    v: str = compile.env_get("NOX_BUILD_SCRIPT_TIMEOUT_MS")
+    if v == "":
+        return SCRIPT_TIMEOUT_MS
+    n: int = 0
+    for ch in v:
+        if ch < "0" or ch > "9":
+            clio.fail("NOX_BUILD_SCRIPT_TIMEOUT_MS must be a positive integer (milliseconds)\n")
+        n = n * 10 + (ord(ch) - 48)
+    if n <= 0:
+        clio.fail("NOX_BUILD_SCRIPT_TIMEOUT_MS must be a positive integer (milliseconds)\n")
+    return n
+
+
+# ---- kısıtlı profil: statik denetim ----
+
+def allowed_import(mod: str) -> bool:
+    return mod == "nox.build" or mod == "nox.json" or mod == "nox.strings"
+
+
+def is_ident_start(c: int) -> bool:
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+
+
+def is_ident_char(c: int) -> bool:
+    return is_ident_start(c) or (c >= 48 and c <= 57)
+
+
+def banned_word(w: str) -> bool:
+    return w == "lowlevel" or w == "wasm_call" or w == "ptr_from_int" or w == "ptr_to_int" or w == "ffi_box" or w.startswith("__nox_")
+
+
+# Yorumları ve f-string OLMAYAN dizgelerin içini atlayarak tanımlayıcıları tarar (f-string içi kod sayılır: muhafazakâr).
+def scan_banned(path: str, text: str) -> None:
+    n: int = nox.strings.byte_len(text)
+    i: int = 0
+    line: int = 1
+    prev_ident: str = ""
+    while i < n:
+        c: int = nox.strings.byte_at(text, i)
+        if c == 10:
+            line = line + 1
+            i = i + 1
+            prev_ident = ""
+            continue
+        if c == 35:
+            while i < n and nox.strings.byte_at(text, i) != 10:
+                i = i + 1
+            continue
+        if c == 34 or c == 39:
+            is_f: bool = prev_ident.find("f") >= 0 or prev_ident.find("F") >= 0
+            is_prefix: bool = len(prev_ident) <= 2 and (prev_ident == "" or is_f or prev_ident == "r" or prev_ident == "R" or prev_ident == "b" or prev_ident == "B" or prev_ident == "rb" or prev_ident == "br")
+            triple: bool = i + 2 < n and nox.strings.byte_at(text, i + 1) == c and nox.strings.byte_at(text, i + 2) == c
+            j: int = i + 1
+            if triple:
+                j = i + 3
+            while j < n:
+                d: int = nox.strings.byte_at(text, j)
+                if d == 92:
+                    j = j + 2
+                    continue
+                if d == 10:
+                    line = line + 1
+                if d == c:
+                    if not triple:
+                        break
+                    if j + 2 < n and nox.strings.byte_at(text, j + 1) == c and nox.strings.byte_at(text, j + 2) == c:
+                        j = j + 2
+                        break
+                if is_f and is_prefix and is_ident_start(d):
+                    k: int = j
+                    w2: str = ""
+                    while k < n and is_ident_char(nox.strings.byte_at(text, k)):
+                        w2 = w2 + nox.strings.char_from_byte(nox.strings.byte_at(text, k))
+                        k = k + 1
+                    if banned_word(w2):
+                        clio.fail(path + ":" + str(line) + ": '" + w2 + "' is not allowed in a build script (restricted profile, see noxc build --plan)\n")
+                    j = k
+                    continue
+                j = j + 1
+            i = j + 1
+            prev_ident = ""
+            continue
+        if is_ident_start(c):
+            k2: int = i
+            w: str = ""
+            while k2 < n and is_ident_char(nox.strings.byte_at(text, k2)):
+                w = w + nox.strings.char_from_byte(nox.strings.byte_at(text, k2))
+                k2 = k2 + 1
+            if banned_word(w):
+                clio.fail(path + ":" + str(line) + ": '" + w + "' is not allowed in a build script (restricted profile, see noxc build --plan)\n")
+            prev_ident = w
+            i = k2
+            continue
+        prev_ident = ""
+        i = i + 1
+
+
+def check_restricted(path: str, text: str, um: UserModule) -> None:
+    for bi in range(um.body_len):
+        stmt: int = um.ast.l[um.body_start + bi]
+        tag: int = loader.stmt_tag(um.ast, stmt)
+        if tag == 10:
+            clio.fail(path + ": 'extern def' is not allowed in a build script (restricted profile: build scripts declare steps, the runner executes them)\n")
+        node: int = loader.import_node(um.ast, stmt)
+        if node >= 0:
+            mod: str = ".".join(loader.strs_at(um.ast, node, 0))
+            if not allowed_import(mod):
+                clio.fail(path + ": import of '" + mod + "' is not allowed in a build script (allowed: nox.build, nox.json, nox.strings)\n")
+    scan_banned(path, text)
+
+
+def host_exe(p: str) -> str:
+    if build.host_os() == "windows" and not p.endswith(".exe"):
+        return p + ".exe"
+    return p
+
+
+def ensure_dir(d: str) -> None:
+    try:
+        nox.fs.create_dir_all(d)
+    except FsError as ex1:
+        clio.fail("could not create directory: " + d + "\n")
+
+
+# Betiği/üreteci kısıtlı profilde derler; çıktı `.nox-build/script/<anahtar>/<ad>` (betik + ek + araç zinciri damgası değişmedikçe yeniden derlenmez).
+def compile_restricted(env: Env, path: str, append: str, name: str, stamp: str) -> str:
+    if not nox.fs.exists(path):
+        clio.fail("file not found: " + path + "\n")
+    src: list[u8] = compile.read_user_file(path)
+    text: str = build.u8_text(src)
+    um: UserModule = compile.parse_user(src, path)
+    check_restricted(path, text, um)
+    if append != "" and not (text.startswith("def build(") or text.find("\ndef build(") >= 0):
+        clio.fail(path + ": no top-level 'def build(b: Build) -> None' found\n")
+    key: str = build.digest16_str(path + "\x00" + text + "\x00" + append + "\x00" + env.deny_capabilities + "\x00" + stamp)
+    d: str = CACHE_DIR + "/script/" + key
+    out: str = d + "/" + name
+    if nox.fs.exists(host_exe(out)):
+        return host_exe(out)
+    ensure_dir(d)
+    o: BuildOpts = BuildOpts()
+    o.path = path
+    o.has_path = True
+    o.src_append = append
+    o.stdlib_only = True
+    senv: Env = Env()
+    senv.deny_capabilities = RESTRICTED_CAPS
+    if env.deny_capabilities != "":
+        senv.deny_capabilities = RESTRICTED_CAPS + "," + env.deny_capabilities
+    return build.build_one(senv, o, path, out, True)
+
+
+def run_restricted(exe: str, args: list[str], what: str) -> str:
+    o: Output = Output(0, "", "")
+    try:
+        o = Command(exe).arg_list(args).set_timeout(script_timeout_ms()).run()
+    except ProcessError as ex2:
+        clio.fail(what + " could not be run or timed out (limit " + str(script_timeout_ms()) + " ms; NOX_BUILD_SCRIPT_TIMEOUT_MS)\n")
+    if o.status != 0:
+        clio.eprint(o.stderr)
+        clio.fail(what + " failed (exit code " + str(o.status) + ")\n")
+    if o.stderr != "":
+        clio.eprint(o.stderr)
+    return o.stdout
+
+
+# ---- grafik ----
+
+class Node:
+    id: int
+    kind: str
+    fields: list[str]
+    deps: list[int]
+    links: list[int]
+    sys: list[str]
+    flags: list[str]
+    args: list[str]
+    target: str
+    has_target: bool
+    optimize: str
+    has_optimize: bool
+    out: str
+    state: int
+
+    def __init__(self, id: int, kind: str, fields: list[str]) -> None:
+        self.id = id
+        self.kind = kind
+        self.fields = fields
+        self.deps = []
+        self.links = []
+        self.sys = []
+        self.flags = []
+        self.args = []
+        self.target = ""
+        self.has_target = False
+        self.optimize = ""
+        self.has_optimize = False
+        self.out = ""
+        self.state = 0
+
+
+class Opt:
+    name: str
+    kind: str
+    value: str
+    desc: str
+
+    def __init__(self, name: str, kind: str, value: str, desc: str) -> None:
+        self.name = name
+        self.kind = kind
+        self.value = value
+        self.desc = desc
+
+
+class Graph:
+    nodes: list[Node]
+    opts: list[Opt]
+    provides: list[int]
+    provide_sys: list[str]
+    base: str
+    label: str
+
+    def __init__(self, base: str, label: str) -> None:
+        self.nodes = []
+        self.opts = []
+        self.provides = []
+        self.provide_sys = []
+        self.base = base
+        self.label = label
+
+
+def unesc(s: str) -> str:
+    out: str = ""
+    i: int = 0
+    n: int = len(s)
+    while i < n:
+        ch: str = s[i]
+        if ch == "\\" and i + 1 < n:
+            nx: str = s[i + 1]
+            if nx == "t":
+                out = out + "\t"
+            elif nx == "n":
+                out = out + "\n"
+            else:
+                out = out + nx
+            i = i + 2
+            continue
+        out = out + ch
+        i = i + 1
+    return out
+
+
+def bad_graph(g: Graph, why: str) -> None:
+    clio.fail(g.label + " produced an invalid build graph: " + why + "\n")
+
+
+def parse_id(g: Graph, s: str) -> int:
+    if s == "":
+        bad_graph(g, "empty node id")
+    n: int = 0
+    for ch in s:
+        if ch < "0" or ch > "9":
+            bad_graph(g, "bad node id '" + s + "'")
+        n = n * 10 + (ord(ch) - 48)
+    if n >= len(g.nodes):
+        bad_graph(g, "unknown node id " + s)
+    return n
+
+
+def field_count(kind: str) -> int:
+    if kind == "exe" or kind == "lib" or kind == "obj" or kind == "gen" or kind == "step":
+        return 2
+    if kind == "csrc" or kind == "test" or kind == "tool":
+        return 1
+    if kind == "install" or kind == "run":
+        return 0
+    return -1
+
+
+def parse_graph(text: str, base: str, label: str) -> Graph:
+    g: Graph = Graph(base, label)
+    lines: list[str] = text.split("\n")
+    for raw in lines:
+        if raw == "":
+            continue
+        parts: list[str] = raw.split("\t")
+        tag: str = parts[0]
+        if tag == "node":
+            if len(parts) < 3:
+                bad_graph(g, "short node line")
+            if parts[1] != str(len(g.nodes)):
+                bad_graph(g, "node ids out of order")
+            fc: int = field_count(parts[2])
+            if fc < 0:
+                bad_graph(g, "unknown step kind '" + parts[2] + "'")
+            if len(parts) != 3 + fc:
+                bad_graph(g, "wrong field count for '" + parts[2] + "'")
+            fs: list[str] = []
+            for k in range(3, len(parts)):
+                fs.append(unesc(parts[k]))
+            g.nodes.append(Node(len(g.nodes), parts[2], fs))
+        elif tag == "opt":
+            if len(parts) != 5:
+                bad_graph(g, "short opt line")
+            g.opts.append(Opt(unesc(parts[1]), parts[2], unesc(parts[3]), unesc(parts[4])))
+        elif tag == "provide":
+            if len(parts) != 2:
+                bad_graph(g, "short provide line")
+            g.provides.append(parse_id(g, parts[1]))
+        elif tag == "provide_sys":
+            if len(parts) != 2:
+                bad_graph(g, "short provide_sys line")
+            g.provide_sys.append(unesc(parts[1]))
+        else:
+            if len(parts) != 3:
+                bad_graph(g, "malformed '" + tag + "' line")
+            nd: Node = g.nodes[parse_id(g, parts[1])]
+            v: str = unesc(parts[2])
+            if tag == "dep":
+                nd.deps.append(parse_id(g, v))
+            elif tag == "link":
+                nd.links.append(parse_id(g, v))
+            elif tag == "sys":
+                nd.sys.append(v)
+            elif tag == "flag":
+                nd.flags.append(v)
+            elif tag == "arg":
+                nd.args.append(v)
+            elif tag == "target":
+                nd.target = v
+                nd.has_target = True
+            elif tag == "optimize":
+                nd.optimize = v
+                nd.has_optimize = True
+            else:
+                bad_graph(g, "unknown line kind '" + tag + "'")
+    return g
+
+
+# Yol kuralı: göreli, `..` ve mutlak yol yok, ters bölü yok (paket dizininin dışına çıkılamaz).
+def check_rel_path(g: Graph, p: str, what: str) -> None:
+    bad: bool = p == "" or p.startswith("/") or p.find("\\") >= 0 or p.find(":") >= 0
+    for part in p.split("/"):
+        if part == "..":
+            bad = True
+    if bad:
+        bad_graph(g, what + " '" + p + "' must be a relative path inside the package (no '..', no absolute path)")
+
+
+def check_name(g: Graph, s: str, what: str) -> None:
+    if s == "":
+        bad_graph(g, what + " name is empty")
+    for ch in s:
+        ok: bool = (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" or ch == "-" or ch == "."
+        if not ok:
+            bad_graph(g, what + " name '" + s + "' may only contain letters, digits, '_', '-' and '.'")
+    if s == "." or s == "..":
+        bad_graph(g, what + " name '" + s + "' is not allowed")
+
+
+# K3: C bayrak beyaz listesi.
+def allowed_cflag(f: str) -> bool:
+    fixed: list[str] = ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-g", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fPIC", "-fno-strict-aliasing", "-fno-omit-frame-pointer", "-ffunction-sections", "-fdata-sections"]
+    for x in fixed:
+        if f == x:
+            return True
+    if f.startswith("-std=") or f.startswith("-D") or f.startswith("-U"):
+        return f.find(" ") < 0 and len(f) > 2
+    # `-W<uyarı>` yalnız uyarı adıdır: `-Wl,`/`-Wa,`/`-Wp,` (bağlayıcı/çevirici/önişlemci geçişi) ve virgül reddedilir.
+    if f.startswith("-W") and len(f) > 2:
+        for ch in f[2:len(f)]:
+            ok: bool = (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "-" or ch == "=" or ch == "_"
+            if not ok:
+                return False
+        return not (f == "-Wl" or f == "-Wa" or f == "-Wp")
+    return False
+
+
+def validate_graph(g: Graph) -> None:
+    names: list[str] = []
+    for nd in g.nodes:
+        k: str = nd.kind
+        if k == "exe" or k == "lib" or k == "obj":
+            check_name(g, nd.fields[0], "artifact")
+            check_rel_path(g, nd.fields[1], "root")
+            if not nd.fields[1].endswith(".nox"):
+                bad_graph(g, "artifact root '" + nd.fields[1] + "' must be a .nox file")
+            if k != "exe" and (len(nd.links) > 0 or len(nd.sys) > 0):
+                bad_graph(g, "link()/link_system() are supported on exe artifacts only ('" + nd.fields[0] + "')")
+            for l in nd.links:
+                if g.nodes[l].kind != "csrc":
+                    bad_graph(g, "link() expects a c_source")
+            for s in nd.sys:
+                check_name(g, s, "system library")
+            if nd.has_optimize and nd.optimize != "release" and nd.optimize != "debug":
+                bad_graph(g, "optimize must be release or debug")
+        elif k == "csrc":
+            check_rel_path(g, nd.fields[0], "C source")
+            for f in nd.flags:
+                if not allowed_cflag(f):
+                    bad_graph(g, "C flag '" + f + "' is not allowed (allowed: -O*, -g, -W*, -std=*, -D*, -U*, -fPIC, -pedantic, -fno-strict-aliasing, -fno-omit-frame-pointer, -f{function,data}-sections)")
+        elif k == "test":
+            check_rel_path(g, nd.fields[0], "test path")
+        elif k == "gen":
+            check_rel_path(g, nd.fields[0], "generator root")
+            check_rel_path(g, nd.fields[1], "generated output")
+        elif k == "tool":
+            check_name(g, nd.fields[0], "tool")
+        elif k == "step":
+            check_name(g, nd.fields[0], "step")
+            for x in names:
+                if x == nd.fields[0]:
+                    bad_graph(g, "step '" + x + "' is declared twice")
+            names.append(nd.fields[0])
+        elif k == "install" or k == "run":
+            if len(nd.deps) == 0:
+                bad_graph(g, k + " step without an artifact")
+            ak: str = g.nodes[nd.deps[0]].kind
+            if ak != "exe" and ak != "lib" and ak != "obj":
+                bad_graph(g, k + " expects an artifact")
+            if k == "run" and ak != "exe":
+                bad_graph(g, "run expects an exe artifact")
+    for p in g.provides:
+        if g.nodes[p].kind != "csrc":
+            bad_graph(g, "provide() expects a c_source")
+    for s2 in g.provide_sys:
+        check_name(g, s2, "system library")
+    # Döngü denetimi (DFS, 1 = yolda, 2 = bitti).
+    for nd2 in g.nodes:
+        nd2.state = 0
+    for nd3 in g.nodes:
+        visit_cycle(g, nd3.id)
+    for nd4 in g.nodes:
+        nd4.state = 0
+
+
+def visit_cycle(g: Graph, id: int) -> None:
+    nd: Node = g.nodes[id]
+    if nd.state == 2:
+        return
+    if nd.state == 1:
+        bad_graph(g, "dependency cycle through '" + describe(g, nd) + "'")
+    nd.state = 1
+    for d in nd.deps:
+        visit_cycle(g, d)
+    for l in nd.links:
+        visit_cycle(g, l)
+    nd.state = 2
+
+
+def describe(g: Graph, nd: Node) -> str:
+    k: str = nd.kind
+    if k == "exe" or k == "lib" or k == "obj":
+        return k + " " + nd.fields[0] + " (" + nd.fields[1] + ")"
+    if k == "csrc":
+        return "c_source " + nd.fields[0]
+    if k == "test":
+        return "test " + nd.fields[0]
+    if k == "gen":
+        return "codegen " + nd.fields[0] + " -> " + CACHE_DIR + "/gen/" + nd.fields[1]
+    if k == "tool":
+        return "tool " + nd.fields[0]
+    if k == "step":
+        return "step " + nd.fields[0]
+    if k == "install":
+        return "install " + g.nodes[nd.deps[0]].fields[0]
+    return "run " + g.nodes[nd.deps[0]].fields[0]
+
+
+# ---- `--plan` dökümü ----
+
+def plan_text(g: Graph, deps: list[Graph]) -> str:
+    out: str = "build graph (" + g.label + "):\n"
+    if len(g.opts) > 0:
+        out = out + "options:\n"
+        for o in g.opts:
+            out = out + "  -D" + o.name + "=" + o.value + "  (" + o.kind + ") " + o.desc + "\n"
+    out = out + "steps:\n"
+    for nd in g.nodes:
+        out = out + "  [" + str(nd.id) + "] " + describe(g, nd)
+        if nd.kind == "step":
+            out = out + " — " + nd.fields[1]
+        out = out + "\n"
+        for f in nd.flags:
+            out = out + "      flag " + f + "\n"
+        for l in nd.links:
+            out = out + "      link [" + str(l) + "]\n"
+        for s in nd.sys:
+            out = out + "      link_system " + s + "\n"
+        for a in nd.args:
+            out = out + "      arg " + a + "\n"
+        if nd.has_target:
+            out = out + "      target " + nd.target + "\n"
+        if nd.has_optimize:
+            out = out + "      optimize " + nd.optimize + "\n"
+        for d in nd.deps:
+            out = out + "      after [" + str(d) + "]\n"
+    for dg in deps:
+        out = out + "dependency " + dg.label + " (" + dg.base + "):\n"
+        for p in dg.provides:
+            out = out + "  provides " + describe(dg, dg.nodes[p])
+            for f2 in dg.nodes[p].flags:
+                out = out + " " + f2
+            out = out + "\n"
+        for s2 in dg.provide_sys:
+            out = out + "  provides link_system " + s2 + "\n"
+    return out
+
+
+# ---- bağımlılık betikleri (K4: açık onay, `build.nox.lock`) ----
+
+class Approvals:
+    names: list[str]
+    hashes: list[str]
+
+    def __init__(self) -> None:
+        self.names = []
+        self.hashes = []
+
+    def get(self, alias: str) -> str:
+        for i in range(len(self.names)):
+            if self.names[i] == alias:
+                return self.hashes[i]
+        return ""
+
+    def put(self, alias: str, h: str) -> None:
+        for i in range(len(self.names)):
+            if self.names[i] == alias:
+                self.hashes[i] = h
+                return
+        self.names.append(alias)
+        self.hashes.append(h)
+
+
+def load_approvals() -> Approvals:
+    a: Approvals = Approvals()
+    if not nox.fs.exists("build.nox.lock"):
+        return a
+    try:
+        v: JsonValue = nox.json.parse(nox.fs.read_to_string("build.nox.lock"))
+        if not nox.json.is_object(v):
+            clio.fail("build.nox.lock is invalid (expected a JSON object)\n")
+        for i in range(nox.json.object_len(v)):
+            if nox.json.object_key(v, i) == "approved":
+                ap: JsonValue = nox.json.object_value(v, i)
+                if not nox.json.is_object(ap):
+                    clio.fail("build.nox.lock is invalid ('approved' must be an object)\n")
+                for j in range(nox.json.object_len(ap)):
+                    hv: JsonValue = nox.json.object_value(ap, j)
+                    if not nox.json.is_string(hv):
+                        clio.fail("build.nox.lock is invalid (hashes must be strings)\n")
+                    a.put(nox.json.object_key(ap, j), nox.json.as_string(hv))
+    except JsonError as ex3:
+        clio.fail("build.nox.lock is invalid JSON\n")
+    except FsError as ex4:
+        clio.fail("build.nox.lock could not be read\n")
+    return a
+
+
+def save_approvals(a: Approvals) -> None:
+    out: str = "{\n  \"approved\": {"
+    for i in range(len(a.names)):
+        if i > 0:
+            out = out + ","
+        out = out + "\n    " + project.json_string(a.names[i]) + ": " + project.json_string(a.hashes[i])
+    if len(a.names) > 0:
+        out = out + "\n  "
+    out = out + "}\n}\n"
+    try:
+        nox.fs.write_string("build.nox.lock", out)
+    except FsError as ex5:
+        clio.fail("build.nox.lock could not be written\n")
+
+
+# Kilitli bağımlılıklardan `build.nox` taşıyanları bulur, onayı denetler, betiklerini kısıtlı profilde çalıştırır.
+def dependency_graphs(env: Env, approve: bool, plan: bool, stamp: str) -> list[Graph]:
+    out: list[Graph] = []
+    if not nox.fs.exists("nox.json"):
+        return out
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(".")
+    except ManifestError as ex6:
+        clio.fail("nox.lock could not be read or is invalid: " + ex6.message + "\n")
+    ap: Approvals = load_approvals()
+    changed: bool = False
+    pending: list[str] = []
+    for lp in lock.packages:
+        d: str = ""
+        try:
+            d = project.cached_dir_for(env.nox_home, lp.repo, lp.resolved)
+        except ManifestError as ex7:
+            clio.die_error(ex7.message)
+        if not nox.fs.exists(d):
+            clio.fail("dependency '" + lp.alias + "' is not in the package cache; run: noxc fetch\n")
+        sp: str = d + "/build.nox"
+        if not nox.fs.exists(sp):
+            continue
+        h: str = nox.crypto.sha256(nox.fs.read_to_string(sp))
+        if ap.get(lp.alias) != h:
+            if approve:
+                ap.put(lp.alias, h)
+                changed = True
+            elif plan:
+                # `--plan`: onaysız betik de kısıtlı profilde çalıştırılıp bildirdikleri gösterilir; onay kaydedilmez, adım yürütülmez.
+                pg: Graph = run_dependency_script(env, lp.alias, d, stamp)
+                pg.label = pg.label + " [NOT APPROVED, sha256 " + h + "]"
+                out.append(pg)
+                continue
+            else:
+                pending.append(lp.alias + " (" + sp + ", sha256 " + h + ")")
+                continue
+        out.append(run_dependency_script(env, lp.alias, d, stamp))
+    if len(pending) > 0:
+        msg: str = "dependency build scripts need approval (they run at build time in the restricted profile):\n"
+        for p in pending:
+            msg = msg + "  " + p + "\n"
+        msg = msg + "review what they declare with: noxc build --plan\napprove them with: noxc build --approve-build-scripts\n"
+        clio.fail(msg)
+    if changed:
+        save_approvals(ap)
+        for k in range(len(ap.names)):
+            clio.print_ok("approved build script of dependency '" + ap.names[k] + "' (sha256 " + ap.hashes[k] + ") in build.nox.lock\n")
+    return out
+
+
+# Bağımlılık betiği kendi paket dizininde derlenip çalışır; yalnız `provide`/`provide_system` anlamlıdır (diğer adımlar yok sayılmaz: hata).
+def run_dependency_script(env: Env, alias: str, dir: str, stamp: str) -> Graph:
+    label: str = "build.nox of dependency '" + alias + "'"
+    exe: str = compile_restricted(env, dir + "/build.nox", script_append(), "build-script", stamp)
+    text: str = run_restricted(exe, [], label)
+    g: Graph = graph_from_output(text, dir, label)
+    validate_graph(g)
+    for nd in g.nodes:
+        ok: bool = nd.kind == "csrc" or (nd.kind == "step" and (nd.fields[0] == "install" or nd.fields[0] == "test") and len(nd.deps) == 0)
+        if not ok:
+            bad_graph(g, "a dependency build script may only declare c_source/provide/provide_system (found " + describe(g, nd) + ")")
+    return g
+
+
+def script_append() -> str:
+    return "\nimport nox.build\n__nox_build_b: nox.build.Build = nox.build.Build()\ntry:\n    build(__nox_build_b)\nexcept nox.build.BuildError as __nox_build_e:\n    nox.build._fail(__nox_build_e.message)\nnox.build._finish(__nox_build_b)\n"
+
+
+def graph_from_output(text: str, base: str, label: str) -> Graph:
+    at: int = text.rfind(GRAPH_MARKER + "\n")
+    if at < 0:
+        clio.fail(label + " did not produce a build graph (did build() return normally?)\n")
+    if at > 0:
+        nox.os.write_stdout(text[0:at])
+    return parse_graph(text[at + len(GRAPH_MARKER) + 1:len(text)], base, label)
+
+
+# ---- yürütme ----
+
+class Runner:
+    env: Env
+    g: Graph
+    deps: list[Graph]
+    stamp: str
+    prefix: str
+    manifest_tools: JsonValue
+    has_tools: bool
+    self_exe: str
+    jobs: int
+
+    def __init__(self, env: Env, g: Graph, deps: list[Graph], stamp: str, prefix: str) -> None:
+        self.env = env
+        self.g = g
+        self.deps = deps
+        self.stamp = stamp
+        self.prefix = prefix
+        self.manifest_tools = nox.json.parse("null")
+        self.has_tools = False
+        self.self_exe = nox.os.executable_path()
+        self.jobs = DEFAULT_JOBS
+
+
+def file_text(path: str) -> str:
+    try:
+        return nox.fs.read_to_string(path)
+    except FsError as ex8:
+        clio.fail("could not read " + path + "\n")
+    return ""
+
+
+def cc_base(target: str, has_target: bool) -> list[str]:
+    if has_target and target != "":
+        return ["zig", "cc", "-target", target_zig_triple(target)]
+    if build.host_os() == "windows":
+        return ["zig", "cc", "-target", "x86_64-windows-gnu"]
+    return ["cc"]
+
+
+def target_zig_triple(target: str) -> str:
+    lk: TargetLookup = qbe_target.hosted_target_info(target)
+    if not lk.found or not lk.info.is_desktop():
+        clio.fail("c_source: target '" + target + "' is not a desktop target (C sources are compiled for desktop targets only)\n")
+    return lk.info.zig_triple
+
+
+class CJob:
+    obj: str
+    argv: list[str]
+    path: str
+    needed: bool
+
+    def __init__(self, obj: str, argv: list[str], path: str, needed: bool) -> None:
+        self.obj = obj
+        self.argv = argv
+        self.path = path
+        self.needed = needed
+
+
+# C kaynağı işi: anahtar = yol + içerik + bayraklar + derleyici + hedef; çıktı `.nox-build/cache/<anahtar>/<ad>.o` (varsa yeniden derlenmez).
+def prepare_c(r: Runner, g: Graph, nd: Node, target: str, has_target: bool) -> CJob:
+    path: str = g.base + "/" + nd.fields[0]
+    if g.base == ".":
+        path = nd.fields[0]
+    if not nox.fs.exists(path):
+        clio.fail("c_source not found: " + path + "\n")
+    argv: list[str] = cc_base(target, has_target)
+    key: str = build.digest16_str("csrc\x00" + path + "\x00" + file_text(path) + "\x00" + " ".join(nd.flags) + "\x00" + " ".join(argv) + "\x00" + r.stamp)
+    d: str = CACHE_DIR + "/cache/" + key
+    base: str = nd.fields[0]
+    sl: int = base.rfind("/")
+    if sl >= 0:
+        base = base[sl + 1:len(base)]
+    obj: str = d + "/" + build.strip_one_ext(base) + ".o"
+    if nox.fs.exists(obj):
+        return CJob(obj, [], path, False)
+    ensure_dir(d)
+    for f in nd.flags:
+        argv.append(f)
+    if g.base != ".":
+        argv.append("-I" + g.base)
+    for x in ["-c", path, "-o", obj + ".tmp"]:
+        argv.append(x)
+    return CJob(obj, argv, path, True)
+
+
+# Gereken C derlemelerini en çok `r.jobs` süreç aynı anda olacak biçimde yürütür (`Command.start`/`Child.wait`); sonuç sırası girdi sırasıdır.
+def run_c_jobs(r: Runner, jobs: list[CJob]) -> None:
+    i: int = 0
+    while i < len(jobs):
+        batch: list[Child] = []
+        idx: list[int] = []
+        while i < len(jobs) and len(batch) < r.jobs:
+            j: CJob = jobs[i]
+            if j.needed:
+                batch.append(Command(j.argv[0]).arg_list(j.argv[1:len(j.argv)]).start())
+                idx.append(i)
+            i = i + 1
+        for k in range(len(batch)):
+            jb: CJob = jobs[idx[k]]
+            o: Output = Output(0, "", "")
+            try:
+                o = batch[k].wait()
+            except ProcessError as ex1:
+                clio.fail("C compiler not found: " + jb.argv[0] + "\n")
+            if o.status != 0:
+                clio.fail("C compilation failed (" + jb.path + "):\n" + o.stderr + "\n")
+            try:
+                nox.fs.rename(jb.obj + ".tmp", jb.obj)
+            except FsError as ex2:
+                clio.fail("could not write " + jb.obj + "\n")
+            jb.needed = False
+
+
+def compile_c(r: Runner, g: Graph, nd: Node, target: str, has_target: bool) -> str:
+    j: CJob = prepare_c(r, g, nd, target, has_target)
+    run_c_jobs(r, [j])
+    return j.obj
+
+
+# Yürütülecek adımların erişebildiği tüm C derlemelerini önceden (paralel) yapar; `execute` sırasında hepsi önbellekten gelir.
+def precompile_c(r: Runner, roots: list[int]) -> None:
+    for nd in r.g.nodes:
+        nd.state = 0
+    order: list[int] = []
+    for rid in roots:
+        reach(r.g, rid, order)
+    for nd2 in r.g.nodes:
+        nd2.state = 0
+    jobs: list[CJob] = []
+    seen: list[str] = []
+    for id in order:
+        nd3: Node = r.g.nodes[id]
+        t: str = artifact_target(nd3)
+        if nd3.kind == "exe":
+            for l in nd3.links:
+                add_job(jobs, seen, prepare_c(r, r.g, r.g.nodes[l], t, t != ""))
+            for dg in r.deps:
+                for p in dg.provides:
+                    add_job(jobs, seen, prepare_c(r, dg, dg.nodes[p], t, t != ""))
+        elif nd3.kind == "csrc":
+            add_job(jobs, seen, prepare_c(r, r.g, nd3, "", False))
+    run_c_jobs(r, jobs)
+
+
+def add_job(jobs: list[CJob], seen: list[str], j: CJob) -> None:
+    for s in seen:
+        if s == j.obj:
+            return
+    seen.append(j.obj)
+    jobs.append(j)
+
+
+def reach(g: Graph, id: int, order: list[int]) -> None:
+    nd: Node = g.nodes[id]
+    if nd.state != 0:
+        return
+    nd.state = 1
+    for d in nd.deps:
+        reach(g, d, order)
+    for l in nd.links:
+        reach(g, l, order)
+    order.append(id)
+
+
+def artifact_target(nd: Node) -> str:
+    if nd.has_target:
+        return nd.target
+    return ""
+
+
+def build_artifact(r: Runner, nd: Node) -> str:
+    target: str = artifact_target(nd)
+    has_t: bool = target != ""
+    extra: list[str] = []
+    keyparts: str = nd.kind + "\x00" + nd.fields[0] + "\x00" + nd.fields[1] + "\x00" + target + "\x00" + nd.optimize
+    if nd.kind == "exe":
+        for l in nd.links:
+            extra.append(compile_c(r, r.g, r.g.nodes[l], target, has_t))
+        for dg in r.deps:
+            for p in dg.provides:
+                extra.append(compile_c(r, dg, dg.nodes[p], target, has_t))
+        for s in nd.sys:
+            extra.append("-l" + s)
+        for dg2 in r.deps:
+            for s2 in dg2.provide_sys:
+                extra.append("-l" + s2)
+    for e in extra:
+        keyparts = keyparts + "\x00" + e
+    parts: Parts = Parts()
+    parts.add(keyparts)
+    parts.add(r.stamp)
+    build.append_project_sources(".", parts)
+    if nd.fields[1].startswith(CACHE_DIR + "/"):
+        parts.add(file_text(nd.fields[1]))
+    key: str = build.digest16(parts)
+    d: str = CACHE_DIR + "/cache/" + key
+    out: str = d + "/" + nd.fields[0]
+    if nd.kind == "lib":
+        out = d + "/lib" + nd.fields[0] + ".a"
+    elif nd.kind == "obj":
+        out = d + "/" + nd.fields[0] + ".o"
+    marker: str = d + "/.done"
+    if nox.fs.exists(marker):
+        return read_done(marker)
+    if not nox.fs.exists(nd.fields[1]):
+        clio.fail(nd.kind + " '" + nd.fields[0] + "': root not found: " + nd.fields[1] + "\n")
+    ensure_dir(d)
+    o: BuildOpts = BuildOpts()
+    o.path = nd.fields[1]
+    o.has_path = True
+    if has_t:
+        o.target = target
+        o.has_target = True
+    if nd.optimize == "debug":
+        o.debug_info = True
+    if nd.kind == "lib":
+        o.emit = EMIT_STATIC
+    elif nd.kind == "obj":
+        o.emit = EMIT_OBJ
+    o.extra_link = extra
+    res: str = build.build_one(r.env, o, nd.fields[1], out, True)
+    try:
+        nox.fs.write_string(marker, res)
+    except FsError as ex10:
+        clio.fail("could not write " + marker + "\n")
+    return res
+
+
+def read_done(marker: str) -> str:
+    return file_text(marker)
+
+
+def install_artifact(r: Runner, nd: Node) -> None:
+    a: Node = r.g.nodes[nd.deps[0]]
+    sub: str = "bin"
+    if a.kind != "exe":
+        sub = "lib"
+    d: str = r.prefix + "/" + sub
+    ensure_dir(d)
+    src: str = a.out
+    base: str = src
+    sl: int = base.rfind("/")
+    if sl >= 0:
+        base = base[sl + 1:len(base)]
+    dst: str = d + "/" + base
+    try:
+        nox.fs.copy(src, dst)
+        if a.kind == "exe":
+            nox.fs.set_mode(dst, 493)
+    except FsError as ex11:
+        clio.fail("could not install " + src + " -> " + dst + "\n")
+    clio.print_ok("installed: " + dst + "\n")
+
+
+def run_status(argv: list[str], what: str) -> None:
+    code: int = 0
+    try:
+        code = Command(argv[0]).arg_list(argv[1:len(argv)]).status()
+    except ProcessError as ex12:
+        clio.fail(what + ": could not start " + argv[0] + "\n")
+    if code != 0:
+        clio.fail(what + " failed (exit code " + str(code) + ")\n")
+
+
+def tool_spec(r: Runner, name: str) -> list[str]:
+    if not r.has_tools:
+        mt: JsonValue = nox.json.parse("null")
+        try:
+            mt = nox.json.parse(file_text("nox.json"))
+        except JsonError as ex13:
+            clio.fail("nox.json is invalid JSON\n")
+        if nox.json.is_object(mt):
+            for i in range(nox.json.object_len(mt)):
+                if nox.json.object_key(mt, i) == "build":
+                    bv: JsonValue = nox.json.object_value(mt, i)
+                    if nox.json.is_object(bv):
+                        for j in range(nox.json.object_len(bv)):
+                            if nox.json.object_key(bv, j) == "tools":
+                                r.manifest_tools = nox.json.object_value(bv, j)
+        r.has_tools = True
+    t: JsonValue = r.manifest_tools
+    if nox.json.is_object(t):
+        for k in range(nox.json.object_len(t)):
+            if nox.json.object_key(t, k) == name:
+                e: JsonValue = nox.json.object_value(t, k)
+                path: str = ""
+                sha: str = ""
+                if nox.json.is_object(e):
+                    for m in range(nox.json.object_len(e)):
+                        ek: str = nox.json.object_key(e, m)
+                        ev: JsonValue = nox.json.object_value(e, m)
+                        if ek == "path" and nox.json.is_string(ev):
+                            path = nox.json.as_string(ev)
+                        elif ek == "sha256" and nox.json.is_string(ev):
+                            sha = nox.json.as_string(ev)
+                if path == "" or sha == "":
+                    clio.fail("nox.json build.tools." + name + " needs string fields 'path' and 'sha256'\n")
+                return [path, sha]
+    clio.fail("tool '" + name + "' is not declared in nox.json (build.tools." + name + " = {\"path\": ..., \"sha256\": ...})\n")
+    return []
+
+
+def run_tool(r: Runner, nd: Node) -> None:
+    spec: list[str] = tool_spec(r, nd.fields[0])
+    if not nox.fs.exists(spec[0]):
+        clio.fail("tool '" + nd.fields[0] + "': " + spec[0] + " not found\n")
+    actual: str = nox.crypto.sha256(file_text(spec[0]))
+    if actual != spec[1].lower():
+        clio.fail("tool '" + nd.fields[0] + "': sha256 mismatch for " + spec[0] + " (expected " + spec[1] + ", got " + actual + ")\n")
+    argv: list[str] = [spec[0]]
+    for a in nd.args:
+        argv.append(a)
+    run_status(argv, "tool " + nd.fields[0])
+
+
+def run_codegen(r: Runner, nd: Node) -> None:
+    exe: str = compile_restricted(r.env, nd.fields[0], "", "codegen", r.stamp)
+    text: str = run_restricted(exe, [], "codegen " + nd.fields[0])
+    dst: str = CACHE_DIR + "/gen/" + nd.fields[1]
+    sl: int = dst.rfind("/")
+    ensure_dir(dst[0:sl])
+    if nox.fs.exists(dst) and file_text(dst) == text:
+        return
+    try:
+        nox.fs.write_string(dst, text)
+    except FsError as ex14:
+        clio.fail("could not write " + dst + "\n")
+
+
+def execute(r: Runner, id: int) -> None:
+    nd: Node = r.g.nodes[id]
+    if nd.state == 2:
+        return
+    nd.state = 2
+    for d in nd.deps:
+        execute(r, d)
+    k: str = nd.kind
+    if k == "exe" or k == "lib" or k == "obj":
+        nd.out = build_artifact(r, nd)
+    elif k == "csrc":
+        nd.out = compile_c(r, r.g, nd, "", False)
+    elif k == "install":
+        install_artifact(r, nd)
+    elif k == "test":
+        run_status([r.self_exe, "test", nd.fields[0]], "test " + nd.fields[0])
+    elif k == "run":
+        a: Node = r.g.nodes[nd.deps[0]]
+        argv: list[str] = [project.resolve_path(nox.os.current_dir(), a.out)]
+        for x in nd.args:
+            argv.append(x)
+        run_status(argv, "run " + a.fields[0])
+    elif k == "tool":
+        run_tool(r, nd)
+    elif k == "gen":
+        run_codegen(r, nd)
+
+
+# `noxc build` (cwd'de `build.nox` varken, `.nox` dosyası verilmeden): `[adım...] [-D<ad>=<değer>...] [--plan] [--prefix <dizin>] [--approve-build-scripts]`.
+def is_script_invocation(args: list[str]) -> bool:
+    if not nox.fs.exists("build.nox"):
+        return False
+    for a in args:
+        if a.endswith(".nox"):
+            return False
+    return True
+
+
+def parse_jobs(v: str) -> int:
+    n: int = 0
+    if v == "":
+        clio.fail("-j expects a positive number of parallel jobs\n")
+    for ch in v:
+        if ch < "0" or ch > "9":
+            clio.fail("-j expects a positive number of parallel jobs\n")
+        n = n * 10 + (ord(ch) - 48)
+    if n <= 0 or n > 256:
+        clio.fail("-j expects a positive number of parallel jobs (1..256)\n")
+    return n
+
+
+def cmd_build_script(env: Env, args: list[str]) -> None:
+    steps: list[str] = []
+    defs: list[str] = []
+    plan: bool = False
+    approve: bool = False
+    prefix: str = "nox-out"
+    jobs: int = DEFAULT_JOBS
+    i: int = 0
+    while i < len(args):
+        a: str = args[i]
+        if a == "--plan":
+            plan = True
+        elif a == "--approve-build-scripts":
+            approve = True
+        elif a == "--prefix":
+            if i + 1 >= len(args) or args[i + 1] == "":
+                clio.fail("--prefix expects a directory\n")
+            prefix = args[i + 1]
+            i = i + 1
+        elif a == "-j" or (a.startswith("-j") and len(a) > 2):
+            jv: str = a[2:len(a)]
+            if a == "-j":
+                if i + 1 >= len(args):
+                    clio.fail("-j expects a positive number of parallel jobs\n")
+                jv = args[i + 1]
+                i = i + 1
+            jobs = parse_jobs(jv)
+        elif a.startswith("-D"):
+            if len(a) == 2 or a.startswith("-D="):
+                clio.fail("-D expects -D<name>=<value>\n")
+            defs.append(a)
+        elif a.startswith("-"):
+            clio.fail("unknown flag for a build.nox project: " + a + " (flags: [step...] -D<name>=<value> --plan --prefix <dir> -j <n> --approve-build-scripts; to build a single file: noxc build <file.nox>)\n")
+        else:
+            steps.append(a)
+        i = i + 1
+    if len(steps) == 0:
+        steps.append("install")
+    stamp: str = build.toolchain_stamp(env)
+    deps: list[Graph] = dependency_graphs(env, approve, plan, stamp)
+    exe: str = compile_restricted(env, "build.nox", script_append(), "build-script", stamp)
+    text: str = run_restricted(exe, defs, "build.nox")
+    g: Graph = graph_from_output(text, ".", "build.nox")
+    validate_graph(g)
+    for dfl in defs:
+        kv: str = dfl[2:len(dfl)]
+        eq: int = kv.find("=")
+        name: str = kv
+        if eq >= 0:
+            name = kv[0:eq]
+        known: bool = False
+        for o in g.opts:
+            if o.name == name:
+                known = True
+        if not known:
+            avail: list[str] = []
+            for o2 in g.opts:
+                avail.append(o2.name)
+            hint: str = "none"
+            if len(avail) > 0:
+                hint = ", ".join(avail)
+            clio.fail("unknown build option -D" + name + " (declared options: " + hint + ")\n")
+    if plan:
+        nox.os.write_stdout(plan_text(g, deps))
+        return
+    roots: list[int] = []
+    for s in steps:
+        found: int = -1
+        for nd in g.nodes:
+            if nd.kind == "step" and nd.fields[0] == s:
+                found = nd.id
+        if found < 0:
+            avail2: list[str] = []
+            for nd2 in g.nodes:
+                if nd2.kind == "step":
+                    avail2.append(nd2.fields[0])
+            clio.fail("unknown build step '" + s + "' (steps: " + ", ".join(avail2) + ")\n")
+        roots.append(found)
+    r: Runner = Runner(env, g, deps, stamp, prefix)
+    r.jobs = jobs
+    precompile_c(r, roots)
+    for rid in roots:
+        execute(r, rid)

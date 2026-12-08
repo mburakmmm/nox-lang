@@ -27,6 +27,8 @@ extern def nox_process_output_status_raw(h: ptr) -> int from "zig-out/lib/noxrt.
 extern def nox_process_output_stdout_raw(h: ptr) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_output_stderr_raw(h: ptr) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_output_free_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
+extern def nox_process_start_raw(program: str, args: list[str], cwd: str, timeout_ms: int, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_process_wait_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
 
 class ProcessError(Exception):
     pass
@@ -39,6 +41,25 @@ class Output:
 
     def success(self: Output) -> bool:
         return self.status == 0
+
+# v2.2.202: `Command.start()` ile arka planda başlatılmış süreç. `wait()` bitmesini bekler ve `Output` döner (`run()` ile aynı kurallar:
+# başlatılamayan/zaman aşımına uğrayan/NUL içeren çıktı `ProcessError`); tekrar çağrılabilir. Beklenmeden bırakılırsa `__del__` önce bekler, sonra serbest bırakır.
+class Child:
+    h: ptr
+    program: str
+
+    def __init__(self: Child, h: ptr, program: str) -> None:
+        self.h = h
+        self.program = program
+
+    def __del__(self: Child) -> None:
+        nox_process_output_free_raw(self.h)
+
+    def wait(self: Child) -> Output:
+        nox_process_wait_raw(self.h)
+        if nox_process_output_ok_raw(self.h) == 0:
+            raise ProcessError("could not run the process (not found / contains a NUL byte / timed out): " + self.program)
+        return Output(nox_process_output_status_raw(self.h), nox_process_output_stdout_raw(self.h), nox_process_output_stderr_raw(self.h))
 
 class Command:
     program: str
@@ -102,6 +123,10 @@ class Command:
         err: str = nox_process_output_stderr_raw(h)
         nox_process_output_free_raw(h)
         return Output(status, out, err)
+
+    # v2.2.202: `run()` gibi (çıktı yakalanır, `set_timeout`/`env`/`set_cwd` uygulanır) ama beklemeden döner; birden çok `Child` aynı anda çalışır.
+    def start(self: Command) -> Child:
+        return Child(nox_process_start_raw(self.program, self.args, self.cwd_path, self.timeout_ms, self.env_pairs), self.program)
 
     # v2.2.189: stdio ebeveynden miras alınarak çalıştırır (çıktı yakalanmaz, doğrudan terminale gider) ve çıkış kodunu döner; sinyalle biterse -1.
     # Başlatılamazsa `ProcessError`. `set_timeout` uygulanmaz. wasm32-freestanding'de desteklenmez (`ProcessError`).

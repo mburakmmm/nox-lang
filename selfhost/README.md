@@ -66,4 +66,6 @@ Yükseltme (5.3): `upgrade.nox` elle yazılmıştır — Zig `pkg/upgrade.zig` +
 
 CLI paritesi (5.5): `NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test` (yalnız `tests/cli/*`) ve `python3 scripts/cli_diff.py` (ReleaseFast ikililer; `tests/cli/cli_corpus.txt`) kapılarıdır; bilinçli farklar `@nox-only` satırlarıdır.
 
+Derleme betiği (5.6): `buildscript.nox` elle yazılmıştır (Zig karşılığı yok, K1). Proje kökündeki `build.nox`u kısıtlı profilde derleyip ayrı süreçte çalıştırır, sürüm-1 grafik metnini doğrular ve yürütür: `--plan`, `-D`, `--prefix`, `-j`, bağımlılık betiği onayı (`build.nox.lock`). API: `stdlib/nox/build.nox`. Fikstürler: `tests/cli/buildnox/`.
+
 Paket getirme (5.1a-3): `fetch.nox`, `progress.nox` elle yazılmıştır; `cli_diff` getirme fikstürleri `tests/cli/fetch/` (`@gitrepo=` deterministik yerel depo kurar).
