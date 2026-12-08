@@ -31,6 +31,15 @@ zig-out/bootstrap/llvm/stage3/bin/noxc version
 
 The script works on macOS, Linux and Windows (`python` and `noxc.exe` on Windows). It prints `VERDICT: PASS` or `VERDICT: FAIL`. `sh scripts/bootstrap.sh` is kept as a wrapper for older instructions.
 
+Stage1 is a plain `noxc build selfhost/driver.nox`, because the seed may predate the `build.nox` runner; its `build_info` module is the `selfhost/build_info.nox` written by `zig build`. Stage2 and stage3 use the compiler's own build script, each with an empty `selfhost/.nox-build` cache:
+
+```sh
+cd selfhost
+noxc build -Dbackend=llvm -Dcommit=<git commit> -Dzig=<zig version or none>   # -> selfhost/nox-out/bin/noxc
+```
+
+`selfhost/build.nox` generates `build_info` with `b.module` (version from `selfhost/nox.json`, host and runtime ABI digest from the runner), so a compiler built this way needs neither Zig nor the generated `selfhost/build_info.nox`. The options are `-Dtarget`, `-Doptimize=release|debug`, `-Dbackend=llvm|qbe`, `-Dcommit` and `-Dzig`. `zig build nightly` (`zig-out/bin/noxc-nox`) remains as the Zig-driven path.
+
 ## Moving the seed forward
 
 After a release is published (not a draft or prerelease):

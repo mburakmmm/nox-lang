@@ -11,6 +11,17 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.217] - 2026-12-09
+
+### Eklendi
+- Selfhost Aşama 6.6: `noxc` kendi derleme betiğiyle derlenir — `cd selfhost && noxc build` (`selfhost/build.nox`; `-Dtarget`, `-Doptimize`, `-Dbackend`, `-Dcommit`, `-Dzig`). `build_info` Zig adımı olmadan üretilir.
+- `nox.build`: `Build.module` / `Module.add_str` (üretilmiş sabit modülü), `Artifact.import_module`, `Artifact.set_backend`, `Build.host_target` / `abi_hash` / `package_version`.
+
+### Değişti
+- `scripts/bootstrap.py`: stage2 ve stage3 `selfhost/build.nox` ile derlenir (stage1 tohumla doğrudan); sabit nokta korunur.
+- `noxc build` alt komut modülü `selfhost/build.nox` → `selfhost/buildcmd.nox`; `selfhost/nox.json` sürüm alanı taşır (precheck denetler).
+- `docs/stdlib/build.md`: C kaynakları başka hedef için `clang -target` ile derlenir (eski `zig cc` notu düzeltildi).
+
 ## [2.2.216] - 2026-12-08
 
 ### Değişti

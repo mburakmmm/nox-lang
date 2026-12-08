@@ -221,7 +221,7 @@ Ayrıntılı plan (K1–K6 onaylı, 2026-12-04): `project/selfhost-asama5-plani-
   **Karar (kullanıcı, 2026-12-08):** önce Nox sürücüsünün Windows desteği, sonra üç platformda birlikte geçiş. 7.3 tohumu = önceki sürümün release `noxc` ikilisi (SHA256 sabitli indirme; Rust modeli), Zig tohumu arşiv yedeği.
   **Windows ön koşulu (v2.2.215):** `noxc-nox` Windows'ta yerel derlenir (`zig build noxc-nox`; `noxc-nightly` Windows'ta gerekmez) ve `cli_diff` Windows'ta Zig `noxc` ile eşittir (749 çağrı; 15 satır `pty`/`git` nedeniyle atlanır). Kapatılan boşluklar: Windows yol anlambilimi (`project.is_absolute/join/dirname/resolve_path_windows`, paket göreli yolu), `install`/`upgrade` `.exe` yerleşimi ve `PATH` ipucu, kullanıcı arayüzü dili (`GetUserDefaultUILanguage`), `extern def ... from "c"` (MinGW'de `-lc` yok), Windows `process.run` zaman aşımı (Zig std uygulamıyordu: izleyici iş parçacığı + `TerminateProcess`), kapalı loopback portunda `Timeout` yerine `ConnectionRefused` (yığın SYN'i ~2 sn yeniler; loopback deneme sınırı Windows'ta 4 sn), deterministik PE (`-Wl,--no-insert-timestamp`). Bilinçli kalan iki fark: Zig std Windows'ta `Unexpected`/`BadPathName` der, Nox doğru adı verir (`cli_diff` yalnız Windows'ta eşler; kullanıcı kararı 2026-12-08). `run --sandbox` Windows'ta iki sürücüde de açık hatayla reddedilir; AppContainer + Job Object ayrı tasarım işi (ADR-010).
 - [x] 6.5 (v2.2.216) Yeniden-bootstrap rehberi (tohum güncelleme prosedürü) + yedek tohum ikilisi arşivi: `docs/internals/bootstrap.md`, `scripts/update_seed.py` (GitHub varlık özetlerinden `seed.lock`); arşiv = değişmeyen GitHub sürüm varlıkları + provenance imzası; yedek tohum = Zig `noxc` (`--seed zig`).
-- [ ] 6.6 `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi; o güne dek derleyici `build.zig` ile kalır.
+- [x] 6.6 (v2.2.217) `noxc`nin kendisinin `build.nox` (5.6) ile derlenmesi: `selfhost/build.nox` (`cd selfhost && noxc build` → `nox-out/bin/noxc`; modül `selfhost/buildcmd.nox`a taşındı); `build_info` `b.module` + `import_module` ile üretilir (`.nox-build/gen`, proje dosyalarından önce aranır); çalıştırıcı `host_target`/`abi_hash`/`package_version` verir; `Artifact.set_backend`. `bootstrap.py`: stage1 doğrudan, stage2/stage3 build.nox ile (temiz önbellek), sabit nokta macOS LLVM/QBE'de korunur. `zig build nightly` yedek yol olarak kalır.
 
 ## 9.5 Aşama 7 — Zig araç zincirinden bağımsızlık
 
@@ -247,7 +247,9 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
   Zig tohumu yalnız arşiv yedeği. `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir — **kullanıcı onayladı (2026-12-08).**
   Sıra kararı (2026-12-08): önce Aşama 6.1–6.3, sonra 7.3; selfhost hız/RSS fazı sonraya.
 - [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
-  özgü Zig birim testleri runtime işinde kalır.
+  özgü Zig birim testleri runtime işinde kalır. **Karar (kullanıcı, 2026-12-09):** `runtime/` dışındaki Zig (derleyici, Zig `noxc`, koşucular)
+  DONDURULUR; yeni dil özelliği/düzeltme yalnız Nox derleyicisinde yapılır ("önce Zig'de" kuralı kalkar), Zig `noxc` yalnız yedek tohumdur.
+  Golden dosyaları veri olarak kalır, koşucu `noxc` ikilisine karşı çalışır. Geçiş yayın kapısı: `selfhost_corpus.sh` + `cli_diff` + `bootstrap.py` (llvm+qbe) + precheck.
 - [ ] 7.5 CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
   "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
 - [ ] 7.6 `[K]` LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).
@@ -312,4 +314,4 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
 | 5 Sürücü | 9 | 9 | **bitti (v2.2.185–v2.2.204; ayrıntı `project/selfhost-asama5-plani-2026-12-04.md`)** — sıradaki: runtime darboğazları + selfhost hız/RSS fazı, sonra Aşama 6 |
 | 7 Zig bağımsızlığı | 8 | 4 | 7.0–7.3 bitti (v2.2.211–216) |
-| 6 Sabit nokta | 6 | 5 | 6.1–6.5 bitti (v2.2.214–216); 6.6 açık |
+| 6 Sabit nokta | 6 | 6 | 6.1–6.6 bitti (v2.2.214–217) |

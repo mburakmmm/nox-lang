@@ -6,7 +6,7 @@ runtime + hedefin CRT/libc/compiler-rt dosyalarını ister. Bu betik (Zig'in bul
 için Zig'in gerçek bağlayıcı çağrısını (`zig cc -v`) yakalar, Zig önbelleğinden/kütüphane dizininden gelen dosyaları `<out>/<varyant>/` altına kopyalar
 ve bağlama tarifini `<out>/<varyant>/link-<tür>.txt` olarak yazar. Biçim: 1. satır bağlayıcı adı (`ld.lld` / `lld-link` / `wasm-ld` / `ld64.lld`),
 sonraki her satır bir argüman; yer tutucular `{S}` (varyant dizini), `{OUT}` (çıktı), `{INPUTS}` (nesneler + runtime). Sürücüler (Zig
-`compiler/main.zig` `crossLink`, Nox `selfhost/build.nox` `cross_link`) tarifi okuyup bağlayıcıyı doğrudan çalıştırır.
+`compiler/main.zig` `crossLink`, Nox `selfhost/buildcmd.nox` `cross_link`) tarifi okuyup bağlayıcıyı doğrudan çalıştırır.
 
 Kullanım: python3 scripts/gen_sysroots.py --zig <zig> --out <lib/sysroot> [--only VARYANT ...] [--force]
 """

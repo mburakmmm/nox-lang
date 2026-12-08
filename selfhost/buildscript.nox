@@ -8,15 +8,16 @@ import nox.crypto
 import nox.strings
 import clio
 import compile
-import build
+import buildcmd
 import project
 import loader
 import qbe_target
+import build_info
 from compile import Env, UserModule
-from build import Parts, ToolResult
+from buildcmd import Parts, ToolResult
 from qbe_target import TargetLookup
 from project import Lockfile, ManifestError
-from buildopts import BuildOpts
+from buildopts import BuildOpts, BACKEND_LLVM, BACKEND_QBE
 from nox.fs import FsError
 from nox.json import JsonValue, JsonError
 from nox.process import Command, Output, ProcessError, Child
@@ -145,7 +146,7 @@ def check_restricted(path: str, text: str, um: UserModule) -> None:
 
 
 def host_exe(p: str) -> str:
-    if build.host_os() == "windows" and not p.endswith(".exe"):
+    if buildcmd.host_os() == "windows" and not p.endswith(".exe"):
         return p + ".exe"
     return p
 
@@ -162,12 +163,12 @@ def compile_restricted(env: Env, path: str, append: str, name: str, stamp: str) 
     if not nox.fs.exists(path):
         clio.fail("file not found: " + path + "\n")
     src: list[u8] = compile.read_user_file(path)
-    text: str = build.u8_text(src)
+    text: str = buildcmd.u8_text(src)
     um: UserModule = compile.parse_user(src, path)
     check_restricted(path, text, um)
     if append != "" and not (text.startswith("def build(") or text.find("\ndef build(") >= 0):
         clio.fail(path + ": no top-level 'def build(b: Build) -> None' found\n")
-    key: str = build.digest16_str(path + "\x00" + text + "\x00" + append + "\x00" + env.deny_capabilities + "\x00" + stamp)
+    key: str = buildcmd.digest16_str(path + "\x00" + text + "\x00" + append + "\x00" + env.deny_capabilities + "\x00" + stamp)
     d: str = CACHE_DIR + "/script/" + key
     out: str = d + "/" + name
     if nox.fs.exists(host_exe(out)):
@@ -182,7 +183,7 @@ def compile_restricted(env: Env, path: str, append: str, name: str, stamp: str) 
     senv.deny_capabilities = RESTRICTED_CAPS
     if env.deny_capabilities != "":
         senv.deny_capabilities = RESTRICTED_CAPS + "," + env.deny_capabilities
-    return build.build_one(senv, o, path, out, True)
+    return buildcmd.build_one(senv, o, path, out, True)
 
 
 def run_restricted(exe: str, args: list[str], what: str) -> str:
@@ -214,6 +215,7 @@ class Node:
     has_target: bool
     optimize: str
     has_optimize: bool
+    backend: str
     out: str
     state: int
 
@@ -230,6 +232,7 @@ class Node:
         self.has_target = False
         self.optimize = ""
         self.has_optimize = False
+        self.backend = ""
         self.out = ""
         self.state = 0
 
@@ -305,7 +308,7 @@ def parse_id(g: Graph, s: str) -> int:
 def field_count(kind: str) -> int:
     if kind == "exe" or kind == "lib" or kind == "obj" or kind == "gen" or kind == "step":
         return 2
-    if kind == "csrc" or kind == "test" or kind == "tool":
+    if kind == "csrc" or kind == "test" or kind == "tool" or kind == "mod":
         return 1
     if kind == "install" or kind == "run":
         return 0
@@ -359,7 +362,7 @@ def parse_graph(text: str, base: str, label: str) -> Graph:
                 nd.sys.append(v)
             elif tag == "flag":
                 nd.flags.append(v)
-            elif tag == "arg":
+            elif tag == "arg" or tag == "const":
                 nd.args.append(v)
             elif tag == "target":
                 nd.target = v
@@ -367,6 +370,8 @@ def parse_graph(text: str, base: str, label: str) -> Graph:
             elif tag == "optimize":
                 nd.optimize = v
                 nd.has_optimize = True
+            elif tag == "backend":
+                nd.backend = v
             else:
                 bad_graph(g, "unknown line kind '" + tag + "'")
     return g
@@ -380,6 +385,19 @@ def check_rel_path(g: Graph, p: str, what: str) -> None:
             bad = True
     if bad:
         bad_graph(g, what + " '" + p + "' must be a relative path inside the package (no '..', no absolute path)")
+
+
+# Üretilmiş modül adı ve sabit adı: Nox tanımlayıcısı (harf/`_` ile başlar; harf, rakam, `_`).
+def check_ident(g: Graph, s: str, what: str) -> None:
+    ok: bool = s != "" and ((s[0] >= "a" and s[0] <= "z") or (s[0] >= "A" and s[0] <= "Z") or s[0] == "_")
+    for ch in s:
+        if not ((ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_"):
+            ok = False
+    if not ok:
+        bad_graph(g, what + " name '" + s + "' must be an identifier (letters, digits, '_'; not starting with a digit)")
+    for kw in ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "extern", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "lowlevel", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]:
+        if s == kw:
+            bad_graph(g, what + " name '" + s + "' is a keyword")
 
 
 def check_name(g: Graph, s: str, what: str) -> None:
@@ -429,6 +447,8 @@ def validate_graph(g: Graph) -> None:
                 check_name(g, s, "system library")
             if nd.has_optimize and nd.optimize != "release" and nd.optimize != "debug":
                 bad_graph(g, "optimize must be release or debug")
+            if nd.backend != "" and nd.backend != "llvm" and nd.backend != "qbe":
+                bad_graph(g, "backend must be llvm or qbe")
         elif k == "csrc":
             check_rel_path(g, nd.fields[0], "C source")
             for f in nd.flags:
@@ -441,6 +461,19 @@ def validate_graph(g: Graph) -> None:
             check_rel_path(g, nd.fields[1], "generated output")
         elif k == "tool":
             check_name(g, nd.fields[0], "tool")
+        elif k == "mod":
+            check_ident(g, nd.fields[0], "module")
+            keys: list[str] = []
+            for c in nd.args:
+                eqp: int = c.find("=")
+                if eqp < 0:
+                    bad_graph(g, "module constant without '='")
+                ck: str = c[0:eqp]
+                check_ident(g, ck, "module constant")
+                for kx in keys:
+                    if kx == ck:
+                        bad_graph(g, "module constant '" + ck + "' is declared twice")
+                keys.append(ck)
         elif k == "step":
             check_name(g, nd.fields[0], "step")
             for x in names:
@@ -495,6 +528,8 @@ def describe(g: Graph, nd: Node) -> str:
         return "codegen " + nd.fields[0] + " -> " + CACHE_DIR + "/gen/" + nd.fields[1]
     if k == "tool":
         return "tool " + nd.fields[0]
+    if k == "mod":
+        return "module " + nd.fields[0] + " -> " + CACHE_DIR + "/gen/" + nd.fields[0] + ".nox"
     if k == "step":
         return "step " + nd.fields[0]
     if k == "install":
@@ -528,6 +563,8 @@ def plan_text(g: Graph, deps: list[Graph]) -> str:
             out = out + "      target " + nd.target + "\n"
         if nd.has_optimize:
             out = out + "      optimize " + nd.optimize + "\n"
+        if nd.backend != "":
+            out = out + "      backend " + nd.backend + "\n"
         for d in nd.deps:
             out = out + "      after [" + str(d) + "]\n"
     for dg in deps:
@@ -722,11 +759,11 @@ def file_text(path: str) -> str:
 def cc_base(target: str, has_target: bool) -> list[str]:
     # 7.2b: çapraz C derlemesi LLVM `clang -target` ile; başlıklar pakette yoktur, gerekiyorsa `NOX_C_SYSROOT` hedefin sysroot'unu verir.
     if has_target and target != "":
-        argv: list[str] = [build.llvm_tool("clang"), "-target", target_llvm_triple(target)]
+        argv: list[str] = [buildcmd.llvm_tool("clang"), "-target", target_llvm_triple(target)]
         if compile.env_has("NOX_C_SYSROOT"):
             argv.append("--sysroot=" + compile.env_get("NOX_C_SYSROOT"))
         return argv
-    if build.host_os() == "windows":
+    if buildcmd.host_os() == "windows":
         return ["clang", "-target", "x86_64-w64-windows-gnu"]
     return ["cc"]
 
@@ -759,13 +796,13 @@ def prepare_c(r: Runner, g: Graph, nd: Node, target: str, has_target: bool) -> C
     if not nox.fs.exists(path):
         clio.fail("c_source not found: " + path + "\n")
     argv: list[str] = cc_base(target, has_target)
-    key: str = build.digest16_str("csrc\x00" + path + "\x00" + file_text(path) + "\x00" + " ".join(nd.flags) + "\x00" + " ".join(argv) + "\x00" + r.stamp)
+    key: str = buildcmd.digest16_str("csrc\x00" + path + "\x00" + file_text(path) + "\x00" + " ".join(nd.flags) + "\x00" + " ".join(argv) + "\x00" + r.stamp)
     d: str = CACHE_DIR + "/cache/" + key
     base: str = nd.fields[0]
     sl: int = base.rfind("/")
     if sl >= 0:
         base = base[sl + 1:len(base)]
-    obj: str = d + "/" + build.strip_one_ext(base) + ".o"
+    obj: str = d + "/" + buildcmd.strip_one_ext(base) + ".o"
     if nox.fs.exists(obj):
         return CJob(obj, [], path, False)
     ensure_dir(d)
@@ -867,7 +904,7 @@ def build_artifact(r: Runner, nd: Node) -> str:
     target: str = artifact_target(nd)
     has_t: bool = target != ""
     extra: list[str] = []
-    keyparts: str = nd.kind + "\x00" + nd.fields[0] + "\x00" + nd.fields[1] + "\x00" + target + "\x00" + nd.optimize
+    keyparts: str = nd.kind + "\x00" + nd.fields[0] + "\x00" + nd.fields[1] + "\x00" + target + "\x00" + nd.optimize + "\x00" + nd.backend
     if nd.kind == "exe":
         for l in nd.links:
             extra.append(compile_c(r, r.g, r.g.nodes[l], target, has_t))
@@ -884,10 +921,15 @@ def build_artifact(r: Runner, nd: Node) -> str:
     parts: Parts = Parts()
     parts.add(keyparts)
     parts.add(r.stamp)
-    build.append_project_sources(".", parts)
+    buildcmd.append_project_sources(".", parts)
+    uses_gen: bool = False
+    for dd in nd.deps:
+        if r.g.nodes[dd].kind == "mod":
+            parts.add(module_text(r.g.nodes[dd]))
+            uses_gen = True
     if nd.fields[1].startswith(CACHE_DIR + "/"):
         parts.add(file_text(nd.fields[1]))
-    key: str = build.digest16(parts)
+    key: str = buildcmd.digest16(parts)
     d: str = CACHE_DIR + "/cache/" + key
     out: str = d + "/" + nd.fields[0]
     if nd.kind == "lib":
@@ -908,12 +950,19 @@ def build_artifact(r: Runner, nd: Node) -> str:
         o.has_target = True
     if nd.optimize == "debug":
         o.debug_info = True
+    if nd.backend == "llvm":
+        o.backend = BACKEND_LLVM
+    elif nd.backend == "qbe":
+        o.backend = BACKEND_QBE
     if nd.kind == "lib":
         o.emit = EMIT_STATIC
     elif nd.kind == "obj":
         o.emit = EMIT_OBJ
     o.extra_link = extra
-    res: str = build.build_one(r.env, o, nd.fields[1], out, True)
+    if uses_gen:
+        r.env.gen_root = project.resolve_path(nox.os.current_dir(), CACHE_DIR + "/gen")
+    res: str = buildcmd.build_one(r.env, o, nd.fields[1], out, True)
+    r.env.gen_root = ""
     try:
         nox.fs.write_string(marker, res)
     except FsError as ex10:
@@ -1048,6 +1097,69 @@ def execute(r: Runner, id: int) -> None:
         run_tool(r, nd)
     elif k == "gen":
         run_codegen(r, nd)
+    elif k == "mod":
+        write_module(nd)
+
+
+# Aşama 6.6: betiğe verilen ana makine bilgileri (`Build.host_target`/`abi_hash`/`package_version`).
+def host_args() -> list[str]:
+    return ["--nox-host=" + build_info.target(), "--nox-abi=" + build_info.abi_hash(), "--nox-package-version=" + manifest_version()]
+
+
+def manifest_version() -> str:
+    if not nox.fs.exists("nox.json"):
+        return ""
+    mt: JsonValue = nox.json.parse("null")
+    try:
+        mt = nox.json.parse(file_text("nox.json"))
+    except JsonError as ex15:
+        clio.fail("nox.json is invalid JSON\n")
+    if nox.json.is_object(mt):
+        for i in range(nox.json.object_len(mt)):
+            if nox.json.object_key(mt, i) == "version":
+                v: JsonValue = nox.json.object_value(mt, i)
+                if nox.json.is_string(v):
+                    return nox.json.as_string(v)
+    return ""
+
+
+def nox_str_lit(v: str) -> str:
+    out: str = "\""
+    for ch in v:
+        if ch == "\\":
+            out = out + "\\\\"
+        elif ch == "\"":
+            out = out + "\\\""
+        elif ch == "\n":
+            out = out + "\\n"
+        elif ch == "\t":
+            out = out + "\\t"
+        elif ch == "\r":
+            out = out + "\\r"
+        else:
+            out = out + ch
+    return out + "\""
+
+
+def module_text(nd: Node) -> str:
+    out: str = "# ÜRETİLMİŞ DOSYA (build.nox `b.module`): elle düzenlemeyin.\n"
+    for c in nd.args:
+        eq: int = c.find("=")
+        out = out + "\ndef " + c[0:eq] + "() -> str:\n    return " + nox_str_lit(c[eq + 1:len(c)]) + "\n\n"
+    return out
+
+
+# `.nox-build/gen/<ad>.nox` (içerik değişmediyse yazılmaz; önbellek anahtarı içeriği kapsar).
+def write_module(nd: Node) -> None:
+    dst: str = CACHE_DIR + "/gen/" + nd.fields[0] + ".nox"
+    text: str = module_text(nd)
+    ensure_dir(CACHE_DIR + "/gen")
+    if nox.fs.exists(dst) and file_text(dst) == text:
+        return
+    try:
+        nox.fs.write_string(dst, text)
+    except FsError as ex16:
+        clio.fail("could not write " + dst + "\n")
 
 
 # `noxc build` (cwd'de `build.nox` varken, `.nox` dosyası verilmeden): `[adım...] [-D<ad>=<değer>...] [--plan] [--prefix <dizin>] [--approve-build-scripts]`.
@@ -1111,10 +1223,10 @@ def cmd_build_script(env: Env, args: list[str]) -> None:
         i = i + 1
     if len(steps) == 0:
         steps.append("install")
-    stamp: str = build.toolchain_stamp(env)
+    stamp: str = buildcmd.toolchain_stamp(env)
     deps: list[Graph] = dependency_graphs(env, approve, plan, stamp)
     exe: str = compile_restricted(env, "build.nox", script_append(), "build-script", stamp)
-    text: str = run_restricted(exe, defs, "build.nox")
+    text: str = run_restricted(exe, host_args() + defs, "build.nox")
     g: Graph = graph_from_output(text, ".", "build.nox")
     validate_graph(g)
     for dfl in defs:

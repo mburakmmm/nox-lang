@@ -1,0 +1,15 @@
+from nox.build import Build, Artifact, Module, Step
+
+
+def build(b: Build) -> None:
+    label: str = b.option_str("label", "free text stored in info.label()", "a \"quoted\" \\ label")
+    m: Module = b.module("info")
+    m.add_str("label", label)
+    m.add_str("version", b.package_version())
+    m.add_str("has_host", str(b.host_target().find("-") > 0))
+    m.add_str("abi_len", str(len(b.abi_hash())))
+    app: Artifact = b.exe("gm", "main.nox")
+    app.import_module(m)
+    app.set_backend("qbe")
+    b.install(app)
+    b.step("run", "run the app").depends_on(b.run(app, []))

@@ -14,13 +14,13 @@ import project
 import fetch
 import progress
 import compile
-import build
+import buildcmd
 from compile import Env
 from project import Manifest, ManifestError, Requirement, Lockfile, LockedPackage, InstalledPackage
 from fetch import FetchError, FetchResult, SigDiag, EmbeddedRef
 from progress import Reporter, Step
 from buildopts import BuildOpts
-from build import CacheLimits, RunPruneReport
+from buildcmd import CacheLimits, RunPruneReport
 from clio import BuildAbort
 from nox.fs import FsError
 from nox.json import JsonValue
@@ -723,13 +723,13 @@ def cmd_cache(env: Env, args: list[str]) -> None:
     if dry_run:
         verb = "dry-run"
     out = out + verb + ": " + str(len(rep.removed)) + " cache entries + " + str(rep.tmp_removed) + " temporary leftovers, " + progress.format_bytes(rep.freed_bytes) + "; kept: " + str(rep.kept) + "\n"
-    limits: CacheLimits = build.limits_from_env()
+    limits: CacheLimits = buildcmd.limits_from_env()
     if not keep_newest:
         limits = CacheLimits()
         limits.max_bytes = 0
         limits.max_age_s = -1
         limits.grace_s = 0
-    rr: RunPruneReport = build.prune_run_cache_report(env, limits, nox.time.now_ms() // 1000, dry_run)
+    rr: RunPruneReport = buildcmd.prune_run_cache_report(env, limits, nox.time.now_ms() // 1000, dry_run)
     out = out + verb + ": " + str(rr.removed) + " run-cache binaries, " + progress.format_bytes(rr.freed_bytes) + "; kept: " + str(rr.kept) + "\n"
     nox.os.write_stdout(out)
 
@@ -870,7 +870,7 @@ def install_or_update(env: Env, repo: str, ref: str, force: bool) -> int:
     compiled: str = ""
     clio.set_catch(True)
     try:
-        compiled = build.build_one(env, BuildOpts(), bin_source, scratch + "/" + pm.bin_name, True)
+        compiled = buildcmd.build_one(env, BuildOpts(), bin_source, scratch + "/" + pm.bin_name, True)
     except BuildAbort as be:
         clio.set_catch(False)
         remove_tree_quiet(scratch)

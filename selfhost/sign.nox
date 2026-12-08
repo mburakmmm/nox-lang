@@ -18,7 +18,7 @@ import clio
 import project
 import fetch
 import compile
-import build
+import buildcmd
 import pkg
 from compile import Env
 from pkg import PkgFail
@@ -495,7 +495,7 @@ def poll_until_done(base: str, start: DeviceStart, insecure: bool) -> LoginOutco
 
 # `auth.openBrowser`: en iyi çaba; hata yok sayılır.
 def open_browser_url(url: str) -> None:
-    os_name: str = build.host_os()
+    os_name: str = buildcmd.host_os()
     cmd: Command = Command("xdg-open").arg(url)
     if os_name == "macos":
         cmd = Command("open").arg(url)
@@ -993,10 +993,10 @@ def scan_tree(dir_path: str) -> NativeInfo:
     if not nox.fs.is_dir(dir_path):
         return info
     files: list[str] = []
-    build.walk_nox(dir_path, "", files)
+    buildcmd.walk_nox(dir_path, "", files)
     libs: list[str] = []
     for rel in files:
-        if build.path_has_skipped_component(rel):
+        if buildcmd.path_has_skipped_component(rel):
             continue
         full: str = dir_path + "/" + rel
         if not nox.fs.is_file(full):

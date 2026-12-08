@@ -12,11 +12,11 @@ import buildopts
 import loader
 import codegen
 import formatter
-import build
+import buildcmd
 from compile import Env, UserModule
 from loader import Resolved
 from buildopts import BuildOpts
-from build import RunSlot, Parts
+from buildcmd import RunSlot, Parts
 from clio import BuildAbort
 from nox.fs import FsError
 
@@ -47,7 +47,7 @@ def cmd_explain(env: Env, args: list[str]) -> None:
         clio.fail("noxc-nox: the Nox code generator does not cover this program yet (" + codegen.cg_why() + ")\n")
     if st != 0:
         clio.fail("noxc-nox: internal error in the Nox code generator\n")
-    nox.os.write_stdout(build.u8_text(codegen.cg_ir()).replace("<file>", path_arg))
+    nox.os.write_stdout(buildcmd.u8_text(codegen.cg_ir()).replace("<file>", path_arg))
 
 
 # ---- fmt ----
@@ -78,11 +78,11 @@ def cmd_fmt(args: list[str]) -> None:
         elif code == 11:
             nm = "InvalidNumberLiteral"
         clio.fail("fmt: parse error (" + nm + ")\n")
-    text: str = build.u8_text(formatter.fmt_out())
+    text: str = buildcmd.u8_text(formatter.fmt_out())
     if to_stdout:
         nox.os.write_stdout(text)
         return
-    build.write_text(path, text)
+    buildcmd.write_text(path, text)
 
 
 # ---- init ----
@@ -123,13 +123,13 @@ def cmd_init(raw: list[str]) -> None:
     script_path: str = join_if_needed(target_dir, "build.nox")
     if with_script and nox.fs.exists(script_path):
         clio.fail("init: '" + script_path + "' already exists, not overwriting\n")
-    build.write_text(manifest_path, "{\n  \"name\": \"" + name + "\",\n  \"entry\": \"main.nox\"\n}\n")
+    buildcmd.write_text(manifest_path, "{\n  \"name\": \"" + name + "\",\n  \"entry\": \"main.nox\"\n}\n")
     main_path: str = join_if_needed(target_dir, "main.nox")
-    build.write_text(main_path, "print(\"merhaba, nox!\")\n")
+    buildcmd.write_text(main_path, "print(\"merhaba, nox!\")\n")
     gi: str = join_if_needed(target_dir, ".gitignore")
     if not with_script:
         if not nox.fs.exists(gi):
-            build.write_text(gi, ".nox/\nmain\n")
+            buildcmd.write_text(gi, ".nox/\nmain\n")
         clio.print_ok("created: " + manifest_path + ", " + main_path + "\n")
         return
     bin_name: str = ""
@@ -139,9 +139,9 @@ def cmd_init(raw: list[str]) -> None:
             bin_name = bin_name + ch
     if bin_name == "":
         bin_name = "app"
-    build.write_text(script_path, BUILD_NOX_TEMPLATE.replace("NAME", bin_name))
+    buildcmd.write_text(script_path, BUILD_NOX_TEMPLATE.replace("NAME", bin_name))
     if not nox.fs.exists(gi):
-        build.write_text(gi, ".nox/\nmain\n.nox-build/\nnox-out/\n")
+        buildcmd.write_text(gi, ".nox/\nmain\n.nox-build/\nnox-out/\n")
     clio.print_ok("created: " + manifest_path + ", " + main_path + ", " + script_path + "\n")
 
 
@@ -188,7 +188,7 @@ def discover_tests(root: str, rel: str, out: list[str]) -> None:
             sub = rel + project.native_sep() + n
         full: str = project.join(root, sub)
         if nox.fs.is_dir(full):
-            if not build.should_skip_dir(n):
+            if not buildcmd.should_skip_dir(n):
                 discover_tests(root, sub, out)
         elif n.endswith("_test.nox"):
             out.append(full)
@@ -212,8 +212,8 @@ def source_stamp(stamps: dict[str, str], path_arg: str) -> str:
     if root in stamps:
         return stamps[root]
     parts: Parts = Parts()
-    build.append_project_sources(root, parts)
-    h: str = build.digest16(parts)
+    buildcmd.append_project_sources(root, parts)
+    h: str = buildcmd.digest16(parts)
     stamps[root] = h
     return h
 
@@ -223,16 +223,16 @@ def cmd_test(env: Env, args: list[str]) -> None:
     sels: list[str] = test_selectors(args)
     cwd: str = nox.os.current_dir()
     if len(sels) == 1 and sels[0].endswith(".nox"):
-        ts: str = build.toolchain_stamp(env)
-        slot: RunSlot = build.prepare_run_cache(env, sels[0], o, "", ts)
+        ts: str = buildcmd.toolchain_stamp(env)
+        slot: RunSlot = buildcmd.prepare_run_cache(env, sels[0], o, "", ts)
         bin_path: str = slot.bin_path
         if not slot.hit:
-            bin_path = build.build_one(env, o, sels[0], slot.bin_path, True)
-            build.commit_run_cache(slot)
-            build.prune_run_cache(env, build.limits_from_env(), nox.time.now_ms() // 1000)
+            bin_path = buildcmd.build_one(env, o, sels[0], slot.bin_path, True)
+            buildcmd.commit_run_cache(slot)
+            buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
         else:
-            build.touch(slot.obj_dir)
-        nox.os.exit(build.wait_status([bin_path], ""))
+            buildcmd.touch(slot.obj_dir)
+        nox.os.exit(buildcmd.wait_status([bin_path], ""))
     files: list[str] = []
     filters: list[str] = []
     walked: bool = False
@@ -269,7 +269,7 @@ def cmd_test(env: Env, args: list[str]) -> None:
     ts2: str = "-"
     try:
         clio.set_catch(True)
-        ts2 = build.toolchain_stamp(env)
+        ts2 = buildcmd.toolchain_stamp(env)
     except BuildAbort as e0:
         ts2 = "-"
     built_any: bool = False
@@ -277,17 +277,17 @@ def cmd_test(env: Env, args: list[str]) -> None:
         ok: bool = False
         try:
             stamp: str = source_stamp(stamps, f)
-            slot2: RunSlot = build.prepare_run_cache(env, f, o, stamp, ts2)
+            slot2: RunSlot = buildcmd.prepare_run_cache(env, f, o, stamp, ts2)
             bp: str = slot2.bin_path
             if slot2.hit:
-                build.touch(slot2.obj_dir)
+                buildcmd.touch(slot2.obj_dir)
             else:
-                bp = build.build_one(env, o, f, slot2.bin_path, True)
-                build.commit_run_cache(slot2)
+                bp = buildcmd.build_one(env, o, f, slot2.bin_path, True)
+                buildcmd.commit_run_cache(slot2)
                 built_any = True
             code: int = 1
             try:
-                code = build.wait_status([bp], "")
+                code = buildcmd.wait_status([bp], "")
             except BuildAbort as e1:
                 code = 1
             ok = code == 0
@@ -301,7 +301,7 @@ def cmd_test(env: Env, args: list[str]) -> None:
             failed = failed + 1
     clio.set_catch(False)
     if built_any:
-        build.prune_run_cache(env, build.limits_from_env(), nox.time.now_ms() // 1000)
+        buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
     summary: str = "\n" + str(passed) + " passed, " + str(failed) + " failed (" + str(len(files)) + " total)\n"
     if failed > 0:
         clio.print_err(summary)

@@ -11,8 +11,10 @@
 #   opt <ad> <bool|str> <değer> <açıklama>      bildirilen seçenek ve çözülmüş değeri
 #   node <id> <tür> <alan>...                   tür: exe|lib|obj|csrc|install|test|run|tool|gen|step
 #   dep <id> <id2>                              <id>, <id2>'den sonra yürütülür
-#   link <id> <csrc-id>   sys <id> <kütüphane>  flag <id> <bayrak>   arg <id> <argüman>
+#   link <id> <csrc-id>   sys <id> <kütüphane>  flag <id> <bayrak>   arg <id> <argüman>   backend <id> llvm|qbe
 #   provide <csrc-id>     provide_sys <kütüphane>   (yalnız bağımlılık betiklerinde anlamlı)
+#   node <id> mod <ad>  +  const <id> <anahtar>=<değer>   üretilmiş sabit modülü (Aşama 6.6; Zig `addOptions` karşılığı)
+# Çalıştırıcı betiğe `-D` seçeneklerinden önce `--nox-host=<mimari-os>`, `--nox-abi=<özet>`, `--nox-package-version=<sürüm>` verir.
 import nox.os
 
 GRAPH_MARKER: str = "\x01nox-build-graph\t1"
@@ -43,17 +45,29 @@ class Build:
     declared: list[str]
     install_id: int
     test_id: int
+    host: str
+    abi: str
+    pkg_version: str
 
     def __init__(self) -> None:
         self.lines = []
         self.next_id = 0
         self.given = {}
         self.declared = []
+        self.host = ""
+        self.abi = ""
+        self.pkg_version = ""
         i: int = 1
         n: int = nox.os.arg_count()
         while i < n:
             a: str = nox.os.arg(i)
-            if a.startswith("-D"):
+            if a.startswith("--nox-host="):
+                self.host = a[11:len(a)]
+            elif a.startswith("--nox-abi="):
+                self.abi = a[10:len(a)]
+            elif a.startswith("--nox-package-version="):
+                self.pkg_version = a[22:len(a)]
+            elif a.startswith("-D"):
                 kv: str = a[2:len(a)]
                 eq: int = kv.find("=")
                 if eq < 0:
@@ -117,6 +131,23 @@ class Build:
         if v != "release" and v != "debug":
             raise BuildError("build option -Doptimize expects release or debug, got '" + v + "'")
         return v
+
+    # Derlemeyi yapan ana makine, `<mimari>-<os>` (ör. `aarch64-macos`, `x86_64-windows`); çalıştırıcı verir.
+    def host_target(self) -> str:
+        return self.host
+
+    # Bağlanacak çalışma zamanının ABI özeti (`NOXRT-ABI`); çalıştırıcı verir.
+    def abi_hash(self) -> str:
+        return self.abi
+
+    # Projenin `nox.json` `version` alanı (yoksa ""); çalıştırıcı verir.
+    def package_version(self) -> str:
+        return self.pkg_version
+
+    # Üretilmiş sabit modülü: `.nox-build/gen/<ad>.nox` içinde her anahtar için `def <anahtar>() -> str`. Onu içe aktaran artefakt
+    # `Artifact.import_module` ile bağlanır (içe aktarma çözümlemesi bu dizine proje dosyalarından önce bakar).
+    def module(self, name: str) -> Module:
+        return Module(self, self.node("mod", [name]))
 
     def artifact(self, kind: str, name: str, root: str) -> Artifact:
         id: int = self.node(kind, [name, root])
@@ -205,6 +236,18 @@ class CSource:
         self.id = id
 
 
+class Module:
+    b: Build
+    id: int
+
+    def __init__(self, b: Build, id: int) -> None:
+        self.b = b
+        self.id = id
+
+    def add_str(self, key: str, value: str) -> None:
+        self.b.edge("const", self.id, key + "=" + value)
+
+
 class Generated:
     b: Build
     id: int
@@ -235,11 +278,20 @@ class Artifact:
             raise BuildError("set_optimize expects release or debug, got '" + mode + "'")
         self.b.edge("optimize", self.id, mode)
 
+    # `llvm` ya da `qbe` (`noxc build --backend`); bildirilmezse `noxc`nin otomatik seçimi.
+    def set_backend(self, backend: str) -> None:
+        if backend != "llvm" and backend != "qbe":
+            raise BuildError("set_backend expects llvm or qbe, got '" + backend + "'")
+        self.b.edge("backend", self.id, backend)
+
     def link(self, c: CSource) -> None:
         self.b.edge("link", self.id, str(c.id))
 
     def link_system(self, lib: str) -> None:
         self.b.edge("sys", self.id, lib)
+
+    def import_module(self, m: Module) -> None:
+        self.b.edge("dep", self.id, str(m.id))
 
     # Üretilmiş bir dosyaya bağımlılık (ör. `codegen` çıktısını içe aktaran kök).
     def uses(self, g: Generated) -> None:

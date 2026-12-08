@@ -1,14 +1,14 @@
 #!/bin/sh
 # Aşama 7.1 (v2.2.211) uçtan uca: kurulu düzenin kopyasında (`<kök>/bin` + `<kök>/lib`) runtime `NOXRT-ABI` damgası doğruysa program bağlanır,
 # özet bozulursa ya da damga silinirse `noxc build` (LLVM + QBE) açık hatayla (rc=1) durur. `zig-out/bin/noxc` her zaman; `noxc-nox`
-# `selfhost/build.nox`tan yeniyse o da denenir. Önkoşul: `zig build`. Kullanım: sh scripts/rt_stamp_e2e.sh
+# `selfhost/buildcmd.nox`tan yeniyse o da denenir. Önkoşul: `zig build`. Kullanım: sh scripts/rt_stamp_e2e.sh
 cd "$(dirname "$0")/.." || exit 1
 R=$(pwd)
 D=$(mktemp -d "${TMPDIR:-/tmp}/nox_rtstamp.XXXXXX") || exit 1
 trap 'rm -rf "$D"' EXIT
 mkdir -p "$D/bin" "$D/lib"
 drivers="noxc"
-[ -x zig-out/bin/noxc-nox ] && [ zig-out/bin/noxc-nox -nt selfhost/build.nox ] && drivers="noxc noxc-nox"
+[ -x zig-out/bin/noxc-nox ] && [ zig-out/bin/noxc-nox -nt selfhost/buildcmd.nox ] && drivers="noxc noxc-nox"
 for c in $drivers; do cp "zig-out/bin/$c" "$D/bin/"; done
 for f in zig-out/lib/*; do [ "$(basename "$f")" = noxrt.o ] || ln -s "$R/$f" "$D/lib/"; done
 cp zig-out/lib/noxrt.o "$D/lib/noxrt.o"

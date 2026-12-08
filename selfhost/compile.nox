@@ -45,6 +45,8 @@ class Env:
     nox_home: str
     stdlib_dir: str
     deny_capabilities: str
+    # Aşama 6.6: `build.nox` çalıştırıcısının üretilmiş modül dizini (`.nox-build/gen`, mutlak); "" = yok.
+    gen_root: str
     allow_insecure_transport: bool
     progress_live: bool
     install_root: str
@@ -64,6 +66,7 @@ class Env:
         self.swap_asm_path = root + "/lib/swap_asm.o"
         self.noxrt_freestanding_path = root + "/lib/noxrt-freestanding.o"
         self.deny_capabilities = ""
+        self.gen_root = ""
         # Zig `main`: `NOX_ALLOW_INSECURE_TRANSPORT` boş olmayan bir değerle verilmişse düz-metin depo şemalarına izin; `progress_live` sürücü ayarlar.
         self.allow_insecure_transport = env_get("NOX_ALLOW_INSECURE_TRANSPORT") != ""
         self.progress_live = False
@@ -210,6 +213,7 @@ def resolve_imports_for_build(env: Env, um: UserModule, path_arg: str) -> Resolv
     L.has_roots = True
     L.roots = roots
     L.project_root = root
+    L.gen_root = env.gen_root
     try:
         return loader.resolve(L, um.body_start, um.body_len)
     except LoadError as e4:

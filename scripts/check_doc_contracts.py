@@ -4,7 +4,7 @@
 1. `noxc --target` geçerli değerleri (compiler/main.zig'deki hata iletisi) -> her biri docs/reference/platforms.md veya
    docs/internals/mobile-matrix.md içinde adıyla geçmeli; mobil matris tablosundaki her hedef derleyicide tanımlı olmalı.
 2. `--backend <llvm|qbe>` varsayılanı: yardım metni ve platforms.md "LLVM ... (default)" ifadesi uyumlu olmalı.
-3. Sürüm: build.zig.zon ve CHANGELOG'un en üst başlığı aynı sürümü söylemeli.
+3. Sürüm: build.zig.zon, CHANGELOG'un en üst başlığı ve selfhost/nox.json aynı sürümü söylemeli.
 Kullanım: python3 scripts/check_doc_contracts.py
 """
 import os
@@ -52,7 +52,10 @@ if "**LLVM**" not in platforms:
 # 3. sürüm
 zon = re.search(r'\.version = "([^"]+)"', read("build.zig.zon"))
 change = re.search(r"^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]", read("CHANGELOG.md"), re.M)
-vers = {"build.zig.zon": zon and zon.group(1), "CHANGELOG.md": change and change.group(1)}
+import json  # noqa: E402
+# Aşama 6.6: noxc'nin `build.nox` ile derlenen sürümü `selfhost/nox.json` `version`ından gelir (`Build.package_version`).
+selfhost_ver = json.loads(read("selfhost/nox.json")).get("version")
+vers = {"build.zig.zon": zon and zon.group(1), "CHANGELOG.md": change and change.group(1), "selfhost/nox.json": selfhost_ver}
 if len(set(vers.values())) != 1:
     errors.append(f"sürümler uyuşmuyor: {vers}")
 

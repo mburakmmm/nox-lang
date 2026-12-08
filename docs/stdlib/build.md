@@ -46,17 +46,25 @@ Every path in the graph must be relative to the package and must not contain `..
 | `standard_optimize()` | `-Doptimize=release` (default; a normal `noxc build`) or `debug` (`-g`) |
 | `option_bool(name, desc, default)`, `option_str(name, desc, default)` | declare an option and return its value |
 | `exe(name, root)`, `lib(name, root)`, `obj(name, root)` | an executable, a static library (`lib<name>.a`) or an object file built from the Nox file `root` |
-| `c_source(path, flags)` | a C file compiled with the system C compiler (`zig cc` for another target) |
+| `c_source(path, flags)` | a C file compiled with the system C compiler (`clang -target` for another target) |
 | `install(artifact)` | copies the artifact into the prefix; part of the `install` step |
 | `test(path)` | runs `noxc test <path>`; part of the `test` step |
 | `run(exe, args)` | runs an executable of the graph |
 | `tool(name, args)` | runs an external tool declared in `nox.json` (`"build": {"tools": {"<name>": {"path": ..., "sha256": ...}}}`); the file's SHA-256 is checked first |
 | `codegen(root, output)` | runs the Nox program `root` (restricted like the script) and writes its stdout to `.nox-build/gen/<output>`; returns a `Generated` (`path`, `step()`) |
+| `module(name)` | a generated constant module `.nox-build/gen/<name>.nox`; returns a `Module` |
+| `host_target()` | the machine running the build, `<arch>-<os>` (e.g. `aarch64-macos`, `x86_64-windows`) |
+| `abi_hash()` | the ABI digest of the runtime the build links against |
+| `package_version()` | the `version` field of the project's `nox.json` (empty if missing) |
 | `step(name, desc)` | a named step (`noxc build <name>`) |
 | `install_step()`, `test_step()` | the two built-in steps |
 | `provide(c_source)`, `provide_system(lib)` | for a **dependency's** `build.nox`: link this C source / system library into every executable of the project that uses the package |
 
-`Artifact`: `set_target(t)`, `set_optimize(mode)`, `link(c_source)` and `link_system(lib)` (executables only), `uses(generated)`, `step()`.
+`Artifact`: `set_target(t)`, `set_optimize(mode)`, `set_backend(b)` (`llvm` or `qbe`; default: the `noxc build` choice), `link(c_source)` and
+`link_system(lib)` (executables only), `uses(generated)`, `import_module(module)`, `step()`.
+`Module`: `add_str(key, value)` adds `def <key>() -> str` returning `value`. Module and key names must be identifiers (not keywords); a key may be
+added once. An artifact that calls `import_module(m)` can `import <name>`: the generated directory is searched before the project's own files,
+and the module's text is part of the artifact's cache key (a changed value rebuilds it).
 `Step`: `depends_on(step)` (returns the step). Wrong option values and duplicate declarations raise `BuildError`, which the runner reports.
 
 ```text
@@ -78,6 +86,23 @@ def build(b: Build) -> None:
 ```
 
 `noxc init --build-nox [name]` creates a project with such a template.
+
+Build information baked into a program (the way the compiler itself records `noxc version --build-info`, see `selfhost/build.nox`):
+
+```text
+from nox.build import Build, Artifact, Module
+
+
+def build(b: Build) -> None:
+    commit: str = b.option_str("commit", "source commit", "unknown")
+    info: Module = b.module("build_info")
+    info.add_str("version", b.package_version())
+    info.add_str("commit", commit)
+    info.add_str("target", b.host_target())
+    app: Artifact = b.exe("app", "main.nox")
+    app.import_module(info)
+    b.install(app)
+```
 
 ## Dependencies with a `build.nox`
 

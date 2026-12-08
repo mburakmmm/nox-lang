@@ -70,7 +70,7 @@ MUTANTS = [
     ("ck-manifest-msg", "compile.nox", '"nox.json could not be read or is invalid ("', '"nox.json could not be read ("'),
     # `qt-android-mask` (Android maskesi → iOS): KALICI EŞDEĞER — 5.1c'de yeniden değerlendirildi: denetleyici yalnız `cfg_mobile != 0`a bakar, kod üreteci mobil
     # hedefleri yalnız LLVM üçlüsüyle ayırır (maskeyi okumaz); Zig `mobileMaskOf` da aynı. Yerine 5.1c hedef mutantları (`bd-*`) eklendi.
-    # 5.1b/5.1c: build / run (selfhost/build.nox) ve kod üreteci giriş yardımcıları
+    # 5.1b/5.1c: build / run (selfhost/buildcmd.nox) ve kod üreteci giriş yardımcıları
     ("bd-built-msg", "build.nox", 'clio.print_ok("built: " + out + "\\n")', 'clio.print_ok("build: " + out + "\\n")'),
     ("bd-usage-stream", "build.nox", "        clio.eprint(usage)\n", "        clio.print_err(usage)\n"),
     ("bd-legacy-usage", "driver.nox", '"usage: noxc [--dump|-v] <file.nox>  (for commands: noxc --help)\\n"', '"usage: noxc [--dump|-v] <file.nox>\\n"'),

@@ -3945,7 +3945,7 @@ fn toolchainStamp(io: std.Io, a: std.mem.Allocator, resource_dirs: project.Resou
 }
 
 /// Aşama 7.1 (v2.2.211): runtime yapıt sözleşmesi. Bağlanacak runtime nesnesinde `shared/abi_layout.zig` `ABI_STAMP` damgasını arar; damga yoksa
-/// (eski/yabancı runtime) ya da özet bu `noxc`ninkinden farklıysa açık hata verir, sessizce yanlış runtime bağlanmaz. Nox karşılığı: `selfhost/build.nox`
+/// (eski/yabancı runtime) ya da özet bu `noxc`ninkinden farklıysa açık hata verir, sessizce yanlış runtime bağlanmaz. Nox karşılığı: `selfhost/buildcmd.nox`
 /// `verify_runtime_stamp`.
 fn verifyRuntimeStamp(io: std.Io, a: std.mem.Allocator, path: []const u8) !void {
     const abi = @import("abi_layout");
@@ -3966,7 +3966,7 @@ fn verifyRuntimeStamp(io: std.Io, a: std.mem.Allocator, path: []const u8) !void 
 
 /// Aşama 7.2b/c (v2.2.213): çapraz/wasm/freestanding için LLVM aracı (`clang`, `ld.lld`, `lld-link`, `wasm-ld`, `ld64.lld`, `llvm-ar`). Sıra: `NOX_LLVM_BIN`
 /// dizini, bilinen LLVM kurulumları (Homebrew `llvm*`/`lld*`, `/usr/lib/llvm-*`; tüm hedef arka uçlarını içerir — Apple `clang` wasm/riscv içermez), sonra
-/// `PATH` (çıplak ad). Nox karşılığı: `selfhost/build.nox` `llvm_tool`.
+/// `PATH` (çıplak ad). Nox karşılığı: `selfhost/buildcmd.nox` `llvm_tool`.
 fn llvmTool(io: std.Io, a: std.mem.Allocator, name: []const u8) ![]const u8 {
     const exe = if (builtin.os.tag == .windows) try std.fmt.allocPrint(a, "{s}.exe", .{name}) else name;
     if (std.c.getenv("NOX_LLVM_BIN")) |d| {

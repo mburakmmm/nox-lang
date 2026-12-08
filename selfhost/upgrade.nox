@@ -16,7 +16,7 @@ import nox.gzip
 import nox.zip
 import build_info
 import clio
-import build
+import buildcmd
 import pkg
 import project
 from compile import Env
@@ -92,8 +92,8 @@ def validate_scheme(url: str, insecure: bool) -> None:
 
 # `currentPlatformAsset`: release.yml'nin ürettiği 4 kombinasyon; diğerleri `None` (kaynaktan derleme).
 def current_asset() -> PlatformAsset:
-    os: str = build.host_os()
-    arch: str = build.host_arch()
+    os: str = buildcmd.host_os()
+    arch: str = buildcmd.host_arch()
     if os == "macos" and arch == "aarch64":
         return PlatformAsset("macos-arm64", False)
     if os == "linux" and arch == "x86_64":
@@ -520,7 +520,7 @@ def extract_zip(archive: str, final_dir: str) -> None:
 # ---- Kurulum ----
 
 def bin_exe_names() -> list[str]:
-    if build.host_os() == "windows":
+    if buildcmd.host_os() == "windows":
         return ["noxc.exe", "noxlsp.exe", "qbe.exe"]
     return ["noxc", "noxlsp", "qbe"]
 
@@ -590,7 +590,7 @@ def copy_into(final_dir: str, install_root: str, rel: str, execs: list[str]) -> 
 # `replaceFile`: Windows'ta `must_aside` (çalışan yürütülebilirler) önce kenara alınır; diğer dosyalarda kopya `AccessDenied` verirse
 # kenara alınıp bir kez yeniden denenir. Başarısız kopyada kenara alınan dosya geri konur (kurulum yarım kalmaz).
 def replace_file(final_dir: str, install_root: str, rel: str, execs: list[str], must_aside: bool) -> None:
-    if build.host_os() != "windows":
+    if buildcmd.host_os() != "windows":
         copy_into(final_dir, install_root, rel, execs)
         return
     if not nox.fs.is_file(final_dir + "/" + rel):
@@ -650,7 +650,7 @@ def walk(root: str, rel: str, out: list[str]) -> None:
 
 # `installFromScratch`: önce `bin/<exe>` (kaynakta yoksa atlanır), sonra kalan ağaç (dizinler oluşturulur, dosyalar değiştirilir).
 def install_from_scratch(final_dir: str, install_root: str, execs: list[str]) -> None:
-    if build.host_os() == "windows":
+    if buildcmd.host_os() == "windows":
         clean_stale_aside(final_dir, install_root)
     ensure_dir(install_root + "/bin")
     exe_rels: list[str] = []

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aşama 6.1 / 7.3 — selfhost sabit noktası: stage0 (tohum) → stage1 → stage2 → stage3; stage2 ≡ stage3 bayt-bayt (ikili + IR).
+"""Aşama 6.1 / 7.3 / 6.6 — selfhost sabit noktası: stage0 (tohum) → stage1 → stage2 → stage3; stage2 ≡ stage3 bayt-bayt (ikili + IR).
 
 Kullanım: python3 scripts/bootstrap.py [--backend llvm|qbe] [--seed release|zig|<yol>] [--budget X] [--keep]
   Önce `zig build` (zig-out/lib: çalışma zamanı + stdlib; `selfhost/build_info.nox`). Çıktılar zig-out/bootstrap/<backend>/stage{1,2,3}/bin/noxc[.exe].
@@ -10,7 +10,11 @@ Kullanım: python3 scripts/bootstrap.py [--backend llvm|qbe] [--seed release|zig
   --seed <yol>: verilen `noxc` ikilisi.
   --budget X: yalnız --seed zig ile: stage2 (Nox noxc) driver.nox derleme süresi / stage1'inki (Zig noxc) > X ise başarısız (plan 6.2, varsayılan 2).
 
-Her aşama AYNI çıktı yoluna (w/bin/noxc) derlenir, sonra kendi dizinine kopyalanır: Mach-O bağlayıcısı nesne yolunu (debug map) ve ad-hoc imza kimliğini
+stage1 tohumla doğrudan derlenir (`noxc build selfhost/driver.nox`; tohumun build.nox çalıştırıcısı olmayabilir, `build_info` zig build'in
+`selfhost/build_info.nox`ından gelir). stage2 ve stage3 noxc'nin kendi derleme betiğiyle (6.6): `cd selfhost && <önceki> build -Dbackend=…
+-Dcommit=… -Dzig=…`, her biri temiz `selfhost/.nox-build` önbelleğiyle; `build_info` betiğin `b.module`ü üretir.
+
+Her aşama AYNI çıktı yoluna (w/bin/noxc ya da selfhost/nox-out/bin/noxc) derlenir, sonra kendi dizinine kopyalanır: Mach-O bağlayıcısı nesne yolunu (debug map) ve ad-hoc imza kimliğini
 (dosya adı) ikiliye gömer; farklı yol/ad sabit noktayı yapay olarak bozardı. Tüm aşamalar bu ağacın çalışma zamanı ve stdlib'iyle derler
 (`NOX_RESOURCE_DIR=zig-out`): tohumun kendi kitaplığı kullanılmaz.
 """
@@ -140,6 +144,31 @@ def fetch_release_seed():
     return noxc, version
 
 
+def source_commit():
+    """`noxc version --build-info` commit alanı: NOX_BUILD_COMMIT, yoksa HEAD (+ `-dirty`), git yoksa `unknown` (Zig `sourceCommit` ile aynı)."""
+    if os.environ.get("NOX_BUILD_COMMIT"):
+        return os.environ["NOX_BUILD_COMMIT"]
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    if len(head) < 7:
+        return "unknown"
+    return head + ("-dirty" if dirty else "")
+
+
+def zig_version():
+    """build_info `zig` alanı: PATH'teki `zig version`, Zig'siz ortamda `none`."""
+    z = shutil.which("zig")
+    if not z:
+        return "none"
+    try:
+        return subprocess.run([z, "version"], capture_output=True, text=True, check=True).stdout.strip() or "none"
+    except (OSError, subprocess.CalledProcessError):
+        return "none"
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         # Windows konsolu/yönlendirmesi cp125x olabilir: Türkçe ve `≡` yazımı düşmesin.
@@ -176,9 +205,19 @@ def main():
     w = os.path.join(wbin, "noxc" + EXE)
     env = dict(os.environ, NOX_RESOURCE_DIR=os.path.join(ROOT, "zig-out"))
 
+    sh = os.path.join(ROOT, "selfhost")
+    nox_out = os.path.join(sh, "nox-out")
+    defs = [f"-Dbackend={args.backend}", f"-Dcommit={source_commit()}", f"-Dzig={zig_version()}"]
+
     def build(cc, st):
+        if st == "stage1":
+            cmd, cwd, src = [cc, "build", "--backend", args.backend, "-o", w, "selfhost/driver.nox"], ROOT, wbin
+        else:
+            shutil.rmtree(os.path.join(sh, ".nox-build"), ignore_errors=True)
+            shutil.rmtree(nox_out, ignore_errors=True)
+            cmd, cwd, src = [cc, "build"] + defs, sh, os.path.join(nox_out, "bin")
         t0 = time.perf_counter()
-        r = subprocess.run([cc, "build", "--backend", args.backend, "-o", w, "selfhost/driver.nox"], cwd=ROOT, env=env, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
         dt = time.perf_counter() - t0
         with open(os.path.join(out, f"{st}.log"), "w", encoding="utf-8") as fh:
             fh.write(r.stdout + r.stderr)
@@ -187,9 +226,9 @@ def main():
             sys.exit(1)
         sbin = os.path.join(out, st, "bin")
         os.makedirs(sbin)
-        for fn in os.listdir(wbin):
+        for fn in os.listdir(src):
             if fn.startswith("noxc"):
-                shutil.copy2(os.path.join(wbin, fn), os.path.join(sbin, fn))
+                shutil.copy2(os.path.join(src, fn), os.path.join(sbin, fn))
         if not IS_WINDOWS:
             # Aşama ikilisi doğrudan da çalışsın (ör. selfhost_corpus.sh): <kök>/lib çözümlemesi.
             os.symlink(lib, os.path.join(out, st, "lib"))
@@ -198,9 +237,9 @@ def main():
     s1, t1 = build(stage0, "stage1")
     print(f"stage1 (stage0={seed_desc} ile): {t1:.3f} sn")
     s2, t2 = build(s1, "stage2")
-    print(f"stage2 (stage1 ile): {t2:.3f} sn")
+    print(f"stage2 (stage1 ile, selfhost/build.nox): {t2:.3f} sn")
     s3, t3 = build(s2, "stage3")
-    print(f"stage3 (stage2 ile): {t3:.3f} sn")
+    print(f"stage3 (stage2 ile, selfhost/build.nox): {t3:.3f} sn")
 
     fail = False
     d2, d3 = os.path.dirname(s2), os.path.dirname(s3)
@@ -223,6 +262,8 @@ def main():
         print(f"derleme süresi oranı (stage2 / tohum): {ratio:.2f}× (bütçe yalnız --seed zig ile denetlenir)")
     if not args.keep:
         shutil.rmtree(os.path.join(out, "w"), ignore_errors=True)
+        shutil.rmtree(os.path.join(sh, ".nox-build"), ignore_errors=True)
+        shutil.rmtree(nox_out, ignore_errors=True)
     print(f"VERDICT: {'FAIL' if fail else 'PASS'} ({args.backend}, tohum: {seed_desc})")
     return 1 if fail else 0
 

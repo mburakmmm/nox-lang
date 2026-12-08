@@ -776,6 +776,13 @@ LANG=tr_TR.UTF-8 nosuch.nox
 @tree=tests/cli/buildnox/testfail @nox-only rc=1 err~"test t_test.nox failed (exit code 1)" :: build test
 # codegen / tool (K3)
 @tree=tests/cli/buildnox/codegen @nox-only rc=0 err~"installed: nox-out/bin/gapp" :: build
+# 6.6: b.module (üretilmiş sabit modülü) + import_module + set_backend + çalıştırıcı bilgileri (host/abi/nox.json version)
+@tree=tests/cli/buildnox/genmod @nox-only rc=0 out~"module info -> .nox-build/gen/info.nox" out~"backend qbe" out~"arg version=1.2.3" :: build --plan
+@tree=tests/cli/buildnox/genmod @nox-only rc=0 out~"label=a \"quoted\" \\ label version=1.2.3 host=True abi=16" :: build run
+@tree=tests/cli/buildnox/genmod @nox-only rc=0 out~"label=other version=1.2.3" :: build -Dlabel=other run
+@tree=tests/cli/buildnox/genmod_badkey @nox-only rc=1 err~"module constant name 'not-ok' must be an identifier" :: build
+@tree=tests/cli/buildnox/genmod_dupkey @nox-only rc=1 err~"module constant 'k' is declared twice" :: build
+@tree=tests/cli/buildnox/genmod_backend @nox-only rc=1 err~"set_backend expects llvm or qbe, got 'gcc'" :: build
 @tree=tests/cli/buildnox/codegen_esc @nox-only rc=1 err~"gen.nox: import of 'nox.fs' is not allowed" :: build g
 @tree=tests/cli/buildnox/tool @nox-only rc=1 err~"sha256 mismatch for tool.sh" :: build t
 @tree=tests/cli/buildnox/tool @nox-only rc=1 err~"tool 'other' is not declared in nox.json" :: build u

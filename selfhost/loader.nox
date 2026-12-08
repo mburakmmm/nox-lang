@@ -668,6 +668,9 @@ class Ld:
     exports: list[int]
     srcs: list[list[u8]]
     err_path: str
+    # Aşama 6.6 (yalnız `build.nox` çalıştırıcısı; Zig karşılığı yok, varsayılan "" = davranış aynı): üretilmiş modüllerin dizini
+    # (`.nox-build/gen`); proje dosyalarından ÖNCE aranır (üretilmiş modül aynı adlı eski bir kaynak dosyasını gölgeler).
+    gen_root: str
 
     def __init__(self, d: Ast, stdlib_root: str) -> None:
         self.d = d
@@ -684,6 +687,7 @@ class Ld:
         self.exports = []
         self.srcs = []
         self.err_path = ""
+        self.gen_root = ""
 
 
 # Birleşik modül: kullanıcı `Ast`inde gövde ve dışa aktarım dilimleri.
@@ -968,7 +972,10 @@ def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, 
                     rel: str = "/".join(segs)
                     cand: str = L.project_root + "/" + rel + ".nox"
                     cand_src: str = L.project_root + "/src/" + rel + ".nox"
-                    if exists(cand):
+                    if L.gen_root != "" and exists(L.gen_root + "/" + rel + ".nox"):
+                        file_path = L.gen_root + "/" + rel + ".nox"
+                        decided = True
+                    elif exists(cand):
                         file_path = cand
                         decided = True
                     elif exists(cand_src):
