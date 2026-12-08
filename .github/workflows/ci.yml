@@ -483,6 +483,17 @@ jobs:
 
       - uses: ./.github/actions/setup-zig
 
+      # Aşama 7.2a (v2.2.212): Windows'ta varsayılan LLVM yolu artık `zig cc` değil, MinGW hedefli `clang` (LLVM-MinGW, sabitlenmiş sürüm, UCRT).
+      - name: LLVM-MinGW kur (varsayılan LLVM yolu)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "20261202"
+          $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$v/llvm-mingw-$v-ucrt-x86_64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\llvm-mingw-$v-ucrt-x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: zig build noxc (yalnızca derleyici ön-ucu + stdlib)
         run: zig build noxc
 

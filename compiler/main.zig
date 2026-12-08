@@ -262,7 +262,7 @@ fn printHelp(is_tr: bool) void {
             \\  --dump, -v             verbose/AST dump (with build/run/check)
             \\  -o <output>            output binary name (build only)
             \\  --profile <hosted|freestanding>  stdlib import allowlist (with build/check, default: hosted)
-            \\  --backend <llvm|qbe>   code generation backend (default: llvm; qbe for freestanding/--target/--emit-asm/-g or when neither clang nor zig is found)
+            \\  --backend <llvm|qbe>   code generation backend (default: llvm; qbe for freestanding/--target/--emit-asm/-g or when clang is not found)
             \\  --strict-spawn-shared  lint: reject concurrent mutation of lists/dicts/classes shared through spawn (off by default)
             \\
             \\Examples:
@@ -3088,18 +3088,22 @@ fn probeOk(gpa: std.mem.Allocator, io: std.Io, argv: []const []const u8) bool {
 
 fn ccDriver(gpa: std.mem.Allocator, io: std.Io) CcDriver {
     if (g_cc_driver) |v| return v;
-    const found: CcDriver = if (builtin.os.tag == .windows) blk: {
-        // Windows: Zig'in MinGW hedefi bilinen-iyi yoldur; `clang` (genelde MSVC hedefli) yalnızca yedek.
-        if (probeOk(gpa, io, &.{ "zig", "version" })) break :blk .zig_cc;
-        if (probeOk(gpa, io, &.{ "clang", "--version" })) break :blk .clang;
-        break :blk .none;
-    } else blk: {
-        if (probeOk(gpa, io, &.{ "clang", "--version" })) break :blk .clang;
-        if (probeOk(gpa, io, &.{ "zig", "version" })) break :blk .zig_cc;
-        break :blk .none;
-    };
+    // Aşama 7.2a (v2.2.212): yerel derlemede `zig cc` yedeği kaldırıldı (kullanıcı kararı 2026-12-08). Unix: `clang`; Windows: yalnız MinGW hedefli
+    // `clang` (LLVM-MinGW; runtime MinGW ABI'siyle derlenir, MSVC hedefli `clang` bağlayamaz). `.zig_cc` yalnız çapraz/wasm/freestanding bağlamada kalır (7.2b/c).
+    const found: CcDriver = if (builtin.os.tag == .windows)
+        (if (clangIsMingw(gpa, io)) .clang else .none)
+    else if (probeOk(gpa, io, &.{ "clang", "--version" })) .clang else .none;
     g_cc_driver = found;
     return found;
+}
+
+/// `clang -dumpmachine` MinGW üçlüsü mü (LLVM-MinGW: `x86_64-w64-windows-gnu` / `x86_64-w64-mingw32`).
+fn clangIsMingw(gpa: std.mem.Allocator, io: std.Io) bool {
+    const r = std.process.run(gpa, io, .{ .argv = &.{ "clang", "-dumpmachine" } }) catch return false;
+    defer gpa.free(r.stdout);
+    defer gpa.free(r.stderr);
+    if (r.term != .exited or r.term.exited != 0) return false;
+    return std.mem.indexOf(u8, r.stdout, "mingw") != null or std.mem.indexOf(u8, r.stdout, "windows-gnu") != null;
 }
 
 fn clangAvailable(gpa: std.mem.Allocator, io: std.Io) bool {
@@ -3140,7 +3144,7 @@ fn resolveRelease(gpa: std.mem.Allocator, io: std.Io, choice: BackendChoice, pro
                     std.process.exit(1);
                 }
                 if (!clangAvailable(gpa, io)) {
-                    printErr("mobile target '{s}' needs clang or zig on PATH\n", .{t});
+                    printErr("mobile target '{s}' needs clang on PATH\n", .{t});
                     std.process.exit(1);
                 }
                 return true;
@@ -3188,11 +3192,10 @@ fn resolveRelease(gpa: std.mem.Allocator, io: std.Io, choice: BackendChoice, pro
     if (debug_info) return false;
     if (profile == .freestanding) return false;
     if (target != null or emit_asm) return false;
-    // v2.0 madde 1: Windows'ta LLVM yolu YALNIZCA `zig cc` (MinGW hedefi, CI'da doğrulandı) varken otomatik seçilir;
-    // yalnızca `clang` (genelde MSVC hedefli) olan makinede QBE + MinGW `cc` yolu korunur. `--backend llvm` her zaman zorlar.
-    if (builtin.os.tag == .windows) return ccDriver(gpa, io) == .zig_cc;
+    // v2.0 madde 1 / 7.2a: Windows'ta LLVM yolu yalnız MinGW hedefli `clang` (LLVM-MinGW) varken otomatik seçilir; yoksa QBE + MinGW `cc` yolu.
+    if (builtin.os.tag == .windows) return ccDriver(gpa, io) == .clang;
     if (!clangAvailable(gpa, io)) {
-        printErr("note: neither clang nor zig found, using the QBE backend (the default LLVM backend needs clang or zig on PATH; pass --backend qbe to silence this)\n", .{});
+        printErr("note: clang not found, using the QBE backend (the default LLVM backend needs clang on PATH; pass --backend qbe to silence this)\n", .{});
         return false;
     }
     return true;
@@ -6063,7 +6066,7 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     try obj_argv.appendSlice(a, &.{ "-c", "-o", obj_path, ll_path });
     runTool(gpa, io, obj_argv.items) catch |err| {
         if (err == error.FileNotFound) {
-            printErr("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm)\n", .{});
+            if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
             return error.BuildFailed;
         }
         return err;
@@ -6081,6 +6084,8 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
             try ar.appendSlice(a, &.{ "libtool", "-static", "-o", archive });
         } else if (driver == .zig_cc) {
             try ar.appendSlice(a, &.{ "zig", "ar", "rcs", archive });
+        } else if (builtin.os.tag == .windows) {
+            try ar.appendSlice(a, &.{ "llvm-ar", "rcs", archive });
         } else {
             try ar.appendSlice(a, &.{ "ar", "rcs", archive });
         }
@@ -6142,7 +6147,7 @@ fn linkDesktopLib(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, stem
     try appendExternLinkArgs(io, a, &ld, module, extern_root, try clibsArchivePath(a, resource_dirs, info));
     const r = std.process.run(gpa, io, .{ .argv = ld.items }) catch |err| {
         if (err == error.FileNotFound) {
-            printErr("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm)\n", .{});
+            if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n", .{});
             return error.BuildFailed;
         }
         return err;
@@ -6267,7 +6272,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
             return error.BuildFailed;
         }
         if (desktop and !release) {
-            printErr("--emit-obj, --emit-static-lib and --emit-shared-lib on desktop targets need the LLVM backend (clang or zig on PATH); do not pass --backend qbe\n", .{});
+            printErr("--emit-obj, --emit-static-lib and --emit-shared-lib on desktop targets need the LLVM backend (clang on PATH); do not pass --backend qbe\n", .{});
             return error.BuildFailed;
         }
     }
@@ -6490,7 +6495,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         // R2-A.1 (v2.2.54): `NOX_FRAME_POINTERS=1` ile çerçeve işaretçileri korunur (profilleyici çağıran zincirleri için; yalnızca ölçüm — varsayılan kod üretimi DEĞİŞMEZ).
         // R2-H (v2.2.58): `NOX_CLANG_EXTRA` (boşlukla ayrılmış ek clang bayrakları, ör. `-O3` / `-mllvm -inline-threshold=400`) YALNIZCA ölçüm/deney içindir; varsayılan davranış değişmez.
         var argv_list: std.ArrayListUnmanaged([]const u8) = .empty;
-        if (ccDriver(gpa, io) == .zig_cc) try argv_list.appendSlice(a, &.{ "zig", "cc", "-c", "-O2" }) else try argv_list.appendSlice(a, &.{ "clang", "-c", "-O2" });
+        try argv_list.appendSlice(a, &.{ "clang", "-c", "-O2" });
         if (std.c.getenv("NOX_FRAME_POINTERS") != null) try argv_list.append(a, "-fno-omit-frame-pointer");
         if (std.c.getenv("NOX_CLANG_EXTRA")) |extra| {
             var it = std.mem.tokenizeScalar(u8, std.mem.span(extra), ' ');
@@ -6583,7 +6588,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
 
         const clang_result = std.process.run(gpa, io, .{ .argv = clang_argv.items }) catch |err| {
             if (err == error.FileNotFound) {
-                printErr("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm); alternative: --backend qbe\n", .{});
+                if (driver == .zig_cc) printErr("zig not found: cross-linking for --target still needs 'zig' on PATH; alternative: --backend qbe\n", .{}) else printErr("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm); alternative: --backend qbe\n", .{});
                 return error.BuildFailed;
             }
             return err;
@@ -6745,7 +6750,8 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         // musl üçlüsü statik bağlanır: qemu-user sysroot olmadan çalıştırır.
         if (std.mem.endsWith(u8, ht.zig_triple, "musl")) try cc_argv.append(a, "-static");
     } else {
-        try cc_argv.append(a, "cc");
+        // 7.2a: Windows'ta MinGW hedefli `clang` (LLVM-MinGW) varsa o, yoksa MinGW `cc`; Unix'te `cc`.
+        try cc_argv.append(a, if (builtin.os.tag == .windows and ccDriver(gpa, io) == .clang) "clang" else "cc");
     }
     // Hedefe göre görünürlük/ölü kod bayrağı (çapraz derlemede ANA MAKİNENİN değil hedefin biçimi) ve `-g` yoksa çalışma zamanı DWARF'ının çıktıya girmemesi (2.2 aşama 9).
     const qbe_macos = if (hosted_target) |ht| std.mem.endsWith(u8, ht.zig_triple, "macos") else builtin.os.tag == .macos;

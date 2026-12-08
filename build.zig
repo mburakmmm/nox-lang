@@ -1799,7 +1799,7 @@ pub fn build(b: *std.Build) void {
         "tests/cli/embed_abi_corpus_test.zig",
         "tests/cli/sandbox_run_test.zig",
         "tests/cli/sign_test.zig",
-        "tests/cli/zig_cc_fallback_test.zig",
+        "tests/cli/no_zig_cc_test.zig",
         "tests/cli/plugin_test.zig",
         "tests/cli/freestanding_build_test.zig",
         "tests/cli/binary_size_test.zig",

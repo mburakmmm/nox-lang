@@ -9,7 +9,7 @@ Zig sürücüsü `compiler/main.zig` ile Nox sürücüsü `selfhost/build.nox` +
 
 | Yol | Bugün | 7.2 hedefi |
 |---|---|---|
-| C sürücüsü seçimi (`ccDriver` / `cc_driver`) | Unix: `clang` → `zig cc`; Windows: `zig cc` → `clang` | Unix: `clang` → `cc`; Windows: LLVM-MinGW `clang` |
+| C sürücüsü seçimi (`ccDriver` / `cc_driver`) | **v2.2.212 (7.2a) tamam:** Unix `clang`, yoksa QBE + `cc`; Windows MinGW `clang`, yoksa QBE + MinGW `cc` | — |
 | Yerel LLVM exe (`.ll` + runtime) | `clang -O2`, yoksa `zig cc -O2` | yalnız `clang` |
 | Masaüstü `--target` LLVM (`resolveRelease`, `zig cc -target <üçlü>`) | `zig` zorunlu | `clang -target` + `lld`; glibc/macOS hedefleri sysroot ister, musl statik hedefler önceden derlenmiş runtime ile |
 | QBE yolu çapraz hedef (`cc_argv`, `zig cc -target`) | `zig` zorunlu | `clang -target` |

@@ -86,9 +86,10 @@ try {
 
 $ccFound = Get-Command cc -ErrorAction SilentlyContinue
 if (-not $ccFound) { $ccFound = Get-Command gcc -ErrorAction SilentlyContinue }
+if (-not $ccFound) { $ccFound = Get-Command clang -ErrorAction SilentlyContinue }
 if (-not $ccFound) {
-    Write-Warn "'cc'/'gcc' (a MinGW-w64 C compiler) not found — noxc needs one (or 'zig') to link the programs it compiles."
-    Write-Warn "To install one: https://www.msys2.org/ ('pacman -S mingw-w64-x86_64-gcc' via MSYS2), https://github.com/skeeto/w64devkit, or https://ziglang.org/download/"
+    Write-Warn "'cc'/'gcc' (a MinGW-w64 C compiler) not found — noxc needs one (or LLVM-MinGW's clang) to link the programs it compiles."
+    Write-Warn "To install one: https://www.msys2.org/ ('pacman -S mingw-w64-x86_64-gcc' via MSYS2), https://github.com/skeeto/w64devkit, or https://github.com/mstorsjo/llvm-mingw/releases (LLVM-MinGW; also enables the default LLVM back end)"
 }
 
 Write-Log "Installed: $InstallDir"

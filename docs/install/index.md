@@ -7,7 +7,7 @@ Prefer a picker that detects your system and shows every option? Use the [downlo
 
 ## Requirements
 
-- **To compile and run programs:** a C toolchain for linking (`cc`) — Xcode Command Line Tools on macOS, `build-essential`/`gcc` on Linux, MinGW-w64 or Zig on Windows — and, for the default LLVM back end, **`clang` or `zig`** on `PATH`.
+- **To compile and run programs:** a C toolchain for linking (`cc`) — Xcode Command Line Tools on macOS, `build-essential`/`gcc` on Linux, [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) (or another MinGW-w64 toolchain) on Windows — and, for the default LLVM back end, **`clang`** on `PATH` (on Windows a MinGW-targeting `clang` such as LLVM-MinGW). Zig is not needed to compile Nox programs on the host.
   With neither, Nox falls back to the bundled QBE back end automatically.
 - **To build Nox from source:** [Zig](https://ziglang.org) 0.16.
 
@@ -40,7 +40,7 @@ python3 scripts/update_aur_package.py --tag v<version> --outdir /tmp/noxc-bin
 cd /tmp/noxc-bin && makepkg -si
 ```
 
-`noxc-bin` installs the prebuilt release (x86-64 and aarch64) under `/usr/lib/noxc` with `noxc` and `noxlsp` in `/usr/bin`, and needs `gcc` to link (`clang` or `zig` are optional). Update it through your AUR helper;
+`noxc-bin` installs the prebuilt release (x86-64 and aarch64) under `/usr/lib/noxc` with `noxc` and `noxlsp` in `/usr/bin`, and needs `gcc` to link (`clang` is optional, for the default LLVM back end). Update it through your AUR helper;
 `noxc upgrade` refuses to run on a pacman install and tells you so.
 
 ## Snap (Linux)
@@ -89,7 +89,7 @@ The installer is not code-signed yet, so Windows SmartScreen may show a warning 
 irm https://noxlang.com/install.ps1 | iex
 ```
 
-This installs `noxc.exe` and friends under `%USERPROFILE%\.nox-lang` (override with `NOX_INSTALL_DIR`) and checks for a C toolchain. Install [Zig](https://ziglang.org/download/) (`winget install zig.zig`) so Nox can use `zig cc` to link — this is also the default LLVM path on Windows.
+This installs `noxc.exe` and friends under `%USERPROFILE%\.nox-lang` (override with `NOX_INSTALL_DIR`) and checks for a C toolchain. Install [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) and put its `bin` on `PATH`: its MinGW-targeting `clang` is the default LLVM path on Windows (without it Nox uses QBE + a MinGW `cc`). Cross-compiling with `--target` still uses `zig cc` until the bundled sysroots land (Stage 7.2b).
 
 ## From a release archive
 
@@ -138,7 +138,7 @@ Next: the [tutorial](../tutorial/index.md).
 | Symptom | Fix |
 |---|---|
 | `noxc: command not found` | add the install `bin/` directory to `PATH` |
-| a note that neither clang nor zig was found and QBE is used | install `clang` (Xcode CLT / `apt install clang`) or `zig` for the faster LLVM back end; the program still compiles |
+| a note that clang was not found and QBE is used | install `clang` (Xcode CLT / `apt install clang`; on Windows LLVM-MinGW) for the faster LLVM back end; the program still compiles with QBE + `cc` |
 | linking fails with `cc` not found | install a C toolchain (`xcode-select --install`, `apt install build-essential`) |
 | `libsqlite3` / `libpq` / `libmysqlclient` errors at run time | those libraries are loaded on first use; install the one you need |
 | Windows: build errors about MinGW | install Zig and re-run; or install MinGW-w64 and ensure `cc` is on `PATH` |

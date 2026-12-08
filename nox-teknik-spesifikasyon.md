@@ -30907,6 +30907,19 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.639 v2.2.212 — Aşama 7.2a: yerel derleme `zig cc`siz (2026-12-08)
+- **Dil, bellek modeli ve kod üretimi değişmedi.** Kullanıcı kararları (2026-12-08): resmi araç zinciri Unix'te `clang`/`cc`, Windows'ta LLVM-MinGW; çapraz
+  derleme/wasm/freestanding için libc/CRT bağlama girdileri pakete gömülür (7.2b/7.2c; o zamana dek bu üç yol `zig cc` kullanır).
+- **C sürücüsü** (`ccDriver` / `buildopts.cc_driver`): Unix'te yalnız `clang`; Windows'ta yalnız MinGW hedefli `clang` (`clang -dumpmachine` `mingw`/`windows-gnu`).
+  `zig` yedeği yoktur: `clang` yoksa varsayılan backend QBE'dir (`note: clang not found, using the QBE backend (the default LLVM backend needs clang on PATH; pass
+  --backend qbe to silence this)`), QBE yolu `cc` ile (Windows'ta MinGW `clang` varsa onunla) bağlar. Windows'ta LLVM yolu yalnız MinGW `clang` varken otomatik seçilir.
+- `--emit-host-obj` her zaman `clang -c`; yerel `--emit-static-lib` arşivi Unix'te `ar` (macOS hedefinde `libtool`), Windows'ta `llvm-ar`. `build.nox` yerel Windows
+  araç üçlüsü `clang -target x86_64-w64-windows-gnu`.
+- İletiler: `clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)`; çapraz bağlamada `zig` yoksa `zig not found: cross-linking for
+  --target still needs 'zig' on PATH`. Mobil hedef `needs clang on PATH`.
+- Testler: `tests/cli/no_zig_cc_test.zig` (eski `zig_cc_fallback_test`in tersi: PATH'te `zig`+`cc`+`qbe` varken `clang` yoksa QBE notu, `.ll` yok, program çalışır);
+  `cg_e2e` iki backend, `cli_diff` sürücü paritesi. Windows CI işi sabitlenmiş LLVM-MinGW (20261202, UCRT) kurar.
+
 ### 3.638 v2.2.211 — Aşama 7.0 envanter + 7.1 runtime yapıt sözleşmesi (2026-12-08)
 - **Dil, bellek modeli ve kod üretimi değişmedi.** Plan `project/noxc-nightly-selfhost-plani-2026-11.md` §9.5; envanter ve "Zig'siz" kabul ölçütü `project/zig-bagimlilik-envanteri-2026-12-08.md`.
   Kullanıcı kararları (2026-12-08): imza şimdilik SHA256 manifesti; 7.2 resmi araç zinciri Unix'te `clang`/`cc`, Windows'ta LLVM-MinGW, çapraz derlemede `clang -target`.

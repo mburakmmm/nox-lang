@@ -35,6 +35,7 @@ EMIT_SHARED: int = 3
 EMIT_HOST_OBJ: int = 4
 PROFILE_HOSTED: int = 0
 PROFILE_FREESTANDING: int = 1
+CC_CLANG: int = 0
 CC_ZIG: int = 1
 MOBILE_ANDROID: int = 3
 
@@ -414,8 +415,10 @@ def cc_prefix(info_found: bool, info: HostedTargetInfo, driver: int) -> list[str
     return cc
 
 
-def clang_missing() -> None:
-    clio.fail("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm)\n")
+def clang_missing(driver: int) -> None:
+    if driver == CC_ZIG:
+        clio.fail("zig not found: cross-linking for --target still needs 'zig' on PATH\n")
+    clio.fail("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm)\n")
 
 
 def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, out_override: str, has_out: bool, froms: list[str], extern_root: str, host_abi: bool) -> str:
@@ -447,7 +450,7 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
         obj_argv.append(c2)
     r: ToolResult = run_capture(obj_argv)
     if not r.started:
-        clang_missing()
+        clang_missing(driver)
     if r.status != 0:
         clio.fail(obj_argv[0] + " failed:\n" + r.stderr + "\n")
     if emit == EMIT_OBJ:
@@ -475,6 +478,8 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
             ar = ["libtool", "-static", "-o", archive]
         elif driver == CC_ZIG:
             ar = ["zig", "ar", "rcs", archive]
+        elif host_os() == "windows":
+            ar = ["llvm-ar", "rcs", archive]
         ar.append(obj_path)
         ar.append(rt_path)
         if swap_path != "":
@@ -514,7 +519,7 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
     append_extern_link_args(ld, froms, extern_root, clibs_archive_path(env, lk))
     lr: ToolResult = run_capture(ld)
     if not lr.started:
-        clang_missing()
+        clang_missing(driver)
     if lr.status != 0:
         name: str = "clang"
         if driver == CC_ZIG:
@@ -649,7 +654,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if not mobile and not desktop:
             clio.fail("--emit-obj, --emit-static-lib and --emit-shared-lib require a hosted desktop or mobile --target\n")
         if desktop and not release:
-            clio.fail("--emit-obj, --emit-static-lib and --emit-shared-lib on desktop targets need the LLVM backend (clang or zig on PATH); do not pass --backend qbe\n")
+            clio.fail("--emit-obj, --emit-static-lib and --emit-shared-lib on desktop targets need the LLVM backend (clang on PATH); do not pass --backend qbe\n")
     if release and o.profile == PROFILE_FREESTANDING:
         clio.fail("the freestanding profile currently supports ONLY the QBE backend (it cannot be combined with --release: LLVM's own WorkerPool needs real OS threads, which do not exist in freestanding)\n")
     if not exists(path_arg):
@@ -708,8 +713,6 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         write_text(hb + ".ll", ir)
         obj: str = hb + ".o"
         hargv: list[str] = ["clang", "-c", "-O2"]
-        if buildopts.cc_driver() == CC_ZIG:
-            hargv = ["zig", "cc", "-c", "-O2"]
         if compile.env_has("NOX_FRAME_POINTERS"):
             hargv.append("-fno-omit-frame-pointer")
         clang_extra(hargv)
@@ -802,7 +805,9 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         append_extern_link_args(argv, froms, extern_root, clibs_archive_path(env, cl))
         r: ToolResult = run_capture(argv)
         if not r.started:
-            clio.fail("clang/zig not found: the LLVM backend needs 'clang' or 'zig' on PATH (for example: brew install llvm); alternative: --backend qbe\n")
+            if driver == CC_ZIG:
+                clio.fail("zig not found: cross-linking for --target still needs 'zig' on PATH; alternative: --backend qbe\n")
+            clio.fail("clang not found: the LLVM backend needs 'clang' on PATH (for example: brew install llvm); alternative: --backend qbe\n")
         if r.status != 0:
             dn: str = "clang"
             if driver == CC_ZIG:
@@ -857,6 +862,8 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         target_is_windows = lk.info.is_windows
     rto: str = env.noxrt_path
     cc: list[str] = ["cc"]
+    if host_os() == "windows" and buildopts.cc_driver() == CC_CLANG:
+        cc = ["clang"]
     if lk.found:
         rto = env.install_root + "/lib/" + lk.info.runtime_object_name + ".o"
         cc = ["zig", "cc", "-target", lk.info.zig_triple]

@@ -216,22 +216,30 @@ CC_NONE: int = 2
 BUILDOPTS_CC: int = -1
 
 
-# Zig `ccDriver` (süreç başına bir kez): Windows'ta önce zig; diğerlerinde önce clang.
+# Zig `clangIsMingw`: `clang -dumpmachine` MinGW üçlüsü mü (LLVM-MinGW).
+def clang_is_mingw() -> bool:
+    try:
+        out: Output = Command("clang").arg_list(["-dumpmachine"]).run()
+        if out.status != 0:
+            return False
+        return out.stdout.find("mingw") >= 0 or out.stdout.find("windows-gnu") >= 0
+    except ProcessError as e:
+        return False
+    return False
+
+
+# Zig `ccDriver` (süreç başına bir kez). Aşama 7.2a: yerel derlemede `zig cc` yedeği yok; Unix `clang`, Windows yalnız MinGW hedefli `clang`.
+# `CC_ZIG` yalnız çapraz/wasm/freestanding bağlamada kalır (7.2b/c).
 def cc_driver() -> int:
     global BUILDOPTS_CC
     if BUILDOPTS_CC != CC_UNKNOWN:
         return BUILDOPTS_CC
     found: int = CC_NONE
     if qbe_target.host_os() == "windows":
-        if probe_ok(["zig", "version"]):
-            found = CC_ZIG
-        elif probe_ok(["clang", "--version"]):
+        if clang_is_mingw():
             found = CC_CLANG
-    else:
-        if probe_ok(["clang", "--version"]):
-            found = CC_CLANG
-        elif probe_ok(["zig", "version"]):
-            found = CC_ZIG
+    elif probe_ok(["clang", "--version"]):
+        found = CC_CLANG
     BUILDOPTS_CC = found
     return found
 
@@ -260,7 +268,7 @@ def resolve_release(choice: int, profile: int, has_target: bool, target: str, em
                 if emit_asm or debug_info:
                     clio.fail("mobile target '" + target + "' uses the LLVM backend; --emit-asm and -g are not supported\n")
                 if not clang_available():
-                    clio.fail("mobile target '" + target + "' needs clang or zig on PATH\n")
+                    clio.fail("mobile target '" + target + "' needs clang on PATH\n")
                 return True
             if profile == PROFILE_HOSTED and info.is_desktop():
                 if choice == BACKEND_QBE:
@@ -287,8 +295,8 @@ def resolve_release(choice: int, profile: int, has_target: bool, target: str, em
     if has_target or emit_asm:
         return False
     if qbe_target.host_os() == "windows":
-        return cc_driver() == CC_ZIG
+        return cc_driver() == CC_CLANG
     if not clang_available():
-        clio.print_err("note: neither clang nor zig found, using the QBE backend (the default LLVM backend needs clang or zig on PATH; pass --backend qbe to silence this)\n")
+        clio.print_err("note: clang not found, using the QBE backend (the default LLVM backend needs clang on PATH; pass --backend qbe to silence this)\n")
         return False
     return True

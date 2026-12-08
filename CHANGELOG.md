@@ -11,6 +11,12 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.212] - 2026-12-08
+
+### Değişti
+- Yerel derleme artık `zig cc`ye düşmez: varsayılan LLVM backend'i `clang` ister (Windows'ta LLVM-MinGW `clang`); `clang` yoksa QBE + `cc` kullanılır.
+- `--emit-host-obj` her zaman `clang -c`, Windows'ta yerel statik kütüphane `llvm-ar` ile kurulur. Çapraz derleme/wasm/freestanding şimdilik `zig cc` kullanır.
+
 ## [2.2.211] - 2026-12-08
 
 ### Eklendi
