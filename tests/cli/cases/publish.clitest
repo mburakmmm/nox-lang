@@ -1,0 +1,36 @@
+# tests/cli/publish_test.zig yerine (Aşama 7.4b-2b): `noxc publish` yerel fikstür sunucusuna (tools/fixture_http.py) karşı; izole NOX_HOME.
+require posix cmd:python3
+text proj/nox.json {"name":"testpkg","entry":"main.nox"}\n
+mkdir home
+env NOX_HOME=$T/home
+env NOX_ALLOW_INSECURE_TRANSPORT=1
+cd proj
+
+=== publish: sunucu ok:true → başarı, id ve giriş adı yazılır
+text home/credentials {"servers":[{"server":"http://127.0.0.1:{PORT}","token":"nxp_testtoken","login":"tester"}]}\n
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route "" "text:{\"ok\":true,\"id\":\"abc123\"}" --subst $T/home/credentials --env "NOX_PUBLISH_API_BASE=http://127.0.0.1:{PORT}" -- $NOXC publish github.com/example/testpkg --description "test paketi"
+exit 0
+stderr-has submitted: testpkg
+stderr-has abc123
+stderr-has as @tester
+
+=== publish: sunucu ok:false → çıkış 1, sunucu hatası basılır
+text home/credentials {"servers":[{"server":"http://127.0.0.1:{PORT}","token":"nxp_testtoken","login":"tester"}]}\n
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route "" "text:{\"ok\":false,\"error\":\"isim zaten kayitli\"}" --subst $T/home/credentials --env "NOX_PUBLISH_API_BASE=http://127.0.0.1:{PORT}" -- $NOXC publish github.com/example/testpkg
+exit 1
+stderr-has isim zaten kayitli
+
+=== publish: nox.json'da 'name' boşsa ağ çağrısı olmadan yerel hata
+text proj/nox.json {"entry":"main.nox"}\n
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish github.com/example/testpkg
+exit 1
+stderr-has 'name' in nox.json is empty
+
+=== publish: giriş yapılmamışsa ağ çağrısı olmadan 'noxc login' yönlendirmesi
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish github.com/example/testpkg
+exit 1
+stderr-has not logged in
+stderr-has noxc login
+stderr-not could not submit

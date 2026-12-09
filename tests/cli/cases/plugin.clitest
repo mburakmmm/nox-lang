@@ -1,0 +1,210 @@
+# tests/cli/plugin_test.zig yerine (Aşama 7.4b-2): Plugin API v1 — manifest, imza denetimi, yetenek onayı, shutdown; list/dict dönüşleri.
+require posix cmd:cc
+
+=== Plugin API v1: manifest, imza denetimi, yetenek onayı, shutdown
+run cc -shared -fPIC -I $ROOT/include -o $T/libplug.so $ROOT/tests/compat/nni_ext/plugin.c -lpthread
+exit 0
+file nox-plugin.json
+<<<
+{
+  "name": "test.plug", "version": "0.1.0", "plugin_api": 1,
+  "library": {"macos-arm64": "libplug.so", "linux-x64": "libplug.so", "linux-arm64": "libplug.so", "windows-x64": "libplug.dll"},
+  "capabilities": ["threads"],
+  "functions": [
+    {"name": "add", "args": ["int", "..."], "returns": "int"},
+    {"name": "scale", "args": ["float", "bool"], "returns": "float"},
+    {"name": "greet", "args": ["str"], "returns": "str"},
+    {"name": "fail", "returns": "none"},
+    {"name": "start_thread", "args": ["int"], "returns": "none"}
+  ]
+}
+>>>
+file bad-plugin.json
+<<<
+{"name": "test.bad", "version": "0.1.0", "plugin_api": 1,
+ "library": {"macos-arm64": "libplug.so", "linux-x64": "libplug.so", "linux-arm64": "libplug.so", "windows-x64": "libplug.dll"},
+ "functions": [{"name": "add", "args": ["int", "..."], "returns": "int"}]}
+>>>
+file future-plugin.json
+<<<
+{"name": "test.future", "version": "9.0.0", "plugin_api": 2, "library": {}, "functions": []}
+>>>
+filesub prog.nox
+<<<
+from nox.plugin import load_plugin, LoadedPlugin, PluginError
+from nox.native import Event
+
+p: LoadedPlugin = load_plugin("$T/nox-plugin.json", ["threads"])
+p.arg_int(1)
+p.arg_int(2)
+p.arg_int(39)
+print(p.call_int("add"))
+p.arg_float(21.0)
+p.arg_bool(True)
+print(p.call_float("scale"))
+p.arg_str("dünya")
+print(p.call_str("greet"))
+p.arg_str("x")
+try:
+    print(p.call_int("add"))
+except PluginError as e:
+    print("hata:", e.message)
+p.arg_int(5)
+p.arg_int(6)
+print(p.call_int("add"))
+try:
+    p.call_int("yok")
+except PluginError as e:
+    print("hata:", e.message)
+try:
+    print(p.call_str("add"))
+except PluginError as e:
+    print("hata:", e.message)
+try:
+    p.call("fail")
+except Exception as e:
+    print("native:", e.message)
+p.arg_int(3)
+p.call("start_thread")
+done: bool = False
+got: int = 0
+while not done:
+    ev: Event | None = p.wait_event(2000)
+    if ev == None:
+        print("zaman asimi")
+        done = True
+    else:
+        if ev.kind == 7:
+            got += ev.int_value
+        else:
+            print(ev.str_value, got)
+            done = True
+try:
+    load_plugin("$T/nox-plugin.json", ["fs.read"])
+except PluginError as e:
+    print("hata:", e.message)
+try:
+    load_plugin("$T/nox-plugin.json", ["*"]).shutdown()
+    print("joker tamam")
+except PluginError as e:
+    print("beklenmeyen:", e.message)
+try:
+    load_plugin("$T/bad-plugin.json", [])
+except PluginError as e:
+    print("hata:", e.message)
+try:
+    load_plugin("$T/future-plugin.json", [])
+except PluginError as e:
+    print("hata:", e.message)
+try:
+    load_plugin("$T/yok.json", [])
+except PluginError as e:
+    print("hata:", e.message)
+p.shutdown()
+try:
+    p.call_int("add")
+except PluginError as e:
+    print("hata:", e.message)
+>>>
+env NOX_NNI_TEST_MARKER=$T/marker.txt
+run rm -f $T/marker.txt
+run noxc run --backend llvm $T/prog.nox
+exit 0
+stdout-eq
+<<<
+42
+42.0
+merhaba, dünya! (6 bayt)
+hata: add: argument 1 must be int, got str
+11
+hata: test.plug: the manifest declares no function 'yok'
+hata: add: returns int, not str
+native: fail: bilerek basarisiz
+bitti 30
+hata: test.plug: capability not granted: threads
+joker tamam
+hata: test.bad: registered functions do not match the manifest (5 registered, 1 declared)
+hata: test.future: unsupported plugin_api 2 (this runtime supports 1)
+hata: manifest not found: $T/yok.json
+hata: test.plug: the plugin is closed
+>>>
+run cat $T/marker.txt
+stdout-eq
+<<<
+shutdown
+shutdown
+shutdown
+>>>
+run rm -f $T/marker.txt
+run noxc run --backend qbe $T/prog.nox
+exit 0
+stdout-eq
+<<<
+42
+42.0
+merhaba, dünya! (6 bayt)
+hata: add: argument 1 must be int, got str
+11
+hata: test.plug: the manifest declares no function 'yok'
+hata: add: returns int, not str
+native: fail: bilerek basarisiz
+bitti 30
+hata: test.plug: capability not granted: threads
+joker tamam
+hata: test.bad: registered functions do not match the manifest (5 registered, 1 declared)
+hata: test.future: unsupported plugin_api 2 (this runtime supports 1)
+hata: manifest not found: $T/yok.json
+hata: test.plug: the plugin is closed
+>>>
+run cat $T/marker.txt
+stdout-eq
+<<<
+shutdown
+shutdown
+shutdown
+>>>
+
+=== Plugin API: manifest list ve dict dönüş türlerini denetler
+run cc -shared -fPIC -DNOX_NNI_CONTAINERS -I $ROOT/include -o $T/libplug.so $ROOT/tests/compat/nni_ext/plugin.c -lpthread
+exit 0
+file nox-plugin.json
+<<<
+{
+  "name": "test.box", "version": "0.1.0", "plugin_api": 1,
+  "library": {"macos-arm64": "libplug.so", "linux-x64": "libplug.so", "linux-arm64": "libplug.so", "windows-x64": "libplug.dll"},
+  "capabilities": [],
+  "functions": [
+    {"name": "add", "args": ["int", "..."], "returns": "int"},
+    {"name": "scale", "args": ["float", "bool"], "returns": "float"},
+    {"name": "greet", "args": ["str"], "returns": "str"},
+    {"name": "fail", "returns": "none"},
+    {"name": "start_thread", "args": ["int"], "returns": "none"},
+    {"name": "build_list", "returns": "list"},
+    {"name": "build_dict", "returns": "dict"}
+  ]
+}
+>>>
+filesub prog.nox
+<<<
+from nox.plugin import load_plugin, LoadedPlugin, PluginError
+
+allowed: list[str] = []
+p: LoadedPlugin = load_plugin("$T/nox-plugin.json", allowed)
+xs: list[int] = p.call_int_list("build_list")
+print(xs[0] + xs[1] + xs[2])
+d: dict[str, int] = p.call_str_int_dict("build_dict")
+print(d["a"] + d["b"])
+try:
+    print(p.call_int("build_list"))
+except PluginError:
+    print("hata")
+p.shutdown()
+>>>
+run noxc run $T/prog.nox
+exit 0
+stdout-eq
+<<<
+60
+3
+hata
+>>>

@@ -1,0 +1,316 @@
+# tests/cli/install_test.zig yerine (Aşama 7.4b-2b): `noxc install/uninstall/list/refresh/cache prune` yerel git fikstür paketleriyle; izole NOX_HOME.
+require posix cmd:git cmd:python3
+mkdir home
+env NOX_HOME=$T/home
+
+=== noxc install: yerel fikstür paket global kurulur, çalışır, list gösterir, uninstall kaldırır
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "hellocli", "path": "cli.nox"}}
+text pkg/cli.nox print("hello from hellocli!")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+stderr-has hellocli
+stderr-has ==> Fetching 
+stderr-has ==> Building hellocli
+stderr-not \r
+exists home/bin/hellocli
+run $T/home/bin/hellocli
+exit 0
+stdout-eq
+<<<
+hello from hellocli!
+>>>
+run noxc list
+exit 0
+stdout-has hellocli
+run noxc uninstall hellocli
+exit 0
+missing home/bin/hellocli
+run noxc list
+stdout-not hellocli
+
+=== noxc install: yerel depo etiketi kurulur, --ref gömülü etiketin önüne geçer
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "tagcli", "path": "cli.nox"}}
+text pkg/cli.nox print("tagged")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init && git tag v0.1.0"
+exit 0
+text pkg/cli.nox print("head")\n
+run sh -c "cd pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run noxc install $T/pkg@v0.1.0
+exit 0
+run $T/home/bin/tagcli
+stdout-eq
+<<<
+tagged
+>>>
+run noxc uninstall tagcli
+exit 0
+run noxc install $T/pkg@v0.1.0 --ref main
+exit 0
+run $T/home/bin/tagcli
+stdout-eq
+<<<
+head
+>>>
+
+=== noxc install: 'bin' girdi noktası olmayan paket net bir hatayla reddedilir
+text pkg/nox.json {"name": "libonly", "entry": "main.nox"}
+text pkg/main.nox print("lib only")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit nonzero
+stderr-has 'bin'
+
+=== noxc uninstall: kurulu olmayan komut adı reddedilir
+run noxc uninstall hicbir-yerde-yok
+exit nonzero
+
+=== noxc list: hiçbir paket kurulu değilken bilgilendirici ileti
+run noxc list
+exit 0
+
+=== noxc refresh <paket>: yeni commit sonrası güncel kodu çeker ve yeniden derler
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "refreshcli", "path": "cli.nox"}}
+text pkg/cli.nox print("surum-1")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+run $T/home/bin/refreshcli
+stdout-eq
+<<<
+surum-1
+>>>
+text pkg/cli.nox print("surum-2")\n
+run sh -c "cd pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run noxc refresh refreshcli
+exit 0
+stderr-has updated
+run $T/home/bin/refreshcli
+stdout-eq
+<<<
+surum-2
+>>>
+
+=== noxc refresh: değişmediyse 'up to date' der ve atlar; --force yeniden derler; yeni commit güncellenir
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "currentcli", "path": "cli.nox"}}
+text pkg/cli.nox print("v1")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+stderr-has ==> Building currentcli
+run python3 -c "import os,sys;print(os.stat(sys.argv[1]).st_mtime_ns)" $T/home/bin/currentcli
+capture BEFORE stdout
+run noxc refresh currentcli
+exit 0
+stderr-has up to date
+stderr-not ==> Building
+stderr-not ==> Fetching
+run noxc refresh
+exit 0
+stderr-has up to date
+stderr-not ==> Building
+stderr-not ==> Fetching
+run noxc install $T/pkg
+exit 0
+stderr-has up to date
+stderr-not ==> Building
+stderr-not ==> Fetching
+run python3 -c "import os,sys;print(os.stat(sys.argv[1]).st_mtime_ns)" $T/home/bin/currentcli
+stdout-eq
+<<<
+${BEFORE}
+>>>
+run noxc refresh currentcli --force
+exit 0
+stderr-has ==> Building currentcli
+run rm $T/home/bin/currentcli
+run noxc refresh currentcli
+exit 0
+stderr-has ==> Building currentcli
+exists home/bin/currentcli
+text pkg/cli.nox print("v2")\n
+run sh -c "cd pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run noxc refresh
+exit 0
+stderr-has new version found
+stderr-has refresh: 1 updated, 0 up to date
+run $T/home/bin/currentcli
+stdout-eq
+<<<
+v2
+>>>
+
+=== noxc refresh: kayıt eski noxc sürümüyle derlenmişse kaynak aynı olsa da bir kez yeniden derler
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "oldcompilercli", "path": "cli.nox"}}
+text pkg/cli.nox print("x")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+file-has home/pkg/installed.json "compiler_version": "
+run python3 -c "import re,sys;p=sys.argv[1];s=open(p).read();n,c=re.subn(r'(\"compiler_version\": \")[^\"]*',lambda m:m.group(1)+'0.0.1-old',s);open(p,'w').write(s if c==0 else n)" $T/home/pkg/installed.json
+exit 0
+file-has home/pkg/installed.json 0.0.1-old
+run noxc refresh oldcompilercli
+exit 0
+stderr-has noxc changed (0.0.1-old ->
+stderr-has ==> Building oldcompilercli
+run noxc refresh oldcompilercli
+exit 0
+stderr-has up to date
+stderr-not ==> Building
+
+=== noxc refresh (argümansız): tüm kurulu paketleri günceller
+text a/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "bulkclia", "path": "cli.nox"}}
+text a/cli.nox print("a-surum-1")\n
+text a/main.nox print("lib entry, not used by install")\n
+text b/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "bulkclib", "path": "cli.nox"}}
+text b/cli.nox print("b-surum-1")\n
+text b/main.nox print("lib entry, not used by install")\n
+run sh -c "for d in a b; do (cd $d && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init) || exit 1; done"
+exit 0
+run noxc install $T/a
+exit 0
+run noxc install $T/b
+exit 0
+text a/cli.nox print("a-surum-2")\n
+text b/cli.nox print("b-surum-2")\n
+run sh -c "for d in a b; do (cd $d && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update) || exit 1; done"
+exit 0
+run noxc refresh
+exit 0
+run $T/home/bin/bulkclia
+stdout-eq
+<<<
+a-surum-2
+>>>
+run $T/home/bin/bulkclib
+stdout-eq
+<<<
+b-surum-2
+>>>
+
+=== noxc refresh: kurulu olmayan paket adı reddedilir
+run noxc refresh hicbir-yerde-yok
+exit nonzero
+
+=== noxc refresh (argümansız): toplu kipte tek paketin başarısızlığı diğerini engellemez
+text ok/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "partialok", "path": "cli.nox"}}
+text ok/cli.nox print("ok-surum-1")\n
+text ok/main.nox print("lib entry, not used by install")\n
+text bad/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "partialbad", "path": "cli.nox"}}
+text bad/cli.nox print("bad-surum-1")\n
+text bad/main.nox print("lib entry, not used by install")\n
+run sh -c "for d in ok bad; do (cd $d && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init) || exit 1; done"
+exit 0
+run noxc install $T/ok
+exit 0
+run noxc install $T/bad
+exit 0
+text ok/cli.nox print("ok-surum-2")\n
+run sh -c "cd ok && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run rm -rf $T/bad
+run noxc refresh
+exit nonzero
+run $T/home/bin/partialok
+stdout-eq
+<<<
+ok-surum-2
+>>>
+
+=== noxc refresh: eski SHA önbellek dizini otomatik temizlenir, kurulu SHA korunur
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "prunecli", "path": "cli.nox"}}
+text pkg/cli.nox print("surum-1")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+run sh -c "find home/pkg/mod -type d | grep -v '\\.git' | grep -v fake.example | grep -cE '/[0-9a-f]{40}$'"
+stdout-eq
+<<<
+1
+>>>
+text pkg/cli.nox print("surum-2")\n
+run sh -c "cd pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run noxc refresh prunecli
+exit 0
+out-has pruned
+run sh -c "find home/pkg/mod -type d | grep -v '\\.git' | grep -v fake.example | grep -cE '/[0-9a-f]{40}$'"
+stdout-eq
+<<<
+1
+>>>
+run $T/home/bin/prunecli
+stdout-eq
+<<<
+surum-2
+>>>
+
+=== noxc cache prune: --dry-run silmez; varsayılan en yeni+kurulu korur; --all yalnız kurulu korur; eski pkg/tmp süpürülür
+text pkg/nox.json {"name": "testpkg", "entry": "main.nox", "bin": {"name": "keepcli", "path": "cli.nox"}}
+text pkg/cli.nox print("keep")\n
+text pkg/main.nox print("lib entry, not used by install")\n
+run sh -c "cd pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run noxc install $T/pkg
+exit 0
+text home/pkg/mod/fake.example/repo/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/payload.txt xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+text home/pkg/mod/fake.example/repo/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/payload.txt xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+mkdir home/pkg/tmp/stage-stale
+mkdir home/pkg/tmp/stage-fresh
+run sh -c "touch -t 197001010016.40 home/pkg/mod/fake.example/repo/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa home/pkg/tmp/stage-stale && touch -t 197001010016.50 home/pkg/mod/fake.example/repo/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+exit 0
+run noxc cache prune --dry-run
+exit 0
+stdout-has would remove:
+stdout-has dry-run
+exists home/pkg/mod/fake.example/repo/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+exists home/pkg/tmp/stage-stale
+run noxc cache prune
+exit 0
+missing home/pkg/mod/fake.example/repo/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+exists home/pkg/mod/fake.example/repo/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+missing home/pkg/tmp/stage-stale
+exists home/pkg/tmp/stage-fresh
+run sh -c "find home/pkg/mod -type d | grep -v '\\.git' | grep -v fake.example | grep -cE '/[0-9a-f]{40}$'"
+stdout-eq
+<<<
+1
+>>>
+run noxc cache prune --all
+exit 0
+missing home/pkg/mod/fake.example/repo/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+run sh -c "find home/pkg/mod -type d | grep -v '\\.git' | grep -v fake.example | grep -cE '/[0-9a-f]{40}$'"
+stdout-eq
+<<<
+1
+>>>
+run $T/home/bin/keepcli
+stdout-eq
+<<<
+keep
+>>>
+
+=== noxc cache: geçersiz alt komut/seçenek reddedilir
+run noxc cache
+exit nonzero
+run noxc cache prune --bogus
+exit nonzero
+stderr-has --bogus
+run noxc cache prune
+exit 0

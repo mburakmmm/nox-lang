@@ -990,4 +990,13 @@ MUTANTS = [
     ('rs-alloca', CG, '        return cg.alloca_v[cg.alloca_m.vv[e]]', '        return ""'),
     ('rs-declidx', CG, '    di0: int = decl_index(cg, name)\n    if di0 >= 0:', '    di0: int = -1\n    if di0 >= 0:'),
     ('rs-mainreset', CG, 'def gen_main(cg: Cg, loose: list[int]) -> None:\n    # 4.12: `$main` işlev gövdelerinden SONRA üretilir: son işlevin durumu (işlev arenası, yığın yuvaları, yereller) sızmasın.\n    reset_fn_state(cg)\n', 'def gen_main(cg: Cg, loose: list[int]) -> None:\n'),
+    # 7.4c (v2.2.221): `nox.http.serve*` ailesinin tamamı (kapanış handler'ı, `serve_fd*`, `serve_ws*`, multicore tls/ws) — fikstür `m_http_family.nox`.
+    ('hf-refc-flag', CG, '        fl = fl | 2\n', '        fl = fl | 4\n'),
+    ('hf-ws-wrap-n', CG, 'name: str = "http_serve_ws_wrap_" + str(cg.ws_n)\n', 'name: str = "http_serve_ws_wrap_" + str(cg.ws_n + 1)\n'),
+    ('hf-factory-rel', CG, '        release_value_if_set(cg, clo, TI(QT_L, HK_CLOSURE))\n        emit_serve_close_ctx(cg, srv, wrap, mct, wsw, hdr, sb, ctx, True)\n', '        emit_serve_close_ctx(cg, srv, wrap, mct, wsw, hdr, sb, ctx, True)\n'),
+    ('hf-fd-tls-owned', CG, '"$nox_http_server_from_fd_tls_owned", [QT_L, QT_L, QT_L, QT_L]', '"$nox_http_server_from_fd_tls", [QT_L, QT_L, QT_L, QT_L]'),
+    ('hf-tls-ctx-free', CG, 'call(cg, "", QT_NONE, "$nox_tls_ctx_free", [QT_L], [tctx])', 'call(cg, "", QT_NONE, "$nox_tls_ctx_release", [QT_L], [tctx])'),
+    ('hf-mc-ws-count', CG, '            if http_intrinsic_name(cg, callee).endswith("_ws") or http_intrinsic_name(cg, callee).endswith("_ws_tls"):\n', '            if http_intrinsic_name(cg, callee).endswith("_ws"):\n'),
+    ('hf-ws-count', CG, '            if hk.endswith("_ws") or hk.endswith("_ws_tls"):\n', '            if hk.endswith("_ws"):\n'),
+    ('hf-closure-ctx', CG, 'call(cg, ctx, QT_L, "$nox_http_handler_ctx_new", [QT_L, QT_L], ["%rt", cv.text])', 'call(cg, ctx, QT_L, "$nox_http_handler_ctx_new", [QT_L, QT_L], [cv.text, "%rt"])'),
 ]

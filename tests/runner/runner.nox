@@ -13,6 +13,7 @@
 #   @flags <bayrak...>       sonraki durumlara eklenen `noxc` bayrakları (boş: bayrak yok)
 #   @backends qbe llvm       `run` kipinde her durum her backend'de ayrı koşar (boş: noxc varsayılanı)
 #   @timeout <ms>            durum başına süre sınırı (varsayılan 120000)
+#   @optin                   paket yalnız `--suite` ile adı verilince koşar (varsayılan "hepsi" koşusunda atlanır; ör. uzun stres testleri)
 #   @cmd <alt komut...>      `out` kipinin noxc alt komutu ve bayrakları
 #   @suffix <uzantı>         `out` kipinin beklenen dosya uzantısı (varsayılan `.expected`)
 #   @snapshots <dizin>       `ir` kipinin anlık görüntü dizini (`<dizin>/<ad>.ssa|.ll`; boş: anlık görüntü karşılaştırması yok)
@@ -225,6 +226,8 @@ def load_suite(name: str, out: list[Case]) -> None:
                 forbid = forbid + [text]
         elif ws[0] == "@timeout":
             timeout_ms = int(ws[1])
+        elif ws[0] == "@optin":
+            pass
         elif ws[0].startswith("@"):
             die(path + ":" + str(ln) + ": unknown directive " + ws[0])
         else:
@@ -296,10 +299,17 @@ def load_suite(name: str, out: list[Case]) -> None:
                 out.append(c)
 
 
+def is_optin(path: str) -> bool:
+    for raw in nox.fs.read_to_string(path).split("\n"):
+        if raw.strip() == "@optin":
+            return True
+    return False
+
+
 def all_suites() -> list[str]:
     names: list[str] = []
     for f in nox.fs.read_dir("tests/suites"):
-        if f.endswith(".suite"):
+        if f.endswith(".suite") and not is_optin("tests/suites/" + f):
             names.append(f[0:len(f) - 6])
     names.sort()
     return names

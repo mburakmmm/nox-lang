@@ -593,6 +593,17 @@ class Cg:
     hsb_init: int
     hsb_main: int
     hs_n: int
+    # WS sarmalayıcı sayacı (`http_serve_ws_wrapper_counter`; `hs_*` ile aynı taban düzeni).
+    ws_cnt: int
+    wsb_base: list[int]
+    wsb_init: int
+    wsb_main: int
+    ws_n: int
+    # Bekleyen `http_serve_ws_wrap_<n>`: numara, `ws_handle` işlevi (karıştırılmış ad), bağlantı sınıfı, `%ctx` bir `HandlerCtx` mı.
+    hws_n: list[int]
+    hws_fn: list[str]
+    hws_conn: list[str]
+    hws_hctx: list[bool]
     mc_cnt: int
     th_cnt: int
     mcb_base: list[int]
@@ -610,6 +621,8 @@ class Cg:
     mcw_hdr: list[bool]
     mcw_bnd: list[bool]
     mcw_ff: list[str]
+    mcw_tls: list[bool]
+    mcw_ws: list[str]
     sp_bad: bool
     spb_node: list[int]
     spb_base: list[int]
@@ -896,6 +909,15 @@ class Cg:
         self.hsb_init = 0
         self.hsb_main = 0
         self.hs_n = 0
+        self.ws_cnt = 0
+        self.wsb_base = []
+        self.wsb_init = 0
+        self.wsb_main = 0
+        self.ws_n = 0
+        self.hws_n = []
+        self.hws_fn = []
+        self.hws_conn = []
+        self.hws_hctx = []
         self.mc_cnt = 0
         self.th_cnt = 0
         self.mcb_base = []
@@ -912,6 +934,8 @@ class Cg:
         self.mcw_hdr = []
         self.mcw_bnd = []
         self.mcw_ff = []
+        self.mcw_tls = []
+        self.mcw_ws = []
         self.sp_bad = False
         self.spb_node = []
         self.spb_base = []
@@ -4068,10 +4092,9 @@ def gen_call(cg: Cg, c: int) -> Val:
             return gen_thread_start_os(cg, c)
         if is_pool_run(cg, callee):
             return gen_pool_run(cg, c)
-        if is_plain_http_serve(cg, callee):
-            return gen_http_serve(cg, c, ast_name(cg, a.n[callee + 1], {{O:Attribute.attr}}) == "serve_tls")
-        if is_plain_http_multicore(cg, callee):
-            return gen_http_multicore(cg, c)
+        hin: str = http_intrinsic_name(cg, callee)
+        if hin != "":
+            return gen_http_intrinsic(cg, c, hin)
         if nox_attr_intrinsic(cg, callee) >= 0:
             raise unsup(cg, "call:intrinsic")
         return gen_method_call(cg, c, a.n[callee + 1])
@@ -12872,115 +12895,330 @@ def zig_float_dec(f: float) -> str:
 # ---- `async_thread.moduleUsesAsync` (k = 0) / `moduleUsesMulticorePool` (k = 1): iki AYRI tam geçiş (kısa devreleri farklı; Zig'deki gibi tek yürüyüşte birleştirilmez) ----
 # Farklar (Zig'in aynısı): k = 0'da `async def`/`await`/`spawn`/`Channel[...]`/her stdlib intrinsic'i doğrudan doğru; k = 1'de yalnız `serve_multicore*`/`pool_run`
 # intrinsic'leri doğru, `await`/`spawn` işlenenine iner, `async def` bayrağına bakılmaz.
-# ---- Tur J: `nox.http.serve(port, handle[, max_conn])` (statik handler; `http_intrinsics.genHttpServe` + `genHttpServeWrapper`) ----
-def is_plain_http_serve(cg: Cg, callee: int) -> bool:
+# ---- `nox.http.serve*` ailesi (`http_intrinsics.zig`: `genHttpServe`, `genHttpServeFd`, `genHttpServeGeneric`, `genHttpServeFdGeneric`, `genHttpServeMulticore(Generic)`) ----
+# Tur J statik `serve`/`serve_tls`/`serve_multicore` ile başladı; 7.4c: kapanış handler'ı (`HandlerCtx`), `serve_fd*`, `serve_ws*` (WS sarmalayıcısı), `serve_multicore_tls/ws/ws_tls`.
+# `matchIntrinsicKind`in `http` modülü: intrinsic adı (`serve`, `serve_fd_ws`, ...), değilse "".
+def http_intrinsic_name(cg: Cg, callee: int) -> str:
     a: Ast = cg.a
-    if nox_attr_intrinsic(cg, callee) != 0:
-        return False
+    if nox_attr_intrinsic(cg, callee) < 0:
+        return ""
     at1: int = a.n[callee + 1]
     at2: int = a.n[a.n[at1 + {{O:Attribute.obj}}] + 1]
-    an: str = ast_name(cg, at1, {{O:Attribute.attr}})
-    return ast_name(cg, at2, {{O:Attribute.attr}}) == "http" and (an == "serve" or an == "serve_tls")
+    if ast_name(cg, at2, {{O:Attribute.attr}}) != "http":
+        return ""
+    return ast_name(cg, at1, {{O:Attribute.attr}})
 
-def is_plain_http_multicore(cg: Cg, callee: int) -> bool:
-    a: Ast = cg.a
-    if nox_attr_intrinsic(cg, callee) != 1:
-        return False
-    at1: int = a.n[callee + 1]
-    at2: int = a.n[a.n[at1 + {{O:Attribute.obj}}] + 1]
-    return ast_name(cg, at2, {{O:Attribute.attr}}) == "http" and ast_name(cg, at1, {{O:Attribute.attr}}) == "serve_multicore"
-
-# `genHttpServeMulticore` (M:N yolu: `nox_pool_serve`; statik handler, fabrika modu kapsam dışı).
-def gen_http_multicore(cg: Cg, c: int) -> Val:
-    a: Ast = cg.a
+def gen_http_intrinsic(cg: Cg, c: int, nm: str) -> Val:
     if not cg.spawn_ok or cg.in_clone:
         raise unsup(cg, "http:counter")
-    args: int = call_args_plain(cg, c)
-    if pky(args) != 3 and pky(args) != 4:
-        raise unsup(cg, "http:arity")
-    pe: int = stmt_at(a, args, 0)
-    pv0: Val = gen_expr(cg, pe)
-    ll_esc(cg, pv0)
-    pv: Val = convert(cg, pv0, QT_L)
-    release_if_temporary(cg, pe, pv0)
-    he: int = stmt_at(a, args, 1)
-    if a.n[he] != {{T:Expr.identifier}}:
-        raise unsup(cg, "http:handler")
-    hn: str = ast_name(cg, he, 1)
+    tls: bool = nm.endswith("_tls")
+    ws: bool = nm.endswith("_ws") or nm.endswith("_ws_tls")
+    if nm.startswith("serve_multicore"):
+        return gen_http_multicore(cg, c, tls, ws)
+    if nm == "serve":
+        return gen_http_serve_plain(cg, c)
+    if nm == "serve_fd":
+        return gen_http_serve_fd_plain(cg, c)
+    if nm.startswith("serve_fd"):
+        return gen_http_serve_generic(cg, c, True, tls, ws)
+    return gen_http_serve_generic(cg, c, False, tls, ws)
+
+# `genExpr` + `checkNoLowlevelEscape` + `convert(.l)` + `releaseIfTemporary` (çağrı sitelerinin ortak argüman kalıbı).
+def http_arg_l(cg: Cg, e: int) -> str:
+    v0: Val = gen_expr(cg, e)
+    ll_esc(cg, v0)
+    v: Val = convert(cg, v0, QT_L)
+    release_if_temporary(cg, e, v0)
+    return v.text
+
+# `staticHandlerName`: yerel değişkenle gölgelenmeyen üst düzey işlev adı mı.
+def http_static_handler(cg: Cg, e: int) -> bool:
+    if cg.a.n[e] != {{T:Expr.identifier}}:
+        return False
+    n: str = ast_name(cg, e, 1)
+    return lv_find(cg, n) < 0 and rc_get(cg.fn_fd, str_sym(cg, n)) >= 0
+
+def http_push_wrapper(cg: Cg, hfn: str, rqc: str, rsc: str, used: int, cm: bool) -> str:
+    wn: str = "http_serve_wrap_" + str(cg.hs_n)
+    cg.hsw_n.append(cg.hs_n)
+    cg.hsw_fn.append(hfn)
+    cg.hsw_req.append(rqc)
+    cg.hsw_resp.append(rsc)
+    cg.hsw_used.append(used)
+    cg.hsw_cm.append(cm)
+    cg.hs_n = cg.hs_n + 1
+    cg.defined.append(wn)
+    return wn
+
+# `ws_handle` (üst düzey işlev adı, tek sınıf parametresi) için `http_serve_ws_wrap_<n>` kaydı; "" = WS yok.
+def http_push_ws(cg: Cg, we: int, hctx: bool) -> str:
+    if we < 0:
+        return ""
+    a: Ast = cg.a
+    if a.n[we] != {{T:Expr.identifier}}:
+        raise unsup(cg, "http:ws-handler")
+    wn0: str = ast_name(cg, we, 1)
+    wfd: int = rc_get(cg.fn_fd, str_sym(cg, wn0))
+    if wfd < 0:
+        raise unsup(cg, "http:ws-handler")
+    wps: int = sl_at(a, wfd, {{O:FuncDef.params}})
+    if pky(wps) != 1:
+        raise unsup(cg, "http:ws-handler")
+    ct: TI = resolve_type(cg, a.n[stmt_at(a, wps, 0) + {{O:Param.type_expr}}])
+    if ct.heap != HK_CLASS or ct.cls == "":
+        raise unsup(cg, "http:ws-handler")
+    name: str = "http_serve_ws_wrap_" + str(cg.ws_n)
+    cg.hws_n.append(cg.ws_n)
+    cg.hws_fn.append(user_fn_name(cg, wn0))
+    cg.hws_conn.append(ct.cls)
+    cg.hws_hctx.append(hctx)
+    cg.ws_n = cg.ws_n + 1
+    cg.defined.append(name)
+    return name
+
+# `registerHttpHandlers` (+ `registerHttpHandlersExpr`in statik yolu). Dönüş: [sarmalayıcı, ws sarmalayıcı, başlık bayrağı "1"/"0", fabrika işlevi].
+def http_register_static(cg: Cg, hn: str, we: int) -> list[str]:
+    a: Ast = cg.a
     hfd: int = rc_get(cg.fn_fd, str_sym(cg, hn))
     if hfd < 0:
         raise unsup(cg, "http:handler")
     hps: int = sl_at(a, hfd, {{O:FuncDef.params}})
     rst: TI = resolve_type(cg, a.n[hfd + {{O:FuncDef.return_type}}])
-    # Fabrika modu: 0 parametreli, closure döndüren `handle` — her işçi kendi closure'ını üretir (`HandlerCtx`).
-    fac: bool = pky(hps) == 0 and rst.heap == HK_CLOSURE
-    rqc: str = "nox_http_HttpRequest"
-    rsc: str = "nox_http_HttpResponse"
-    if not fac:
-        if pky(hps) != 1:
-            raise unsup(cg, "http:handler-sig")
-        rqt: TI = resolve_type(cg, a.n[stmt_at(a, hps, 0) + {{O:Param.type_expr}}])
-        if rqt.heap != HK_CLASS or rqt.cls == "" or rst.heap != HK_CLASS or rst.cls == "":
-            raise unsup(cg, "http:handler-sig")
-        rqc = rqt.cls
-        rsc = rst.cls
-    te: int = stmt_at(a, args, 2)
-    tv0: Val = gen_expr(cg, te)
-    ll_esc(cg, tv0)
-    tv: Val = convert(cg, tv0, QT_L)
-    release_if_temporary(cg, te, tv0)
+    if pky(hps) == 0 and rst.heap == HK_CLOSURE:
+        # Fabrika modu: her işçi kendi `RuntimeState`inde fabrikayı çağırır (`emitFactoryCtx`).
+        fw: str = http_push_wrapper(cg, "", "nox_http_HttpRequest", "nox_http_HttpResponse", 31, True)
+        return [fw, http_push_ws(cg, we, True), "1", user_fn_name(cg, hn)]
+    if pky(hps) != 1:
+        raise unsup(cg, "http:handler-sig")
+    rqt: TI = resolve_type(cg, a.n[stmt_at(a, hps, 0) + {{O:Param.type_expr}}])
+    if rqt.heap != HK_CLASS or rqt.cls == "" or rst.heap != HK_CLASS or rst.cls == "":
+        raise unsup(cg, "http:handler-sig")
+    used: int = compute_used_req(cg, hfd)
+    wn: str = http_push_wrapper(cg, user_fn_name(cg, hn), rqt.cls, rst.cls, used, False)
+    hdr: str = "0"
+    if (used & 8) != 0:
+        hdr = "1"
+    return [wn, http_push_ws(cg, we, False), hdr, ""]
+
+# `registerHttpHandlersExpr`: statik ad değilse kapanış değeri `nox_http_handler_ctx_new` ile bir `HandlerCtx`e paketlenir.
+# Dönüş: [sarmalayıcı, ws sarmalayıcı, başlık bayrağı, ctx metni, refcounted "1"/"0"].
+def http_register_expr(cg: Cg, he: int, we: int) -> list[str]:
+    if http_static_handler(cg, he):
+        h: list[str] = http_register_static(cg, ast_name(cg, he, 1), we)
+        if h[3] != "":
+            # Zig `registerHttpHandlersExpr` fabrika işaretini taşımaz (yalnız çok-çekirdekli yol kullanır); serve/serve_fd'de checker reddeder.
+            raise unsup(cg, "http:factory")
+        return [h[0], h[1], h[2], "%rt", "0"]
+    cv: Val = gen_expr(cg, he)
+    if cv.heap != HK_CLOSURE:
+        raise unsup(cg, "http:handler")
+    ctx: str = new_temp(cg)
+    call(cg, ctx, QT_L, "$nox_http_handler_ctx_new", [QT_L, QT_L], ["%rt", cv.text])
+    release_if_temporary(cg, he, cv)
+    wn: str = http_push_wrapper(cg, "", "nox_http_HttpRequest", "nox_http_HttpResponse", 31, True)
+    return [wn, http_push_ws(cg, we, True), "1", ctx, "1"]
+
+# `emitServeAndCloseCtx`: `nox_http_serve(_ws)_raw` + `nox_http_server_close` (+ refcounted ise `HandlerCtx`in çağıran payı bırakılır).
+def emit_serve_close_ctx(cg: Cg, srv: str, wrap: str, mct: str, wsw: str, hdr: bool, sb: str, ctx: str, refc: bool) -> None:
+    fl: int = 0
+    if hdr:
+        fl = 1
+    if refc:
+        fl = fl | 2
+    if wsw != "":
+        call(cg, "", QT_NONE, "$nox_http_serve_ws_raw", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", srv, "$" + wrap, ctx, "$" + wsw, mct, str(fl), sb])
+    else:
+        call(cg, "", QT_NONE, "$nox_http_serve_raw", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", srv, "$" + wrap, ctx, mct, str(fl), sb])
+    call(cg, "", QT_NONE, "$nox_http_server_close", [QT_L, QT_L], ["%rt", srv])
+    if refc:
+        call(cg, "", QT_NONE, "$nox_http_handler_ctx_release", [QT_L], [ctx])
+
+# `emitFdServeTailCtx` (TLS'siz): `nox_http_server_from_fd` + `emitServeAndCloseCtx`.
+def emit_fd_serve_tail(cg: Cg, fdt: str, h: list[str], mct: str) -> None:
+    srv: str = new_temp(cg)
+    call(cg, srv, QT_L, "$nox_http_server_from_fd", [QT_L, QT_L], ["%rt", fdt])
+    emit_serve_close_ctx(cg, srv, h[0], mct, h[1], h[2] == "1", "0", h[3], h[4] == "1")
+
+# `genHttpServe`: kapanış yolunda kayıt (kapanış ifadesi) `max_connections`tan ve soketten ÖNCE; statik yolda sonra.
+def gen_http_serve_plain(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 2 and pky(args) != 3:
+        raise unsup(cg, "http:arity")
+    pt: str = http_arg_l(cg, stmt_at(a, args, 0))
+    he: int = stmt_at(a, args, 1)
+    if not http_static_handler(cg, he):
+        h: list[str] = http_register_expr(cg, he, -1)
+        mc: str = "0"
+        if pky(args) == 3:
+            mc = http_arg_l(cg, stmt_at(a, args, 2))
+        srv: str = new_temp(cg)
+        call(cg, srv, QT_L, "$nox_http_server_listen", [QT_L, QT_L], ["%rt", pt])
+        emit_serve_close_ctx(cg, srv, h[0], mc, h[1], h[2] == "1", "0", h[3], h[4] == "1")
+        return val_s("0", QT_NONE)
+    http_static_sig(cg, he)
+    mc2: str = "0"
+    if pky(args) == 3:
+        mc2 = http_arg_l(cg, stmt_at(a, args, 2))
+    srv2: str = new_temp(cg)
+    call(cg, srv2, QT_L, "$nox_http_server_listen", [QT_L, QT_L], ["%rt", pt])
+    hs: list[str] = http_register_static(cg, ast_name(cg, he, 1), -1)
+    emit_serve_close_ctx(cg, srv2, hs[0], mc2, "", hs[2] == "1", "0", "%rt", False)
+    return val_s("0", QT_NONE)
+
+# `genHttpServe`/`genHttpServeFd`in statik yol imza denetimi (kod üretmez; fabrika imzası burada desteklenmez).
+def http_static_sig(cg: Cg, he: int) -> None:
+    a: Ast = cg.a
+    hfd: int = rc_get(cg.fn_fd, str_sym(cg, ast_name(cg, he, 1)))
+    hps: int = sl_at(a, hfd, {{O:FuncDef.params}})
+    if pky(hps) != 1:
+        raise unsup(cg, "http:handler-sig")
+    rqt: TI = resolve_type(cg, a.n[stmt_at(a, hps, 0) + {{O:Param.type_expr}}])
+    rst: TI = resolve_type(cg, a.n[hfd + {{O:FuncDef.return_type}}])
+    if rqt.heap != HK_CLASS or rqt.cls == "" or rst.heap != HK_CLASS or rst.cls == "":
+        raise unsup(cg, "http:handler-sig")
+
+# `genHttpServeFd`: `genHttpServe` ile aynı sıra, soket yerine `nox_http_server_from_fd`.
+def gen_http_serve_fd_plain(cg: Cg, c: int) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if pky(args) != 2 and pky(args) != 3:
+        raise unsup(cg, "http:arity")
+    fdt: str = http_arg_l(cg, stmt_at(a, args, 0))
+    he: int = stmt_at(a, args, 1)
+    if not http_static_handler(cg, he):
+        h: list[str] = http_register_expr(cg, he, -1)
+        mc: str = "0"
+        if pky(args) == 3:
+            mc = http_arg_l(cg, stmt_at(a, args, 2))
+        emit_fd_serve_tail(cg, fdt, h, mc)
+        return val_s("0", QT_NONE)
+    http_static_sig(cg, he)
+    mc2: str = "0"
+    if pky(args) == 3:
+        mc2 = http_arg_l(cg, stmt_at(a, args, 2))
+    hs: list[str] = http_register_static(cg, ast_name(cg, he, 1), -1)
+    emit_fd_serve_tail(cg, fdt, [hs[0], "", hs[2], "%rt", "0"], mc2)
+    return val_s("0", QT_NONE)
+
+# `genHttpServeGeneric` (`serve_tls`/`serve_ws`/`serve_ws_tls`) ve `genHttpServeFdGeneric` (`serve_fd_tls`/`serve_fd_ws`/`serve_fd_ws_tls`).
+# Argümanlar: [port|fd, handle, (ws_handle), (cert, key), (max_connections)].
+def gen_http_serve_generic(cg: Cg, c: int, fd: bool, tls: bool, ws: bool) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    idx: int = 0
+    first: str = http_arg_l(cg, stmt_at(a, args, idx))
+    idx = idx + 1
+    he: int = stmt_at(a, args, idx)
+    idx = idx + 1
+    we: int = -1
+    if ws:
+        we = stmt_at(a, args, idx)
+        if a.n[we] != {{T:Expr.identifier}}:
+            raise unsup(cg, "http:ws-handler")
+        idx = idx + 1
+    ct: str = ""
+    kt: str = ""
+    if tls:
+        ct = http_arg_l(cg, stmt_at(a, args, idx))
+        kt = http_arg_l(cg, stmt_at(a, args, idx + 1))
+        idx = idx + 2
+    mc: str = "0"
+    if pky(args) > idx:
+        mc = http_arg_l(cg, stmt_at(a, args, idx))
+    if fd:
+        h: list[str] = http_register_expr(cg, he, we)
+        if tls:
+            srv: str = new_temp(cg)
+            call(cg, srv, QT_L, "$nox_http_server_from_fd_tls_owned", [QT_L, QT_L, QT_L, QT_L], ["%rt", first, ct, kt])
+            emit_serve_close_ctx(cg, srv, h[0], mc, h[1], h[2] == "1", "0", h[3], h[4] == "1")
+        else:
+            emit_fd_serve_tail(cg, first, h, mc)
+        return val_s("0", QT_NONE)
+    srv2: str = new_temp(cg)
+    if tls:
+        call(cg, srv2, QT_L, "$nox_http_server_listen_tls", [QT_L, QT_L, QT_L, QT_L], ["%rt", first, ct, kt])
+    else:
+        call(cg, srv2, QT_L, "$nox_http_server_listen", [QT_L, QT_L], ["%rt", first])
+    h2: list[str] = http_register_expr(cg, he, we)
+    emit_serve_close_ctx(cg, srv2, h2[0], mc, h2[1], h2[2] == "1", "0", h2[3], h2[4] == "1")
+    return val_s("0", QT_NONE)
+
+# `genHttpServeMulticore` / `genHttpServeMulticoreGeneric` (statik ya da fabrika handler'ı). Argümanlar: [port, handle, num_threads, (ws_handle),
+# (cert, key), (max_connections: tamsayı sabiti)]. TLS: `SSL_CTX*` bir kez kurulur ve `{port, tls_ctx}` (ya da sınırlı yük) işçilere geçer.
+def gen_http_multicore(cg: Cg, c: int, tls: bool, ws: bool) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    if not tls and not ws and pky(args) != 3 and pky(args) != 4:
+        raise unsup(cg, "http:arity")
+    pv: str = http_arg_l(cg, stmt_at(a, args, 0))
+    he: int = stmt_at(a, args, 1)
+    if a.n[he] != {{T:Expr.identifier}}:
+        raise unsup(cg, "http:handler")
+    hn: str = ast_name(cg, he, 1)
+    if rc_get(cg.fn_fd, str_sym(cg, hn)) < 0:
+        raise unsup(cg, "http:handler")
+    tv: str = http_arg_l(cg, stmt_at(a, args, 2))
+    idx: int = 3
+    we: int = -1
+    if ws:
+        we = stmt_at(a, args, idx)
+        if a.n[we] != {{T:Expr.identifier}}:
+            raise unsup(cg, "http:ws-handler")
+        idx = idx + 1
+    ct: str = ""
+    kt: str = ""
+    if tls:
+        ct = http_arg_l(cg, stmt_at(a, args, idx))
+        kt = http_arg_l(cg, stmt_at(a, args, idx + 1))
+        idx = idx + 2
     mct: str = "0"
     bnd: bool = False
-    if pky(args) == 4:
-        me: int = stmt_at(a, args, 3)
+    if pky(args) > idx:
+        me: int = stmt_at(a, args, idx)
         if a.n[me] != {{T:Expr.int_lit}}:
             raise unsup(cg, "http:max-conn")
         mct = str(a.n[me + 1])
         bnd = a.n[me + 1] > 0
+    tctx: str = ""
+    if tls:
+        tctx = new_temp(cg)
+        call(cg, tctx, QT_L, "$nox_http_build_tls_ctx", [QT_L, QT_L], [ct, kt])
     budget: str = "0"
-    payload: str = pv.text
+    payload: str = pv
     if bnd:
         budget = new_temp(cg)
-        call(cg, budget, QT_L, "$nox_http_make_shared_budget", [QT_L, QT_L, QT_L], ["%rt", mct, tv.text])
+        call(cg, budget, QT_L, "$nox_http_make_shared_budget", [QT_L, QT_L, QT_L], ["%rt", mct, tv])
         payload = new_temp(cg)
-        call(cg, payload, QT_L, "$nox_http_make_bounded_payload", [QT_L, QT_L, QT_L, QT_L], ["%rt", pv.text, "0", budget])
-    used: int = 31
-    ffn: str = ""
-    if fac:
-        ffn = user_fn_name(cg, hn)
-    else:
-        used = compute_used_req(cg, hfd)
-    wn: str = "http_serve_wrap_" + str(cg.hs_n)
-    cg.hsw_n.append(cg.hs_n)
-    if fac:
-        cg.hsw_fn.append("")
-    else:
-        cg.hsw_fn.append(user_fn_name(cg, hn))
-    cg.hsw_req.append(rqc)
-    cg.hsw_resp.append(rsc)
-    cg.hsw_used.append(used)
-    cg.hsw_cm.append(fac)
-    cg.hs_n = cg.hs_n + 1
-    cg.defined.append(wn)
+        bctx: str = "0"
+        if tls:
+            bctx = tctx
+        call(cg, payload, QT_L, "$nox_http_make_bounded_payload", [QT_L, QT_L, QT_L, QT_L], ["%rt", pv, bctx, budget])
+    elif tls:
+        payload = new_temp(cg)
+        call(cg, payload, QT_L, "$nox_http_make_port_tls_payload", [QT_L, QT_L, QT_L], ["%rt", pv, tctx])
+    h: list[str] = http_register_static(cg, hn, we)
     mw: str = "http_serve_mc_worker_" + str(cg.mc_n)
     cg.mcw_n.append(cg.mc_n)
-    cg.mcw_wrap.append(wn)
+    cg.mcw_wrap.append(h[0])
     cg.mcw_max.append(mct)
-    cg.mcw_hdr.append((used & 8) != 0)
+    cg.mcw_hdr.append(h[2] == "1")
     cg.mcw_bnd.append(bnd)
-    cg.mcw_ff.append(ffn)
+    cg.mcw_ff.append(h[3])
+    cg.mcw_tls.append(tls)
+    cg.mcw_ws.append(h[1])
     cg.mc_n = cg.mc_n + 1
     cg.defined.append(mw)
     if mn(cg):
         rc: str = new_temp(cg)
-        call(cg, rc, QT_W, "$nox_pool_serve", [QT_L, QT_L, QT_L, QT_L], ["%rt", tv.text, "$" + mw, payload])
+        call(cg, rc, QT_W, "$nox_pool_serve", [QT_L, QT_L, QT_L, QT_L], ["%rt", tv, "$" + mw, payload])
         if bnd:
             call(cg, "", QT_NONE, "$nox_http_free_bounded_payload", [QT_L, QT_L], ["%rt", payload])
             call(cg, "", QT_NONE, "$nox_http_free_shared_budget", [QT_L, QT_L], ["%rt", budget])
         return val_s("0", QT_NONE)
     # M:N dışı (Faz HH.8): `num_threads - 1` OS iş parçacığı (`nox_thread_spawn`), çağıranın kendi payı, sonra hepsine join.
     hb: str = new_temp(cg)
-    op2imm(cg, hb, QT_L, "mul", tv.text, 8)
+    op2imm(cg, hb, QT_L, "mul", tv, 8)
     harr: str = new_temp(cg)
     call(cg, harr, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", hb])
     isl: str = new_temp(cg)
@@ -12994,7 +13232,7 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
     cur: str = new_temp(cg)
     load_l(cg, cur, isl)
     cmp: str = new_temp(cg)
-    op2(cg, cmp, QT_W, "csltl", cur, tv.text)
+    op2(cg, cmp, QT_W, "csltl", cur, tv)
     jnz(cg, cmp, bl, el)
     label(cg, bl)
     hp: str = new_temp(cg)
@@ -13011,10 +13249,8 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
     store_l(cg, nx, isl)
     jmp(cg, cl)
     label(cg, el)
-    # `emitListenServeTailFactory` (fabrikasız, TLS/WS yok): kendi soketi + `emitServeAndClose`.
-    srv: str = new_temp(cg)
-    call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker", [QT_L, QT_L], ["%rt", pv.text])
-    emit_serve_close_ff(cg, srv, wn, mct, (used & 8) != 0, budget, ffn)
+    # `emitListenServeTailFactory`: çağıranın kendi `SO_REUSEPORT` soketi + `emitServeAndCloseCtx`.
+    emit_listen_serve_tail(cg, pv, h[0], mct, tctx, h[1], h[2] == "1", budget, h[3])
     jsl: str = new_temp(cg)
     alloc(cg, jsl, 8, 8)
     store_imm_l(cg, 1, jsl)
@@ -13026,7 +13262,7 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
     jc: str = new_temp(cg)
     load_l(cg, jc, jsl)
     jcm: str = new_temp(cg)
-    op2(cg, jcm, QT_W, "csltl", jc, tv.text)
+    op2(cg, jcm, QT_W, "csltl", jc, tv)
     jnz(cg, jcm, jbl, jel)
     label(cg, jbl)
     jo: str = new_temp(cg)
@@ -13048,9 +13284,11 @@ def gen_http_multicore(cg: Cg, c: int) -> Val:
     if bnd:
         call(cg, "", QT_NONE, "$nox_http_free_bounded_payload", [QT_L, QT_L], ["%rt", payload])
         call(cg, "", QT_NONE, "$nox_http_free_shared_budget", [QT_L, QT_L], ["%rt", budget])
+    if tls:
+        call(cg, "", QT_NONE, "$nox_tls_ctx_free", [QT_L], [tctx])
     return val_s("0", QT_NONE)
 
-# `genHttpServeMulticoreWorker` (TLS/WS/fabrika yok): işçi kendi `SO_REUSEPORT` soketini açar, `emitServeAndClose`.
+# `genHttpServeMulticoreWorker`: işçi kendi `SO_REUSEPORT` soketini açar; yük çıplak `port`, `PortTlsPayload*` ya da `MulticoreBoundedPayload*`.
 def gen_http_mc_workers(cg: Cg) -> None:
     while len(cg.mcw_n) > 0:
         best: int = 0
@@ -13062,13 +13300,17 @@ def gen_http_mc_workers(cg: Cg) -> None:
         mct: str = cg.mcw_max[best]
         hdr: bool = cg.mcw_hdr[best]
         bnd: bool = cg.mcw_bnd[best]
+        ffn: str = cg.mcw_ff[best]
+        tls: bool = cg.mcw_tls[best]
+        wsw: str = cg.mcw_ws[best]
         cg.mcw_n.pop(best)
         cg.mcw_wrap.pop(best)
         cg.mcw_max.pop(best)
         cg.mcw_hdr.pop(best)
         cg.mcw_bnd.pop(best)
-        ffn: str = cg.mcw_ff[best]
         cg.mcw_ff.pop(best)
+        cg.mcw_tls.pop(best)
+        cg.mcw_ws.pop(best)
         cg.tc = 0
         cg.lc = 0
         cg.ret_qt = QT_L
@@ -13081,8 +13323,9 @@ def gen_http_mc_workers(cg: Cg) -> None:
         pa: str = new_temp(cg)
         op2imm(cg, pa, QT_L, "add", "%argp", 8)
         port: str = ""
+        tctx: str = ""
         sb: str = "0"
-        if bnd:
+        if bnd or tls:
             pp: str = new_temp(cg)
             load_l(cg, pp, pa)
             pt: str = new_temp(cg)
@@ -13091,39 +13334,39 @@ def gen_http_mc_workers(cg: Cg) -> None:
             op2imm(cg, ca, QT_L, "add", pp, 8)
             ct: str = new_temp(cg)
             load_l(cg, ct, ca)
-            ba: str = new_temp(cg)
-            op2imm(cg, ba, QT_L, "add", pp, 16)
-            bt: str = new_temp(cg)
-            load_l(cg, bt, ba)
             port = pt
-            sb = bt
+            if tls:
+                tctx = ct
+            if bnd:
+                ba: str = new_temp(cg)
+                op2imm(cg, ba, QT_L, "add", pp, 16)
+                bt: str = new_temp(cg)
+                load_l(cg, bt, ba)
+                sb = bt
         else:
             pt2: str = new_temp(cg)
             load_l(cg, pt2, pa)
             port = pt2
-        srv: str = new_temp(cg)
-        call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker", [QT_L, QT_L], ["%rt", port])
-        emit_serve_close_ff(cg, srv, wrap, mct, hdr, sb, ffn)
+        emit_listen_serve_tail(cg, port, wrap, mct, tctx, wsw, hdr, sb, ffn)
         ret(cg, True, "0")
         func_end(cg)
 
-# `emitListenServeTailFactory`in soket sonrası kuyruğu: fabrika varsa `emitFactoryCtx` + `emitServeAndCloseCtx(refcounted)`, yoksa `emitServeAndClose`.
-def emit_serve_close_ff(cg: Cg, srv: str, wrap: str, mct: str, hdr: bool, sb: str, ffn: str) -> None:
-    ctx: str = "%rt"
-    fl: int = 0
-    if hdr:
-        fl = 1
+# `emitListenServeTailFactory`: `nox_http_server_listen_multicore_worker(_tls)`; fabrika varsa `emitFactoryCtx` + `emitServeAndCloseCtx(refcounted)`.
+def emit_listen_serve_tail(cg: Cg, port: str, wrap: str, mct: str, tctx: str, wsw: str, hdr: bool, sb: str, ffn: str) -> None:
+    srv: str = new_temp(cg)
+    if tctx != "":
+        call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker_tls", [QT_L, QT_L, QT_L], ["%rt", port, tctx])
+    else:
+        call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker", [QT_L, QT_L], ["%rt", port])
     if ffn != "":
         clo: str = new_temp(cg)
         call(cg, clo, QT_L, "$" + ffn, [QT_L], ["%rt"])
-        ctx = new_temp(cg)
+        ctx: str = new_temp(cg)
         call(cg, ctx, QT_L, "$nox_http_handler_ctx_new", [QT_L, QT_L], ["%rt", clo])
         release_value_if_set(cg, clo, TI(QT_L, HK_CLOSURE))
-        fl = fl | 2
-    call(cg, "", QT_NONE, "$nox_http_serve_raw", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", srv, "$" + wrap, ctx, mct, str(fl), sb])
-    call(cg, "", QT_NONE, "$nox_http_server_close", [QT_L, QT_L], ["%rt", srv])
-    if ffn != "":
-        call(cg, "", QT_NONE, "$nox_http_handler_ctx_release", [QT_L], [ctx])
+        emit_serve_close_ctx(cg, srv, wrap, mct, wsw, hdr, sb, ctx, True)
+        return
+    emit_serve_close_ctx(cg, srv, wrap, mct, wsw, hdr, sb, "%rt", False)
 
 REQ_FIELD_BITS: list[str] = ["method", "target", "body", "headers", "peer_addr"]
 
@@ -13270,83 +13513,6 @@ def compute_used_req(cg: Cg, fd: int) -> int:
     req_stmts(cg, sl_at(cg.a, fd, {{O:FuncDef.body}}), ast_name(cg, stmt_at(cg.a, ps, 0), {{O:Param.name}}), used)
     return used[0]
 
-def gen_http_serve(cg: Cg, c: int, tls: bool) -> Val:
-    a: Ast = cg.a
-    if not cg.spawn_ok or cg.in_clone:
-        raise unsup(cg, "http:counter")
-    args: int = call_args_plain(cg, c)
-    if tls:
-        if pky(args) != 4 and pky(args) != 5:
-            raise unsup(cg, "http:arity")
-    elif pky(args) != 2 and pky(args) != 3:
-        raise unsup(cg, "http:arity")
-    pe: int = stmt_at(a, args, 0)
-    pv0: Val = gen_expr(cg, pe)
-    ll_esc(cg, pv0)
-    pv: Val = convert(cg, pv0, QT_L)
-    release_if_temporary(cg, pe, pv0)
-    he: int = stmt_at(a, args, 1)
-    if a.n[he] != {{T:Expr.identifier}} or lv_find(cg, ast_name(cg, he, 1)) >= 0:
-        raise unsup(cg, "http:closure-handler")
-    hn: str = ast_name(cg, he, 1)
-    hfd: int = rc_get(cg.fn_fd, str_sym(cg, hn))
-    if hfd < 0:
-        raise unsup(cg, "http:handler")
-    hps: int = sl_at(a, hfd, {{O:FuncDef.params}})
-    if pky(hps) != 1:
-        raise unsup(cg, "http:handler-sig")
-    rqt: TI = resolve_type(cg, a.n[stmt_at(a, hps, 0) + {{O:Param.type_expr}}])
-    rst: TI = resolve_type(cg, a.n[hfd + {{O:FuncDef.return_type}}])
-    if rqt.heap != HK_CLASS or rqt.cls == "" or rst.heap != HK_CLASS or rst.cls == "":
-        raise unsup(cg, "http:handler-sig")
-    mi: int = 2
-    ctxt: str = ""
-    ktxt: str = ""
-    if tls:
-        # `genHttpServeGeneric(tls)`: sertifika/anahtar yolları handler'dan sonra.
-        ce_: int = stmt_at(a, args, 2)
-        cv0: Val = gen_expr(cg, ce_)
-        ll_esc(cg, cv0)
-        cv1: Val = convert(cg, cv0, QT_L)
-        release_if_temporary(cg, ce_, cv0)
-        ctxt = cv1.text
-        ke_: int = stmt_at(a, args, 3)
-        kv0: Val = gen_expr(cg, ke_)
-        ll_esc(cg, kv0)
-        kv1: Val = convert(cg, kv0, QT_L)
-        release_if_temporary(cg, ke_, kv0)
-        ktxt = kv1.text
-        mi = 4
-    mc: str = "0"
-    if pky(args) > mi:
-        me: int = stmt_at(a, args, mi)
-        mv0: Val = gen_expr(cg, me)
-        ll_esc(cg, mv0)
-        mv: Val = convert(cg, mv0, QT_L)
-        release_if_temporary(cg, me, mv0)
-        mc = mv.text
-    srv: str = new_temp(cg)
-    if tls:
-        call(cg, srv, QT_L, "$nox_http_server_listen_tls", [QT_L, QT_L, QT_L, QT_L], ["%rt", pv.text, ctxt, ktxt])
-    else:
-        call(cg, srv, QT_L, "$nox_http_server_listen", [QT_L, QT_L], ["%rt", pv.text])
-    used: int = compute_used_req(cg, hfd)
-    wn: str = "http_serve_wrap_" + str(cg.hs_n)
-    cg.hsw_n.append(cg.hs_n)
-    cg.hsw_fn.append(user_fn_name(cg, hn))
-    cg.hsw_req.append(rqt.cls)
-    cg.hsw_resp.append(rst.cls)
-    cg.hsw_used.append(used)
-    cg.hsw_cm.append(False)
-    cg.hs_n = cg.hs_n + 1
-    cg.defined.append(wn)
-    nh: str = "0"
-    if (used & 8) != 0:
-        nh = "1"
-    call(cg, "", QT_NONE, "$nox_http_serve_raw", [QT_L, QT_L, QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", srv, "$" + wn, "%rt", mc, nh, "0"])
-    call(cg, "", QT_NONE, "$nox_http_server_close", [QT_L, QT_L], ["%rt", srv])
-    return val_s("0", QT_NONE)
-
 # `genHttpServeWrapper` (statik handler): `(ctx, req) -> l` ham yanıt; istek örneği yalnız kullanılan alanlarla kurulur.
 def gen_http_serve_wrappers(cg: Cg) -> None:
     while len(cg.hsw_n) > 0:
@@ -13464,6 +13630,59 @@ def gen_http_serve_wrapper(cg: Cg, wn: str, hfn: str, rqc: str, rsc: str, used: 
     call(cg, raw, QT_L, "$nox_http_response_new", [QT_L, QT_L, QT_L, QT_L], ["%rt", fv[0], fv[1], fv[2]])
     release_value_if_set(cg, rs, class_ti(cg, rsc))
     ret(cg, True, raw)
+    func_end(cg)
+
+# `genHttpServeWsWrapper` (Zig kuyruğu sondan tüketir): `(ctx, conn)`; `conn_class`ın tek `handle` alanı ham `%conn` ile doldurulur,
+# kullanıcının `ws_handle`ı çağrılır, örnek bırakılır ve yakalanmamış istisna raporlanıp temizlenir (oturum kapanır, sunucu yaşar).
+def gen_http_ws_wrappers(cg: Cg) -> None:
+    while len(cg.hws_n) > 0:
+        best: int = 0
+        for j in range(len(cg.hws_n)):
+            if cg.hws_n[j] > cg.hws_n[best]:
+                best = j
+        num: int = cg.hws_n[best]
+        wfn: str = cg.hws_fn[best]
+        cc: str = cg.hws_conn[best]
+        hctx: bool = cg.hws_hctx[best]
+        cg.hws_n.pop(best)
+        cg.hws_fn.pop(best)
+        cg.hws_conn.pop(best)
+        cg.hws_hctx.pop(best)
+        s: Snap = snap(cg)
+        try:
+            gen_http_ws_wrapper(cg, "http_serve_ws_wrap_" + str(num), wfn, cc, hctx)
+        except CgUnsupported:
+            if cg.mode == 0:
+                raise unsup(cg, cg.cur_why)
+            restore(cg, s)
+            cg.why.append(cg.cur_why)
+
+def gen_http_ws_wrapper(cg: Cg, wn: str, wfn: str, cc: str, hctx: bool) -> None:
+    cg.tc = 0
+    cg.lc = 0
+    cg.ret_qt = QT_L
+    func_header_start(cg, QT_L, "$" + wn)
+    func_param(cg, QT_L, "%ctx", True)
+    func_param(cg, QT_L, "%conn", False)
+    func_header_end(cg)
+    if hctx:
+        load_l(cg, "%rt", "%ctx")
+    else:
+        op1(cg, "%rt", QT_L, "copy", "%ctx")
+    ci: int = ci_find(cg, cc)
+    if ci < 0:
+        raise unsup(cg, "http:ws-conn-class")
+    info: CI = cg.cis[ci]
+    vals: list[Val] = []
+    for k in range(len(info.f_name)):
+        if info.f_name[k] != "handle":
+            raise unsup(cg, "http:ws-conn-field")
+        vals.append(val_s("%conn", QT_L))
+    co: Val = construct_from_values(cg, cc, info, -1, vals, "", "")
+    call(cg, "", QT_NONE, "$" + wfn, [QT_L, QT_L], ["%rt", co.text])
+    release_value_if_set(cg, co.text, class_ti(cg, cc))
+    call(cg, "", QT_NONE, "$nox_server_handler_exception", [QT_L], ["%rt"])
+    ret(cg, True, "0")
     func_end(cg)
 
 def is_pool_run(cg: Cg, callee: int) -> bool:
@@ -13612,12 +13831,12 @@ def call_uses(cg: Cg, c: int, k: int) -> bool:
     if k == 5 and ik == 1:
         if is_pool_run(cg, callee):
             cg.pr_cnt = cg.pr_cnt + 1
-        elif is_plain_http_multicore(cg, callee):
+        else:
+            # `serve_multicore*`: bir `http_serve_wrap_<n>` + bir `http_serve_mc_worker_<n>` (+ `_ws` biçimlerinde bir `http_serve_ws_wrap_<n>`).
             cg.hs_cnt = cg.hs_cnt + 1
             cg.mc_cnt = cg.mc_cnt + 1
-        else:
-            # TLS/WS çok-çekirdek biçimleri: sayım kipinde muhafazakâr.
-            cg.sp_bad = True
+            if http_intrinsic_name(cg, callee).endswith("_ws") or http_intrinsic_name(cg, callee).endswith("_ws_tls"):
+                cg.ws_cnt = cg.ws_cnt + 1
     # M:N altında `nox.thread.start` `spawn_wrap_<n>` sayacını ilerletir (`genSpawnExpr`e devreder); diğer içseller (HTTP) sayım kipinde muhafazakâr.
     if k == 5 and ik == 0:
         if is_thread_start(cg, callee) and mn(cg):
@@ -13625,11 +13844,12 @@ def call_uses(cg: Cg, c: int, k: int) -> bool:
         elif is_thread_start(cg, callee):
             # M:N dışında `thread_wrapper_counter` ilerler (spawn sayacına dokunmaz).
             cg.th_cnt = cg.th_cnt + 1
-        elif is_plain_http_serve(cg, callee):
-            # Statik handler'lı `nox.http.serve` `http_serve_wrapper_counter`ı ilerletir (spawn sayacına dokunmaz).
-            cg.hs_cnt = cg.hs_cnt + 1
         else:
-            cg.sp_bad = True
+            # `nox.http.serve*` (statik ya da kapanış handler'ı): bir `http_serve_wrap_<n>` (+ `_ws` biçimlerinde bir `http_serve_ws_wrap_<n>`); spawn sayacına dokunmaz.
+            cg.hs_cnt = cg.hs_cnt + 1
+            hk: str = http_intrinsic_name(cg, callee)
+            if hk.endswith("_ws") or hk.endswith("_ws_tls"):
+                cg.ws_cnt = cg.ws_cnt + 1
     if expr_uses(cg, callee, k):
         return True
     return exprs_use(cg, sl_at(a, c, {{O:Call.args}}), k)
@@ -16387,8 +16607,9 @@ class Snap:
     hsw: int
     thw: int
     scl: int
+    hws: int
 
-    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int, thw: int, scl: int) -> None:
+    def __init__(self, out_n: int, sd: int, fd: int, decl: int, dfn: int, str_n: int, fmt_n: int, spw: int, prw: int, hsw: int, thw: int, scl: int, hws: int) -> None:
         self.out_n = out_n
         self.sd = sd
         self.fd = fd
@@ -16401,9 +16622,10 @@ class Snap:
         self.hsw = hsw
         self.thw = thw
         self.scl = scl
+        self.hws = hws
 
 def snap(cg: Cg) -> Snap:
-    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n), len(cg.thw_n), len(cg.sclo))
+    return Snap(len(cg.out), len(cg.sd_sym), len(cg.fd_sym), len(cg.decl_names), len(cg.defined), cg.str_n, cg.fmt_n, len(cg.spw_n), len(cg.prw_n), len(cg.hsw_n), len(cg.thw_n), len(cg.sclo), len(cg.hws_n))
 
 def restore(cg: Cg, s: Snap) -> None:
     if cg.hoist_active:
@@ -16448,14 +16670,20 @@ def restore(cg: Cg, s: Snap) -> None:
         cg.prw_tgt.pop()
     while len(cg.hsw_n) > s.hsw:
         cg.hsw_n.pop()
-    while len(cg.thw_n) > s.thw:
-        cg.thw_n.pop()
-        cg.thw_tgt.pop()
-        cg.thw_fd.pop()
         cg.hsw_fn.pop()
         cg.hsw_req.pop()
         cg.hsw_resp.pop()
         cg.hsw_used.pop()
+        cg.hsw_cm.pop()
+    while len(cg.hws_n) > s.hws:
+        cg.hws_n.pop()
+        cg.hws_fn.pop()
+        cg.hws_conn.pop()
+        cg.hws_hctx.pop()
+    while len(cg.thw_n) > s.thw:
+        cg.thw_n.pop()
+        cg.thw_tgt.pop()
+        cg.thw_fd.pop()
     cg.str_n = s.str_n
     cg.fmt_n = s.fmt_n
     cg.in_class_release = False
@@ -18157,6 +18385,7 @@ def sp_count_body(cg: Cg, fd: int) -> int:
     cg.sp_cnt = 0
     cg.pr_cnt = 0
     cg.hs_cnt = 0
+    cg.ws_cnt = 0
     cg.mc_cnt = 0
     cg.th_cnt = 0
     stmts_use(cg, sl_at(cg.a, fd, {{O:FuncDef.body}}), 5)
@@ -18176,11 +18405,13 @@ def sp_add_class(cg: Cg, cd: int, n: int) -> int:
         cg.spb_base.append(n)
         cg.prb_base.append(cg.prb_main)
         cg.hsb_base.append(cg.hsb_main)
+        cg.wsb_base.append(cg.wsb_main)
         cg.mcb_base.append(cg.mcb_main)
         cg.thb_base.append(cg.thb_main)
         n = n + sp_count_body(cg, md)
         cg.prb_main = cg.prb_main + cg.pr_cnt
         cg.hsb_main = cg.hsb_main + cg.hs_cnt
+        cg.wsb_main = cg.wsb_main + cg.ws_cnt
         cg.mcb_main = cg.mcb_main + cg.mc_cnt
         cg.thb_main = cg.thb_main + cg.th_cnt
     return n
@@ -18198,8 +18429,11 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     cg.prb_base = prv
     cg.prb_main = 0
     hsv: list[int] = []
+    wsv: list[int] = []
     cg.hsb_base = hsv
+    cg.wsb_base = wsv
     cg.hsb_main = 0
+    cg.wsb_main = 0
     mcv: list[int] = []
     cg.mcb_base = mcv
     thv: list[int] = []
@@ -18217,11 +18451,13 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     cg.spb_nmeth = len(cg.spb_node)
     cg.prb_init = cg.prb_main
     cg.hsb_init = cg.hsb_main
+    cg.wsb_init = cg.wsb_main
     cg.mcb_init = cg.mcb_main
     cg.thb_init = cg.thb_main
     cg.sp_cnt = 0
     cg.pr_cnt = 0
     cg.hs_cnt = 0
+    cg.ws_cnt = 0
     cg.mc_cnt = 0
     cg.th_cnt = 0
     if len(cg.mg_name) > 0:
@@ -18232,6 +18468,7 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
     n = n + cg.sp_cnt
     cg.prb_main = cg.prb_main + cg.pr_cnt
     cg.hsb_main = cg.hsb_main + cg.hs_cnt
+    cg.wsb_main = cg.wsb_main + cg.ws_cnt
     cg.mcb_main = cg.mcb_main + cg.mc_cnt
     cg.thb_main = cg.thb_main + cg.th_cnt
     for i in range(pky(body)):
@@ -18241,11 +18478,13 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
             cg.spb_base.append(n)
             cg.prb_base.append(cg.prb_main)
             cg.hsb_base.append(cg.hsb_main)
+            cg.wsb_base.append(cg.wsb_main)
             cg.mcb_base.append(cg.mcb_main)
             cg.thb_base.append(cg.thb_main)
             n = n + sp_count_body(cg, a.n[kn2 + 1])
             cg.prb_main = cg.prb_main + cg.pr_cnt
             cg.hsb_main = cg.hsb_main + cg.hs_cnt
+            cg.wsb_main = cg.wsb_main + cg.ws_cnt
             cg.mcb_main = cg.mcb_main + cg.mc_cnt
             cg.thb_main = cg.thb_main + cg.th_cnt
     for j in range(len(cg.ck.inst_fds)):
@@ -18253,11 +18492,13 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
         cg.spb_base.append(n)
         cg.prb_base.append(cg.prb_main)
         cg.hsb_base.append(cg.hsb_main)
+        cg.wsb_base.append(cg.wsb_main)
         cg.mcb_base.append(cg.mcb_main)
         cg.thb_base.append(cg.thb_main)
         n = n + sp_count_body(cg, cg.ck.inst_fds[j])
         cg.prb_main = cg.prb_main + cg.pr_cnt
         cg.hsb_main = cg.hsb_main + cg.hs_cnt
+        cg.wsb_main = cg.wsb_main + cg.ws_cnt
         cg.mcb_main = cg.mcb_main + cg.mc_cnt
         cg.thb_main = cg.thb_main + cg.th_cnt
     cg.spb_main = n
@@ -18534,7 +18775,9 @@ def gen_nox_init_globals(cg: Cg, body: int) -> None:
     main_pn: int = cg.pool_n
     cg.pool_n = cg.prb_init
     main_hn: int = cg.hs_n
+    main_wn: int = cg.ws_n
     cg.hs_n = cg.hsb_init
+    cg.ws_n = cg.wsb_init
     main_mn: int = cg.mc_n
     main_tn: int = cg.th_n
     cg.mc_n = cg.mcb_init
@@ -18553,6 +18796,7 @@ def gen_nox_init_globals(cg: Cg, body: int) -> None:
     cg.spawn_n = main_n
     cg.pool_n = main_pn
     cg.hs_n = main_hn
+    cg.ws_n = main_wn
     cg.mc_n = main_mn
     cg.th_n = main_tn
 
@@ -18721,6 +18965,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
                 cg.cur_rank = 2 * q + 2
                 cg.pool_n = cg.prb_base[q]
                 cg.hs_n = cg.hsb_base[q]
+                cg.ws_n = cg.wsb_base[q]
                 cg.mc_n = cg.mcb_base[q]
                 cg.th_n = cg.thb_base[q]
     body: int = sl_at(a, fd, {{O:FuncDef.body}})
@@ -19646,6 +19891,7 @@ def gen_functions_tail(cg: Cg, body: int) -> None:
     gen_bound_trampolines(cg)
     gen_spawn_wrappers(cg)
     gen_http_serve_wrappers(cg)
+    gen_http_ws_wrappers(cg)
     gen_thread_wrappers(cg)
     set_sec(cg, SEC_QUEUE + 1)
     gen_pool_wrappers(cg)
@@ -19971,6 +20217,7 @@ def plan_main(cg: Cg, body: int, flags: int) -> list[int]:
     cg.spawn_n = cg.spb_main
     cg.pool_n = cg.prb_main
     cg.hs_n = cg.hsb_main
+    cg.ws_n = cg.wsb_main
     cg.mc_n = cg.mcb_main
     cg.th_n = cg.thb_main
     if len(cg.mg_name) > 0:

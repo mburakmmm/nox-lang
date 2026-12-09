@@ -1,0 +1,99 @@
+import nox.random
+import nox.os
+import nox.thread
+
+TC_N: int = 20
+
+async def producer_tc(tc: ThreadChannel[int]) -> None:
+    i: int = 0
+    while i < TC_N:
+        await tc.send(i)
+        i = i + 1
+
+async def producer_ch(ch: Channel[int], n: int) -> None:
+    i: int = 0
+    while i < n:
+        await ch.send(i)
+        i = i + 1
+
+async def sum_list(xs: list[int]) -> int:
+    total: int = 0
+    i: int = 0
+    while i < len(xs):
+        total = total + xs[i]
+        i = i + 1
+    return total
+
+async def entry() -> None:
+    seed: int = int(nox.os.arg(1))
+    task_count: int = int(nox.os.arg(2))
+    nox.random.seed(seed)
+
+    kinds: list[int] = []
+    params: list[int] = []
+    i: int = 0
+    while i < task_count:
+        kinds.append(nox.random.randint(0, 2))
+        params.append(nox.random.randint(1, 50))
+        i = i + 1
+
+    completed: int = 0
+    j: int = 0
+    while j < task_count:
+        kind: int = kinds[j]
+        n: int = params[j]
+        if kind == 0:
+            tc: ThreadChannel[int] = ThreadChannel[int](2)
+            h: ThreadHandle[None] = nox.thread.start(producer_tc, tc)
+            total: int = 0
+            k: int = 0
+            while k < TC_N:
+                v: int = await tc.recv()
+                total = total + v
+                k = k + 1
+            await h.join()
+            expected: int = 0
+            ek: int = 0
+            while ek < TC_N:
+                expected = expected + ek
+                ek = ek + 1
+            if total == expected:
+                completed = completed + 1
+        elif kind == 1:
+            ch: Channel[int] = Channel[int](2)
+            p: Task[None] = spawn producer_ch(ch, n)
+            total2: int = 0
+            m: int = 0
+            while m < n:
+                v2: int = await ch.recv()
+                total2 = total2 + v2
+                m = m + 1
+            await p
+            expected2: int = 0
+            em: int = 0
+            while em < n:
+                expected2 = expected2 + em
+                em = em + 1
+            if total2 == expected2:
+                completed = completed + 1
+        else:
+            xs: list[int] = []
+            k2: int = 0
+            while k2 < n:
+                xs.append(k2)
+                k2 = k2 + 1
+            t: Task[int] = spawn sum_list(xs)
+            total3: int = await t
+            expected3: int = 0
+            ek3: int = 0
+            while ek3 < n:
+                expected3 = expected3 + ek3
+                ek3 = ek3 + 1
+            if total3 == expected3:
+                completed = completed + 1
+        j = j + 1
+
+    print("TORTURE2_OK " + str(seed) + " " + str(task_count) + " " + str(completed))
+
+nox.thread.pool_run(8, entry)
+

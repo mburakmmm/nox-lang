@@ -1,0 +1,761 @@
+# tests/cli/local_import_test.zig yerine (Aşama 7.4b-2b): proje-içi (nox.json) çok dosyalı içe aktarma, __all__ görünürlüğü, modül kapsamlı takma adlar; izole NOX_HOME.
+mkdir .noxhome
+env NOX_HOME=$T/.noxhome
+=== U.2: dogrudan proje-ici birinci-taraf import (import helpers)
+text nox.json {"name":"proj","entry":"main.nox"}
+file helpers.nox
+<<<
+def double(x: int) -> int:
+    return x * 2
+>>>
+file main.nox
+<<<
+import helpers
+
+print(helpers.double(21))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+42
+>>>
+
+=== U.2: ic ice proje-ici birinci-taraf import (import utils.mathy)
+text nox.json {"name":"proj","entry":"main.nox"}
+mkdir utils
+file utils/mathy.nox
+<<<
+def triple(x: int) -> int:
+    return x * 3
+>>>
+file main.nox
+<<<
+import utils.mathy
+
+print(utils.mathy.triple(7))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+21
+>>>
+
+=== P2.1: import edilen bir generic sinif [T](args) ile GERCEKTEN cozulur
+text nox.json {"name":"proj","entry":"main.nox"}
+file helpers.nox
+<<<
+class Box[T]:
+    value: T
+    def __init__(self: Box, value: T) -> None:
+        self.value = value
+    def get(self: Box) -> T:
+        return self.value
+>>>
+file main.nox
+<<<
+from helpers import Box
+
+print(Box[int](9).get())
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+9
+>>>
+
+=== bulundu: import edilen (generic OLMAYAN, PLAIN) bir sinif hem kurucu cagrisi hem de tip annotasyonu (var_decl VE fonksiyon parametresi) OLARAK calisir
+text nox.json {"name":"proj","entry":"main.nox"}
+file helpers.nox
+<<<
+class Widget:
+    x: int
+    def __init__(self: Widget, x: int) -> None:
+        self.x = x
+    def get(self: Widget) -> int:
+        return self.x
+>>>
+file main.nox
+<<<
+from helpers import Widget
+
+def take(w: Widget) -> int:
+    return w.get()
+
+w: Widget = Widget(9)
+print(take(w))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+9
+>>>
+
+=== U.2: gercekten var olmayan proje-ici modul acik hata mesajiyla basarisiz olur
+text nox.json {"name":"proj","entry":"main.nox"}
+file main.nox
+<<<
+import nonexistent_module
+
+print(nonexistent_module.foo(1))
+>>>
+run noxc build $T/main.nox
+exit 1
+stderr-has unknown alias
+
+=== task_32f43efe: from-import edilen bir fonksiyon ÇAĞRI DISINDA bir DEGER olarak (list icinde, dolayli cagriyla) calisir
+text nox.json {"name":"proj","entry":"main.nox"}
+file helpers.nox
+<<<
+def greet(name: str) -> str:
+    return "hello " + name
+>>>
+file main.nox
+<<<
+from helpers import greet
+
+fns: list[(str) -> str] = [greet]
+print(fns[0]("world"))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+hello world
+>>>
+
+=== U.2: nox.json olmadan (manifestsiz) proje-ici import ESKI davranisla basarisiz olur
+file helpers.nox
+<<<
+def double(x: int) -> int:
+    return x * 2
+>>>
+file main.nox
+<<<
+import helpers
+
+print(helpers.double(21))
+>>>
+run noxc build $T/main.nox
+exit 1
+stderr-has stdlib module not found
+
+=== bulundu: iki-katmanli YENIDEN VIHRAC zinciri (from a import X; from b import X) HEM b'nin KENDI ICINDE HEM main'de calisir
+text nox.json {"name":"proj","entry":"main.nox"}
+file a.nox
+<<<
+class Widget:
+    n: int
+    def __init__(self: Widget, n: int) -> None:
+        self.n = n
+>>>
+file b.nox
+<<<
+from a import Widget
+
+def touch(w: Widget) -> int:
+    return w.n
+
+def make(n: int) -> Widget:
+    return Widget(n)
+>>>
+file main.nox
+<<<
+import b
+from b import Widget
+
+x: Widget = b.make(42)
+print(b.touch(x))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+42
+>>>
+
+=== 8.3: degisebilir sinif ozniteligi moduller arasi (from-import, import, alias) okunur ve atanir
+text nox.json {"name":"proj","entry":"main.nox"}
+mkdir cfg
+file cfg/settings.nox
+<<<
+class Settings:
+    debug: bool = False
+    retries: int = 3
+    LIMIT: int = 7
+
+def describe() -> str:
+    return "debug=" + str(Settings.debug) + " retries=" + str(Settings.retries)
+>>>
+file main.nox
+<<<
+import cfg.settings as cs
+from cfg.settings import Settings, describe
+
+print(describe())
+Settings.debug = True
+Settings.retries += 2
+cs.Settings.retries = cs.Settings.retries * 2
+print(describe(), Settings.LIMIT, cs.Settings.LIMIT)
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+debug=False retries=3
+debug=True retries=10 7 7
+>>>
+
+=== spawn: iceri aktarilan async def, modul-nitelikli cagri ve sinif metodu
+text nox.json {"name":"proj","entry":"main.nox"}
+file amod.nox
+<<<
+async def af(x: int) -> int:
+    return x + 7
+
+class Worker:
+    base: int
+
+    def __init__(self, base: int) -> None:
+        self.base = base
+
+    async def run(self, k: int) -> int:
+        return self.base + k
+
+    async def note(self, k: int) -> None:
+        print(self.base * k)
+>>>
+file main.nox
+<<<
+from amod import af, Worker
+import amod
+
+async def go() -> None:
+    t: Task[int] = spawn af(5)
+    print(await t)
+    t2: Task[int] = spawn amod.af(6)
+    print(await t2)
+    w: Worker = Worker(100)
+    t3: Task[int] = spawn w.run(1)
+    print(await t3)
+    t4: Task[None] = spawn w.note(2)
+    await t4
+
+m: Task[None] = spawn go()
+await m
+>>>
+run noxc run $T/main.nox
+exit 0
+stdout-eq
+<<<
+12
+13
+101
+200
+>>>
+
+=== enum: proje-ici modulden `from m import E` ve `import m` (nitelikli) ile kullanilir
+text nox.json {"name":"proj","entry":"main.nox"}
+file shapes.nox
+<<<
+enum Shape:
+    Circle(radius: float)
+    Rect(w: float, h: float)
+    Empty
+
+    def area(self) -> float:
+        match self:
+            case Shape.Circle(r):
+                return 3.0 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case Shape.Empty:
+                return 0.0
+
+def unit() -> Shape:
+    return Shape.Rect(1.0, 1.0)
+>>>
+file main.nox
+<<<
+import shapes
+from shapes import Shape, unit
+
+def name(s: Shape) -> str:
+    match s:
+        case Shape.Circle(r):
+            return "circle"
+        case Shape.Rect(w, h):
+            return "rect"
+        case Shape.Empty:
+            return "empty"
+
+def qualified(s: shapes.Shape) -> str:
+    match s:
+        case shapes.Shape.Circle(radius=r):
+            return "circle " + str(r)
+        case _:
+            return "other"
+
+print(name(Shape.Circle(1.0)), name(Shape.Empty), name(unit()))
+print(Shape.Rect(2.0, 5.0).area())
+print(qualified(shapes.Shape.Circle(1.5)), qualified(shapes.unit()))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+circle empty rect
+10.0
+circle 1.5 other
+>>>
+
+=== enum: jenerik enum proje-ici modulden `from m import Option, first` ile kullanilir
+text nox.json {"name":"proj","entry":"main.nox"}
+file opt.nox
+<<<
+enum Option[T]:
+    Some(value: T)
+    Nothing
+
+    def unwrap_or(self, default: T) -> T:
+        match self:
+            case Option.Some(v):
+                return v
+            case Option.Nothing:
+                return default
+
+def first[T](xs: list[T]) -> Option[T]:
+    if len(xs) == 0:
+        return Option.Nothing
+    return Option.Some(xs[0])
+>>>
+file main.nox
+<<<
+from opt import Option, first
+
+def show(o: Option[str]) -> str:
+    match o:
+        case Option.Some(v):
+            return "some " + v
+        case Option.Nothing:
+            return "nothing"
+
+names: list[str] = ["ann", "bob"]
+empty: list[str] = []
+print(show(first(names)), show(first(empty)))
+n: Option[int] = Option.Nothing
+print(n.unwrap_or(7))
+>>>
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+some ann nothing
+7
+>>>
+
+=== C15d: modul onekli jenerik tip aciklamasi ve cagrisi (m.Box[int])
+text nox.json {"name":"proj","entry":"main.nox"}
+file m.nox
+<<<
+class Box[T]:
+    value: T
+    def __init__(self: Box, value: T) -> None:
+        self.value = value
+    def get(self: Box) -> T:
+        return self.value
+
+enum Option[T]:
+    Some(value: T)
+    Nothing
+
+def first[T](xs: list[T]) -> T:
+    return xs[0]
+>>>
+file main.nox
+<<<
+import m
+
+class Holder:
+    def __init__(self: Holder, b: m.Box[str]) -> None:
+        self.b = b
+
+def unwrap(b: m.Box[int]) -> int:
+    return b.get()
+
+def make(n: int) -> m.Box[int]:
+    return m.Box[int](n)
+
+def pick(o: m.Option[str]) -> str:
+    match o:
+        case m.Option.Some(s):
+            return s
+        case m.Option.Nothing:
+            return "none"
+
+boxes: list[m.Box[int]] = [make(1), make(2)]
+print(unwrap(boxes[1]))
+h: Holder = Holder(m.Box[str]("held"))
+print(h.b.get())
+print(m.first[int]([7, 8]))
+print(pick(m.Option.Some("x")), pick(m.Option.Nothing))
+nested: m.Box[m.Box[int]] = m.Box[m.Box[int]](make(5))
+print(nested.get().get())
+>>>
+run noxc build --backend llvm $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+2
+held
+7
+x none
+5
+>>>
+# qbe
+run noxc build --backend qbe $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+2
+held
+7
+x none
+5
+>>>
+
+=== NXL-003: kapsamdaki bir degisken (modul-duzeyi, yerel, parametre) ice aktarilan modul adini golgeler
+text nox.json {"name":"proj","entry":"main.nox"}
+file clock.nox
+<<<
+class FakeClock:
+    ms: int
+
+    def __init__(self: FakeClock, ms: int) -> None:
+        self.ms = ms
+
+    def advance(self: FakeClock, d: int) -> None:
+        self.ms = self.ms + d
+
+    def now(self: FakeClock) -> int:
+        return self.ms
+
+def real_now() -> int:
+    return 999
+>>>
+file main.nox
+<<<
+import clock
+from clock import FakeClock
+
+# modul-duzeyi degisken, `clock` modulunun adini tasir
+clock: FakeClock = FakeClock(10)
+clock.advance(5)
+print(clock.now())
+
+def local_shadow() -> int:
+    clock: FakeClock = FakeClock(1)
+    clock.advance(2)
+    return clock.now()
+
+def param_shadow(clock: FakeClock) -> int:
+    clock.advance(100)
+    return clock.now()
+
+print(local_shadow())
+print(param_shadow(FakeClock(7)))
+>>>
+run noxc build --backend llvm $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+15
+3
+107
+>>>
+run noxc build --backend qbe $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+15
+3
+107
+>>>
+
+=== NXL-007: paket kendi nox.json adiyla ice aktarir (kok, ic ice modul, ad-dizini olan duzen) ve davranis iki arka uctur
+text nox.json {"name":"widgets","entry":"main.nox"}
+text units.nox def twice(x: int) -> int:\n    return x * 2\n
+text shapes/area.nox from widgets.units import twice\n\ndef square_area(side: int) -> int:\n    return twice(side) * side // 2\n
+text main.nox import widgets.units\nfrom widgets.shapes.area import square_area\n\nprint(widgets.units.twice(21))\nprint(square_area(4))\n
+run noxc build --backend llvm $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+42
+16
+>>>
+run noxc build --backend qbe $T/main.nox
+exit 0
+run $T/main
+stderr-eq
+<<<
+>>>
+stdout-eq
+<<<
+42
+16
+>>>
+
+=== NXL-007 geriye uyum: proje adiyla ayni adli alt dizin varsa (<kok>/<ad>/modul.nox) eski cozumleme korunur
+text nox.json {"name":"kit","entry":"main.nox"}
+text kit/core.nox def label() -> str:\n    return "from-dir"\n
+text core.nox def label() -> str:\n    return "from-root"\n
+text main.nox import kit.core\n\nprint(kit.core.label())\n
+run noxc build --backend llvm $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+from-dir
+>>>
+run noxc build --backend qbe $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+from-dir
+>>>
+
+=== 3.8b: __all__ listedeki adlar kullanılabilir, listede olmayanlar başka modülden erişilemez
+text nox.json {"name":"vis","entry":"main.nox"}
+text util.nox __all__: list[str] = ["public_add", "Box"]\n\ndef public_add(a: int, b: int) -> int:\n    return _helper(a) + b\n\ndef _helper(a: int) -> int:\n    return a * 10\n\ndef internal_only(a: int) -> int:\n    return a\n\nclass Box:\n    value: int\n\n    def __init__(self: Box, value: int) -> None:\n        self.value = value\n\nclass Hidden:\n    n: int\n\n    def __init__(self: Hidden, n: int) -> None:\n        self.n = n\n
+text main.nox import util\nfrom util import public_add, Box\n\nprint(util.public_add(1, 2))\nprint(public_add(3, 4))\nb: util.Box = util.Box(5)\nprint(b.value, Box(6).value)\n
+run noxc run $T/main.nox
+exit 0
+stdout-eq
+<<<
+12
+34
+5 6
+>>>
+text main.nox import util\nprint(util.internal_only(1))\n
+run noxc run $T/main.nox
+exit nonzero
+stderr-has 'internal_only' is not part of the public API of module 'util'
+text main.nox import util\nprint(util.Hidden(1).n)\n
+run noxc run $T/main.nox
+exit nonzero
+stderr-has 'Hidden' is not part of the public API of module 'util'
+text main.nox from util import internal_only\nprint(internal_only(1))\n
+run noxc run $T/main.nox
+exit nonzero
+stderr-has 'internal_only' is not part of the public API of module 'util'
+text main.nox import util\nh: util.Hidden = None\n
+run noxc run $T/main.nox
+exit nonzero
+stderr-has 'Hidden' is not part of the public API of module 'util'
+
+=== 3.8b: __all__ bilinmeyen bir adı listelerse hata; liste olmayan modülde her şey açık kalır
+text nox.json {"name":"vis","entry":"main.nox"}
+text util.nox __all__: list[str] = ["public_add", "nope"]\n\ndef public_add(a: int, b: int) -> int:\n    return a + b\n
+text main.nox import util\nprint(util.public_add(1, 2))\n
+run noxc run $T/main.nox
+exit nonzero
+stderr-has lists 'nope', which is not a function or class defined there
+text util.nox def anything(a: int) -> int:\n    return a + 1\n
+text main.nox import util\nprint(util.anything(2))\n
+run noxc run $T/main.nox
+exit 0
+stdout-eq
+<<<
+3
+>>>
+
+=== v2.2.63 (Prism): __all__ modul duzeyi sabitleri ve from-import yeniden disa aktarimi listeleyebilir (iki backend)
+text nox.json {"name":"vis","entry":"main.nox"}
+text consts.nox __all__: list[str] = ["MAX_K", "NAME", "Thing", "helper"]\nMAX_K: int = 7\nNAME: str = "n"\n\nclass Thing:\n    v: int\n\n    def __init__(self, v: int) -> None:\n        self.v = v\n\ndef helper() -> int:\n    return 1\n\ndef hidden() -> int:\n    return 2\n
+text facade.nox from consts import MAX_K, Thing, helper\n\n__all__: list[str] = ["MAX_K", "Thing", "helper"]\n
+text main.nox from consts import MAX_K, NAME, Thing, helper\n\nprint(MAX_K)\nprint(NAME)\nprint(Thing(3).v)\nprint(helper())\n
+text fmain.nox from facade import MAX_K, Thing, helper\n\nprint(MAX_K)\nprint(Thing(4).v)\nprint(helper())\n
+run noxc run --backend llvm $T/main.nox
+exit 0
+stdout-eq
+<<<
+7
+n
+3
+1
+>>>
+run noxc run --backend qbe $T/main.nox
+exit 0
+stdout-eq
+<<<
+7
+n
+3
+1
+>>>
+run noxc run --backend llvm $T/fmain.nox
+exit 0
+stdout-eq
+<<<
+7
+4
+1
+>>>
+run noxc run --backend qbe $T/fmain.nox
+exit 0
+stdout-eq
+<<<
+7
+4
+1
+>>>
+text main.nox from consts import hidden\nprint(hidden())\n
+run noxc run --backend llvm $T/main.nox
+exit nonzero
+stderr-has 'hidden' is not part of the public API of module 'consts'
+
+=== v2.2.63 (Prism): Sinif.fabrika().yontem() zinciri, baska sinifin ayni adli static metodu yuzunden reddedilmez (iki backend)
+text nox.json {"name":"vis","entry":"main.nox"}
+text nodes.nox class Node:\n    k: int\n\n    def __init__(self, k: int) -> None:\n        self.k = k\n\n    @staticmethod\n    def crop(x: int) -> Node:\n        return Node(x)\n
+text graph.nox from nodes import Node\n\nclass Graph:\n    nodes: list[Node]\n\n    def __init__(self, nodes: list[Node]) -> None:\n        self.nodes = nodes\n\n    @staticmethod\n    def empty() -> Graph:\n        return Graph([])\n\n    def append(self, n: Node) -> Graph:\n        out: list[Node] = []\n        for m in self.nodes:\n            out.append(m)\n        out.append(n)\n        return Graph(out)\n\n    def crop(self, x: int) -> Graph:\n        return self.append(Node.crop(x))\n\n    def flip(self) -> Graph:\n        return self.append(Node.crop(0))\n
+text main.nox from graph import Graph\n\ng: Graph = Graph.empty().crop(1).flip().crop(2)\nprint(len(g.nodes))\nh: Graph = Graph.empty()\nh = h.flip().crop(3)\nprint(len(h.nodes))\n
+run noxc run --backend llvm $T/main.nox
+exit 0
+stdout-eq
+<<<
+3
+2
+>>>
+run noxc run --backend qbe $T/main.nox
+exit 0
+stdout-eq
+<<<
+3
+2
+>>>
+text main.nox class G:\n    n: int\n\n    def __init__(self, n: int) -> None:\n        self.n = n\n\n    @staticmethod\n    def make(k: int) -> G:\n        return G(k)\n\ndef mk() -> G:\n    return G(1)\n\nprint(mk().make(2).n)\n
+run noxc run --backend llvm $T/main.nox
+exit nonzero
+stderr-has the receiver expression has side effects
+=== GPT-6 P1.9: type takma adlari MODUL KAPSAMLIDIR (iki modulde ayni ad, nitelikli/from/import-as erisim, iki backend)
+text nox.json {"name":"proj","entry":"main.nox"}
+file ma.nox
+<<<
+type Id = int
+type Ids = list[Id]
+
+def make(n: int) -> Ids:
+    r: Ids = []
+    for i in range(n):
+        r.append(i)
+    return r
+>>>
+file mb.nox
+<<<
+type Id = str
+type Names = list[Id]
+
+def names() -> Names:
+    return ["x", "y"]
+>>>
+file main.nox
+<<<
+import ma
+import mb as bee
+from ma import Ids
+from mb import Id as BId
+
+type Id = float
+
+def total(xs: Ids) -> int:
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+a: ma.Id = 5
+b: bee.Id = "s"
+c: BId = "t"
+d: Id = 2.5
+e: bee.Names = bee.names()
+print(total(ma.make(4)), a, b, c, d, e)
+>>>
+run noxc build --backend llvm -o $T/main $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+6 5 s t 2.5 ['x', 'y']
+>>>
+# qbe
+run noxc build --backend qbe -o $T/main $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+6 5 s t 2.5 ['x', 'y']
+>>>
+
+=== GPT-6 P1.9: __all__ disinda kalan takma ad nitelikli kullanimda reddedilir
+text nox.json {"name":"proj","entry":"main.nox"}
+file mb.nox
+<<<
+__all__: list[str] = ["names"]
+type Id = str
+
+def names() -> list[str]:
+    return ["x"]
+>>>
+file main.nox
+<<<
+import mb
+x: mb.Id = "s"
+print(x)
+>>>
+run noxc check $T/main.nox
+exit nonzero
+out-has not part of the public API
+

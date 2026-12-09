@@ -1,0 +1,377 @@
+# tests/cli/package_resolution_test.zig yerine (Aşama 7.4b-2b): nox.json requires[] üçüncü taraf paket çözümü (yerel git fikstürleri), fetch/update/nox.lock; izole NOX_HOME.
+require posix cmd:git
+mkdir home
+mkdir proj
+env NOX_HOME=$T/home
+cd proj
+
+=== uçtan uca: requires ile üçüncü taraf paket çözülür, build+run doğru; .git silinince önbellekten derlenir
+text pkg/util.nox def double(x: int) -> int:\n    return x * 2\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"mypkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+text proj/main.nox import mypkg.util\n\nprint(mypkg.util.double(21))\n
+run noxc build $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+42
+>>>
+exists proj/nox.lock
+run rm -rf $T/pkg/.git $T/proj/main
+run noxc build $T/proj/main.nox
+exit 0
+
+=== uçtan uca: bilinmeyen alias açık hata iletisiyle başarısız
+text proj/nox.json {"name":"proj","entry":"main.nox"}
+text proj/main.nox import unknownpkg.thing\n\nprint(unknownpkg.thing.foo())\n
+run noxc build $T/proj/main.nox
+exit 1
+stderr-has unknown alias
+
+=== P.7: iki farklı paket aynı adlı işlevi dışa verirse mangling çakışmaz
+text a/util.nox def parse(x: int) -> int:\n    return x + 100\n
+text b/util.nox def parse(x: int) -> int:\n    return x + 200\n
+run sh -c "(cd $T/a && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init) && (cd $T/b && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init)"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"pkga","repo":"$T/a","ref":"main"},{"alias":"pkgb","repo":"$T/b","ref":"main"}]}
+>>>
+text proj/main.nox import pkga.util\nimport pkgb.util\n\nprint(pkga.util.parse(1))\nprint(pkgb.util.parse(1))\n
+run noxc build $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+101
+201
+>>>
+
+=== uçtan uca: nitelikli (pkg.module.Sınıf) tip adı var_decl/parametre/dönüş tipinde çalışır
+file pkg/records.nox
+<<<
+class Record:
+    def __init__(self: Record, name: str) -> None:
+        self.name = name
+
+def make(name: str) -> Record:
+    return Record(name)
+>>>
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"mypkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+file proj/main.nox
+<<<
+import mypkg.records
+
+def wrap(r: mypkg.records.Record) -> mypkg.records.Record:
+    return r
+
+x: mypkg.records.Record = mypkg.records.make("alice")
+y: mypkg.records.Record = wrap(x)
+print(y.name)
+>>>
+run noxc build $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+alice
+>>>
+
+=== uçtan uca: paketin kendi iç import'u kendi adıyla çözülür (tüketici farklı alias seçse bile)
+text pkg/nox.json {"name":"realpkg","entry":"main.nox"}
+text pkg/runtime.nox import realpkg.other\n\ndef begin() -> str:\n    return realpkg.other.helper()\n
+text pkg/other.nox def helper() -> str:\n    return "merhaba realpkg'den"\n
+text pkg/main.nox print("kullanilmayan giris")\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"consumeralias","repo":"$T/pkg","ref":"main"}]}
+>>>
+text proj/main.nox import consumeralias.runtime\n\nprint(consumeralias.runtime.begin())\n
+run noxc build $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+merhaba realpkg'den
+>>>
+
+=== uçtan uca: farklı takma adla eklenen paket kendi adıyla iç import yapsa da modül tek kimlikle yüklenir (iki backend)
+text pkg/nox.json {"name":"realpkg","entry":"main.nox"}
+file pkg/clock.nox
+<<<
+protocol Clock:
+    def now(self: Clock) -> int:
+        pass
+
+class Box[T]:
+    def __init__(self, v: T) -> None:
+        self.v = v
+
+class Fixed:
+    def __init__(self, t: int) -> None:
+        self.t = t
+
+    def now(self) -> int:
+        return self.t
+>>>
+file pkg/engine.nox
+<<<
+import realpkg.clock
+from realpkg.clock import Clock
+
+def read(c: Clock) -> int:
+    return c.now()
+
+def boxed(n: int) -> realpkg.clock.Box[int]:
+    return realpkg.clock.Box[int](n)
+>>>
+text pkg/main.nox print(0)\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"aliasa","repo":"$T/pkg","ref":"main"},{"alias":"realpkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+file proj/main.nox
+<<<
+import aliasa.clock
+import aliasa.engine
+from aliasa.clock import Clock, Fixed
+from realpkg.engine import read
+
+c: Clock = Fixed(7)
+f: aliasa.clock.Fixed = aliasa.clock.Fixed(5)
+b: aliasa.clock.Box[int] = aliasa.engine.boxed(3)
+print(read(c), aliasa.engine.read(f), b.v)
+>>>
+run noxc build --backend llvm $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+7 5 3
+>>>
+run noxc build --backend qbe $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+7 5 3
+>>>
+
+=== uçtan uca: bağımlılık içindeki çıplak import paketin kendi kökünde çözülür (UR-016.1, iki backend)
+text pa/nox.json {"name":"pa","entry":"main.nox"}
+text pa/errors.nox class PkgError(Exception):\n    pass\n\ndef tag() -> str:\n    return "A"\n
+text pa/sub/deep.nox def depth() -> int:\n    return 3\n
+file pa/values.nox
+<<<
+import errors
+import sub.deep
+from errors import tag
+
+def label(s: str) -> str:
+    if len(s) == 0:
+        raise errors.PkgError("empty")
+    return tag() + ":" + s + ":" + str(sub.deep.depth())
+
+def guarded(s: str) -> str:
+    try:
+        return label(s)
+    except errors.PkgError as e:
+        return "caught " + str(e)
+
+def shadow() -> int:
+    errors: int = 4
+    return errors + 1
+
+def make() -> errors.PkgError:
+    return errors.PkgError("m")
+>>>
+text pa/main.nox print(0)\n
+text pb/nox.json {"name":"pb","entry":"main.nox"}
+text pb/src/errors.nox class PkgError(Exception):\n    pass\n\ndef tag() -> str:\n    return "B"\n
+text pb/src/sub/deep.nox def depth() -> int:\n    return 3\n
+file pb/src/values.nox
+<<<
+import errors
+import sub.deep
+from errors import tag
+
+def label(s: str) -> str:
+    if len(s) == 0:
+        raise errors.PkgError("empty")
+    return tag() + ":" + s + ":" + str(sub.deep.depth())
+
+def guarded(s: str) -> str:
+    try:
+        return label(s)
+    except errors.PkgError as e:
+        return "caught " + str(e)
+
+def shadow() -> int:
+    errors: int = 4
+    return errors + 1
+
+def make() -> errors.PkgError:
+    return errors.PkgError("m")
+>>>
+text pb/main.nox print(0)\n
+run sh -c "(cd $T/pa && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init) && (cd $T/pb && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init)"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"pa","repo":"$T/pa","ref":"main"},{"alias":"pb","repo":"$T/pb","ref":"main"}]}
+>>>
+text proj/errors.nox def tag() -> str:\n    return "P"\n
+file proj/main.nox
+<<<
+import errors
+import pa.values
+import pb.values
+
+print(errors.tag(), pa.values.label("x"), pb.values.label("y"))
+print(pa.values.guarded(""), pb.values.guarded(""), pa.values.shadow())
+e: pb.errors.PkgError = pb.values.make()
+print(str(e))
+>>>
+run noxc build --backend llvm $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+P A:x:3 B:y:3
+caught empty caught empty 5
+m
+>>>
+run noxc build --backend qbe $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+P A:x:3 B:y:3
+caught empty caught empty 5
+m
+>>>
+
+=== noxc fetch: bağımlılığı getirip nox.lock yazar, ikinci çalıştırmada önbellekten (çevrimdışı) geçer
+text pkg/util.nox def double(x: int) -> int:\n    return x * 2\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"mypkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+run noxc fetch
+exit 0
+stderr-has fetched: mypkg
+exists proj/nox.lock
+run rm -rf $T/pkg/.git
+run noxc fetch
+exit 0
+stderr-has already up to date: mypkg
+
+=== noxc update: dal ilerleyince nox.lock'taki kilitli SHA yeni commit'e güncellenir
+text pkg/util.nox def double(x: int) -> int:\n    return x * 2\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run git -C $T/pkg rev-parse HEAD
+capture SHA1 stdout
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"mypkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+run noxc fetch
+exit 0
+file-has proj/nox.lock ${SHA1}
+text pkg/extra.nox def triple(x: int) -> int:\n    return x * 3\n
+run sh -c "cd $T/pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run git -C $T/pkg rev-parse HEAD
+capture SHA2 stdout
+run noxc update
+exit 0
+stderr-has updated: mypkg
+file-has proj/nox.lock ${SHA2}
+file-not proj/nox.lock ${SHA1}
+
+=== noxc fetch: önbellek silinse bile kilitli SHA'dan sapmaz (dal ilerlemiş olsa bile)
+text pkg/util.nox def double(x: int) -> int:\n    return x * 2\n
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+run git -C $T/pkg rev-parse HEAD
+capture SHA1 stdout
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"mypkg","repo":"$T/pkg","ref":"main"}]}
+>>>
+run noxc fetch
+exit 0
+file-has proj/nox.lock ${SHA1}
+text pkg/extra.nox def triple(x: int) -> int:\n    return x * 3\n
+run sh -c "cd $T/pkg && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m update"
+exit 0
+run git -C $T/pkg rev-parse HEAD
+capture SHA2 stdout
+run rm -rf $T/home/pkg
+run noxc fetch
+exit 0
+stderr-has cache rebuilt
+file-has proj/nox.lock ${SHA1}
+file-not proj/nox.lock ${SHA2}
+
+=== uçtan uca: çapraz modül sınıf kalıtımı (from pkg import Base; class D(Base))
+file pkg/container.nox
+<<<
+class Injectable:
+    def __init__(self: Injectable) -> None:
+        self.tag = "base"
+
+    def describe(self: Injectable) -> str:
+        return self.tag
+>>>
+run sh -c "cd $T/pkg && git init -q -b main && git -c user.email=test@example.com -c user.name=test add . && git -c user.email=test@example.com -c user.name=test commit -q -m init"
+exit 0
+filesub proj/nox.json
+<<<
+{"name":"proj","entry":"main.nox","requires":[{"alias":"aether","repo":"$T/pkg","ref":"main"}]}
+>>>
+file proj/main.nox
+<<<
+from aether.container import Injectable
+
+class Svc(Injectable):
+    def __init__(self: Svc, extra: str) -> None:
+        super().__init__()
+        self.extra = extra
+
+class PlainSvc(Injectable):
+    def shout(self: PlainSvc) -> str:
+        return self.tag + "!"
+
+s: Svc = Svc("hello")
+print(s.describe())
+print(s.extra)
+p: PlainSvc = PlainSvc()
+print(p.shout())
+>>>
+run noxc build $T/proj/main.nox
+exit 0
+run $T/proj/main
+stdout-eq
+<<<
+base
+hello
+base!
+>>>

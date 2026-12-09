@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = os.path.join(ROOT, "tests/golden/codegen_cases")
 NOXC = os.path.join(ROOT, "zig-out/bin/noxc")
 DEFAULT_FILTER = r"^(mn_|atomic_|thread_spawn_stress|fs_written_by_threads|channel_|task_(?!local_basic|reassignment)|async_(?!deadlock)|spawn_|worker_)"
-# Zamanlayıcıya bağlı sıra / kasıtlı deadlock / libm farkı: `wasm_corpus_test.zig` THREADS_DENYLISTED_SOURCES ile aynı.
+# Zamanlayıcıya bağlı sıra / kasıtlı deadlock / libm farkı: `scripts/wasm_corpus.py` iş parçacıklı denylist ile aynı.
 SKIP = {"async_deadlock", "thread_spawn_ordering", "task_reassignment_frees_old", "task_local_basic", "mathx_trig_log_constants"}
 
 ap = argparse.ArgumentParser()

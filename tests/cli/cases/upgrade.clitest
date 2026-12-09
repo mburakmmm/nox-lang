@@ -1,0 +1,103 @@
+# tests/cli/upgrade_test.zig yerine (Aşama 7.4b-2b): `noxc upgrade` sürüm denetimi, güvenli taşıma, uçtan uca değiştirme (tools/fixture_http.py) ve paket yöneticisi yönlendirmesi.
+run noxc --version
+capture VER stderr "noxc "
+
+=== upgrade <açık-sürüm> --check: API'ye gitmeden "zaten güncel"
+env NOX_UPGRADE_API_BASE=http://127.0.0.1:1
+run noxc upgrade --check v${VER}
+exit 0
+stderr-has already up to date
+
+=== upgrade --check: güncelse indirme olmadan 0
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route /releases?per_page=100 "text:[{\"tag_name\": \"v${VER}\"}]" --env "NOX_UPGRADE_API_BASE=http://127.0.0.1:{PORT}" --env NOX_ALLOW_INSECURE_TRANSPORT=1 -- $NOXC upgrade --check
+exit 0
+stderr-has already up to date
+
+=== upgrade --check: listede eski sürüm başta olsa da düşürme önerilmez (taslak/ön sürüm atlanır)
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route /releases?per_page=100 "text:[{\"tag_name\": \"v0.0.1\"},{\"tag_name\": \"v99999.0.0\", \"draft\": true},{\"tag_name\": \"v99999.1.0-rc.1\", \"prerelease\": true},{\"tag_name\": \"v${VER}\"}]" --env "NOX_UPGRADE_API_BASE=http://127.0.0.1:{PORT}" --env NOX_ALLOW_INSECURE_TRANSPORT=1 -- $NOXC upgrade --check
+exit 0
+stderr-has already up to date
+
+=== upgrade: http:// API tabanı varsayılan olarak reddedilir
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py --env "NOX_UPGRADE_API_BASE=http://127.0.0.1:{PORT}" -- $NOXC upgrade --check
+exit 1
+
+=== upgrade: bozuk JSON API yanıtı → çıkış 1
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route /releases?per_page=100 "text:{ bozuk json" --env "NOX_UPGRADE_API_BASE=http://127.0.0.1:{PORT}" --env NOX_ALLOW_INSECURE_TRANSPORT=1 -- $NOXC upgrade --check
+exit 1
+
+=== upgrade: gerçek uçtan uca çıkarma + değiştirme (sahte tar.gz, izole kurulum kökü)
+require posix cmd:python3 cmd:tar
+run sh -c "case $(uname -s)-$(uname -m) in Darwin-arm64) echo nox-lang-v99.0.0-macos-arm64;; *) echo nox-lang-v99.0.0-linux-x64;; esac"
+capture STAGE stdout
+text inst/bin/noxc OLD-NOXC
+text inst/bin/noxlsp OLD-NOXLSP
+text inst/bin/qbe OLD-QBE
+text inst/lib/noxrt.o OLD-NOXRT
+text pkg/${STAGE}/bin/noxc FAKE-NOXC-V2
+text pkg/${STAGE}/bin/noxlsp FAKE-NOXLSP
+text pkg/${STAGE}/bin/qbe FAKE-QBE
+text pkg/${STAGE}/lib/noxrt.o FAKE-NOXRT
+text pkg/${STAGE}/lib/nox/stdlib/nox/core.nox # fake stdlib\n
+env COPYFILE_DISABLE=1
+run sh -c "chmod 755 pkg/${STAGE}/bin/* && cd pkg && tar czf ../a.tar.gz ${STAGE}"
+exit 0
+env NOX_ALLOW_INSECURE_TRANSPORT=1
+env NOX_RESOURCE_DIR=$T/inst
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route /releases?per_page=100 "text:[{\"tag_name\": \"v99.0.0\"}]" --route .tar.gz.sha256 sha:$T/a.tar.gz:${STAGE}.tar.gz --route .tar.gz file:$T/a.tar.gz --env "NOX_UPGRADE_API_BASE=http://127.0.0.1:{PORT}" --env "NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:{PORT}" -- $NOXC upgrade
+exit 0
+stderr-has ==> Checking the latest release ... done
+stderr-has ==> Downloading nox-lang-v99.0.0-
+stderr-has ==> Verifying checksum ... done
+stderr-has ==> Extracting ... done
+stderr-has upgraded to: v99.0.0
+stderr-not \r
+stderr-not \e[2K
+file-has inst/bin/noxc FAKE-NOXC-V2
+file-not inst/bin/noxc OLD
+file-has inst/lib/noxrt.o FAKE-NOXRT
+file-has inst/lib/nox/stdlib/nox/core.nox # fake stdlib
+missing inst/.upgrade-scratch
+
+=== upgrade: Homebrew kurulumuna dokunmadan yönlendirir
+text r/Cellar/noxc/9.9.9/libexec/bin/noxc OWNED-BY-MANAGER
+env NOX_UPGRADE_API_BASE=http://127.0.0.1:1
+env NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:1
+env NOX_ALLOW_INSECURE_TRANSPORT=1
+env NOX_RESOURCE_DIR=$T/r/Cellar/noxc/9.9.9/libexec
+run noxc upgrade v99.0.0
+exit 1
+stderr-has installed by Homebrew
+stderr-has brew upgrade noxc
+stderr-not Downloading
+file-has r/Cellar/noxc/9.9.9/libexec/bin/noxc OWNED-BY-MANAGER
+
+=== upgrade: snap kurulumuna dokunmadan yönlendirir
+text r/snap/noxc/123/bin/noxc OWNED-BY-MANAGER
+env NOX_UPGRADE_API_BASE=http://127.0.0.1:1
+env NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:1
+env NOX_ALLOW_INSECURE_TRANSPORT=1
+env NOX_RESOURCE_DIR=$T/r/snap/noxc/123
+run noxc upgrade v99.0.0
+exit 1
+stderr-has installed by snap
+stderr-has snap refresh noxc
+stderr-not Downloading
+file-has r/snap/noxc/123/bin/noxc OWNED-BY-MANAGER
+
+=== upgrade: AppImage kurulumuna dokunmadan yönlendirir
+text r/.mount_noxcAbCdE/usr/bin/noxc OWNED-BY-MANAGER
+env NOX_UPGRADE_API_BASE=http://127.0.0.1:1
+env NOX_UPGRADE_DOWNLOAD_BASE=http://127.0.0.1:1
+env NOX_ALLOW_INSECURE_TRANSPORT=1
+env NOX_RESOURCE_DIR=$T/r/.mount_noxcAbCdE/usr
+run noxc upgrade v99.0.0
+exit 1
+stderr-has installed by AppImage
+stderr-has github.com/mburakmmm/nox-lang/releases
+stderr-not Downloading
+file-has r/.mount_noxcAbCdE/usr/bin/noxc OWNED-BY-MANAGER

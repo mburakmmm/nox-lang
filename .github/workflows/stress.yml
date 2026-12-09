@@ -114,11 +114,12 @@ jobs:
           make -C /tmp/qbe-1.3 -j"$(nproc)"
           sudo cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe
 
-      - name: zig build (ReleaseFast)
-        run: zig build -Doptimize=ReleaseFast
+      # Aşama 7.4c (v2.2.221): soak Nox koşucusunda (`tests/suites/stress.suite`, Python istemcisi `tests/compat/clients/http_soak.py`).
+      - name: noxc-nox (ReleaseFast)
+        run: zig build noxc-nox -Doptimize=ReleaseFast
 
-      - name: zig build http-soak-test (ReleaseFast, 300 saniye)
-        run: zig build http-soak-test -Doptimize=ReleaseFast -Dsoak-seconds=300
+      - name: HTTP/TLS soak (300 saniye)
+        run: NOX_SOAK_SECONDS=300 sh scripts/nox_test.sh --suite stress --filter http_soak -j 1
 
   # v1.100.0: `http-soak`ın AKSİNE `qbe` GEREKMEZ — torture ikilisi
   # `noxc build --release` (LLVM/clang) İLE derlenir. Yerel ölçüm: 8
@@ -151,11 +152,12 @@ jobs:
           tar xf /tmp/zig.tar.xz -C /tmp
           echo "/tmp/zig-${{ matrix.zig_arch }}-0.16.0" >>"$GITHUB_PATH"
 
-      - name: zig build (ReleaseFast)
-        run: zig build -Doptimize=ReleaseFast
+      # Aşama 7.4c (v2.2.221): torture Nox koşucusunda (`tests/suites/stress.suite`, `tests/compat/clients/concurrency.py`).
+      - name: noxc-nox (ReleaseFast)
+        run: zig build noxc-nox -Doptimize=ReleaseFast
 
-      - name: zig build concurrency-torture-test (ReleaseFast, 8 seed × 15000 görev)
-        run: zig build concurrency-torture-test -Doptimize=ReleaseFast -Dtorture-seed-count=8 -Dtorture-tasks=15000
+      - name: Eşzamanlılık torture (8 seed × 15000 görev)
+        run: NOX_TORTURE_SEED_COUNT=8 NOX_TORTURE_TASKS=15000 sh scripts/nox_test.sh --suite stress --filter concurrency -j 2
 
   # v2.0.115 (bkz. nox-teknik-spesifikasyon.md §3.321.5): `nox.http` istemcisinin fiber yolu (OS iş parçacığı açmadan) Linux'ta yüksek eşzamanlılıkta: 3000 eşzamanlı istek hepsi başarılı olmalı,
   # tepe iş parçacığı sayısı küçük kalmalı (eski yolda ~2000 iş parçacığında istekler başarısız oluyordu).

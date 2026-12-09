@@ -28,7 +28,7 @@ noxc build --profile freestanding --target riscv64 --emit-asm kernel.nox   # ass
 | aarch64 | `virt`, `cortex-a57`, `-kernel` ELF | `runtime/freestanding/aarch64/` | PL011 at `0x09000000`; ARM semihosting `SYS_EXIT_EXTENDED` (`-semihosting`) |
 | riscv64 | `virt`, `-bios none`, `-kernel` ELF | `runtime/freestanding/riscv64/` | NS16550 at `0x10000000`; SiFive test finisher at `0x100000` |
 
-Each directory is a complete, small example: `boot.S` (entry, FPU enable, stack, `.bss` clear), `kernel.ld`, `kernel.zig` (UART sink, halt provider, fiber stack pool, exit) and a demo program whose checkpoints (`Hello Nox`, list/dict/string/class/float/recursion/exception, integer and float `print`) the test `tests/golden/kernel_boot_qemu_test.zig` checks on a real QEMU run (`zig build kernel-boot-qemu-test`; skipped when `qbe` or `qemu-system-<arch>` is missing).
+Each directory is a complete, small example: `boot.S` (entry, FPU enable, stack, `.bss` clear), `kernel.ld`, `kernel.zig` (UART sink, halt provider, fiber stack pool, exit) and a demo program whose checkpoints (`Hello Nox`, list/dict/string/class/float/recursion/exception, integer and float `print`) the test the `freestanding` test client checks on a real QEMU run (`sh scripts/nox_test.sh --suite targets --filter freestanding`; skipped when `qbe` or `qemu-system-<arch>` is missing).
 
 Notes that cost real debugging time and are worth knowing for your own kernel:
 

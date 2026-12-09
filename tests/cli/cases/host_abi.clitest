@@ -1,0 +1,197 @@
+# tests/cli/host_abi_test.zig yerine (Aşama 7.4b-2; UR-001…UR-017): `--host-abi` kütüphaneleri gerçek C ana makineleriyle
+# (`tests/compat/host_abi/*_host.c`, clang) uçtan uca; desteklenmeyen imzaların reddi; Windows DLL/lib dışa aktarımları.
+require posix
+cd $ROOT
+
+=== host-abi: C ana makinesi nox_host.h ile Nox kütüphanesini çağırır
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name fm -o $T/fm.o tests/compat/host_abi/fm.nox
+exit 0
+run clang -I include tests/compat/host_abi/host.c $T/fm.o zig-out/lib/noxrt.o -lm -pthread -o $T/host
+exit 0
+run $T/host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: konteyner/Optional/tuple imzaları NoxHostValue ile geçer (UR-008)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name ct -o $T/ct.o tests/compat/host_abi/containers.nox
+exit 0
+run clang -I include tests/compat/host_abi/containers_host.c $T/ct.o zig-out/lib/noxrt.o -lm -pthread -o $T/ct_host
+exit 0
+run $T/ct_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: konteyner içinde desteklenmeyen eleman tipleri açık iletiyle reddedilir (UR-008)
+text c1.nox class P:\n    a: int\n    def __init__(self, a: int) -> None:\n        self.a = a\n\n@export\ndef f(xs: dict[P, int]) -> int:\n    return 1\n
+text c2.nox @export\ndef f(xs: list[int | None]) -> int:\n    return 1\n
+text c3.nox @export\ndef f(x: int) -> list[Task[int]]:\n    return []\n
+run noxc build --backend llvm --emit-obj --host-abi -o $T/c1.o $T/c1.nox
+exit nonzero
+stderr-has --host-abi
+run noxc build --backend llvm --emit-obj --host-abi -o $T/c2.o $T/c2.nox
+exit nonzero
+stderr-has --host-abi
+run noxc build --backend llvm --emit-obj --host-abi -o $T/c3.o $T/c3.nox
+exit nonzero
+stderr-has --host-abi
+
+=== host-abi: desteklenmeyen imza ve eksik kütüphane bayrağı açık iletiyle reddedilir
+text bad.nox @export\ndef f(xs: Task[int]) -> int:\n    return 1\n
+run noxc build --backend llvm --emit-obj --host-abi -o $T/bad.o $T/bad.nox
+exit nonzero
+stderr-has cannot cross the host ABI
+run noxc build --backend llvm --host-abi $T/bad.nox
+exit nonzero
+stderr-has --host-abi requires
+
+=== host-abi: iki bağımsız paylaşılan kütüphane aynı süreçte yaşar, yalnızca nox_host_* dışa açılır
+require cmd:clang file:zig-out/lib/noxrt.o macos
+run noxc build --backend llvm --emit-shared-lib --host-abi --module-name ma -o $T/libma.dylib tests/compat/host_abi/fm.nox
+exit 0
+run noxc build --backend llvm --emit-shared-lib --host-abi --module-name mb -o $T/libmb.dylib tests/compat/host_abi/fm.nox
+exit 0
+run clang -I include tests/compat/host_abi/host_dl.c -ldl -o $T/host_dl
+exit 0
+run $T/host_dl $T/libma.dylib $T/libmb.dylib
+exit 0
+stdout-has ALL OK
+
+=== host-abi: iki bağımsız paylaşılan kütüphane aynı süreçte yaşar (Linux .so)
+require cmd:clang file:zig-out/lib/noxrt.o linux
+run noxc build --backend llvm --emit-shared-lib --host-abi --module-name ma -o $T/libma.so tests/compat/host_abi/fm.nox
+exit 0
+run noxc build --backend llvm --emit-shared-lib --host-abi --module-name mb -o $T/libmb.so tests/compat/host_abi/fm.nox
+exit 0
+run clang -I include tests/compat/host_abi/host_dl.c -ldl -o $T/host_dl
+exit 0
+run $T/host_dl $T/libma.so $T/libmb.so
+exit 0
+stdout-has ALL OK
+
+=== host-abi: @export class — kurucu/yöntem/özellik/statik/classmethod/dunder/istisna + NOX_HOST_VALUE_HANDLE (UR-009)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name cl -o $T/cl.o tests/compat/host_abi/classes.nox
+exit 0
+run clang -I include tests/compat/host_abi/classes_host.c $T/cl.o zig-out/lib/noxrt.o -lm -pthread -o $T/cl_host
+exit 0
+run $T/cl_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: @export class desteklenmeyen biçimler açık iletiyle reddedilir (UR-009)
+text k1.nox @export\nclass Box[T]:\n    v: T\n    def __init__(self, v: T) -> None:\n        self.v = v\n
+text k2.nox @export\n@dataclass\nclass P:\n    x: int\n
+text k3.nox def Counter_inc() -> int:\n    return 1\n\n@export\nclass Counter:\n    n: int\n    def __init__(self) -> None:\n        self.n = 0\n    def inc(self) -> int:\n        return 1\n
+run noxc build --backend llvm --emit-obj --host-abi -o $T/k1.o $T/k1.nox
+exit nonzero
+stderr-has --host-abi
+run noxc build --backend llvm --emit-obj --host-abi -o $T/k2.o $T/k2.nox
+exit nonzero
+stderr-has --host-abi
+run noxc build --backend llvm --emit-obj --host-abi -o $T/k3.o $T/k3.nox
+exit nonzero
+stderr-has --host-abi
+
+=== host-abi: HostObject geri çağrıları, yeniden giriş, host istisnası + jeton, retain/release dengesi (UR-010)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name cb -o $T/cb.o tests/compat/host_abi/callbacks.nox
+exit 0
+run clang -I include tests/compat/host_abi/callbacks_host.c $T/cb.o zig-out/lib/noxrt.o -lm -pthread -o $T/cb_host
+exit 0
+run $T/cb_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: @export async def — başlat/on_done/take_result/iptal/release/çıkmaz koruması (UR-011)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name tk -o $T/tk.o tests/compat/host_abi/tasks.nox
+exit 0
+run clang -I include tests/compat/host_abi/tasks_host.c $T/tk.o zig-out/lib/noxrt.o -lm -pthread -o $T/tk_host
+exit 0
+run $T/tk_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: pinned buffer + TYPED_ARRAY zero-copy (UR-012)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name bf -o $T/bf.o tests/compat/host_abi/buffers.nox
+exit 0
+run clang -I include tests/compat/host_abi/buffers_host.c $T/bf.o zig-out/lib/noxrt.o -lm -pthread -o $T/bf_host
+exit 0
+run $T/bf_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: kurtarılabilir taşma + host ayırıcısı + yetenekler + bağlam yalıtımı (UR-013/UR-015)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name tr -o $T/tr.o tests/compat/host_abi/traps.nox
+exit 0
+run clang -I include tests/compat/host_abi/traps_host.c $T/tr.o zig-out/lib/noxrt.o -lm -pthread -o $T/tr_host
+exit 0
+run $T/tr_host
+exit 0
+stdout-has ALL OK
+
+=== host-abi: C11 _Static_assert düzen kapısı derlenir (UR-014)
+require cmd:clang
+run clang -std=c11 -Wall -Werror -fsyntax-only -I include tests/compat/host_abi/abi_layout.c
+exit 0
+
+=== host-abi: Windows DLL yalnızca nox_host_* sembollerini dışa açar (UR-013)
+require file:zig-out/lib/noxrt-windows-x64.o cmd:python3
+run noxc build --backend llvm --emit-shared-lib --host-abi --module-name fm --target windows-x64 -o $T/fm.dll tests/compat/host_abi/fm.nox
+# zig yok ya da hedef araç zinciri kurulu değil: atla
+skip-exit 1
+exit 0
+file-has $T/fm.def nox_host_export_fm_add
+file-has $T/fm.def nox_host_module_init_fm
+run python3 tests/cli/tools/pe_exports.py $T/fm.dll $T/fm.def
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== host-abi: @export içermeyen paket --export-public/--export-modules/--specialize ile C'den çağrılır (UR-016.3–16.5)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --export-public --export-modules errors --specialize first_of[float]=first_f --specialize Box[float]=FloatBox --specialize errors.pick[int]=pick_i --module-name pub -o $T/pub.o tests/compat/host_abi/public/lib.nox
+exit 0
+stderr-has "name": "many"
+stderr-has CLASS_OUTSIDE_ENTRY_MODULE
+stderr-not "name": "Box"
+run clang -I include tests/compat/host_abi/public/public_host.c $T/pub.o zig-out/lib/noxrt.o -lm -pthread -o $T/pub_host
+exit 0
+run $T/pub_host
+exit 0
+stdout-has ALL OK
+run noxc build --backend llvm --emit-obj --host-abi --export-public --strict-export --module-name pub -o $T/pub.o tests/compat/host_abi/public/lib.nox
+exit nonzero
+stderr-has lib.many (function): VARARGS_UNSUPPORTED
+run noxc build --backend llvm --emit-obj --host-abi --export-select add,errors.tag --strict-export --module-name pub -o $T/pub.o tests/compat/host_abi/public/lib.nox
+exit 0
+run noxc build --backend llvm --emit-obj --export-public -o $T/pub.o tests/compat/host_abi/public/lib.nox
+exit nonzero
+stderr-has require --host-abi
+
+=== host-abi: Windows noxrt.lib kendi kendine yeter — runtime + fiber (.drectve) + compiler-rt üyeleri (UR-017)
+require file:zig-out/lib/noxrt-windows-x64.lib cmd:zig
+run zig ar t zig-out/lib/noxrt-windows-x64.lib
+exit 0
+stdout-has compiler_rt
+stdout-has swap_winlib
+file-has $ROOT/zig-out/lib/noxrt-windows-x64.lib -defaultlib:ntdll -defaultlib:ws2_32 -defaultlib:crypt32 -defaultlib:advapi32
+file-has $ROOT/zig-out/lib/noxrt-windows-x64.lib nox_swap_context
+file-has $ROOT/zig-out/lib/noxrt-windows-x64.lib nox_host_guarded
+file-has $ROOT/zig-out/lib/noxrt-windows-x64.lib nox_host_oom_longjmp
+
+=== host-abi: çalışma zamanı içi bellek yetersizliği süreci öldürmez — NOMEM, bağlam zehirlenir, diğer bağlam sağlam, async görev NOMEM (UR-015)
+require cmd:clang file:zig-out/lib/noxrt.o
+run noxc build --backend llvm --emit-obj --host-abi --module-name om -o $T/om.o tests/compat/host_abi/oom.nox
+exit 0
+run clang -I include tests/compat/host_abi/oom_host.c $T/om.o zig-out/lib/noxrt.o -lm -pthread -o $T/om_host
+exit 0
+run $T/om_host
+exit 0
+stdout-has ALL OK

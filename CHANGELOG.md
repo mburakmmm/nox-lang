@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.221] - 2026-12-09
+
+### Eklendi
+- Aşama 7.4c: `compat` paketi — HTTP sunucu ailesi, HTTP istemcisi, TLS, WebSocket, çok çekirdekli sunucu ve `extern def`/`@ffi.callback` (iki backend) senaryoları Python istemcileriyle (`tests/compat/clients/`, yalnız stdlib). Opt-in `stress` paketi (soak + eşzamanlılık torture'ı); koşucuya `@optin` yönergesi.
+- Aşama 7.4d: `targets` paketi — `--target` çapraz derleme, freestanding bağlama + QEMU çekirdek önyüklemesi (x86_64/aarch64/riscv64) ve dogfood korpusu, wasm hedefleri ve Node sürücüleri, tarayıcı ön yüzü IR paritesi. Araç yoksa senaryo atlanır.
+- Nox kod üreteci: `nox.http.serve*` ailesinin tamamı (kapanış handler'ı, `serve_fd*`, `serve_ws*`, TLS biçimleri, `serve_multicore_tls/ws/ws_tls`, fabrika handler'ı) ve takma adla yazılan intrinsic çağrıları (`import nox.http as h; h.serve(...)`). Parite fikstürü `m_http_family.nox`, 8 mutant.
+- `zig build wasm-rt-fast`: ReleaseFast wasm çalışma zamanı kökü (PostgreSQL regresyon senaryosunun girdisi).
+
+### Değişti
+- Aşama 7.4b-2b: kalan 16 CLI test dosyası `.clitest`e taşındı (sahte paket sunucusu, LSP oturumu, ELF/PE denetçileri `tests/cli/tools/`); `optional_narrowing_safety` 23 typecheck golden'ı oldu. Senaryo DSL'ine `stderr-starts`, `size-lt` ve `\r \e \\` kaçışları.
+- Silinen Zig testleri: `tests/compat/` HTTP/TLS/WS/çok çekirdek/havuz/router/soak/torture/extern_ffi; `tests/golden/` ffi_callback, codegen_golden, fixture_corpus, wasm_target/corpus/frontend/helpers, target_flag, freestanding_link/dogfood, kernel_boot_x86_64/qemu. `zig build test` artık yalnız runtime, WASM köprüsü, fuzz ve bindgen testlerini koşar.
+- CI: matris işi uyumluluk + hedef paketlerini `noxc-nox` ile koşar (`NOX_REQUIRE_PATCHED_QBE=1`); `stress.yml` soak/torture'ı Nox koşucusuyla çalıştırır; `-Drequire-patched-qbe`, `-Dnoxc-bin`, `test-golden`/shard seçenekleri ve `wasm-test`/`kernel-boot-test`/`http-soak-test`/`concurrency-torture-test` adımları kaldırıldı. `scripts/release.sh` ve `scripts/selfhost_corpus.sh` Nox koşucusunu kullanır.
+
 ## [2.2.220] - 2026-12-09
 
 ### Eklendi

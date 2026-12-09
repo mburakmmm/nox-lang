@@ -1,0 +1,75 @@
+# tests/cli/add_delete_test.zig yerine (Aşama 7.4b-2b): `noxc add` / `noxc delete` nox.json requires[] ve nox.lock düzenlemesi.
+text proj/nox.json {"name":"proj","entry":"main.nox"}\n
+cd proj
+
+=== noxc add: açık repo argümanıyla requires[]'e ekler
+run noxc add nyx github.com/example/nyx
+exit 0
+stderr-has added: nyx
+file-has proj/nox.json "alias": "nyx"
+file-has proj/nox.json "repo": "github.com/example/nyx"
+file-has proj/nox.json "ref": "main"
+
+=== noxc add: --ref bayrağına saygı gösterir
+run noxc add nyx github.com/example/nyx --ref v2.0.0
+exit 0
+file-has proj/nox.json "ref": "v2.0.0"
+
+=== noxc add: repo verilmezse NOX_INDEX_URL (yerel dosya) üzerinden alias çözülür
+text idx/index.json {"packages": [{"name": "nyx", "repo": "github.com/example/nyx", "description": "web framework"}]}
+env NOX_INDEX_URL=$T/idx/index.json
+run noxc add nyx
+exit 0
+file-has proj/nox.json "repo": "github.com/example/nyx"
+
+=== noxc add: alias indekste yok ve repo verilmedi → hata, çıkış 1
+text idx/index.json {"packages": []}
+env NOX_INDEX_URL=$T/idx/index.json
+run noxc add yok-boyle-bir-sey
+exit 1
+stderr-has not found
+
+=== noxc add: rezerve 'nox' alias'ı reddedilir
+run noxc add nox github.com/x/y
+exit 1
+stderr-has ReservedAlias
+
+=== noxc add: aynı alias'a ikinci çağrı upsert yapar (requires uzunluğu değişmez, ref güncellenir)
+run noxc add nyx github.com/example/nyx --ref v1.0.0
+exit 0
+run noxc add nyx github.com/example/nyx --ref v2.0.0
+exit 0
+stderr-has updated: nyx
+file-has proj/nox.json "ref": "v2.0.0"
+file-not proj/nox.json v1.0.0
+run cat nox.json
+stdout-count 1 "alias":
+
+=== noxc delete: var olan alias'ı çıkarır, olmayan için hata verir
+run noxc add nyx github.com/example/nyx
+exit 0
+run noxc delete nyx
+exit 0
+stderr-has removed: nyx
+file-not proj/nox.json nyx
+run noxc delete nyx
+exit 1
+stderr-has not found
+
+=== noxc delete: eşleşen nox.lock girdisini de budar
+text proj/nox.json {"name":"proj","entry":"main.nox","requires":[{"alias":"nyx","repo":"github.com/example/nyx","ref":"main"}]}
+text proj/nox.lock {"packages":[{"alias":"nyx","repo":"github.com/example/nyx","ref":"main","resolved":"deadbeef"},{"alias":"other","repo":"github.com/example/other","ref":"main","resolved":"cafef00d"}]}
+run noxc delete nyx
+exit 0
+file-not proj/nox.lock "nyx"
+file-has proj/nox.lock "other"
+
+=== noxc add/delete: proje dışında çalıştırılırsa hata verir
+mkdir out
+cd $T/out
+run noxc add nyx github.com/example/nyx
+exit 1
+stderr-has nox.json not found
+run noxc delete nyx
+exit 1
+stderr-has nox.json not found

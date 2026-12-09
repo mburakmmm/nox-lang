@@ -23,7 +23,7 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 
 `--update` rewrites the expected files from the actual output: use it only for an intended behaviour change and review the diff. `--fast` (or `NOX_TEST_FAST=1`) skips cases marked `!slow`. `scripts/check_fixture_registration.py` (part of the pre-commit check) fails if a `codegen_cases` or `typecheck_cases` fixture is not listed in a suite.
 
-`zig build test` still covers what has not moved yet (stage 7.4 of the self-hosting plan): runtime unit tests, the CLI and compat suites and the WASM/freestanding groups. After intentionally changing code generation, rewrite the IR snapshots with `sh scripts/nox_test.sh --suite ir --update` and review the diff.
+`zig build test` now covers only what is still written in Zig: runtime unit tests, the WASM interpreter bridge, the remaining fuzz targets and the `noxc bindgen` test (it moves with bindgen itself). Every test that drives the `noxc` binary runs in the Nox runner. After intentionally changing code generation, rewrite the IR snapshots with `sh scripts/nox_test.sh --suite ir --update` and review the diff.
 
 ## Suites
 
@@ -39,10 +39,10 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | Ownership goldens | `tests/golden/ownership_cases/`, suite `ownership` (`noxc ast --ownership`) | the escape/allocation decisions |
 | Formatter goldens | `tests/golden/fmt_cases/` (`inline/` holds the former in-Zig inputs), suite `fmt` | the formatter's output and idempotence |
 | Conformance | `tests/golden/conformance_cases/`, suite `conformance` | both back ends agree on tricky semantics (overflow, evaluation order, …) |
-| Compat | `tests/compat/` | real C, Zig, WASM and NNI extensions; real HTTP/TLS/WebSocket servers over sockets |
-| CLI | `tests/cli/cases/*.clitest`, suite `cli` (the rest still in `tests/cli/*_test.zig`) | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins, real-server probes |
+| Compat | `tests/compat/cases/*.clitest`, suite `compat` (clients in `tests/compat/clients/`, Python standard library only) | real HTTP/TLS/WebSocket/multi-core servers over sockets, the HTTP client against fake servers, `extern def` and `@ffi.callback` against real C objects (`tests/compat/c_ext/`) on both back ends |
+| CLI | `tests/cli/cases/*.clitest`, suite `cli` | the `noxc` binary as a subprocess: subcommands, packages, install, upgrade, backends, plugins, real-server probes |
 | Fuzz | `tests/fuzz/` | the lexer, parser and checker never crash on random input; the WASM parser likewise |
-| Freestanding | `freestanding_*_test.zig`, `kernel_boot_x86_64_test.zig` | the kernel path, including booting a real image in QEMU |
+| Targets | suite `targets` (`tests/compat/clients/{targets,freestanding,wasm}.py`) | `--target` cross builds checked from the ELF/PE header; freestanding linking and booting real x86_64/aarch64/riscv64 kernels in QEMU; every WASM mode under the Node host and its drivers (fetch, TCP/TLS, PostgreSQL, redis, serve, threads); the in-browser front end produces byte-identical IR |
 | Docs | `scripts/check_docs.py` | every code block in these docs compiles and its output matches |
 
 ## Opt-in, slow suites
@@ -50,8 +50,8 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 | Step | What it does |
 |---|---|
 | `zig build stress-test` | many rounds of cross-worker channel/task stress |
-| `zig build concurrency-torture-test`, `concurrency-torture2-test` | seed-driven concurrency torture including thread channels and list transfers |
-| `zig build http-soak-test` | a multi-core and TLS server under sustained load |
+| `sh scripts/nox_test.sh --suite stress` | seed-driven concurrency torture (`NOX_TORTURE[2]_SEED_COUNT`, `NOX_TORTURE[2]_TASKS`) and a multi-core + TLS server under sustained load (`NOX_SOAK_SECONDS`) |
+| `python3 scripts/wasm_corpus.py --target <mode>` | the whole fixture corpus in a WASM mode, compared with the native output |
 | `zig build worker-pool-test`, `async-rt-test` | the scheduler in isolation (the latter also runs on Windows CI) |
 
 These run in a separate workflow and in the release gate.
@@ -61,7 +61,7 @@ These run in a separate workflow and in the release gate.
 1. A language feature: add a `.nox` fixture plus `.expected` under `codegen_cases/` and list it in `tests/suites/fixtures.suite` (it runs on both back ends); add typecheck goldens for each new error to `tests/suites/typecheck.suite`.
 2. A memory change: a leak test and a double-free test, with the debug allocator on.
 3. An error-handling change: success path, failure path and a `finally`/`with` interaction.
-4. A foreign-code change: a test against a real extension in `tests/compat`.
+4. A foreign-code change: a scenario against a real C object in `tests/compat` (a key in a client under `tests/compat/clients/`, listed in its `.clitest`).
 5. A standard-library change: a fixture, and the page in these docs with a checked example.
 
 A feature without a golden test is not accepted.

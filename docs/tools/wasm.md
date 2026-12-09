@@ -21,7 +21,7 @@ The whole language: classes, inheritance (multiple included), generators, `async
 | Asyncify | `--asyncify` | fibers (M:1) | yes | no | size and speed cost of Asyncify ([ADR-014](../internals/adr/014-wasm-asyncify.md)) |
 | Threads | `--threads` | fibers + work-stealing pool (M:N) | yes (with Asyncify) | yes | needs shared memory; file handles are per thread ([ADR-015](../internals/adr/015-wasm-threads.md)) |
 
-Every mode exists for both `wasm32-wasi` and `wasm32-freestanding`. Language and standard-library behaviour is identical across modes; only the concurrency model differs. This equivalence is checked by `zig build wasm-corpus-test` over the fixture corpus on all eight targets; the known differences (the last digit of libm, mode-specific scheduling order) are documented in the corpus lists.
+Every mode exists for both `wasm32-wasi` and `wasm32-freestanding`. Language and standard-library behaviour is identical across modes; only the concurrency model differs. This equivalence is checked by `python3 scripts/wasm_corpus.py` over the fixture corpus on all eight targets; the known differences (the last digit of libm, mode-specific scheduling order) are documented in the corpus lists.
 
 ## Limits
 
@@ -117,7 +117,7 @@ NOX_POOL_WORKERS=4 noxc run --target wasm32-wasi --threads prog.nox
 
 - **Differential corpus.** `scripts/wasm_corpus.py --target wasm32-wasi-threads` (and `wasm32-freestanding-threads`) builds every `codegen_cases` fixture and compares its output with the native `.expected` in Node (`worker_threads` + `SharedArrayBuffer`): 590 of 590 comparable fixtures agree (the rest are compile-time rejections of modules WebAssembly does not have, and documented platform limits: no signals other than SIGINT/SIGTERM/SIGHUP, no child processes, `memset`/`memcmp` externs declared with 64-bit `int`).
 - **Real Windows.** `scripts/wasm_threads_remote.py --host user@pc` builds the threaded concurrency fixtures here and runs them on a remote Windows machine (Node 26, `compiler/wasm_host.mjs`): 109 of 109 modules match.
-- **A real C program.** `tests/golden/wasm_c_pthreads.c` (4 `pthread_create` threads, an atomic counter, a mutex, `pthread_join`) is compiled by an independent toolchain (wasi-sdk 25, `wasm32-wasip1-threads`) and runs on the Nox host: `wasm_target_test.zig` builds and runs it five times when `WASI_SDK_PATH` points at a wasi-sdk (skipped otherwise). Link it with `-Wl,--import-memory`: the host provides the shared memory.
+- **A real C program.** `tests/golden/wasm_c_pthreads.c` (4 `pthread_create` threads, an atomic counter, a mutex, `pthread_join`) is compiled by an independent toolchain (wasi-sdk 25, `wasm32-wasip1-threads`) and runs on the Nox host: the `wasm` test client (`tests/compat/clients/wasm.py c_pthreads_wasi_sdk`) builds and runs it five times when `WASI_SDK_PATH` points at a wasi-sdk (skipped otherwise). Link it with `-Wl,--import-memory`: the host provides the shared memory.
 - **ThreadSanitizer.** WebAssembly has no TSan, but the M:N runtime sources are shared with the native runtime: `scripts/tsan_check.sh` runs the shared-state fixtures under TSan (38 runs, 0 reports).
 
 ## SQLite

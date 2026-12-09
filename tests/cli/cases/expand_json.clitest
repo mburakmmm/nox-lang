@@ -1,0 +1,151 @@
+# tests/cli/expand_json_test.zig yerine (Aşama 7.4b-2b): `noxc expand --json` / `--public-api` / `--host-abi` meta veri şeması (tools/json_check.py ile yapısal denetim).
+require posix cmd:python3
+
+=== expand --json yalnız @export işlevleri için şema v1 meta verisi üretir
+file fm.nox
+<<<
+@export
+def add(a: int, b: int) -> int:
+    """Add two integers."""
+    return a + b
+
+@export("instance_locked")
+def greet(name: str, loud: bool = False) -> str:
+    return name
+
+def helper(x: int) -> int:
+    return x
+>>>
+run sh -c "$NOXC expand --json --module fastmath $T/fm.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json schema_version==1 compiler.name==noxc module.name==fastmath exports.#==2 exports.0.name==add exports.0.id==fastmath::add exports.0.c_symbol==nox_host_export_fastmath_add "exports.0.doc==Add two integers." exports.0.thread_policy==parallel exports.0.return_type==int exports.0.params.#==2 exports.0.params.0.name==a exports.0.params.0.type==int exports.0.params.0.has_default==false exports.1.thread_policy==instance_locked exports.1.doc==null exports.1.params.1.has_default==true
+exit 0
+
+=== expand --json tuple/kapsayıcılar için kanonik yüzey yazımı ve sabit varsayılanlar (UR-008)
+file canon.nox
+<<<
+@export
+def swap_pair(p: tuple[int, str]) -> tuple[str, int]:
+    return (p[1], p[0])
+
+@export
+def nest(xs: list[tuple[int, str]], d: dict[str, tuple[int, float]], o: int | None) -> list[int | None]:
+    return [o]
+
+@export
+def defaults(a: int = -3, b: float = 1.5, c: bool = True, s: str = "hi", n: int | None = None) -> None:
+    pass
+>>>
+run sh -c "$NOXC expand --json --module canon $T/canon.nox > $T/o.json"
+exit 0
+file-not o.json tuple__
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json "exports.0.params.0.type==tuple[int, str]" "exports.0.return_type==tuple[str, int]" exports.0.params.0.marshal==value exports.0.return_marshal==value "exports.1.params.0.type==list[tuple[int, str]]" "exports.1.params.1.type==dict[str, tuple[int, float]]" "exports.1.params.2.type==int | None" "exports.1.return_type==list[int | None]" exports.1.params.0.default==null exports.2.params.0.default.value==-3 exports.2.params.1.default.type==float exports.2.params.1.default.value==1.5 exports.2.params.2.default.value==true exports.2.params.3.default.value==hi exports.2.params.4.default.type==None exports.2.params.4.default.value==null
+exit 0
+
+=== expand --json tip hatasında JSON üretmeden başarısız olur
+text bad.nox x: int = "a"\n
+run noxc expand --json $T/bad.nox
+exit nonzero
+stdout-eq
+<<<
+>>>
+
+=== expand --json (UR-009) sınıf, metot türleri, özellikler ve istisna kayıtları
+file cl.nox
+<<<
+@export
+class CounterError(ValueError):
+    pass
+
+@export("instance_locked")
+class Counter:
+    """A counter."""
+    n: int
+
+    def __init__(self, start: int, label: str = "c") -> None:
+        self.n = start
+
+    def inc(self, by: int) -> int:
+        """Add."""
+        self.n = self.n + by
+        return self.n
+
+    @property
+    def value(self) -> int:
+        return self.n
+
+    @value.setter
+    def value(self, v: int) -> None:
+        self.n = v
+
+    @staticmethod
+    def zero() -> int:
+        return 0
+
+    @classmethod
+    def make(cls, start: int) -> Counter:
+        return Counter(start)
+
+    def twin(self) -> Counter | None:
+        return None
+
+    def __repr__(self) -> str:
+        return "c"
+
+    def _private(self) -> int:
+        return 1
+
+class NotExported:
+    x: int
+
+    def __init__(self) -> None:
+        self.x = 1
+>>>
+run sh -c "$NOXC expand --json --module fastmath $T/cl.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.#==2 exports.0.kind==exception exports.0.id==fastmath::CounterError exports.0.base==ValueError exports.1.kind==class exports.1.id==fastmath::Counter exports.1.thread_policy==instance_locked exports.1.constructor.c_symbol==nox_host_export_fastmath_Counter___new__ exports.1.constructor.params.#==2 exports.1.constructor.params.0.name==start exports.1.constructor.params.1.marshal==span exports.1.constructor.params.1.has_default==true exports.1.methods.#==7
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.1.methods.0.name==inc exports.1.methods.0.method_kind==instance exports.1.methods.0.c_symbol==nox_host_export_fastmath_Counter_inc exports.1.methods.0.has_self==true exports.1.methods.1.name==value exports.1.methods.1.method_kind==property_get exports.1.methods.1.c_symbol==nox_host_export_fastmath_Counter_get_value exports.1.methods.1.has_self==true exports.1.methods.2.name==value exports.1.methods.2.method_kind==property_set exports.1.methods.2.c_symbol==nox_host_export_fastmath_Counter_set_value exports.1.methods.2.has_self==true exports.1.methods.3.name==zero exports.1.methods.3.method_kind==staticmethod exports.1.methods.3.c_symbol==nox_host_export_fastmath_Counter_zero exports.1.methods.3.has_self==false exports.1.methods.4.name==make exports.1.methods.4.method_kind==classmethod exports.1.methods.4.c_symbol==nox_host_export_fastmath_Counter_make exports.1.methods.4.has_self==false exports.1.methods.5.name==twin exports.1.methods.5.method_kind==instance exports.1.methods.5.c_symbol==nox_host_export_fastmath_Counter_twin exports.1.methods.5.has_self==true exports.1.methods.6.name==__repr__ exports.1.methods.6.method_kind==dunder exports.1.methods.6.c_symbol==nox_host_export_fastmath_Counter___repr__ exports.1.methods.6.has_self==true
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.1.methods.0.is_async==false exports.1.methods.1.is_async==false exports.1.methods.2.is_async==false exports.1.methods.3.is_async==false exports.1.methods.4.is_async==false exports.1.methods.5.is_async==false exports.1.methods.6.is_async==false exports.1.methods.0.thread_policy==instance_locked exports.1.methods.1.thread_policy==instance_locked exports.1.methods.2.thread_policy==instance_locked exports.1.methods.3.thread_policy==instance_locked exports.1.methods.4.thread_policy==instance_locked exports.1.methods.5.thread_policy==instance_locked exports.1.methods.6.thread_policy==instance_locked exports.1.methods.0.doc==Add. exports.1.methods.0.params.#==1 exports.1.methods.2.return_type==None exports.1.methods.4.return_type==Counter exports.1.methods.4.return_marshal==handle "exports.1.methods.5.return_type==Counter | None" exports.1.methods.5.return_marshal==value
+exit 0
+
+=== expand --json (UR-010) HostObject'i external_ref olarak bildirir
+run sh -c "$NOXC expand --json --module cb $ROOT/tests/compat/host_abi/callbacks.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.[name=passthrough].return_marshal==external_ref exports.[name=passthrough].return_type==HostObject exports.[name=passthrough].params.0.marshal==external_ref exports.[name=call_all].params.0.type==list[HostObject] exports.[name=call_all].params.0.marshal==value
+exit 0
+
+=== expand --json (UR-011) işlev ve metotlar için is_async bildirir
+run sh -c "$NOXC expand --json --module tk $ROOT/tests/compat/host_abi/tasks.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.[name=add_later].is_async==true exports.[name=sync_add].is_async==false exports.[name=Worker].methods.[name=later].is_async==true
+exit 0
+
+=== expand --json (UR-014) b"..." varsayılanını onaltılık bildirir
+run sh -c "$NOXC expand --json --module bd $ROOT/tests/compat/host_abi/bytes_default.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.0.params.0.type==bytes exports.0.params.0.has_default==true "exports.0.params.0.default.hex==\"00016162\""
+exit 0
+
+=== expand --public-api --json: paket dizini, parametre türleri, uyumluluk kodları (UR-016.2)
+run sh -c "$NOXC expand --public-api --json --specialize first_of[float]=first_f $ROOT/tests/compat/host_abi/public > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json schema_version==2 package==pubpkg "version==\"0.3.1\"" subinterpreter_safe==true modules.#==2 !symbols.[module=lib,name=_hidden] symbols.[module=lib,name=label].qualified_name==pubpkg.lib.label symbols.[module=lib,name=label].compatibility==exportable symbols.[module=lib,name=label].params.1.kind==keyword_only symbols.[module=lib,name=label].params.1.default.type==bool symbols.[module=lib,name=ranked].return_type==int symbols.[module=lib,name=many].compatibility==unsupported symbols.[module=lib,name=many].reason_code==VARARGS_UNSUPPORTED symbols.[module=lib,name=many].params.0.kind==var_positional
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json symbols.[module=lib,name=Box].compatibility==needs_specialization symbols.[module=lib,name=Box].reason_code==GENERIC_REQUIRES_SPECIALIZATION symbols.[module=lib,name=Counter].kind==class symbols.[module=lib,name=Counter].thread_policy==instance_locked symbols.[module=lib,name=Counter].methods.#==1 symbols.[module=lib,name=BadInput].kind==exception symbols.[module=errors,name=PkgError].kind==exception symbols.[module=lib,name=first_f].compatibility==exportable symbols.[module=lib,name=first_f].specialization_of==first_of[float] symbols.[module=lib,name=first_f].return_type==float
+exit 0
+
+=== expand --public-api --json: süreç geneli stdlib içe aktaran modül subinterpreter_safe=false (UR-016.2)
+text net.nox import nox.http\n\ndef ping(url: str) -> int:\n    return len(url)\n
+run sh -c "$NOXC expand --public-api --json $T/net.nox > $T/o.json"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json subinterpreter_safe==false unsafe_stdlib_imports.0==nox.http package==null
+exit 0
+
+=== expand --public-api --host-abi --json: --export-public dönüşümünün exports[] bildirimi (UR-016.3)
+run sh -c "$NOXC expand --public-api --host-abi --json --export-modules errors --specialize Box[float]=FloatBox --module-name pub $ROOT/tests/compat/host_abi/public/lib.nox > $T/o.json 2> $T/e.txt"
+exit 0
+run python3 $ROOT/tests/cli/tools/json_check.py $T/o.json exports.[name=add].name==add exports.[name=label].name==label exports.[name=ranked].name==ranked exports.[name=make_counter].name==make_counter exports.[name=Counter].name==Counter exports.[name=BadInput].name==BadInput exports.[name=errors_tag].name==errors_tag exports.[name=errors_scale].name==errors_scale exports.[name=FloatBox].name==FloatBox !exports.[name=many] !exports.[name=_hidden]
+exit 0
+file-has e.txt "reason_code": "VARARGS_UNSUPPORTED"

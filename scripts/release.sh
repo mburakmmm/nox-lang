@@ -53,15 +53,14 @@ step "4/7 zig build test (IR anlık görüntüleri değişirse ilk koşu onları
 zig build test --summary all || fail "zig build test"
 [ -z "$(git status --porcelain tests/golden/ir_snapshots)" ] || fail "IR snapshots changed; review and commit them"
 
-step "5/7 QBE/LLVM fark testi"
-zig build backend-differential-corpus-test || fail "backend differential test"
+step "5/7 Nox test paketleri (golden/IR/CLI/uyumluluk/hedef; fikstürler iki backend'de)"
+zig build noxc-nox wasm-rt wasm-compiler wasm-rt-fast || fail "noxc-nox / wasm girdileri"
+NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh -j 8 || fail "scripts/nox_test.sh"
 
 if [ "$do_stress" = 1 ]; then
     step "6/7 yoğun testler (opt-in)"
     zig build stress-test || fail "stress-test"
-    zig build concurrency-torture-test || fail "concurrency-torture-test"
-    zig build concurrency-torture2-test || fail "concurrency-torture2-test"
-    zig build http-soak-test || fail "http-soak-test"
+    NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite stress -j 2 || fail "stress paketi (torture + soak)"
 else
     step "6/7 yoğun testler ATLANDI (--stress ile çalıştırın)"
 fi

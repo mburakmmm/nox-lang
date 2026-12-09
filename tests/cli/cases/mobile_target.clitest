@@ -1,0 +1,263 @@
+# tests/cli/mobile_target_test.zig yerine (Aşama 7.4b-2): mobil hedefler (iOS/Android) — QBE reddi, LLVM üçlüsü, yetenek maskesi,
+# simülatörde C/Swift ana makinesi, Android 16 KiB hiza.
+require posix
+file prog.nox
+<<<
+def mobile_label() -> str:
+    return "no" + "x"
+
+def mobile_add(a: int, b: int) -> int:
+    return a + b
+>>>
+
+=== qbe is rejected for a mobile target
+run noxc build --target ios-simulator-arm64 --backend qbe --emit-static-lib $T/prog.nox
+exit nonzero
+stderr-has qbe
+
+=== mobile llvm object carries the simulator triple
+require macos
+run noxc build --target ios-simulator-arm64 --emit-obj -o $T/prog.o $T/prog.nox
+exit 0
+file-has prog.ll target triple = "arm64-apple-ios17.0-simulator"
+
+=== mobile static archive for the simulator is an ar archive
+require macos file:zig-out/lib/noxrt-ios-simulator-arm64.o
+run noxc build --target ios-simulator-arm64 --emit-static-lib -o $T/prog.a $T/prog.nox
+exit 0
+run head -c 8 $T/prog.a
+stdout-eq
+<<<
+!<arch>
+>>>
+
+=== mobile mask rejects process and allows async
+text proc.nox import nox.process\n
+text asy.nox async def work() -> int:\n    return 1\n
+text args.nox from nox.os import arg, arg_count\ncount: int = arg_count()\nfirst: str = arg(0)\n
+run noxc check --target android-arm64 $T/proc.nox
+exit nonzero
+stderr-has mobile target
+run noxc check --target ios-arm64 $T/asy.nox
+exit 0
+run noxc check --target ios-simulator-arm64 $T/args.nox
+exit 0
+
+=== mobile targets reject modules that need the embedded C libraries (noxclibs), not linked there
+text lz4.nox import nox.lz4\n
+text xxhash.nox import nox.xxhash\n
+text yyjson.nox import nox.yyjson\n
+text brotli.nox import nox.brotli\n
+run noxc check --target ios-simulator-arm64 $T/lz4.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target android-arm64 $T/lz4.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target ios-simulator-arm64 $T/xxhash.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target android-arm64 $T/xxhash.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target ios-simulator-arm64 $T/yyjson.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target android-arm64 $T/yyjson.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target ios-simulator-arm64 $T/brotli.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+run noxc check --target android-arm64 $T/brotli.nox
+exit nonzero
+stderr-has cannot be used on a mobile target
+
+=== mobile targets reject nox.zstd.compress at the call but allow decompress
+text zc.nox import nox.zstd\nprint(len(nox.zstd.compress("abc")))\n
+text zi.nox from nox.zstd import compress\nprint(len(compress("abc")))\n
+text zd.nox import nox.zstd\nprint(len(nox.zstd.decompress("")))\n
+run noxc check --target ios-simulator-arm64 $T/zc.nox
+exit nonzero
+stderr-has embedded C libraries
+run noxc check --target ios-simulator-arm64 $T/zi.nox
+exit nonzero
+stderr-has embedded C libraries
+run noxc check --target ios-simulator-arm64 $T/zd.nox
+exit 0
+run noxc check --target android-arm64 $T/zc.nox
+exit nonzero
+stderr-has embedded C libraries
+run noxc check --target android-arm64 $T/zi.nox
+exit nonzero
+stderr-has embedded C libraries
+run noxc check --target android-arm64 $T/zd.nox
+exit 0
+
+=== mobile mask allows jwt and the database clients, rejects libssl servers
+text pure.nox import nox.base64\nimport nox.jwt\nimport nox.websocket\nimport nox.smtp\nimport nox.http\n
+text mysql.nox import nox.mysql\n
+text postgres.nox import nox.postgres\n
+text tls_srv.nox import nox.http\nnox.http.serve_tls(1, 2, "a", "b")\n
+text ws_tls.nox import nox.http\nnox.http.serve_ws_tls(1, 2, 3, "a", "b")\n
+text fd_tls.nox import nox.http\nnox.http.serve_fd_tls(1, 2, "a", "b")\n
+run noxc check --target ios-arm64 $T/pure.nox
+exit 0
+run noxc check --target ios-arm64 $T/mysql.nox
+exit 0
+run noxc check --target ios-arm64 $T/postgres.nox
+exit 0
+run noxc check --target ios-simulator-arm64 $T/mysql.nox
+exit 0
+run noxc check --target ios-simulator-arm64 $T/postgres.nox
+exit 0
+run noxc check --target android-arm64 $T/mysql.nox
+exit 0
+run noxc check --target android-arm64 $T/postgres.nox
+exit 0
+run noxc check --target android-x64 $T/mysql.nox
+exit 0
+run noxc check --target android-x64 $T/postgres.nox
+exit 0
+run noxc check --target ios-arm64 $T/tls_srv.nox
+exit nonzero
+stderr-has libssl
+run noxc check --target android-x64 $T/ws_tls.nox
+exit nonzero
+stderr-has libssl
+run noxc check --target ios-simulator-arm64 $T/fd_tls.nox
+exit nonzero
+stderr-has libssl
+run noxc check $T/mysql.nox
+exit 0
+
+=== mobile mask allows bytes, unicode and web; freestanding still rejects unicode and web
+text ok.nox import nox.bytes\nimport nox.unicode\nimport nox.web\n
+text uni.nox import nox.unicode\n
+text web.nox import nox.web\n
+run noxc check --target ios-arm64 $T/ok.nox
+exit 0
+run noxc check --target ios-simulator-arm64 $T/ok.nox
+exit 0
+run noxc check --target android-arm64 $T/ok.nox
+exit 0
+run noxc check --target android-x64 $T/ok.nox
+exit 0
+run noxc check --profile freestanding $T/uni.nox
+exit nonzero
+stderr-has Unicode normalisation
+run noxc check --profile freestanding $T/web.nox
+exit nonzero
+stderr-has freestanding
+
+=== mobile library entry compiles async
+require macos
+text entry.nox async def add(a: int, b: int) -> int:\n    return a + b\nvalue: int = await spawn add(20, 22)\n
+run noxc build --target ios-simulator-arm64 --emit-obj -o $T/entry.o $T/entry.nox
+exit 0
+
+=== mobile library entry compiles a void program
+require macos
+text entry.nox def touch() -> None:\n    return\ntouch()\n
+run noxc build --target ios-simulator-arm64 --emit-obj -o $T/entry.o $T/entry.nox
+exit 0
+
+=== simulator archive answers 42 (C and Swift hosts)
+require macos file:zig-out/lib/noxrt-ios-simulator-arm64.o cmd:xcrun
+file host.c
+<<<
+#include <stdint.h>
+#include <string.h>
+#include "nox_embed.h"
+char *mobile_label(void *rt);
+int64_t mobile_add(void *rt, int64_t a, int64_t b);
+void nox_str_release(void *rt, char *ptr);
+int main(void) {
+    NoxEmbedSlot slot = {NOX_EMBED_ABI, 0};
+    NoxHostConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.size = sizeof(cfg);
+    cfg.abi_version = NOX_EMBED_ABI;
+    cfg.slot = &slot;
+    cfg.documents = "/tmp/nox-docs";
+    cfg.support = "/tmp/nox-support";
+    cfg.cache = "/tmp/nox-cache";
+    cfg.temp_dir = "/tmp/nox-temp";
+    void *app = 0;
+    if (nox_app_create(&cfg, &app) != 0) return 10;
+    nox_embed_bind(app);
+    if (nox_app_start(app) != 0) return 11;
+    void *rt = nox_app_runtime(app);
+    if (!rt) return 12;
+    char *label = mobile_label(rt);
+    if (!label || strcmp(label, "nox") != 0) return 13;
+    if (mobile_add(rt, 20, 22) != 42) return 14;
+    nox_str_release(rt, label);
+    if (nox_app_destroy(slot.app) != 0) return 15;
+    if (nox_app_destroy(slot.app) != 0) return 16;
+    return 0;
+}
+>>>
+file main.swift
+<<<
+import Darwin
+struct Slot { var abi: Int32; var app: UnsafeMutableRawPointer? }
+struct Config { var size: UInt32; var abi: UInt32; var slot: UnsafeMutablePointer<Slot>; var documents: UnsafePointer<CChar>; var support: UnsafePointer<CChar>; var cache: UnsafePointer<CChar>; var tempDir: UnsafePointer<CChar> }
+@_silgen_name("nox_app_create") func noxAppCreate(_ c: UnsafePointer<Config>, _ o: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32
+@_silgen_name("nox_app_start") func noxAppStart(_ a: UnsafeMutableRawPointer?) -> Int32
+@_silgen_name("nox_app_runtime") func noxAppRuntime(_ a: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+@_silgen_name("nox_app_destroy") func noxAppDestroy(_ a: UnsafeMutableRawPointer?) -> Int32
+@_silgen_name("nox_embed_bind") func noxEmbedBind(_ a: UnsafeMutableRawPointer?)
+@_silgen_name("nox_str_release") func noxStrRelease(_ r: UnsafeMutableRawPointer?, _ p: UnsafeMutablePointer<CChar>?)
+@_silgen_name("mobile_label") func mobileLabel(_ r: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("mobile_add") func mobileAdd(_ r: UnsafeMutableRawPointer?, _ a: Int64, _ b: Int64) -> Int64
+@main struct Host {
+  static func main() { exit(run()) }
+  static func run() -> Int32 {
+    let slot = UnsafeMutablePointer<Slot>.allocate(capacity: 1)
+    slot.initialize(to: Slot(abi: 1, app: nil))
+    let docs = strdup("/tmp/nox-docs")!
+    let support = strdup("/tmp/nox-support")!
+    let cache = strdup("/tmp/nox-cache")!
+    let temp = strdup("/tmp/nox-temp")!
+    var cfg = Config(size: UInt32(MemoryLayout<Config>.size), abi: 1, slot: slot, documents: docs, support: support, cache: cache, tempDir: temp)
+    var app: UnsafeMutableRawPointer? = nil
+    if noxAppCreate(&cfg, &app) != 0 { return 10 }
+    noxEmbedBind(app)
+    if noxAppStart(app) != 0 { return 11 }
+    guard let rt = noxAppRuntime(app) else { return 12 }
+    guard let label = mobileLabel(rt) else { return 13 }
+    if String(cString: label) != "nox" { return 14 }
+    if mobileAdd(rt, 20, 22) != 42 { return 15 }
+    noxStrRelease(rt, label)
+    if noxAppDestroy(slot.pointee.app) != 0 { return 16 }
+    if noxAppDestroy(slot.pointee.app) != 0 { return 17 }
+    return 0
+  }
+}
+>>>
+run noxc build --target ios-simulator-arm64 --emit-static-lib -o $T/prog.a $T/prog.nox
+exit 0
+run xcrun --sdk iphonesimulator --show-sdk-path
+exit 0
+capture SDK stdout
+run xcrun clang -target arm64-apple-ios17.0-simulator -isysroot ${SDK} -I $ROOT/include -o $T/host $T/host.c $T/prog.a
+exit 0
+run sh $ROOT/tests/cli/tools/ios_sim_run.sh $T/host
+exit 0
+run xcrun swiftc -parse-as-library -target arm64-apple-ios17.0-simulator -sdk ${SDK} -o $T/host-swift $T/main.swift $T/prog.a
+exit 0
+run sh $ROOT/tests/cli/tools/ios_sim_run.sh $T/host-swift
+exit 0
+
+=== android shared library is 16 KiB aligned
+require file:zig-out/lib/noxrt-android-x64.o cmd:python3
+run noxc build --target android-x64 --emit-shared-lib -o $T/libnoxapp.so $T/prog.nox
+exit 0
+run python3 $ROOT/tests/cli/tools/elf_load_align.py $T/libnoxapp.so 16384
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+file-has libnoxapp.ll target triple = "x86_64-linux-android29"

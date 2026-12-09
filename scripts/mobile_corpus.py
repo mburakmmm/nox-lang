@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mobil fixture korpusu: `tests/golden/codegen_cases` (`.nox` + `.expected`) iOS simülatöründe çalıştırılır ve çıktı `.expected` ile karşılaştırılır
-(WASM karşılığı: `tests/golden/wasm_corpus_test.zig`). Kullanım: scripts/mobile_corpus.py ios <simülatör-UDID> [--filter alt-dize] [--jobs N]
+(WASM karşılığı: `scripts/wasm_corpus.py`). Kullanım: scripts/mobile_corpus.py ios <simülatör-UDID> [--filter alt-dize] [--jobs N]
           scripts/mobile_corpus.py android [--filter alt-dize] [--jobs N]   (bağlı emülatör; NOX_ANDROID_ABI=arm64|x64, ANDROID_NDK_HOME)
 
 Sınıflandırma (WASM korpusuyla aynı ilke):

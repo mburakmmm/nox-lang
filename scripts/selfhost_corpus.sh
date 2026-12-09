@@ -3,8 +3,8 @@
 #
 # Kullanım: sh scripts/selfhost_corpus.sh [--noxc <yol>] [--skip-test]
 #   Varsayılan ikili zig-out/bootstrap/llvm/stage3/bin/noxc (yoksa `scripts/bootstrap.sh --backend llvm` çalıştırılır).
-#   1) `zig build test` — ikili üzerinden çalışan gruplar bu `noxc` ile: `tests/cli` (`NOXC_BIN`), kernel/dogfood/target_flag/wasm/frontend
-#      (`-Dnoxc-bin`). Süreç içi Zig derleyici testleri aynen koşar (Zig tohumunun kendi doğruluğu).
+#   1) Nox test koşucusu (`scripts/nox_test.sh`, tüm varsayılan paketler) bu `noxc` ile: golden/IR/CLI/compat/wasm/kernel/hedef testleri
+#      (Aşama 7.4'ten beri hepsi orada); ardından `zig build test` — kalan süreç içi Zig testleri (runtime, Zig tohumunun kendi doğruluğu).
 #   2) `cg_e2e` iki backend (LLVM, QBE): codegen_cases + ownership_cases fikstürleri Zig `noxc` ile aynı çıkış kodu + stdout.
 set -eu
 
@@ -26,7 +26,12 @@ echo "selfhost_corpus: noxc = $NOXC"
 
 fail=0
 if [ "$SKIP_TEST" = 0 ]; then
-  if NOXC_BIN="$NOXC" zig build test -Dtrace-frames=0 "-Dnoxc-bin=$NOXC" --summary none; then
+  if NOXC="$NOXC" sh scripts/nox_test.sh -j 8; then
+    echo "nox_test: PASS"
+  else
+    echo "nox_test: FAIL" >&2; fail=1
+  fi
+  if zig build test -Dtrace-frames=0 --summary none; then
     echo "zig build test: PASS"
   else
     echo "zig build test: FAIL" >&2; fail=1

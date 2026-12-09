@@ -1,0 +1,40 @@
+# tests/cli/optional_narrowing_safety_test.zig yerine (R1-P0.3/P0.4/P0.5): Optional yol daraltması düşmeli (ret).
+class Node:
+    left: Node | None
+    value: int
+    items: list[int]
+
+    def __init__(self, v: int) -> None:
+        self.left = None
+        self.value = v
+        self.items = [v]
+
+    def __str__(self) -> str:
+        self.left = None
+        return "node"
+
+def clear(n: Node) -> bool:
+    n.left = None
+    return True
+
+
+class Tree:
+    l: Tree | None
+    v: int
+
+    def __init__(self, v: int) -> None:
+        self.l = None
+        self.v = v
+
+    def sever(self) -> int:
+        self.l = None
+        return 1
+
+    def indirect(self) -> int:
+        return self.sever()
+
+def bad(t: Tree) -> int:
+    if t.l != None and t.indirect() > 0:
+        return t.l.v
+    return 0
+

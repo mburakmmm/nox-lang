@@ -1,0 +1,59 @@
+# tests/cli/optional_narrowing_safety_test.zig yerine (R1-P0.3/P0.4/P0.5): Optional yol daraltması korunmalı (kabul).
+class Node:
+    left: Node | None
+    value: int
+    items: list[int]
+
+    def __init__(self, v: int) -> None:
+        self.left = None
+        self.value = v
+        self.items = [v]
+
+    def __str__(self) -> str:
+        self.left = None
+        return "node"
+
+def clear(n: Node) -> bool:
+    n.left = None
+    return True
+
+
+class Gadget:
+    left: Gadget | None
+    value: int
+
+    def __init__(self, v: int) -> None:
+        self.left = None
+        self.value = v
+
+    def __len__(self) -> int:
+        self.left = None
+        return 1
+
+    @property
+    def prop(self) -> int:
+        self.left = None
+        return 1
+
+    def hit(self) -> int:
+        self.left = None
+        return 2
+
+class Quiet:
+    left: Quiet | None
+    value: int
+
+    def __init__(self, v: int) -> None:
+        self.left = None
+        self.value = v
+
+    @property
+    def qprop(self) -> int:
+        return self.value
+
+
+def f(q: Quiet) -> int:
+    if q.left != None and q.qprop > 0:
+        return q.left.value
+    return 0
+

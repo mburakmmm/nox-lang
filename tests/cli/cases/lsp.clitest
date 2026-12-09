@@ -1,0 +1,251 @@
+# tests/cli/lsp_test.zig yerine (Aşama 7.4b-2b): noxlsp uçtan uca stdio oturumları (tools/lsp_session.py betikleri). 7.6'da Nox LSP'ye yöneltilir.
+require posix cmd:python3 file:zig-out/bin/noxlsp
+
+=== uçtan uca: initialize + didOpen/didChange tanılama döngüsü + shutdown
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+has "id":1
+has "textDocumentSync":1
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_test.nox","languageId":"nox","version":1,"text":"x: int = y\n"}}}
+has publishDiagnostics
+has file:///tmp/noxlsp_test.nox
+has undefined variable: y
+not "character":10000
+has "start":{"line":0,"character":0}
+has "end":{"line":0,"character":10}
+send {"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/noxlsp_test.nox","version":2},"contentChanges":[{"text":"x = 1\ny = \"abc\n"}]}}
+has publishDiagnostics
+has unterminated string
+has "line":1
+not "character":10000
+send {"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/noxlsp_test.nox","version":3},"contentChanges":[{"text":"x: int = 1\n"}]}}
+has publishDiagnostics
+has "diagnostics":[]
+send {"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}
+has "id":2
+has "result":null
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca: hover/definition/completion aynı dosya sembollerini çözer
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav_test.nox","languageId":"nox","version":1,"text":"def double(x: int) -> int:\n    return x * 2\n\ny: int = double(21)\n"}}}
+has publishDiagnostics
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav_test.nox"},"position":{"line":3,"character":9}}}
+has def double(x: int) -> int
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav_test.nox"},"position":{"line":3,"character":9}}}
+has file:///tmp/noxlsp_nav_test.nox
+has "start":{"line":0,"character":0}
+send {"jsonrpc":"2.0","id":4,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav_test.nox"},"position":{"line":1,"character":10}}}
+has "label":"x"
+has "label":"double"
+has "label":"print"
+send {"jsonrpc":"2.0","id":5,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca (GPT-6 P2.2): ':=' ile bildirilen yerelin hover'ı sağdan çıkan tipi gösterir
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_infer_test.nox","languageId":"nox","version":1,"text":"def f() -> None:\n    n := 5\n    print(n)\n"}}}
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///tmp/noxlsp_infer_test.nox"},"position":{"line":2,"character":10}}}
+has n: int  (inferred)
+send {"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca: textDocument/formatting kötü biçimli ama geçerli kaynağı yeniden biçimlendirir
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+has "documentFormattingProvider":true
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_fmt_test.nox","languageId":"nox","version":1,"text":"x:int=1+2\nprint(x)\n"}}}
+has publishDiagnostics
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///tmp/noxlsp_fmt_test.nox"},"options":{"tabSize":4,"insertSpaces":true}}}
+has "id":2
+has x: int = 1 + 2\nprint(x)\n
+has "start":{"line":0,"character":0}
+has "end":{"line":2,"character":0}
+send {"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/noxlsp_fmt_test.nox","version":2},"contentChanges":[{"text":"x = \"abc\n"}]}}
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///tmp/noxlsp_fmt_test.nox"}}}
+has "id":3
+has "result":[]
+send {"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca: nox.json'lu projede proje içi (requires'sız) import çözülür
+text nox.json {"name":"proj","entry":"main.nox"}
+text helper.nox def double(x: int) -> int:\n    return x * 2\n
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$T/main.nox","languageId":"nox","version":1,"text":"import helper\n\nx: int = helper.double(21)\n"}}}
+has publishDiagnostics
+has "diagnostics":[]
+send {"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca: anahat, imza, anlamsal belirteç, parametre ipucu, referans, yeniden adlandırma, sekme eylemi
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+has "documentSymbolProvider":true
+has "signatureHelpProvider"
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox","languageId":"nox","version":1,"text":"def double(x: int) -> int:\n    return x * 2\n\ny: int = double(21)\n"}}}
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"}}}
+has "name":"double"
+has "kind":12
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"},"position":{"line":3,"character":16}}}
+has double(x)
+has "label":"x"
+send {"jsonrpc":"2.0","id":4,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"}}}
+has "data":[
+not "data":[]
+send {"jsonrpc":"2.0","id":5,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"},"range":{"start":{"line":0,"character":0},"end":{"line":4,"character":0}}}}
+has "label":"x:"
+send {"jsonrpc":"2.0","id":6,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"},"position":{"line":3,"character":9},"context":{"includeDeclaration":true}}}
+has "line":0
+has "line":3
+send {"jsonrpc":"2.0","id":7,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"},"position":{"line":3,"character":9},"newName":"triple"}}
+has "newText":"triple"
+send {"jsonrpc":"2.0","id":8,"method":"textDocument/rename","params":{"textDocument":{"uri":"file:///tmp/noxlsp_nav2.nox"},"position":{"line":3,"character":9},"newName":"1bad"}}
+has not an identifier
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_tabs.nox","languageId":"nox","version":1,"text":"def f() -> int:\n\treturn 1\n"}}}
+has "code":"tabs"
+send {"jsonrpc":"2.0","id":9,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///tmp/noxlsp_tabs.nox"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}},"context":{"diagnostics":[{"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}},"message":"syntax error: TAB indentation is not supported (use spaces only)","code":"tabs"}]}}}
+has Replace tab indentation with spaces
+has     return 1
+send {"jsonrpc":"2.0","id":10,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== uçtan uca: import edilen işlevin tanımı ve imzası hedef dosyadan gelir
+text nox.json {"name":"proj","entry":"main.nox"}
+text helper.nox def double(x: int) -> int:\n    return x * 2\n
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://$T"}}
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$T/main.nox","languageId":"nox","version":1,"text":"import helper\n\ny: int = helper.double(21)\n"}}}
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://$T/main.nox"},"position":{"line":2,"character":18}}}
+has helper.nox
+has "start":{"line":0,"character":0}
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file://$T/main.nox"},"position":{"line":2,"character":25}}}
+has double(x)
+send {"jsonrpc":"2.0","id":5,"method":"textDocument/references","params":{"textDocument":{"uri":"file://$T/main.nox"},"position":{"line":2,"character":18},"context":{"includeDeclaration":true}}}
+has helper.nox
+has main.nox
+send {"jsonrpc":"2.0","id":6,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/main.nox"},"position":{"line":2,"character":18},"newName":"triple"}}
+has "newText":"triple"
+has helper.nox
+has main.nox
+send {"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+=== from import as: sembol adı, takma ad ve gölge ayrı yeniden adlandırılır
+text nox.json {"name":"proj","entry":"main.nox"}
+text helper.nox def double(x: int) -> int:\n    return x * 2\n
+text main.nox from helper import double as twice\n\ndef use() -> int:\n    return twice(1)\n
+text shadow.nox from helper import double as twice\n\ndef twice(n: int) -> int:\n    return n\n\ndef use() -> int:\n    return twice(1)\n
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://$T"}}
+send {"jsonrpc":"2.0","method":"initialized","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$T/main.nox","languageId":"nox","version":1,"text":"from helper import double as twice\n\ndef use() -> int:\n    return twice(1)\n"}}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$T/helper.nox","languageId":"nox","version":1,"text":"def double(x: int) -> int:\n    return x * 2\n"}}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$T/shadow.nox","languageId":"nox","version":1,"text":"from helper import double as twice\n\ndef twice(n: int) -> int:\n    return n\n\ndef use() -> int:\n    return twice(1)\n"}}}
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/main.nox"},"position":{"line":0,"character":29},"newName":"pair"}}
+has "line":0,"character":29
+has "line":3,"character":11
+not helper.nox
+has "newText":"pair"
+not "line":0,"character":19
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/helper.nox"},"position":{"line":0,"character":4},"newName":"triple"}}
+has helper.nox
+has main.nox
+has "line":0,"character":19
+has "line":0,"character":4
+not "line":0,"character":29
+not "line":3,"character":11
+send {"jsonrpc":"2.0","id":4,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/helper.nox"},"position":{"line":0,"character":4},"newName":"triple"}}
+has "line":0,"character":19
+send {"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file://$T/main.nox","version":2},"contentChanges":[{"text":"n: int = 1\n"}]}}
+send {"jsonrpc":"2.0","id":5,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/helper.nox"},"position":{"line":0,"character":4},"newName":"triple"}}
+not main.nox
+has "line":0,"character":4
+send {"jsonrpc":"2.0","id":6,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$T/shadow.nox"},"position":{"line":0,"character":19},"newName":"triple"}}
+has "line":0,"character":19
+not "line":2,"character":4
+has "newText":"triple"
+send {"jsonrpc":"2.0","id":7,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp
+exit 0
+stdout-eq
+<<<
+OK
+>>>

@@ -246,7 +246,7 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
 - [x] 7.3 (v2.2.216; ilk tohum v2.2.209 — v2.2.210–215 CI kırmızısı yüzünden yayımlanmamıştı) Tohum değişimi (Aşama 6 sabit noktasından sonra): bootstrap tohumu = önceki sürümün Nox ile derlenmiş `noxc` ikilisi (Rust/Go modeli);
   Zig tohumu yalnız arşiv yedeği. `bootstrap-plani-2026-11.md` §8 karar 3'ü ("Zig tohumu süresiz") değiştirir — **kullanıcı onayladı (2026-12-08).**
   Sıra kararı (2026-12-08): önce Aşama 6.1–6.3, sonra 7.3; selfhost hız/RSS fazı sonraya.
-- [ ] 7.4 Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
+- [x] 7.4 (v2.2.218–221) Test koşucularının Zig'den çıkarılması: golden/fixture/IR anlık görüntü koşucuları ve farksal araçlar Nox'a (ya da betiklere); runtime'a
   özgü Zig birim testleri runtime işinde kalır. **Karar (kullanıcı, 2026-12-09):** `runtime/` dışındaki Zig (derleyici, Zig `noxc`, koşucular)
   DONDURULUR; yeni dil özelliği/düzeltme yalnız Nox derleyicisinde yapılır ("önce Zig'de" kuralı kalkar), Zig `noxc` yalnız yedek tohumdur.
   Golden dosyaları veri olarak kalır, koşucu `noxc` ikilisine karşı çalışır. Geçiş yayın kapısı: `selfhost_corpus.sh` + `cli_diff` + `bootstrap.py` (llvm+qbe) + precheck.
@@ -259,10 +259,16 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
     (`--full`/`--resolved`/`--schema`/`--ownership`); şema kaynağı `selfhost/ast_schema.txt`; ilgili Zig test dosyaları silindi.
   - [x] 7.4b-1 (v2.2.219) `llvm_golden` → `llvm`, `backend_conformance` → `conformance`, `codegen_golden` IR testleri → `ir_props` (`tests/golden/ir_checks/*.ircheck`),
     `codegen_ir_diff` → `ir` (anlık görüntüler yayımlanan Nox kod üretecine yeniden kilitlendi); koşucu `ir` kipi. CI: Windows `NOX_LLVM_BIN`, QBE sabit noktası `.file`.
-  - [ ] 7.4b-2 `tests/cli` (49 dosya, ~12,4k satır Zig koşum kodu; zaten `NOXC_BIN` ile Nox `noxc`yi sınar) → koşucuya CLI kipi + veri dosyaları.
+  - [x] 7.4b-2 `tests/cli` (49 dosya, ~12,4k satır Zig koşum kodu; zaten `NOXC_BIN` ile Nox `noxc`yi sınar) → koşucuya CLI kipi + veri dosyaları.
     - [x] 7.4b-2a (v2.2.220) koşucu `cli` kipi (`tests/runner/clitest.nox` senaryo DSL'i, `tests/suites/cli.suite`); 29 dosya `tests/cli/cases/*.clitest`e taşındı.
-    - [ ] 7.4b-2b kalan 19 dosya (sunucu gerektirenler: install/publish/search/upgrade/add_delete/package_resolution/local_import/expand_json/lsp; ayrıca
+    - [x] 7.4b-2b (v2.2.221) kalan 19 dosya (sunucu gerektirenler: install/publish/search/upgrade/add_delete/package_resolution/local_import/expand_json/lsp; ayrıca
       subcommand, profile, host_abi, mobile_target, binary_size, optional_narrowing_safety, plugin, embed_abi_corpus, selfhost_obj/contract) + `noxc_bin.zig`.
+      16'sı `.clitest`e, `optional_narrowing_safety` typecheck golden'larına; `selfhost_obj/contract` + `noxc_bin.zig` Zig derleyicisiyle birlikte silinecek (kullanıcı kararı).
+  - [x] 7.4c (v2.2.221) compat: HTTP sunucu/istemci/TLS/WS/çok çekirdek/havuz/router, `extern def` + `@ffi.callback` → `tests/compat/clients/*.py` + `compat.suite`;
+    soak/torture → opt-in `stress.suite` (`@optin`). Port sırasında bulunan Nox kod üreteci boşluğu (tüm `nox.http.serve*` ailesi + takma ad) aynı turda kapandı.
+    Kalan Zig: wasm yorumlayıcı köprüsü testleri + hpack/mysql_proto/wasm_parser fuzz (runtime'a özgü), `tests/unit` + lexer/parser fuzz (Zig'le birlikte silinir).
+  - [x] 7.4d (v2.2.221) wasm/kernel/freestanding/target → `targets.suite` (`targets.py`, `freestanding.py`, `wasm.py`); wasm korpusu `scripts/wasm_corpus.py`;
+    `codegen_golden_test` silindi (hostLinkArgv birim testi bindgen testine). bindgen golden testi bindgen'le birlikte 7.6'da taşınır.
 - [ ] 7.5 (**karar 2026-12-09:** runtime yapıtları GitHub release varlığı `runtime-<abi_hash>`, manifest+SHA256 ile sabitlenir) CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
   "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
 - [ ] 7.6 (**karar 2026-12-09: Nox'a taşınır**, tam geçiş kuralıyla) LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).

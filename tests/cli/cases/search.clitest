@@ -1,0 +1,47 @@
+# tests/cli/search_test.zig yerine (Aşama 7.4b-2b): `noxc search` yerel indeks dosyası ve gzip'li HTTP indeksi (tools/fixture_http.py).
+text index.json {"packages": [\n  {"name": "noxhttp-extras", "repo": "github.com/example/noxhttp-extras",\n   "description": "nox.http icin yardimci fonksiyonlar", "tags": ["http", "web"]},\n  {"name": "noxcolor", "repo": "github.com/example/noxcolor",\n   "description": "Terminal renklendirme"}\n]}
+
+=== search: boş sorgu (2 argüman) tüm kataloğu listeler
+run noxc search $T/index.json ""
+exit 0
+stdout-has noxhttp-extras
+stdout-has noxcolor
+
+=== search: tek argüman sorgudur, indeks NOX_INDEX_URL'den
+env NOX_INDEX_URL=$T/index.json
+run noxc search http
+exit 0
+stdout-has noxhttp-extras
+stdout-not noxcolor
+
+=== search: sorgu eşleşen tek paketi döner
+run noxc search $T/index.json http
+exit 0
+stdout-has noxhttp-extras
+stdout-not noxcolor
+
+=== search: eşleşme yoksa açık ileti
+run noxc search $T/index.json hicbiryerde
+exit 0
+stdout-eq
+<<<
+no matching packages found
+>>>
+
+=== search: bozuk indeks dosyası → çıkış 1
+text bad.json { bozuk
+run noxc search $T/bad.json ""
+exit 1
+
+=== search: http:// indeks URL'si varsayılan olarak reddedilir
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py -- $NOXC search http://127.0.0.1:{PORT}/index.json ""
+exit 1
+stderr-has InsecureIndexUrlRejected
+
+=== search: NOX_ALLOW_INSECURE_TRANSPORT ile gzip'li HTTP indeksi gerçekten çekilir
+require posix cmd:python3
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route /index.json gz:$T/index.json --env NOX_ALLOW_INSECURE_TRANSPORT=1 -- $NOXC search http://127.0.0.1:{PORT}/index.json http
+exit 0
+stdout-has noxhttp-extras
+stdout-not noxcolor

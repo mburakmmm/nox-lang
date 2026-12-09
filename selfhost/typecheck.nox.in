@@ -6368,6 +6368,12 @@ def qualified_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
         return -1
     segs: list[int] = subst_alias(ck, raw)
     if is_intrinsic_call(ck, segs):
+        # Zig `rewriteIntrinsicCalleeToCanonical`: takma adla yazılan çağrı (`import nox.http as h; h.serve(...)`) da codegen'in
+        # alias-farkında olmayan intrinsic eşleşmesinin tanıdığı kanonik `nox.<mod>.<ad>` biçimine yerinde yeniden yazılır.
+        msr: int = syn(a, sym_to_str(ck, segs[1]))
+        nsr: int = syn(a, sym_to_str(ck, segs[2]))
+        mod_e: int = mk_Expr_attribute(a, mk_Attribute(a, mk_ident_node(a, "nox"), pkx(msr), pky(msr)))
+        a.n[c + {{O:Call.callee}}] = mk_Expr_attribute(a, mk_Attribute(a, mod_e, pkx(nsr), pky(nsr)))
         return check_intrinsic_call(ck, a, fx, c, segs)
     if is_variable_in_scope(ck, fx, raw[0]):
         return -1

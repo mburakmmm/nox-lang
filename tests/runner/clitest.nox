@@ -13,16 +13,16 @@
 #   stdout-has|stdout-not|stderr-has|stderr-not|out-has|out-not <metin>   son `run`ın çıktısında (out = stdout+stderr) alt dizge var / yok.
 #   capture <AD> stdout|stderr [<önek>]   son `run` çıktısında önekten sonraki satır parçasını (kırpılmış) `${AD}`ye yakalar.
 #   stdout-count <n> <metin> son `run`ın stdout'unda metin tam olarak n kez geçer.
-#   stdout-starts <metin>    son `run`ın stdout'u bu metinle başlar.
+#   stdout-starts|stderr-starts <metin>   son `run`ın stdout'u / stderr'i bu metinle başlar.
 #   stdout-eq|stderr-eq      son `run`ın çıktısı tam olarak sonraki `<<<` … `>>>` bloğu.
 #   stdout-same              son `run`ın stdout'u bir önceki `run`ınkiyle aynı (deterministiklik).
-#   size-gt <yol> <bayt>     dosya boyutu verilen bayttan büyük.
+#   size-gt|size-lt <yol> <bayt>   dosya boyutu verilen bayttan büyük / küçük.
 #   exists|missing <yol>     $T'ye göre dosya/dizin var / yok.
 #   file-has|file-not <yol> <metin>   dosya içeriğinde alt dizge var / yok.
 #   require <koşul>…         koşullardan biri sağlanmazsa senaryo ATLANIR (çıkış 77): posix, macos, linux, windows,
 #                            cmd:<program> (PATH'te var), env:<AD> (ortamda tanımlı, boş değil), file:<yol> (depo köküne göre var).
 #   skip-exit <n>            son `run` <n> ile çıktıysa senaryo atlanır (ör. probun "araç yok" kodu 77).
-# `*-has`/`*-not` metinlerinde `\n` ve `\t` satır sonu / sekmedir.
+# `*-has`/`*-not`/`*-starts`/`stdout-count` metinlerinde \n \r \t \e (ESC) \\ kaçışları geçerlidir.
 # Bütün argüman ve metinlerde $T (geçici dizin), $ROOT (depo kökü), $NOXC (sınanan derleyicinin mutlak yolu), $HOME, $UID (senaryoya özgü sayı),
 # ${env:AD} (ortam değişkeni) ve ${AD} (`capture`) yerine konur.
 import nox.os
@@ -126,6 +126,8 @@ def unescape(s: str) -> str:
                 out = out + "\r"
             elif nx == "t":
                 out = out + "\t"
+            elif nx == "e":
+                out = out + "\x1b"
             else:
                 out = out + nx
             i += 2
@@ -136,7 +138,7 @@ def unescape(s: str) -> str:
 
 
 def known(kind: str) -> bool:
-    for k in ["file", "filesub", "mkdir", "env", "cd", "run", "exit", "stdout-has", "stdout-not", "stderr-has", "stderr-not", "out-has", "out-not", "stdout-eq", "stderr-eq", "stdout-same", "exists", "missing", "file-has", "file-not", "require", "skip-exit", "text", "stdout-starts", "capture", "size-gt", "stdout-count"]:
+    for k in ["file", "filesub", "mkdir", "env", "cd", "run", "exit", "stdout-has", "stdout-not", "stderr-has", "stderr-not", "out-has", "out-not", "stdout-eq", "stderr-eq", "stdout-same", "exists", "missing", "file-has", "file-not", "require", "skip-exit", "text", "stdout-starts", "capture", "size-gt", "stdout-count", "stderr-starts", "size-lt"]:
         if k == kind:
             return True
     return False
@@ -310,8 +312,8 @@ def run_scenario(sc: Scenario, t: str, root: str, noxc: str) -> str:
     for st in sc.steps:
         where: str = "line " + str(st.line) + " (" + st.kind + "): "
         a: str = subst(st.arg, t, root, noxc, vars)
-        if st.kind.endswith("-has") or st.kind.endswith("-not") or st.kind == "stdout-starts" or st.kind == "stdout-count":
-            a = a.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r")
+        if st.kind.endswith("-has") or st.kind.endswith("-not") or st.kind == "stdout-starts" or st.kind == "stderr-starts" or st.kind == "stdout-count":
+            a = unescape(a)
         if st.kind == "file" or st.kind == "filesub":
             fp: str = abs_in(t, a)
             par: str = parent_of(fp)
@@ -369,7 +371,7 @@ def run_scenario(sc: Scenario, t: str, root: str, noxc: str) -> str:
             ran = True
         elif not ran and (st.kind.startswith("std") or st.kind.startswith("out") or st.kind == "exit" or st.kind == "skip-exit" or st.kind == "capture"):
             return where + "no previous 'run'"
-        elif st.kind == "size-gt":
+        elif st.kind == "size-gt" or st.kind == "size-lt":
             zw: list[str] = split_args(a)
             if len(zw) != 2:
                 return where + "expects <path> <bytes>"
@@ -377,8 +379,10 @@ def run_scenario(sc: Scenario, t: str, root: str, noxc: str) -> str:
             if not nox.fs.exists(zp):
                 return where + zw[0] + " missing"
             zn: int = len(nox.fs.read_to_string(zp))
-            if zn <= int(zw[1]):
+            if st.kind == "size-gt" and zn <= int(zw[1]):
                 return where + zw[0] + " is " + str(zn) + " bytes, expected > " + zw[1]
+            if st.kind == "size-lt" and zn >= int(zw[1]):
+                return where + zw[0] + " is " + str(zn) + " bytes, expected < " + zw[1]
         elif st.kind == "capture":
             cw: list[str] = split_args(a)
             if len(cw) < 2 or (cw[1] != "stdout" and cw[1] != "stderr"):
@@ -413,6 +417,9 @@ def run_scenario(sc: Scenario, t: str, root: str, noxc: str) -> str:
         elif st.kind == "stdout-starts":
             if not last.stdout.startswith(a):
                 return where + "stdout does not start with: " + a + show(last)
+        elif st.kind == "stderr-starts":
+            if not last.stderr.startswith(a):
+                return where + "stderr does not start with: " + a + show(last)
         elif st.kind == "skip-exit":
             if last.status == int(a):
                 return "SKIP: exit " + a + show(last)

@@ -610,18 +610,6 @@ pub fn build(b: *std.Build) void {
         "Windows: bir test bu kadar saniyede bitmezse adiyla dusurulur (0 kapali)",
     ) orelse 0;
 
-    // CI.4 (bkz. project/ci-hizlandirma-plani-2026-11.md): golden fixture korpusunu (`tests/golden/codegen_golden_test.zig`nin
-    // "TÜM golden fixture'lar" testi) runner'lara bölmek için. Varsayılanlar (1 parça, golden dahil) `zig build test`i DEĞİŞTİRMEZ.
-    //   zig build test-golden -Dtest-shard-count=4 -Dtest-shard-index=K   → yalnızca golden dosyası, K. parça (fixture'lar addan Wyhash ile bölünür)
-    //   zig build test -Dtest-skip-golden=true                            → golden dışındaki HER ŞEY (golden shard işleriyle birlikte tam kapsam)
-    // `test-golden`, `zig build` (tam kurulum) SONRASI çalıştırılmalıdır (ci.yml'in soğuk-önbellek yarışı notu).
-    const test_shard_count = b.option(u32, "test-shard-count", "golden fixture korpusunu kac parcaya boler (varsayilan 1)") orelse 1;
-    const test_shard_index = b.option(u32, "test-shard-index", "bu kosunun golden parcasi: 0..test-shard-count-1 (varsayilan 0)") orelse 0;
-    const test_skip_golden = b.option(bool, "test-skip-golden", "`zig build test`ten golden (codegen_golden_test) dosyasini cikarir") orelse false;
-    if (test_shard_count == 0 or test_shard_index >= test_shard_count) {
-        std.debug.panic("-Dtest-shard-index ({d}) 0 <= indeks < -Dtest-shard-count ({d}) olmali", .{ test_shard_index, test_shard_count });
-    }
-
     // Faz F.1 (bkz. plan dosyası "Cross-compile İSKELETİ"): Windows'un
     // KENDİ, ZATEN kanıtlanmış `target.result.os.tag == .windows` deseniyle
     // PARALEL bir kontrol — SADECE İSKELET (link_libc/WASM hariç tutma),
@@ -1636,11 +1624,6 @@ pub fn build(b: *std.Build) void {
     // DERLENDİĞİNİ garanti eder (`install_noxc`in YUKARIDAKİ AYNI gerekçesi).
     test_step.dependOn(&install_noxlsp.step);
 
-    // CI.4: `test-golden` aynı kurulum önkoşullarını paylaşır (yukarıdaki install_* adımları; bu noktada test_step'in
-    // bağımlılıkları YALNIZCA bunlardır) — golden dosyasını tek başına çalıştırmak ayrı bir kurulum listesi gerektirmez.
-    const test_golden_step = b.step("test-golden", "Yalnızca golden dosyasi (codegen_golden_test); -Dtest-shard-count/-Dtest-shard-index ile bolunur");
-    for (test_step.dependencies.items) |dep| test_golden_step.dependOn(dep);
-
     // "nox" modülünün kendi içindeki (lexer/parser dosyalarına gömülü) testler.
     const lib_test = b.addTest(.{ .root_module = nox_mod });
     test_step.dependOn(&addTimedTestRun(b, lib_test, win_test_timeout_s).step);
@@ -1775,22 +1758,8 @@ pub fn build(b: *std.Build) void {
         "tests/unit/test_runner_test.zig",
         "tests/unit/fetch_test.zig",
         "tests/unit/module_loader_test.zig",
-        "tests/cli/subcommand_test.zig",
-        "tests/cli/package_resolution_test.zig",
-        "tests/cli/add_delete_test.zig",
-        "tests/cli/local_import_test.zig",
         "tests/cli/selfhost_obj_test.zig",
         "tests/cli/selfhost_contract_test.zig",
-        "tests/cli/optional_narrowing_safety_test.zig",
-        "tests/cli/lsp_test.zig",
-        "tests/cli/install_test.zig",
-        "tests/cli/profile_test.zig",
-        "tests/cli/mobile_target_test.zig",
-        "tests/cli/expand_json_test.zig",
-        "tests/cli/host_abi_test.zig",
-        "tests/cli/embed_abi_corpus_test.zig",
-        "tests/cli/plugin_test.zig",
-        "tests/cli/binary_size_test.zig",
         "tests/fuzz/lexer_parser_checker_fuzz.zig",
         // Aşama 7.4b (v2.2.219): codegen_ir_diff / llvm_golden / backend_conformance → Nox koşucusu (`tests/suites/{ir,llvm,conformance}.suite`).
     };
@@ -1830,29 +1799,7 @@ pub fn build(b: *std.Build) void {
         if (std.mem.startsWith(u8, path, "tests/cli/")) cli_test_step.dependOn(&run_t.step);
     }
 
-    // `codegen_golden_test.zig` ayrıca (Faz 14'ten beri) `wasm_call`
-    // golden testleri içerir — bunlar aşağıda tanımlanan
-    // `compile_ext`/`compile_wasm` adımlarının ÖNCEDEN tamamlanmış olmasını
-    // gerektirir (gerçek `.so`/`.wasm` fixture'ları diske yazılmalı). Bu
-    // yüzden generic döngünün dışında, çalıştırma adımını daha sonra
-    // bağımlılık ekleyebilmek için ayrıca tutuyoruz.
-    const codegen_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/codegen_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const codegen_test = b.addTest(.{ .root_module = codegen_test_mod });
-    const codegen_test_run = addTimedTestRun(b, codegen_test, win_test_timeout_s);
-    if (test_shard_count > 1) {
-        codegen_test_run.setEnvironmentVariable("NOX_FIXTURE_SHARD", b.fmt("{d}/{d}", .{ test_shard_index, test_shard_count }));
-    }
-    if (!test_skip_golden) test_step.dependOn(&codegen_test_run.step);
-    test_golden_step.dependOn(&codegen_test_run.step);
+    // Aşama 7.4 (v2.2.218–221): codegen golden testleri Nox koşucusunda (`tests/suites/*.suite`); `hostLinkArgv` birim testi bindgen testine taşındı.
 
     // ---- Faz 13: WASM köprüsü uyumluluk testi ----
     //
@@ -1895,10 +1842,6 @@ pub fn build(b: *std.Build) void {
         "-OReleaseSmall",
         b.fmt("-femit-bin={s}", .{wasm_out_path}),
     });
-
-    // Faz 14: `codegen_golden_test.zig`deki `wasm_call` golden testi gerçek
-    // `addone.wasm`ın önceden derlenmiş olmasını gerektirir.
-    codegen_test_run.step.dependOn(&compile_wasm.step);
 
     const wasm_build_options = b.addOptions();
     wasm_build_options.addOption([]const u8, "addone_wasm_path", pathFromRootCompat(b, wasm_out_path));
@@ -1986,87 +1929,9 @@ pub fn build(b: *std.Build) void {
     wasm_bridge_test_step.dependOn(&addTimedTestRun(b, wasm_interp_test, win_test_timeout_s).step);
     wasm_bridge_test_step.dependOn(&addTimedTestRun(b, wasm_programs_test, win_test_timeout_s).step);
 
-    // ---- Planlanan Faz 20: Zig/C ABI FFI (`extern def`) uyumluluk testi ----
-    //
-    // nox-teknik-spesifikasyon.md §3.20: WASM köprüsünden BAĞIMSIZ,
-    // derleme/bağlama zamanında çözülen, kutulanmamış bir C ABI FFI'si.
-    // Hem GERÇEK bir C dosyası (`cc -c`) HEM GERÇEK bir Zig dosyası (`zig
-    // build-obj`, `export fn ... callconv(.c)`) ayrı ayrı nesne dosyalarına
-    // derlenip AYNI mekanizmayla (`extern def ... from "<yol>"`) bağlanarak
-    // test edilir — hiçbir YENİ sistem bağımlılığı gerekmez (`cc`/`zig`
-    // zaten zorunlu), bu yüzden ana (koşulsuz) test takımında yer alır.
-    const c_ext_o_path = "tests/compat/c_ext/mathutil.o";
-    const compile_c_ext = b.addSystemCommand(&.{
-        "cc", "-c", "-o", c_ext_o_path, "tests/compat/c_ext/mathutil.c",
-    });
-
-    // Faz 20'nin ikinci artımı (opak `ptr` tipi, bkz. nox-teknik-
-    // spesifikasyon.md §3.20): `counter.c`, `FILE*`/`sqlite3*` gibi
-    // handle-tabanlı GERÇEK bir C API desenini örnekler — AYNI derleme
-    // deseniyle (`cc -c`) bağlanır.
-    const counter_ext_o_path = "tests/compat/c_ext/counter.o";
-    const compile_counter_ext = b.addSystemCommand(&.{
-        "cc", "-c", "-o", counter_ext_o_path, "tests/compat/c_ext/counter.c",
-    });
-
-    const zig_ext_o_path = "tests/compat/zig_ext/util.o";
-    const compile_zig_ext = b.addSystemCommand(&.{
-        b.graph.zig_exe,
-        "build-obj",
-        "tests/compat/zig_ext/util.zig",
-        b.fmt("-femit-bin={s}", .{zig_ext_o_path}),
-        // `cc -c` (yukarıdaki `compile_c_ext`/`compile_counter_ext`) HOST
-        // dağıtımının PIE-varsayılan davranışını KENDİLİĞİNDEN
-        // devralır (Linux'ta modern GCC/Clang'ın SİSTEM ÖNTANIMLI
-        // yapılandırması) — AMA `zig build-obj` AYRI bir araç zincirdir,
-        // BUNU otomatik yapmaz. Linux/x86-64 CI'de GERÇEKTEN gözlemlenen
-        // bir link hatası (`relocation R_X86_64_32S ... recompile with
-        // -fPIE`) `util.o`nun PIC-UYUMSUZ relokasyonlarla derlendiğini
-        // (sonra PIE-varsayılan bir `cc`ye BAĞLANMAYA ÇALIŞILDIĞINI)
-        // KANITLADI — `-fPIC` BUNU çözer (macOS/aarch64'te ZATEN ZARARSIZ
-        // bir no-op, o platformlarda kod ZATEN PIC).
-        "-fPIC",
-    });
-
-    const ffi_build_options = b.addOptions();
-    ffi_build_options.addOption([]const u8, "mathutil_o_path", pathFromRootCompat(b, c_ext_o_path));
-    ffi_build_options.addOption([]const u8, "util_o_path", pathFromRootCompat(b, zig_ext_o_path));
-    ffi_build_options.addOption([]const u8, "counter_o_path", pathFromRootCompat(b, counter_ext_o_path));
-
-    const ffi_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/extern_ffi_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "build_options", .module = ffi_build_options.createModule() },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const ffi_test = b.addTest(.{ .root_module = ffi_test_mod });
-    ffi_test.step.dependOn(&compile_c_ext.step);
-    ffi_test.step.dependOn(&compile_zig_ext.step);
-    ffi_test.step.dependOn(&compile_counter_ext.step);
-    ffi_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, ffi_test, win_test_timeout_s).step);
-    // v2.1.100/101: saklanan + closure callback'leri iki backend'de uçtan uca (C yardımcıları `tests/compat/zig_ext/util.zig`te).
-    const ffi_cb_options = b.addOptions();
-    ffi_cb_options.addOption([]const u8, "util_o_path", pathFromRootCompat(b, zig_ext_o_path));
-    const ffi_cb_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/ffi_callback_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-            .{ .name = "build_options", .module = ffi_cb_options.createModule() },
-        },
-    });
-    const ffi_cb_test = b.addTest(.{ .root_module = ffi_cb_mod });
-    ffi_cb_test.step.dependOn(&compile_zig_ext.step);
-    ffi_cb_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, ffi_cb_test, win_test_timeout_s).step);
+    // Aşama 7.4c/d (v2.2.221): `extern def` (extern_ffi) ve `@ffi.callback` (ffi_callback_golden) testleri Nox koşucusunda
+    // (`tests/compat/clients/extern_ffi.py`, C yardımcıları `tests/compat/c_ext/*.c`; eski `zig_ext/util.zig` → `c_ext/util.c`).
+    // `noxc bindgen` testi bindgen'in kendisiyle birlikte (Aşama 7.6) taşınır; o zamana dek burada kalır.
     // v2.1.103: `noxc bindgen` uçtan uca (gerçek C başlığı/kaynağı, iki backend).
     const bindgen_mod = b.createModule(.{
         .root_source_file = b.path("tests/golden/bindgen_golden_test.zig"),
@@ -2080,91 +1945,12 @@ pub fn build(b: *std.Build) void {
     const bindgen_test = b.addTest(.{ .root_module = bindgen_mod });
     bindgen_test.step.dependOn(&install_noxrt.step);
     test_step.dependOn(&addTimedTestRun(b, bindgen_test, win_test_timeout_s).step);
-    const ffi_test_step = b.step("ffi-test", "Yalnızca extern def / @ffi.callback uyumluluk testlerini çalıştırır");
-    ffi_test_step.dependOn(&addTimedTestRun(b, ffi_test, win_test_timeout_s).step);
-    ffi_test_step.dependOn(&addTimedTestRun(b, ffi_cb_test, win_test_timeout_s).step);
+    const ffi_test_step = b.step("ffi-test", "Yalnızca noxc bindgen uçtan uca testini çalıştırır (extern def / @ffi.callback: tests/suites/compat.suite)");
     ffi_test_step.dependOn(&addTimedTestRun(b, bindgen_test, win_test_timeout_s).step);
 
-    // ---- Stdlib fazı §D.1.5: `stdlib/nox/http.nox` uçtan uca golden
-    // testleri — yalnızca `zig-out/lib/noxrt.o`ya ihtiyaç duyar (EK bir
-    // ayrı .o GEREKMEZ, `nox_http_*` sembolleri ZATEN `runtime/lib.zig`
-    // üzerinden `noxrt.o`ya dahil) ----
-    const http_stdlib_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_stdlib_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        // Faz R.3: bu dosya `std.c.socket` (serbest port arama) DOĞRUDAN
-        // ÇAĞIRIR — Linux'ta AÇIKÇA `link_libc` GEREKİR (bkz. `noxrt_mod`in
-        // AYNI gerekçeli notu).
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const http_stdlib_test = b.addTest(.{ .root_module = http_stdlib_test_mod });
-    http_stdlib_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_stdlib_test, win_test_timeout_s).step);
-    const http_stdlib_step = b.step("http-stdlib-test", "Yalnızca nox.http istemci/stdlib uçtan uca golden testlerini çalıştırır");
-    http_stdlib_step.dependOn(&addTimedTestRun(b, http_stdlib_test, win_test_timeout_s).step);
+    // Aşama 7.4c (v2.2.221): `http_stdlib_golden` → `tests/compat/clients/http_client.py`; search/upgrade/publish → `tests/cli/cases/*.clitest` (7.4b-2b).
 
-    // Bulundu (bkz. proje belleği "f-string + augmented atama" görevi):
-    // `noxc search`in YENİ `loadIndexFromUrl` yolunu GERÇEK bir yerel HTTP
-    // sunucusuna karşı doğrulayan `search_test.zig`, `http_stdlib_test_mod`la
-    // AYNI gerekçeyle (`std.c.socket` DOĞRUDAN çağrısı) `link_libc`
-    // gerektirir — bu YÜZDEN `external_test_files`in GENEL listesinden
-    // ÇIKARILIP burada KENDİ modülü olarak tanımlandı.
-    const search_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/cli/search_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const search_test = b.addTest(.{ .root_module = search_test_mod });
-    const search_test_run = addTimedTestRun(b, search_test, win_test_timeout_s);
-    test_step.dependOn(&search_test_run.step);
-    cli_test_step.dependOn(&search_test_run.step);
-
-    // `noxc upgrade` (bkz. `compiler/pkg/upgrade.zig`nin modül üstü notu)
-    // uçtan uca testleri — `search_test_mod` İLE AYNI gerekçeyle (`std.c.
-    // socket` DOĞRUDAN çağrısı, birden fazla yolu YÖNLENDİREN bir yerel
-    // sunucu) `link_libc` gerektirir, KENDİ modülü olarak tanımlandı.
-    const upgrade_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/cli/upgrade_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const upgrade_test = b.addTest(.{ .root_module = upgrade_test_mod });
-    const upgrade_test_run = addTimedTestRun(b, upgrade_test, win_test_timeout_s);
-    test_step.dependOn(&upgrade_test_run.step);
-    cli_test_step.dependOn(&upgrade_test_run.step);
-
-    // `noxc publish` (bkz. `compiler/pkg/registry.zig`nin modül üstü notu)
-    // uçtan uca testleri — `search_test_mod`/`upgrade_test_mod` İLE AYNI
-    // gerekçeyle (`std.c.socket` DOĞRUDAN çağrısı) `link_libc` gerektirir.
-    const publish_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/cli/publish_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const publish_test = b.addTest(.{ .root_module = publish_test_mod });
-    const publish_test_run = addTimedTestRun(b, publish_test, win_test_timeout_s);
-    test_step.dependOn(&publish_test_run.step);
-    cli_test_step.dependOn(&publish_test_run.step);
-
-    // ---- Stdlib fazı §D.1.6: `nox.http.serve` özel yerleşiğinin uçtan uca
-    // golden testi — `http_stdlib_test` İLE AYNI bağımlılık (yalnızca
-    // `zig-out/lib/noxrt.o`), AYRI bir dosya (bkz. http_serve_golden_test.zig'in
-    // modül üstü notu: `std.process.spawn` ile ARKA PLANDA çalıştırılan bir
-    // ikili + eşzamanlı istemci soketleri gerektirdiğinden `http_stdlib_test`in
-    // `compileAndRun`ından FARKLI bir çalıştırma modeli kullanır) ----
-    // HTTP/2 çerçeve + HPACK katmanı (v2.0.127): derleyici modülünden bağımsız, yalnızca std — compat testleri sahte bir h2c istemcisini bununla kurar.
+    // HTTP/2 çerçeve + HPACK katmanı (v2.0.127): derleyici modülünden bağımsız, yalnızca std — HPACK fuzz hedefi bununla kurulur.
     const http2_mod = b.createModule(.{
         .root_source_file = b.path("runtime/stdlib_shims/http2.zig"),
         .target = target,
@@ -2200,121 +1986,7 @@ pub fn build(b: *std.Build) void {
     const hpack_fuzz_step = b.step("hpack-fuzz-test", "Yalnızca stdlib protokol ayrıştırıcılarının (HPACK/Huffman, MySQL) fuzz hedeflerini ve deterministik taramalarını çalıştırır");
     hpack_fuzz_step.dependOn(&addTimedTestRun(b, hpack_fuzz_test, win_test_timeout_s).step);
     hpack_fuzz_step.dependOn(&addTimedTestRun(b, mysql_fuzz_test, win_test_timeout_s).step);
-    const http_serve_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_serve_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        // Faz R.3: `std.c.socket` (serbest port arama) DOĞRUDAN ÇAĞRILIR —
-        // bkz. `http_stdlib_test_mod`in AYNI gerekçeli notu.
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-            .{ .name = "http2", .module = http2_mod },
-        },
-    });
-    const http_serve_test = b.addTest(.{ .root_module = http_serve_test_mod });
-    http_serve_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_serve_test, win_test_timeout_s).step);
-    const http_serve_step = b.step("http-serve-test", "Yalnızca nox.http.serve uçtan uca golden testlerini (HTTP/1.1, HTTP/2) çalıştırır");
-    http_serve_step.dependOn(&addTimedTestRun(b, http_serve_test, win_test_timeout_s).step);
-
-    // ---- `stdlib/nox/router.nox` + `nox.http.serve*` etkileşiminin
-    // regresyon testi (bkz. router_module_state_golden_test.zig'in modül
-    // üstü notu — `services/noxpkg/` inşa edilirken BULUNAN, GERÇEK bir
-    // kısıt) — `http_serve_test` İLE AYNI bağımlılık/model ----
-    const router_module_state_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/router_module_state_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const router_module_state_test = b.addTest(.{ .root_module = router_module_state_test_mod });
-    router_module_state_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, router_module_state_test, win_test_timeout_s).step);
-
-    // ---- Faz DD.1: çok-çekirdekli `nox.http.serve` uçtan uca golden
-    // testleri — `http_serve_test` İLE AYNI bağımlılık/model, AYRI bir
-    // dosya (bkz. http_serve_multicore_golden_test.zig'in modül üstü notu) ----
-    const http_serve_multicore_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_serve_multicore_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const http_serve_multicore_test = b.addTest(.{ .root_module = http_serve_multicore_test_mod });
-    http_serve_multicore_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_serve_multicore_test, win_test_timeout_s).step);
-    const http_multicore_step = b.step("http-multicore-test", "Yalnızca nox.http.serve_multicore uçtan uca golden testlerini çalıştırır (hızlı yineleme için)");
-    http_multicore_step.dependOn(&addTimedTestRun(b, http_serve_multicore_test, win_test_timeout_s).step);
-
-    // ---- Faz MN.7b: `nox.http.serve_multicore`nin havuz-tabanlı
-    // (`--release`/LLVM) lowering'i İçİn AYNI uçtan uca golden desen —
-    // AYRI dosya (bkz. http_serve_multicore_pool_golden_test.zig'in modül
-    // üstü notu) — `llvm_golden_test.zig`nin AKSİNE `std.c.*` (socket/
-    // connect) KULLANDIĞINDAN `http_serve_multicore_test`in AYNI `link_libc`
-    // + AÇIK `install_noxrt.step` bağımlılığı deseni İZLENİR.
-    const http_serve_multicore_pool_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_serve_multicore_pool_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const http_serve_multicore_pool_test = b.addTest(.{ .root_module = http_serve_multicore_pool_test_mod });
-    http_serve_multicore_pool_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_serve_multicore_pool_test, win_test_timeout_s).step);
-
-    // ---- Faz "sunucu-tarafı TLS terminasyonu + WebSocket Upgrade" —
-    // `nox.http.serve_tls`/`serve_ws` uçtan uca golden testleri — `http_
-    // serve_test` İLE AYNI bağımlılık/model, AYRI dosyalar (bkz. ilgili
-    // dosyaların modül üstü notu) ----
-    const http_serve_tls_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_serve_tls_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const http_serve_tls_test = b.addTest(.{ .root_module = http_serve_tls_test_mod });
-    http_serve_tls_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_serve_tls_test, win_test_timeout_s).step);
-    const http_serve_tls_step = b.step("http-serve-tls-test", "Yalnızca nox.http.serve_tls (+ özel CA / IP sabitleme istemcisi) golden testlerini çalıştırır (hızlı yineleme için)");
-    http_serve_tls_step.dependOn(&addTimedTestRun(b, http_serve_tls_test, win_test_timeout_s).step);
-
-    const http_serve_ws_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_serve_ws_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "sys_compat", .module = sys_compat_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const http_serve_ws_test = b.addTest(.{ .root_module = http_serve_ws_test_mod });
-    http_serve_ws_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, http_serve_ws_test, win_test_timeout_s).step);
+    // Aşama 7.4c (v2.2.221): `http_serve*`/router/multicore/tls/ws compat testleri Nox koşucusunda (`tests/suites/compat.suite`, Python istemcileri `tests/compat/clients/`).
 
     // ---- Faz 21 standalone testleri (`runtime/async_rt`, `noxrt.o`dan
     // BAĞIMSIZ doğrulama — bkz. bu dosyanın başındaki `compile_swap_asm`) ----
@@ -2441,316 +2113,29 @@ pub fn build(b: *std.Build) void {
     const stress_test_step = b.step("stress-test", "worker_pool.zig'in çapraz-worker Channel/Task stres testlerini ÇOK DAHA FAZLA tur (-Dstress-rounds, varsayılan 2000) İLE çalıştırır — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
     stress_test_step.dependOn(&stress_run.step);
 
-    // v1.36.0 (bkz. plan dosyası "HTTP/TLS için gecelik soak testi"):
-    // `stress-test`in (v1.31.0) AYNI "gerçekten opt-in" ilkesi — GERÇEK
-    // `zig-out/bin/noxc`yi çağıran (`benchmarks/http_bench.zig`nin AYNI
-    // deseni, checker/codegen İç API'lerine bağımlı DEĞİL) bir soak testi.
-    // `b.getInstallStep()`e bağımlı (GERÇEK `noxc`/`noxrt.o`nin İNŞA
-    // EDİLDİĞİNDEN emin olmak İçİn — `bench_http_step`in AYNI deseni).
-    // BİLİNÇLİ: `test_step.dependOn(...)` YOK — GERÇEK ağ I/O + BİRDEN
-    // FAZLA saniye süren bir test, HER push'ta çalışan hızlı paketi
-    // YAVAŞLATMAMALI.
-    const http_soak_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/http_soak_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const http_soak_test = b.addTest(.{ .root_module = http_soak_test_mod });
-    http_soak_test.step.dependOn(b.getInstallStep());
+    // Aşama 7.4c (v2.2.221): `http-soak-test` / `concurrency-torture[2]-test` Nox koşucusuna taşındı: `sh scripts/nox_test.sh --suite stress`
+    // (opt-in paket `tests/suites/stress.suite`; ölçek NOX_SOAK_SECONDS / NOX_TORTURE[2]_SEED_COUNT / NOX_TORTURE[2]_TASKS ortamından).
 
-    const soak_seconds = b.option(u32, "soak-seconds", "http-soak-test adımının süresi (saniye, varsayılan: 5)") orelse 5;
-    const soak_run = addTimedTestRun(b, http_soak_test, win_test_timeout_s);
-    soak_run.setEnvironmentVariable("NOX_SOAK_SECONDS", b.fmt("{d}", .{soak_seconds}));
-    const http_soak_test_step = b.step("http-soak-test", "nox.http.serve_multicore/serve_tls soak testi (-Dsoak-seconds, varsayılan 5) — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
-    http_soak_test_step.dependOn(&soak_run.step);
+    // Aşama 7.4d (v2.2.221): ikili üzerinden çalışan golden testleri Nox koşucusunda — `--target` bayrakları
+    // (`tests/compat/clients/targets.py`), freestanding bağlama + x86_64/aarch64/riscv64 QEMU çekirdek önyüklemesi + dogfood korpusu
+    // (`freestanding.py`), wasm hedefleri/sürücüleri ve tarayıcı ön yüzü paritesi (`wasm.py`): `tests/suites/targets.suite`.
+    // Tüm wasm korpusu: `python3 scripts/wasm_corpus.py`. Bu testlerin girdileri (freestanding çekirdek nesneleri, wasm çalışma zamanları,
+    // `noxc-frontend.wasm`) kurulum adımlarıyla üretilmeye devam eder.
 
-    // v1.100.0 (bkz. plan dosyası "v2.0 stabilizasyon yol haritası, Madde
-    // 1 — Concurrency Torture Suite"): `stress-test`/`http-soak-test`nin
-    // AYNI "gerçekten opt-in" ilkesi — seed-tabanlı, deterministik olarak
-    // reproduce edilebilir bir eşzamanlılık torture testi. GERÇEK `noxc
-    // build --release`yi çağırır (`nox.thread.pool_run`, `--release`
-    // GEREKTİRDİĞİNDEN), `b.getInstallStep()`e bağımlı.
-    const concurrency_torture_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/concurrency_torture_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const concurrency_torture_test = b.addTest(.{ .root_module = concurrency_torture_test_mod });
-    concurrency_torture_test.step.dependOn(b.getInstallStep());
-
-    const torture_seed_count = b.option(u32, "torture-seed-count", "concurrency-torture-test adımının deneyeceği seed sayısı (varsayılan: 3)") orelse 3;
-    const torture_tasks = b.option(u32, "torture-tasks", "concurrency-torture-test adımının seed başına görev sayısı (varsayılan: 3000)") orelse 3000;
-    const torture_run = addTimedTestRun(b, concurrency_torture_test, win_test_timeout_s);
-    torture_run.setEnvironmentVariable("NOX_TORTURE_SEED_COUNT", b.fmt("{d}", .{torture_seed_count}));
-    torture_run.setEnvironmentVariable("NOX_TORTURE_TASKS", b.fmt("{d}", .{torture_tasks}));
-    const concurrency_torture_test_step = b.step("concurrency-torture-test", "seed-tabanlı eşzamanlılık torture testi (-Dtorture-seed-count/-Dtorture-tasks) — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
-    concurrency_torture_test_step.dependOn(&torture_run.step);
-
-    // v3 sertleştirme yol haritası, madde 6 (bkz. nox-teknik-spesifikasyon.md
-    // ilgili bölüm) — "Concurrency Torture Suite 2": YUKARIDAKİ Suite 1'in
-    // AYNI "gerçekten opt-in, GERÇEK --release derlemesi" deseni, AMA
-    // ThreadChannel[T]/Channel[T]/spawn sınırı üzerinden list[T] transferini
-    // hedefleyen AYRI bir kaynak/AYRI env değişkenleri (`NOX_TORTURE2_*`) —
-    // İKİ suite'in meta-koşuları BİRBİRİNİ ETKİLEMEZ.
-    const concurrency_torture2_test_mod = b.createModule(.{
-        .root_source_file = b.path("tests/compat/concurrency_torture2_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sys_compat", .module = sys_compat_mod }},
-    });
-    const concurrency_torture2_test = b.addTest(.{ .root_module = concurrency_torture2_test_mod });
-    concurrency_torture2_test.step.dependOn(b.getInstallStep());
-
-    const torture2_seed_count = b.option(u32, "torture2-seed-count", "concurrency-torture2-test adımının deneyeceği seed sayısı (varsayılan: 3)") orelse 3;
-    const torture2_tasks = b.option(u32, "torture2-tasks", "concurrency-torture2-test adımının seed başına görev sayısı (varsayılan: 300)") orelse 300;
-    const torture2_run = addTimedTestRun(b, concurrency_torture2_test, win_test_timeout_s);
-    torture2_run.setEnvironmentVariable("NOX_TORTURE2_SEED_COUNT", b.fmt("{d}", .{torture2_seed_count}));
-    torture2_run.setEnvironmentVariable("NOX_TORTURE2_TASKS", b.fmt("{d}", .{torture2_tasks}));
-    const concurrency_torture2_test_step = b.step("concurrency-torture2-test", "ThreadChannel[T]/Channel[T]/list[T]-transfer seed-tabanlı torture testi (-Dtorture2-seed-count/-Dtorture2-tasks) — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
-    concurrency_torture2_test_step.dependOn(&torture2_run.step);
-
-    // v3 sertleştirme yol haritası, madde 9 (bkz. nox-teknik-spesifikasyon.md
-    // ilgili bölüm) — "derleyici fuzzing": `tests/golden/codegen_cases`nin
-    // TÜM (~265) fixture'ını HEM QBE HEM LLVM'de derleyip çalıştırır, stdout'ları
-    // karşılaştırır — `backend_conformance_test.zig`nin (SADECE ~25 ELLE
-    // seçilmiş fixture, 'test' adımının PARÇASI) AYNI fikrinin TÜM korpusa
-    // genişletilmiş hâli. Fixture başına 2 backend × (QBE: qbe+cc, LLVM:
-    // clang) alt-süreç zinciri GEREKTİRDİĞİNDEN (HTTP soak/concurrency
-    // torture İLE AYNI gerekçeyle) 'test' adımının PARÇASI DEĞİLDİR — opt-in.
-
-    // Faz F.1 (bkz. plan dosyası "Cross-compile İSKELETİ"): QBE'nin çıktısı
-    // freestanding, statik bir ELF olarak linklenebiliyor mu deneyini
-    // (`wasm_build_options`nin AYNI "zig'in KENDİ yolunu build_options
-    // üzerinden testin İçİNE geçir" deseni) kalıcı bir teste çevirir.
-    // `windows-frontend` CI işi `zig build frontend-test` çağırır (bkz.
-    // yukarıdaki `frontend_test_step`) — bu YÜZDEN `test_step`e EKLENEN
-    // bu test Windows'ta HİÇ çalışmaz, AYRI bir hariç-tutma GEREKMEZ.
-    const freestanding_link_options = b.addOptions();
-    freestanding_link_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    const freestanding_link_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/freestanding_link_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "build_options", .module = freestanding_link_options.createModule() },
-        },
-    });
-    const freestanding_link_test = b.addTest(.{ .root_module = freestanding_link_mod });
-    test_step.dependOn(&addTimedTestRun(b, freestanding_link_test, win_test_timeout_s).step);
-
-    // Faz F.4 (bkz. plan dosyası "Gerçek bare-metal boot zinciri (x86_64)"):
-    // `freestanding_link_test`in AYNI `b.addOptions()` deseni — GERÇEK QEMU
-    // boot testinin (`tests/golden/kernel_boot_x86_64_test.zig`) İhtiyaç
-    // duyduğu TÜM yolları (zig'in KENDİ yürütülebilir dosyası + `noxc`/
-    // linker-script/boot-nesnesi/runtime-nesnesi/kernel-kaynağı) TEK bir
-    // yerden (bu dosyadan) geçirir — testin KENDİSİ bu yolları İKİNCİ KEZ
-    // hardcode ETMEZ.
-    // Aşama 6.3: `-Dnoxc-bin=<yol>` ikili üzerinden çalışan test gruplarını (kernel/dogfood/target_flag/wasm/frontend) başka bir `noxc` ile koşar
-    // (ör. `scripts/bootstrap.sh`in stage3 Nox derleyicisi; `scripts/selfhost_corpus.sh`). `tests/cli` için karşılığı `NOXC_BIN`.
-    const noxc_bin = b.option([]const u8, "noxc-bin", "İkili üzerinden çalışan testlerin kullanacağı noxc (varsayılan zig-out/bin/noxc)") orelse "zig-out/bin/noxc";
-    const kernel_boot_options = b.addOptions();
-    kernel_boot_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    kernel_boot_options.addOption([]const u8, "noxc_path", noxc_bin);
-    kernel_boot_options.addOption([]const u8, "kernel_ld_path", "runtime/freestanding/x86_64/kernel.ld");
-    kernel_boot_options.addOption([]const u8, "boot_obj_path", "runtime/freestanding/x86_64/boot_x86_64.o");
-    kernel_boot_options.addOption([]const u8, "noxrt_kernel_obj_path", "zig-out/lib/noxrt-freestanding-x86_64.o");
-    kernel_boot_options.addOption([]const u8, "kernel_src_path", "runtime/freestanding/x86_64/kernel_demo.nox");
-    const kernel_boot_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/kernel_boot_x86_64_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        // `shared_mem_test.zig`'in AYNI gerekçesi — bu dosya `std.c.
-        // nanosleep`i (ChildWatchdog'un poll döngüsü) KULLANIR.
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "build_options", .module = kernel_boot_options.createModule() },
-        },
-    });
-    const kernel_boot_test = b.addTest(.{ .root_module = kernel_boot_mod });
-    kernel_boot_test.step.dependOn(&install_noxc.step);
-    kernel_boot_test.step.dependOn(&install_noxrt_kernel.step);
-    kernel_boot_test.step.dependOn(&compile_boot_x86_64.step);
-    kernel_boot_test.step.dependOn(&install_stdlib.step);
-    const kernel_boot_test_run = addTimedTestRun(b, kernel_boot_test, win_test_timeout_s);
-    test_step.dependOn(&kernel_boot_test_run.step);
-    // Faz F.5'in (gelecekteki, AYRI bir tur) İhtiyaç duyacağı TEK çağrı
-    // noktası — CI'ye qemu KURULMADAN BU adım ZATEN test_step İçİnde
-    // SESSİZCE atlanıyor (bkz. testin KENDİ "qemu yoksa SkipZigTest" notu),
-    // AMA opt-in bir `zig build kernel-boot-test` de HAZIR bekler.
-    // v2.1.151 (TODO 1.11): aarch64 + riscv64 QEMU `virt` boot testleri (`tests/golden/kernel_boot_qemu_test.zig`; qbe/qemu yoksa atlanır).
-    const kernel_boot_qemu_options = b.addOptions();
-    kernel_boot_qemu_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    kernel_boot_qemu_options.addOption([]const u8, "noxc_path", noxc_bin);
-    const kernel_boot_qemu_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/kernel_boot_qemu_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true, // `std.c.nanosleep` (Linux'ta libc açıkça bağlanmalı; macOS'ta örtük)
-        .imports = &.{
-            .{ .name = "build_options", .module = kernel_boot_qemu_options.createModule() },
-        },
-    });
-    const kernel_boot_qemu_test = b.addTest(.{ .root_module = kernel_boot_qemu_mod });
-    kernel_boot_qemu_test.step.dependOn(&install_noxc.step);
-    kernel_boot_qemu_test.step.dependOn(b.getInstallStep());
-    kernel_boot_qemu_test.step.dependOn(&install_stdlib.step);
-    const kernel_boot_qemu_run = addTimedTestRun(b, kernel_boot_qemu_test, win_test_timeout_s);
-    test_step.dependOn(&kernel_boot_qemu_run.step);
-    const kernel_boot_qemu_step = b.step("kernel-boot-qemu-test", "aarch64 + riscv64 QEMU virt çıplak çekirdek boot testlerini çalıştırır (qbe + qemu-system-<arch> gerekir)");
-    kernel_boot_qemu_step.dependOn(&kernel_boot_qemu_run.step);
-
-    const kernel_boot_test_step = b.step("kernel-boot-test", "Faz F.4'ün x86_64 QEMU boot testini (GERÇEK bare-metal çalıştırma) çalıştırır — qemu/qbe PATH'te olmalı");
-    kernel_boot_test_step.dependOn(&kernel_boot_test_run.step);
-
-    // v4 Faz C madde 1+2 (bkz. nox-teknik-spesifikasyon.md §3.2xx):
-    // `kernel_boot_options`in AYNI yol kümesi + `noxc_path`in (hosted
-    // karşılaştırma İçİn `noxc run`) VE `dogfood_corpus_path`in (hosted
-    // çalıştırma İçİn GERÇEK bir dosya yolu — `@embedFile` SADECE
-    // freestanding derlemesi İçİn KULLANILIR) EKLENMESİ.
-    const dogfood_options = b.addOptions();
-    dogfood_options.addOption([]const u8, "zig_exe_path", b.graph.zig_exe);
-    dogfood_options.addOption([]const u8, "noxc_path", noxc_bin);
-    dogfood_options.addOption([]const u8, "kernel_ld_path", "runtime/freestanding/x86_64/kernel.ld");
-    dogfood_options.addOption([]const u8, "boot_obj_path", "runtime/freestanding/x86_64/boot_x86_64.o");
-    dogfood_options.addOption([]const u8, "noxrt_kernel_obj_path", "zig-out/lib/noxrt-freestanding-x86_64.o");
-    dogfood_options.addOption([]const u8, "dogfood_corpus_path", "tests/golden/freestanding_dogfood_corpus.nox");
-    const dogfood_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/freestanding_dogfood_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "build_options", .module = dogfood_options.createModule() },
-        },
-    });
-    const dogfood_test = b.addTest(.{ .root_module = dogfood_mod });
-    dogfood_test.step.dependOn(&install_noxc.step);
-    dogfood_test.step.dependOn(&install_noxrt_kernel.step);
-    dogfood_test.step.dependOn(&compile_boot_x86_64.step);
-    dogfood_test.step.dependOn(&install_stdlib.step);
-    const dogfood_test_run = addTimedTestRun(b, dogfood_test, win_test_timeout_s);
-    test_step.dependOn(&dogfood_test_run.step);
-    const dogfood_test_step = b.step("freestanding-dogfood-test", "Faz C'nin paylaşılan dogfood korpusunu HEM hosted HEM GERÇEK QEMU'da çalıştırıp karşılaştırır — qemu/qbe PATH'te olmalı");
-    dogfood_test_step.dependOn(&dogfood_test_run.step);
-
-    // v2.0 madde 8 (bkz. plan dosyası, Faz E): kamuya açık `--target`/
-    // `--emit-asm` bayraklarının GERÇEK `noxc build` çağrılarıyla
-    // doğrulanması — `kernel_boot_options`nin AYNI `noxc_path` deseni.
-    const target_flag_options = b.addOptions();
-    target_flag_options.addOption([]const u8, "noxc_path", noxc_bin);
-    // v2.0.175: CI (ve release), `scripts/build_qbe.sh` ile yamalı QBE kurar ve `-Drequire-patched-qbe=true` verir; bu durumda yamasız bir QBE `--target windows-x64` tam
-    // derlemesinde testi ATLATMAZ, DÜŞÜRÜR (yamanın sessizce kaybolmasını önler). Yerel geliştirmede (stok QBE) test atlanır.
-    target_flag_options.addOption(bool, "require_patched_qbe", b.option(bool, "require-patched-qbe", "windows-x64 çapraz bağlama testinde yamasız QBE'yi atlamak yerine başarısız say (CI)") orelse false);
-    const target_flag_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/target_flag_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "build_options", .module = target_flag_options.createModule() },
-        },
-    });
-    const target_flag_test = b.addTest(.{ .root_module = target_flag_mod });
-    // Bu test `noxc`nin KENDİSİ DIŞINDA (bkz. yukarıdaki `install_noxc`)
-    // TÜM YENİ hedef-özgü runtime nesnelerine (`noxrt-linux-x64.o`/vb.)
-    // İHTİYAÇ DUYAR — `run_noxc`nin AYNI "TAM kurulum adımına bağımlı ol"
-    // deseni (satır ~754).
-    target_flag_test.step.dependOn(b.getInstallStep());
-    test_step.dependOn(&addTimedTestRun(b, target_flag_test, win_test_timeout_s).step);
-
-    // Faz 10 (WASM): `--target wasm32-wasi` uçtan uca — hem hızlı bir duman kümesi (`test`in parçası; `node`/`zig` yoksa atlar) hem TÜM korpus
-    // (opt-in, yavaş: `zig build wasm-corpus-test`).
-    const wasm_options = b.addOptions();
-    wasm_options.addOption([]const u8, "noxc_path", noxc_bin);
-    wasm_options.addOption([]const u8, "runner_path", "compiler/wasm_host.mjs");
-    wasm_options.addOption([]const u8, "fetch_driver_path", "tests/golden/wasm_fetch_driver.mjs");
-    wasm_options.addOption([]const u8, "signal_driver_path", "tests/golden/wasm_signal_driver.mjs");
-    wasm_options.addOption([]const u8, "threads_net_driver_path", "tests/golden/wasm_threads_net_driver.mjs");
-    wasm_options.addOption([]const u8, "threads_net_program_path", "tests/golden/wasm_threads_net_program.nox.in");
-    wasm_options.addOption([]const u8, "wasm_host_path", "compiler/wasm_host.mjs");
-    wasm_options.addOption([]const u8, "tcp_driver_path", "tests/golden/wasm_tcp_driver.mjs");
-    wasm_options.addOption([]const u8, "grpc_tls_driver_path", "tests/golden/wasm_grpc_tls_driver.mjs");
-    wasm_options.addOption([]const u8, "grpc_tls_program_path", "tests/golden/wasm_grpc_tls_program.nox.in");
-    wasm_options.addOption([]const u8, "redis_driver_path", "tests/golden/wasm_redis_driver.mjs");
-    wasm_options.addOption([]const u8, "redis_program_path", "tests/golden/redis_program.nox.in");
-    wasm_options.addOption([]const u8, "redis_tls_program_path", "tests/golden/redis_tls_program.nox.in");
-    wasm_options.addOption([]const u8, "pg_driver_path", "tests/golden/wasm_pg_driver.mjs");
-    wasm_options.addOption([]const u8, "serve_driver_path", "tests/golden/wasm_serve_driver.mjs");
-    wasm_options.addOption([]const u8, "pg_program_path", "tests/golden/wasm_pg_program.nox.in");
-    // v2.0.171: ReleaseFast WASM çalışma zamanı kökü (`NOX_RESOURCE_DIR` olarak noxc'ye verilir); bkz. aşağıdaki `wasm_fast_rt`.
-    wasm_options.addOption([]const u8, "wasm_fast_resource_dir", "zig-out/wasm-rt-fast");
-    wasm_options.addOption([]const u8, "mysql_driver_path", "tests/golden/wasm_mysql_driver.mjs");
-    wasm_options.addOption([]const u8, "policy_driver_path", "tests/golden/wasm_policy_driver.mjs");
-    wasm_options.addOption([]const u8, "mysql_program_path", "tests/golden/wasm_mysql_program.nox.in");
-    wasm_options.addOption([]const u8, "tcp_program_path", "tests/golden/wasm_tcp_program.nox.in");
-    const wasm_target_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/wasm_target_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "build_options", .module = wasm_options.createModule() },
-        },
-    });
-    const wasm_target_test = b.addTest(.{ .root_module = wasm_target_mod });
-    wasm_target_test.step.dependOn(b.getInstallStep());
-    wasm_target_test.step.dependOn(wasm_rt_step);
-    // v2.0.171 regresyon koruması: `wasm-rt` Debug derlemede ReleaseSafe nesne üretir, yani yalnızca `-Doptimize=ReleaseFast` ile görünen bir WASM çalışma zamanı hatası
-    // (v2.0.171: host çağrılarının askıdaki programın gölge yığın çerçevelerini ezmesi, bkz. `asyncify.HOST_RESERVE`) `zig build test` Debug'da gizli kalırdı.
-    // Bu yüzden asyncify+freestanding çalışma zamanı AYRICA her zaman ReleaseFast olarak, ayrı bir kökte (`zig-out/wasm-rt-fast`) kurulur ve PG testi ona karşı da koşar.
+    // v2.0.171: ReleaseFast WASM çalışma zamanı ayrı bir kökte (`zig-out/wasm-rt-fast`): yalnızca ReleaseFast çerçeve yerleşiminde görünen
+    // Asyncify gölge yığın hatasının (bkz. `asyncify.HOST_RESERVE`) regresyon koruması. `wasm.py postgres_releasefast_rt` bu kökü kullanır
+    // (`NOX_RESOURCE_DIR`); yoksa atlanır.
     const wasm_fast_rt = addWasmRuntimeChainTo(b, .ReleaseFast, "runtime/lib_wasm_freestanding.zig", "noxrt-wasm32-freestanding-asyncify", true, true, false, "wasm-rt-fast/lib");
     const wasm_fast_stdlib = b.addInstallDirectory(.{
         .source_dir = b.path("stdlib"),
         .install_dir = .prefix,
         .install_subdir = "wasm-rt-fast/lib/nox/stdlib",
     });
-    wasm_target_test.step.dependOn(wasm_fast_rt);
-    wasm_target_test.step.dependOn(&wasm_fast_stdlib.step);
     // 7.2c: bu kökün de bağlama tarifi olmalı (yalnız kendi varyantı).
     const wasm_fast_sysroot = b.addSystemCommand(&.{ if (builtin.os.tag == .windows) "python" else "python3", "scripts/gen_sysroots.py", "--zig", b.graph.zig_exe, "--out", b.pathJoin(&.{ b.install_prefix, "wasm-rt-fast", "lib", "sysroot" }), "--only", "noxrt-wasm32-freestanding-asyncify" });
     wasm_fast_sysroot.has_side_effects = true;
-    wasm_target_test.step.dependOn(&wasm_fast_sysroot.step);
-    const wasm_target_run = addTimedTestRun(b, wasm_target_test, win_test_timeout_s);
-    test_step.dependOn(&wasm_target_run.step);
-    const wasm_test_step = b.step("wasm-test", "wasm32-wasi ve wasm32-freestanding duman testleri (node + zig gerekir) — 'test'in alt kümesi");
-    wasm_test_step.dependOn(&wasm_target_run.step);
-
-    // v2.0.151 (spec §3.353): tarayıcıda çalışan derleyici ön yüzü, yerel `noxc` ile byte-birebir aynı IR'ı üretmeli.
-    {
-        const fe_options = b.addOptions();
-        fe_options.addOption([]const u8, "noxc_path", noxc_bin);
-        fe_options.addOption([]const u8, "frontend_wasm_path", "zig-out/lib/noxc-frontend.wasm");
-        fe_options.addOption([]const u8, "frontend_driver_path", "tests/golden/wasm_frontend_driver.mjs");
-        const fe_test_mod = b.createModule(.{
-            .root_source_file = b.path("tests/golden/wasm_frontend_test.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "build_options", .module = fe_options.createModule() }},
-        });
-        const fe_test = b.addTest(.{ .root_module = fe_test_mod });
-        fe_test.step.dependOn(b.getInstallStep());
-        fe_test.step.dependOn(wasm_rt_step);
-        fe_test.step.dependOn(fc_install_step);
-        const fe_run = addTimedTestRun(b, fe_test, win_test_timeout_s);
-        test_step.dependOn(&fe_run.step);
-        const fe_step = b.step("wasm-frontend-test", "Tarayıcı derleyicisinin ön yüzü yerel noxc ile aynı IR'ı üretiyor mu");
-        fe_step.dependOn(&fe_run.step);
-    }
-
-    const wasm_corpus_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/wasm_corpus_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "build_options", .module = wasm_options.createModule() },
-        },
-    });
-    const wasm_corpus_test = b.addTest(.{ .root_module = wasm_corpus_mod });
-    wasm_corpus_test.step.dependOn(b.getInstallStep());
-    wasm_corpus_test.step.dependOn(wasm_rt_step);
-    const wasm_corpus_test_step = b.step("wasm-corpus-test", "codegen_cases korpusunun TAMAMINI wasm32-wasi'de (Node WASI) çalıştırıp native .expected ile karşılaştırır — opt-in, YAVAŞ, 'test' adımının PARÇASI DEĞİL");
-    wasm_corpus_test_step.dependOn(&addTimedTestRun(b, wasm_corpus_test, win_test_timeout_s).step);
+    const wasm_rt_fast_step = b.step("wasm-rt-fast", "ReleaseFast wasm32-freestanding-asyncify çalışma zamanı kökü (zig-out/wasm-rt-fast; wasm.py postgres_releasefast_rt)");
+    wasm_rt_fast_step.dependOn(wasm_fast_rt);
+    wasm_rt_fast_step.dependOn(&wasm_fast_stdlib.step);
+    wasm_rt_fast_step.dependOn(&wasm_fast_sysroot.step);
 }

@@ -1,0 +1,64 @@
+# Aşama 7.4c: `nox.http.serve*` ailesinin tamamı — kapanış handler'ı (`HandlerCtx`), modül takma adı, `serve_fd*`, `serve_ws*` (WS sarmalayıcısı),
+# `serve_*_tls`, `serve_multicore_tls/ws/ws_tls` ve fabrika handler'ı. Gövdeler çalıştırılmaz (`if False`); yalnız IR paritesi.
+import nox.http
+import nox.http as zjh
+import nox.websocket
+from nox.websocket import WebSocketServerConn
+
+class ZjApp:
+    def __init__(self: ZjApp, g: str) -> None:
+        self.g = g
+
+def zj_handle(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
+    return nox_http_HttpResponse(200, req.target, {"x": "y"})
+
+def zj_ws(conn: WebSocketServerConn) -> None:
+    m: str = conn.recv()
+    conn.send_text(m)
+
+def zj_make(app: ZjApp) -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+    def zj_inner(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
+        return nox_http_HttpResponse(200, app.g + req.body, {})
+    return zj_inner
+
+def zj_factory() -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+    return zj_make(ZjApp("f"))
+
+def zj_run_local(app: ZjApp) -> None:
+    hl: (nox_http_HttpRequest) -> nox_http_HttpResponse = zj_make(app)
+    nox.http.serve(8090, hl, 1)
+
+def zj_run_fd(fd: int) -> None:
+    nox.http.serve_fd(fd, zj_handle, 2)
+    nox.http.serve_fd_ws(fd, zj_handle, zj_ws)
+
+# `_ws_tls` biçimleri işlev gövdesinde: sonraki gövdelerin/`$main`in `http_serve_ws_wrap_<n>` tabanını ilerletmeli.
+def zj_run_ws_tls(fd: int) -> None:
+    nox.http.serve_fd_ws_tls(fd, zj_handle, zj_ws, "c.pem", "k.pem")
+
+def zj_run_mc_ws_tls() -> None:
+    nox.http.serve_multicore_ws_tls(8449, zj_factory, 2, zj_ws, "c.pem", "k.pem")
+
+def zj_run_ws_after(fd: int) -> None:
+    nox.http.serve_fd_ws(fd, zj_handle, zj_ws)
+
+if False:
+    app: ZjApp = ZjApp("a")
+    nox.http.serve(8080, zj_make(app), 2)
+    zjh.serve(8081, zj_handle)
+    fd: int = nox.http.listen(8082)
+    nox.http.serve_fd(fd, zj_handle, 1)
+    nox.http.serve_fd(fd, zj_make(app))
+    nox.http.serve_ws(8083, zj_handle, zj_ws)
+    nox.http.serve_ws(8084, zj_make(app), zj_ws, 3)
+    nox.http.serve_ws_tls(8443, zj_handle, zj_ws, "c.pem", "k.pem")
+    nox.http.serve_fd_tls(fd, zj_handle, "c.pem", "k.pem")
+    nox.http.serve_fd_ws(fd, zj_handle, zj_ws)
+    nox.http.serve_fd_ws_tls(fd, zj_make(app), zj_ws, "c.pem", "k.pem", 4)
+    nox.http.serve_tls(8444, zj_make(app), "c.pem", "k.pem")
+    nox.http.serve_multicore_tls(8445, zj_handle, 2, "c.pem", "k.pem")
+    nox.http.serve_multicore_ws(8446, zj_handle, 2, zj_ws)
+    nox.http.serve_multicore_ws_tls(8447, zj_factory, 2, zj_ws, "c.pem", "k.pem", 5)
+    nox.http.serve_multicore(8448, zj_factory, 2)
+    zj_run_local(app)
+    zj_run_fd(fd)

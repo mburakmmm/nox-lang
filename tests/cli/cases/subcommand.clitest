@@ -1,0 +1,311 @@
+# tests/cli/subcommand_test.zig yerine (Aşama 7.4b-2; Faz O §P.2): `noxc` alt komutları build/run/test/fetch/update/fmt/version/init/
+# check/expand ve çıplak-dosya (legacy) biçimi.
+
+=== legacy çıplak-dosya formu: build ile birebir aynı davranış
+require posix
+file hello.nox
+<<<
+print("merhaba")
+>>>
+run noxc $T/hello.nox
+exit 0
+stderr-eq
+<<<
+built: $T/hello
+>>>
+run $T/hello
+stdout-eq
+<<<
+merhaba
+>>>
+run noxc build $T/hello.nox
+exit 0
+stderr-eq
+<<<
+built: $T/hello
+>>>
+
+=== build -o: çıktı yolu özelleştirilebilir
+require posix
+file hello.nox
+<<<
+print("merhaba")
+>>>
+run noxc build -o $T/custom_out $T/hello.nox
+exit 0
+exists custom_out
+
+=== run: programı çalıştırır, derlendi mesajı basmaz, stdout'u yansıtır; ikili NOX_HOME önbelleğindedir
+require posix
+file hello.nox
+<<<
+print("koştu")
+>>>
+env NOX_HOME=$T/nox-home
+run noxc run $T/hello.nox
+exit 0
+stdout-eq
+<<<
+koştu
+>>>
+missing .nox/cache/bin/hello
+exists nox-home/cache/run/obj
+run noxc run $T/hello.nox
+exit 0
+stdout-eq
+<<<
+koştu
+>>>
+# Ara dosyalar (bin.ll, bin.ssa ...) kalmaz: tek girdi, içinde yalnız ikili + `used` işaretçisi.
+run sh -c "ls nox-home/cache/run/obj | wc -l | tr -d ' '"
+stdout-eq
+<<<
+1
+>>>
+run sh -c "ls nox-home/cache/run/obj/*"
+stdout-eq
+<<<
+bin
+used
+>>>
+# `noxc cache prune --all` run önbelleğini boşaltır.
+run noxc cache prune --all
+exit 0
+stdout-has 1 run-cache binaries
+run ls nox-home/cache/run/obj
+stdout-eq
+<<<
+>>>
+
+=== run: yakalanmamış istisna çıkış kodunu sıfırdan farklı yansıtır
+file raiser.nox
+<<<
+class Boom:
+    def __init__(self: Boom, message: str) -> None:
+        self.message = message
+
+raise Boom("patladi")
+>>>
+run noxc run $T/raiser.nox
+exit nonzero
+
+=== test: *_test.nox keşfi, karışık geçen/kalan, toplam özet + çıkış kodu
+file ok_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(2 + 2, 4, "toplama")
+>>>
+file sub/broken_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(2 + 2, 5, "yanlis")
+>>>
+file helper.nox
+<<<
+print("yardimci")
+>>>
+run noxc test $T
+exit 1
+stderr-has ok_test.nox
+stderr-has broken_test.nox
+stderr-has 1 passed, 1 failed (2 total)
+
+=== test: boş dizin -> 0 test dosyası, çıkış kodu 0
+run noxc test $T
+exit 0
+stderr-has found 0 test files
+
+=== test: isim yalnızca eşleşen dosyayı çalıştırır
+file smtp_case_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(1, 1, "smtp")
+>>>
+file other_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(1, 2, "other")
+>>>
+env NOX_HOME=$T/nox-home
+run noxc test smtp
+exit 0
+stderr-has smtp_case_test.nox
+stderr-not other_test.nox
+stderr-has 1 passed, 0 failed (1 total)
+
+=== test: derleme hatası kalan dosyaları çalıştırmaya devam eder
+file good_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(2, 2, "good")
+>>>
+file bad_test.nox
+<<<
+def (
+>>>
+env NOX_HOME=$T/nox-home
+run noxc test $T
+exit 1
+stderr-has good_test.nox
+stderr-has bad_test.nox
+stderr-has 1 passed, 1 failed (2 total)
+
+=== fetch/update: nox.json bulunamayan bir dizinden çalıştırılırsa net hatayla başarısız olur
+run noxc fetch
+exit 1
+stderr-has nox.json not found
+run noxc update
+exit 1
+stderr-has nox.json not found
+
+=== fmt: dosyayı yerinde yeniden yazar, idempotenttir
+require posix
+file messy.nox
+<<<
+x:int=1+2
+print(x)
+>>>
+run noxc fmt $T/messy.nox
+exit 0
+run cat $T/messy.nox
+stdout-eq
+<<<
+x: int = 1 + 2
+print(x)
+>>>
+run cp messy.nox once.nox
+exit 0
+run noxc fmt $T/messy.nox
+exit 0
+run cmp messy.nox once.nox
+exit 0
+
+=== version --build-info: sürüm, commit, hedef ve optimize satırlarını stdout'a basar
+run noxc version --build-info
+exit 0
+stdout-starts version: 
+stdout-has \ncommit: 
+stdout-has \nzig: 
+stdout-has \ntarget: 
+stdout-has \noptimize: 
+# Düz `version`: tek `noxc <sürüm>` satırı stderr'de (install.sh'ın güvendiği biçim), stdout boş.
+run noxc version
+stdout-eq
+<<<
+>>>
+stderr-starts noxc 
+
+=== fmt: jenerik sınıf parametresi, kontrol kaçışları ve büyük float korunur
+require posix
+text g.nox class Box[T]:\n    v: T\n    def __init__(self, v: T) -> None:\n        self.v = v\nz: str = "A\\x00B\\r\\x7f"\nbig: float = 1.0e300\ntiny: float = 5e-324\nmid: float = 2.5\n
+run noxc fmt $T/g.nox
+exit 0
+file-has g.nox class Box[T]:
+file-has g.nox "A\\x00B\\r\\x7f"
+file-has g.nox big: float = 1.0e300
+file-has g.nox tiny: float = 5.0e-324
+run cp g.nox once.nox
+exit 0
+run noxc fmt $T/g.nox
+exit 0
+run cmp g.nox once.nox
+exit 0
+run noxc check $T/g.nox
+exit 0
+
+=== version: version/--version/-V üçü de aynı 'noxc <sürüm>' satırını basar
+run noxc version
+exit 0
+stderr-starts noxc 
+capture V stderr
+run noxc --version
+exit 0
+stderr-eq
+<<<
+${V}
+>>>
+run noxc -V
+exit 0
+stderr-eq
+<<<
+${V}
+>>>
+
+=== init: argümansız CWD'de proje iskeleti oluşturur, üretilen proje çalışır, ikinci init reddeder
+require posix
+run noxc init
+exit 0
+exists nox.json
+exists main.nox
+exists .gitignore
+run noxc build $T/main.nox
+exit 0
+run $T/main
+stdout-eq
+<<<
+merhaba, nox!
+>>>
+run noxc init
+exit 1
+stderr-has already exists
+
+=== init: isimli çağrı yeni bir alt dizin oluşturup içinde başlatır
+run noxc init myproj
+exit 0
+file-has myproj/nox.json "myproj"
+
+=== check: geçerli dosyada codegen'e girmeden başarılı, hatalı dosyada net tip hatası
+file ok.nox
+<<<
+print("merhaba")
+>>>
+file bad.nox
+<<<
+x: int = "yanlis tip"
+>>>
+run noxc check $T/ok.nox
+exit 0
+stderr-has no type errors
+missing ok.ssa
+missing ok
+run noxc check $T/bad.nox
+exit 1
+stderr-has type error
+
+=== expand: decorator metadata'sını stdout'a yazdırır, decoratorsüz dosyada 'bulunamadı' basar
+file deco.nox
+<<<
+from nox.router import Context
+from nox.http import HttpResponse
+
+@get("/users/:id")
+def show_user(ctx: Context) -> HttpResponse:
+    return HttpResponse(200, "hi", {})
+
+@admin("only", "x")
+def other() -> int:
+    return 1
+>>>
+file plain.nox
+<<<
+print("merhaba")
+>>>
+run noxc expand $T/deco.nox
+exit 0
+stdout-has 2 decorator(s) found
+stdout-has @get("/users/:id") -> show_user
+stdout-has [handler: (Context) -> HttpResponse]
+stdout-has @admin("only", "x") -> other
+run noxc expand $T/plain.nox
+exit 0
+stdout-has decorator not found
+
+=== renklendirme: TTY olmayan (boru hattı) çıktıda hiçbir ANSI kaçış dizisi sızmaz
+file bad.nox
+<<<
+x: int = "yanlis tip"
+>>>
+run noxc check $T/bad.nox
+exit 1
+stderr-has type error
+stderr-not \e

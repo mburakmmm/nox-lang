@@ -1,0 +1,201 @@
+# tests/cli/profile_test.zig yerine (Aşama 7.4b-2): `--profile freestanding` modül/yetenek kapıları (check ve build+link) ve
+# bilinmeyen profil hatası.
+=== noxc check --profile freestanding: izin verilen bir stdlib modülü (nox.strings) checker aşamasında KABUL EDİLİR
+file prog.nox
+<<<
+import nox.strings
+
+parts: list[str] = nox.strings.split("a,b,c", ",")
+print(len(parts))
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit 0
+
+=== noxc build --profile freestanding: izin verilen bir stdlib modülü (nox.strings) artık BAĞLANIR (v2.1.57)
+file prog.nox
+<<<
+import nox.strings
+
+parts: list[str] = nox.strings.split("a,b,c", ",")
+print(len(parts))
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc build --profile freestanding: nox.os, nox.crypto ve nox.gzip da BAĞLANIR (v2.1.58)
+file prog.nox
+<<<
+import nox.os
+import nox.crypto
+import nox.gzip
+
+print(nox.os.arg_count())
+print(len(nox.crypto.sha256("x")))
+print(len(nox.gzip.compress("hello hello hello")) > 0)
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc build --profile freestanding: dogrudan yasakli bir modul (nox.http) reddedilir
+file prog.nox
+<<<
+import nox.http
+
+print("hic calismamali")
+>>>
+run noxc build --profile freestanding $T/prog.nox
+exit 1
+stderr-has nox.http
+stderr-has cannot be used
+
+=== noxc build --profile freestanding: TRANSITIF olarak yasakli bir modul (nox.router -> nox.http) reddedilir, hata 'nox.http'yi gosterir
+file prog.nox
+<<<
+import nox.router
+
+print("hic calismamali")
+>>>
+run noxc build --profile freestanding $T/prog.nox
+exit 1
+stderr-has nox.http
+
+=== noxc check --profile freestanding: nox.random ARTIK capability-serbesttir (nox.mathx kullanır)
+file prog.nox
+<<<
+import nox.random
+
+print(1)
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit 0
+
+=== noxc build --profile freestanding: nox.mathx GERÇEKTEN build+link olur (libc-bağımsız std.math)
+file prog.nox
+<<<
+import nox.mathx
+
+print(nox.mathx.sqrt(4.0))
+print(nox.mathx.pow(2.0, 10.0))
+print(nox.mathx.sin(0.0))
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc build --profile freestanding: nox.math HÂLÂ reddedilir (libm bağımlılığı geri döndü)
+file prog.nox
+<<<
+import nox.math
+
+print(nox.math.min(3.0, 5.0))
+>>>
+run noxc build --profile freestanding $T/prog.nox
+exit 1
+stderr-has nox.math
+
+=== noxc build --profile freestanding: nox.console GERÇEKTEN build+link olur (zaman damgasiz, clock bagimsiz)
+file prog.nox
+<<<
+import nox.console
+
+nox.console.debug("x")
+print(nox.console.format("INFO", "y"))
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc check --profile freestanding: nox.log HÂLÂ (degismeden) yasaklidir
+file prog.nox
+<<<
+import nox.log
+
+print(1)
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit nonzero
+stderr-has nox.log
+
+=== noxc check --profile freestanding: nox.time MODUL olarak serbest ama now_ms CAGRISI capability eksikliginden reddedilir
+file prog.nox
+<<<
+import nox.time
+
+print(nox.time.now_ms())
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit nonzero
+stderr-has clock
+
+=== noxc build --profile freestanding: nox.time SAF takvim aritmetigi GERÇEKTEN build+link olur
+file prog.nox
+<<<
+import nox.time
+
+dt: nox.time.DateTime = nox.time.DateTime(2024, 3, 15, 10, 30, 0)
+print(dt.to_str())
+print(dt.to_epoch_ms())
+print(nox.time.from_epoch_ms(dt.to_epoch_ms()).to_str())
+>>>
+run noxc build --profile freestanding $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc check --profile freestanding: Instant(0).elapsed_ms() instant_now() kapisini ATLAYAMAZ, METOD-seviyesinde reddedilir
+file prog.nox
+<<<
+from nox.time import Instant
+
+i: Instant = Instant(0)
+print(i.elapsed_ms())
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit nonzero
+stderr-has CapabilityNotGranted
+
+=== noxc build --profile freestanding: nox.crypto MODUL olarak serbest ama secure_random_hex CAGRISI capability eksikliginden reddedilir
+file prog.nox
+<<<
+import nox.crypto
+
+h: str = nox.crypto.secure_random_hex(16)
+print(h)
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit 1
+stderr-has CapabilityNotGranted
+stderr-has entropy
+
+=== noxc check --profile freestanding: nox.crypto.sha256 (capability-siz sembol) SERBESTCE kabul edilir
+file prog.nox
+<<<
+import nox.crypto
+
+h: str = nox.crypto.sha256("merhaba")
+print(h)
+>>>
+run noxc check --profile freestanding $T/prog.nox
+exit 0
+
+=== noxc build (varsayilan profil = hosted): nox.http HALA serbestce kullanilabilir (regresyon-yok)
+file prog.nox
+<<<
+import nox.router
+
+print("ok")
+>>>
+run noxc build $T/prog.nox -o $T/prog_bin
+exit 0
+
+=== noxc check --profile freestanding: izin verilen modul kabul, yasakli modul red (link gerekmeden)
+text prog.nox import nox.json\n\nprint(1)\n
+run noxc check --profile freestanding $T/prog.nox
+exit 0
+text bad.nox import nox.thread\n\nprint(1)\n
+run noxc check --profile freestanding $T/bad.nox
+exit 1
+stderr-has nox.thread
+
+=== noxc build --profile bilinmeyen-bir-isim: acik 'bilinmeyen profil' hatasiyla exit 1
+text prog.nox print(1)\n
+run noxc build --profile bilinmeyen-bir-isim $T/prog.nox
+exit 1
+stderr-has unknown profile
+

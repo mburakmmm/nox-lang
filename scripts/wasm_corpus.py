@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WASM fixture korpusunu PARALEL ve motor seçilebilir çalıştırır (Faz 10.8).
 
-`zig build wasm-corpus-test` aynı korpusu seri ve yalnızca Node ile koşar (saatler sürebilir). Bu betik her fixture'ı `noxc build --target <hedef>` ile derler,
+Aşama 7.4d'den beri tek korpus koşucusu budur (eski `zig build wasm-corpus-test` kaldırıldı). Bu betik her fixture'ı `noxc build --target <hedef>` ile derler,
 seçilen motorda çalıştırır ve çıktıyı `tests/golden/codegen_cases/<ad>.expected` ile karşılaştırır. Amaç, `compiler/wasm_host.mjs` (Node) dışındaki
 motorlarda da aynı davranışı kanıtlamaktır.
 
@@ -12,7 +12,7 @@ Motorlar:
 Kullanım:
   scripts/wasm_corpus.py --target wasm32-wasi-asyncify --engine wasmtime [--jobs 8] [filtre]
 
-Çıkış kodu: beklenmeyen FARK, derleme hatası ya da zaman aşımı varsa 1. Bilinçli farklar `tests/golden/wasm_corpus_test.zig` listeleriyle aynıdır.
+Çıkış kodu: beklenmeyen FARK, derleme hatası ya da zaman aşımı varsa 1. Bilinçli farklar aşağıdaki listelerde, gerekçeleriyle.
 """
 import argparse
 import concurrent.futures as cf
@@ -26,9 +26,10 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = os.path.join(ROOT, "tests/golden/codegen_cases")
 
-# `wasm_corpus_test.zig`deki denylist'lerle AYNI (gerekçeler orada).
+# Bilinçli farklar (eski wasm_corpus_test.zig'den taşındı): libm ULP farkı, 32-bit libc extern imzası, ağ/süreç/SIGUSR yeteneği yok,
+# tek iş parçacıklı kiplerde zaman aşımlı bekleme/sıra farkı, iç içe çalıştırma benzetiminin belgelenmiş deadlock sınırı.
 LIBM = {"mathx_trig_log_constants"}
-# Her WASM hedefinde bilinçli fark (gerekçeler `wasm_corpus_test.zig`de): `memset/memcmp` extern'leri 32-bit libc imzasına uymaz; ağ yeteneği iletisi yerelden farklı; WASM'da alt süreç yok;
+# Her WASM hedefinde bilinçli fark (gerekçeler yukarıda): `memset/memcmp` extern'leri 32-bit libc imzasına uymaz; ağ yeteneği iletisi yerelden farklı; WASM'da alt süreç yok;
 # sinyal fixture'ları `sigusr1` kullanır (WASM'da yalnızca SIGINT/SIGTERM/SIGHUP).
 EVERY = LIBM | {"ptr_of_zero_copy", "http_request_body_on_get_rejected", "process_child_inherits_env", "signal_install_take_wait", "signal_portable_shutdown"}
 # Gerçek iş parçacığı olmayan kipler (varsayılan, asyncify): zaman aşımlı bekleme, kooperatif uyku ve paylaşılan durum paralelliği tek iş parçacığında farklı çalışır.

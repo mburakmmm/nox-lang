@@ -401,7 +401,7 @@ jobs:
             trap 'kill $WATCHDOG_PID 2>/dev/null || true' EXIT
           fi
           # CI.3: `--summary all` adım-başına süreyi (golden/cli/runtime test adımları) raporlar; sharding kararı bu veriyle verilir.
-          zig build test -Drequire-patched-qbe=true --summary all
+          zig build test --summary all
 
       # `if: always()` — "zig build test (Debug)" BAŞARISIZ olsa BİLE
       # çalışır (asıl amaç TAM OLARAK BU: bir çöküş OLDUĞUNDA teşhis
@@ -463,7 +463,17 @@ jobs:
       # (ReleaseFast derlemesi artık yukarıdaki matris-modlu `zig build` adımıdır.)
       - name: zig build test (ReleaseFast)
         if: matrix.optimize == 'ReleaseFast'
-        run: zig build test -Doptimize=ReleaseFast -Drequire-patched-qbe=true --summary all
+        run: zig build test -Doptimize=ReleaseFast --summary all
+
+      # Aşama 7.4c/d (v2.2.221): ikili üzerinden çalışan uyumluluk/hedef testleri (HTTP/TLS/WS/çok çekirdek/extern def, `--target`, freestanding + QEMU
+      # çekirdek önyüklemesi, wasm hedefleri + tarayıcı ön yüzü paritesi) eski Zig test adımları yerine Nox koşucusunda; girdileri (wasm çalışma
+      # zamanları, ön yüz, ReleaseFast wasm kökü) ayrı kurulur. Yamalı QBE CI'da zorunludur (windows-x64 tam bağlama atlanmaz).
+      - name: Nox uyumluluk + hedef paketleri
+        env:
+          NOX_REQUIRE_PATCHED_QBE: "1"
+        run: |
+          zig build noxc-nox wasm-rt wasm-compiler wasm-rt-fast -Doptimize=${{ matrix.optimize }}
+          NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite compat,targets -j 4
 
   # Faz LL.1 (bkz. nox-teknik-spesifikasyon.md §3.71): GERÇEK Windows
   # desteği YOK — `runtime/async_rt/io_reactor.zig` şu an yalnızca macOS

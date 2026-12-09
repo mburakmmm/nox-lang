@@ -1,0 +1,92 @@
+import nox.random
+import nox.os
+import nox.fs
+import nox.thread
+
+class TortureRaised(Exception):
+    pass
+
+async def leaf_work(n: int) -> int:
+    total: int = 0
+    i: int = 0
+    while i < n:
+        total = total + i
+        i = i + 1
+    return total
+
+async def io_work(path: str, payload: str) -> int:
+    nox.fs.write_string(path, payload)
+    content: str = nox.fs.read_to_string(path)
+    nox.fs.remove_file(path)
+    return len(content)
+
+async def raising_work(msg: str) -> int:
+    raise TortureRaised(msg)
+
+async def nested_work(n: int) -> int:
+    inner: Task[int] = spawn leaf_work(n)
+    v: int = await inner
+    return v * 2
+
+async def entry() -> None:
+    seed: int = int(nox.os.arg(1))
+    task_count: int = int(nox.os.arg(2))
+    nox.random.seed(seed)
+
+    kinds: list[int] = []
+    params: list[int] = []
+    cancels: list[bool] = []
+    i: int = 0
+    while i < task_count:
+        kinds.append(nox.random.randint(0, 3))
+        params.append(nox.random.randint(1, 400))
+        cancels.append(nox.random.randint(0, 9) == 0)
+        i = i + 1
+
+    completed: int = 0
+    cancelled: int = 0
+    excepted: int = 0
+    completed_k01: int = 0
+    t3_no_cancel: int = 0
+    t3_cancel_requested: int = 0
+    j: int = 0
+    while j < task_count:
+        kind: int = kinds[j]
+        param: int = params[j]
+        if kind == 0:
+            t0: Task[int] = spawn leaf_work(param)
+            v0: int = await t0
+            completed = completed + 1
+            completed_k01 = completed_k01 + 1
+        elif kind == 1:
+            path: str = "/tmp/nox_torture_" + str(seed) + "_" + str(j) + ".tmp"
+            t1: Task[int] = spawn io_work(path, "payload-" + str(j))
+            v1: int = await t1
+            completed = completed + 1
+            completed_k01 = completed_k01 + 1
+        elif kind == 2:
+            t2: Task[int] = spawn raising_work("boom-" + str(j))
+            try:
+                v2: int = await t2
+                completed = completed + 1
+            except TortureRaised as e:
+                excepted = excepted + 1
+        else:
+            if cancels[j]:
+                t3_cancel_requested = t3_cancel_requested + 1
+            else:
+                t3_no_cancel = t3_no_cancel + 1
+            t3: Task[int] = spawn nested_work(param)
+            if cancels[j]:
+                t3.cancel()
+            try:
+                v3: int = await t3
+                completed = completed + 1
+            except CancelledError as e:
+                cancelled = cancelled + 1
+        j = j + 1
+
+    print("TORTURE_OK " + str(seed) + " " + str(task_count) + " " + str(completed) + " " + str(cancelled) + " " + str(excepted) + " " + str(completed_k01) + " " + str(t3_no_cancel) + " " + str(t3_cancel_requested))
+
+nox.thread.pool_run(8, entry)
+
