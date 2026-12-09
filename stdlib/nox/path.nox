@@ -12,9 +12,9 @@ extern def nox_path_join_raw(a: str, b: str) -> str from "zig-out/lib/noxrt.o" w
 extern def nox_path_basename_raw(p: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_path_dirname_raw(p: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_path_extension_raw(p: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_path_is_absolute_raw(p: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_path_is_absolute_raw(p: str) -> i32 from "zig-out/lib/noxrt.o"
 # Faz III.4 (bkz. nox-teknik-spesifikasyon.md §3.69).
-extern def nox_path_last_op_ok() -> int from "zig-out/lib/noxrt.o"
+extern def nox_path_last_op_ok() -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_path_canonicalize_raw(p: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_path_strip_prefix_raw(p: str, prefix: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_path_components_raw(p: str) -> list[str] from "zig-out/lib/noxrt.o" with_rt
@@ -32,11 +32,11 @@ def extension(p: str) -> str:
     return nox_path_extension_raw(p)
 
 def is_absolute(p: str) -> bool:
-    return nox_path_is_absolute_raw(p) != 0
+    return int(nox_path_is_absolute_raw(p)) != 0
 
 def canonicalize(p: str) -> str:
     result: str = nox_path_canonicalize_raw(p)
-    if nox_path_last_op_ok() == 0:
+    if int(nox_path_last_op_ok()) == 0:
         raise PathError("could not resolve path: " + p)
     return result
 

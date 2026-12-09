@@ -14,7 +14,7 @@ class OsError(Exception):
 # yaşandı, "fonksiyon zaten tanımlı" derleme hatasıyla YAKALANDI).
 extern def nox_os_arg_count_raw() -> int from "zig-out/lib/noxrt.o"
 extern def nox_os_arg_raw(i: int) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_os_has_env(name: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_os_has_env(name: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_os_getenv_raw(name: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_os_exit_raw(code: int) -> None from "zig-out/lib/noxrt.o"
 
@@ -33,7 +33,7 @@ def arg(i: int) -> str:
     return nox_os_arg_raw(i)
 
 def getenv(name: str) -> str:
-    if nox_os_has_env(name) == 0:
+    if int(nox_os_has_env(name)) == 0:
         raise OsError("environment variable not found: " + name)
     return nox_os_getenv_raw(name)
 

@@ -5155,11 +5155,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -5553,11 +5562,11 @@ export function w $main(w %argc, l %argv) {
 @inline_done6
     %t66 =l loadl %t19
     call $printf(l $fmt_int_frag, ..., l %t56)
-    call $printf(l $fmt_lit0)
-    call $printf(l $fmt_int_frag, ..., l %t61)
-    call $printf(l $fmt_lit0)
-    call $printf(l $fmt_int_frag, ..., l %t66)
     call $printf(l $fmt_lit1)
+    call $printf(l $fmt_int_frag, ..., l %t61)
+    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_int_frag, ..., l %t66)
+    call $printf(l $fmt_lit2)
     %t67 =l add $str16, 16
     storel %t67, %t20
     storel 70000, %t21
@@ -5630,9 +5639,9 @@ export function w $main(w %argc, l %argv) {
 @inline_done21
     %t97 =l loadl %t25
     call $printf(l $fmt_int_frag, ..., l %t92)
-    call $printf(l $fmt_lit2)
-    call $printf(l $fmt_int_frag, ..., l %t97)
     call $printf(l $fmt_lit3)
+    call $printf(l $fmt_int_frag, ..., l %t97)
+    call $printf(l $fmt_lit4)
     %t98 =l add $str17, 16
     storel %t98, %t26
     storel 9001, %t27
@@ -5705,9 +5714,9 @@ export function w $main(w %argc, l %argv) {
 @inline_done36
     %t128 =l loadl %t31
     call $printf(l $fmt_int_frag, ..., l %t123)
-    call $printf(l $fmt_lit4)
-    call $printf(l $fmt_int_frag, ..., l %t128)
     call $printf(l $fmt_lit5)
+    call $printf(l $fmt_int_frag, ..., l %t128)
+    call $printf(l $fmt_lit6)
     %t129 =l loadl %t1
     %t130 =l call $nox_str_slice_op(l %rt, l %t129, l 0, w 1, l 24577, w 1, l 0, w 0)
     %t131 =l loadl %t2
@@ -5914,9 +5923,9 @@ export function w $main(w %argc, l %argv) {
 @inline_done81
     %t209 =l loadl %t46
     call $printf(l $fmt_int_frag, ..., l %t204)
-    call $printf(l $fmt_lit6)
-    call $printf(l $fmt_int_frag, ..., l %t209)
     call $printf(l $fmt_lit7)
+    call $printf(l $fmt_int_frag, ..., l %t209)
+    call $printf(l $fmt_lit8)
     %t210 =l call $nox_rc_alloc(l %rt, l 24)
     storel 0, %t210
     %t211 =l add %t210, 8
@@ -6091,9 +6100,9 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue121
     call $printf(l $fmt_int_frag, ..., l %t253)
-    call $printf(l $fmt_lit8)
-    call $printf(l $fmt_int_frag, ..., l %t279)
     call $printf(l $fmt_lit9)
+    call $printf(l $fmt_int_frag, ..., l %t279)
+    call $printf(l $fmt_lit10)
     %t293 =l loadl %t0
     %t294 =w ceql %t293, 0
     jnz %t294, @release_skip123, @release122
@@ -6737,13 +6746,14 @@ data $str19 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str20 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str21 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str22 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $fmt_lit0 = { b " ", b 0 }
-data $fmt_lit1 = { b "\n", b 0 }
-data $fmt_lit2 = { b " ", b 0 }
-data $fmt_lit3 = { b "\n", b 0 }
-data $fmt_lit4 = { b " ", b 0 }
-data $fmt_lit5 = { b "\n", b 0 }
-data $fmt_lit6 = { b " ", b 0 }
-data $fmt_lit7 = { b "\n", b 0 }
-data $fmt_lit8 = { b " ", b 0 }
-data $fmt_lit9 = { b "\n", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
+data $fmt_lit1 = { b " ", b 0 }
+data $fmt_lit2 = { b "\n", b 0 }
+data $fmt_lit3 = { b " ", b 0 }
+data $fmt_lit4 = { b "\n", b 0 }
+data $fmt_lit5 = { b " ", b 0 }
+data $fmt_lit6 = { b "\n", b 0 }
+data $fmt_lit7 = { b " ", b 0 }
+data $fmt_lit8 = { b "\n", b 0 }
+data $fmt_lit9 = { b " ", b 0 }
+data $fmt_lit10 = { b "\n", b 0 }

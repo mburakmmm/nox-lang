@@ -6634,11 +6634,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -7079,8 +7088,8 @@ export function l $nox_json_parse(l %rt, l %p_s) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
-    %t12 =l alloc8 8
-    %t54 =l alloc8 8
+    %t16 =l alloc8 8
+    %t58 =l alloc8 8
     storel 0, %t1
     storel %p_s, %t0
     %t2 =l loadl %t0
@@ -7096,244 +7105,253 @@ export function l $nox_json_parse(l %rt, l %p_s) {
 @release_done2
     storel 0, %t1
     storel %t3, %t1
-    %t6 =l call $nox_json_last_op_ok()
-    %t7 =w ceql %t6, 0
-    jnz %t7, @if_then4, @if_end3
-@if_then4
-    %t8 =l loadl %t0
-    %t9 =w call $nox_json__nesting_depth_exceeds(l %rt, l %t8, l 32)
-    jnz %t9, @if_then6, @if_end5
+    %t6 =w call $nox_json_last_op_ok()
+    %t7 =l extsw %t6
+    %t8 =w csltl %t7, -9223372036854775808
+    %t9 =w csgtl %t7, 9223372036854775807
+    %t10 =w or %t8, %t9
+    jnz %t10, @ovf_trap4, @ovf_ok5
+@ovf_trap4
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit1)
+    ret 0
+@ovf_ok5
+    %t11 =w ceql %t7, 0
+    jnz %t11, @if_then6, @if_end3
 @if_then6
-    %t10 =l add $str33, 16
-    %t13 =l sub %rt, 24
-    %t14 =l loadl %t13
-    %t15 =w ceql %t14, 0
-    jnz %t15, @calloc_slow7, @calloc_chk8
-@calloc_chk8
-    %t16 =l sub %rt, 32
-    %t17 =l loadl %t16
-    %t18 =l add %t17, 16
-    %t19 =l loadl %t18
-    %t20 =w cnel %t19, 0
-    jnz %t20, @calloc_pop9, @calloc_slow7
-@calloc_pop9
-    %t21 =l loadl %t19
-    storel %t21, %t18
-    storel 1, %t19
-    %t22 =l add %t19, 8
-    storel %t22, %t12
-    jmp @calloc_done10
-@calloc_slow7
-    %t23 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t23, %t12
-    jmp @calloc_done10
-@calloc_done10
-    %t24 =l loadl %t12
-    storel 3, %t24
-    %t25 =l add %t24, 8
-    storel $nox_json_JsonError_vtable, %t25
-    %t26 =l add %t24, 16
-    storel 0, %t26
-    %t27 =l add %t24, 24
-    storel 0, %t27
-    %t28 =l add %t24, 32
-    storel 0, %t28
-    call $Exception___init__(l %rt, l %t24, l %t10)
-    %t29 =w call $nox_exception_pending(l %rt)
-    jnz %t29, @ctor_init_failed11, @ctor_init_cont12
-@ctor_init_failed11
-    %t30 =w ceql %t24, 0
-    jnz %t30, @release_skip14, @release13
-@release13
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t24)
-    jmp @release_done15
-@release_skip14
-    jmp @release_done15
-@release_done15
-    jmp @ctor_init_cont12
-@ctor_init_cont12
-    %t31 =l sub %rt, 48
-    %t32 =w loadub %t31
-    %t33 =l sub %rt, 64
-    %t34 =l loadl %t33
-    jnz %t32, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t35 =w cnel %t34, 0
-    jmp @exc_done18
-@exc_slow16
-    %t36 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t37 =w phi @exc_fast17 %t35, @exc_slow16 %t36
-    jnz %t37, @exc_propagate19, @exc_continue20
-@exc_propagate19
-    %t38 =l loadl %t1
-    %t39 =w ceql %t38, 0
-    jnz %t39, @release_skip22, @release21
-@release21
-    call $JsonValue_release(l %rt, l %t38)
-    jmp @release_done23
-@release_skip22
-    jmp @release_done23
-@release_done23
+    %t12 =l loadl %t0
+    %t13 =w call $nox_json__nesting_depth_exceeds(l %rt, l %t12, l 32)
+    jnz %t13, @if_then8, @if_end7
+@if_then8
+    %t14 =l add $str33, 16
+    %t17 =l sub %rt, 24
+    %t18 =l loadl %t17
+    %t19 =w ceql %t18, 0
+    jnz %t19, @calloc_slow9, @calloc_chk10
+@calloc_chk10
+    %t20 =l sub %rt, 32
+    %t21 =l loadl %t20
+    %t22 =l add %t21, 16
+    %t23 =l loadl %t22
+    %t24 =w cnel %t23, 0
+    jnz %t24, @calloc_pop11, @calloc_slow9
+@calloc_pop11
+    %t25 =l loadl %t23
+    storel %t25, %t22
+    storel 1, %t23
+    %t26 =l add %t23, 8
+    storel %t26, %t16
+    jmp @calloc_done12
+@calloc_slow9
+    %t27 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t27, %t16
+    jmp @calloc_done12
+@calloc_done12
+    %t28 =l loadl %t16
+    storel 3, %t28
+    %t29 =l add %t28, 8
+    storel $nox_json_JsonError_vtable, %t29
+    %t30 =l add %t28, 16
+    storel 0, %t30
+    %t31 =l add %t28, 24
+    storel 0, %t31
+    %t32 =l add %t28, 32
+    storel 0, %t32
+    call $Exception___init__(l %rt, l %t28, l %t14)
+    %t33 =w call $nox_exception_pending(l %rt)
+    jnz %t33, @ctor_init_failed13, @ctor_init_cont14
+@ctor_init_failed13
+    %t34 =w ceql %t28, 0
+    jnz %t34, @release_skip16, @release15
+@release15
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t28)
+    jmp @release_done17
+@release_skip16
+    jmp @release_done17
+@release_done17
+    jmp @ctor_init_cont14
+@ctor_init_cont14
+    %t35 =l sub %rt, 48
+    %t36 =w loadub %t35
+    %t37 =l sub %rt, 64
+    %t38 =l loadl %t37
+    jnz %t36, @exc_slow18, @exc_fast19
+@exc_fast19
+    %t39 =w cnel %t38, 0
+    jmp @exc_done20
+@exc_slow18
+    %t40 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done20
+@exc_done20
+    %t41 =w phi @exc_fast19 %t39, @exc_slow18 %t40
+    jnz %t41, @exc_propagate21, @exc_continue22
+@exc_propagate21
+    %t42 =l loadl %t1
+    %t43 =w ceql %t42, 0
+    jnz %t43, @release_skip24, @release23
+@release23
+    call $JsonValue_release(l %rt, l %t42)
+    jmp @release_done25
+@release_skip24
+    jmp @release_done25
+@release_done25
     storel 0, %t1
     ret 0
-@exc_continue20
-    %t40 =l add %t24, 24
-    storel 96, %t40
-    call $nox_raise(l %rt, l %t24, l 96)
-    %t41 =l sub %rt, 48
-    %t42 =w loadub %t41
-    %t43 =l sub %rt, 64
-    %t44 =l loadl %t43
-    jnz %t42, @exc_slow24, @exc_fast25
-@exc_fast25
-    %t45 =w cnel %t44, 0
-    jmp @exc_done26
-@exc_slow24
-    %t46 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done26
-@exc_done26
-    %t47 =w phi @exc_fast25 %t45, @exc_slow24 %t46
-    jnz %t47, @exc_propagate27, @exc_continue28
-@exc_propagate27
-    %t48 =l loadl %t1
-    %t49 =w ceql %t48, 0
-    jnz %t49, @release_skip30, @release29
-@release29
-    call $JsonValue_release(l %rt, l %t48)
-    jmp @release_done31
-@release_skip30
-    jmp @release_done31
-@release_done31
+@exc_continue22
+    %t44 =l add %t28, 24
+    storel 96, %t44
+    call $nox_raise(l %rt, l %t28, l 96)
+    %t45 =l sub %rt, 48
+    %t46 =w loadub %t45
+    %t47 =l sub %rt, 64
+    %t48 =l loadl %t47
+    jnz %t46, @exc_slow26, @exc_fast27
+@exc_fast27
+    %t49 =w cnel %t48, 0
+    jmp @exc_done28
+@exc_slow26
+    %t50 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done28
+@exc_done28
+    %t51 =w phi @exc_fast27 %t49, @exc_slow26 %t50
+    jnz %t51, @exc_propagate29, @exc_continue30
+@exc_propagate29
+    %t52 =l loadl %t1
+    %t53 =w ceql %t52, 0
+    jnz %t53, @release_skip32, @release31
+@release31
+    call $JsonValue_release(l %rt, l %t52)
+    jmp @release_done33
+@release_skip32
+    jmp @release_done33
+@release_done33
     storel 0, %t1
     ret 0
-@exc_continue28
-    jmp @if_end5
-@if_end5
-    %t50 =l add $str34, 16
-    %t51 =l loadl %t0
-    %t52 =l call $nox_str_concat(l %rt, l %t50, l %t51)
-    %t55 =l sub %rt, 24
-    %t56 =l loadl %t55
-    %t57 =w ceql %t56, 0
-    jnz %t57, @calloc_slow32, @calloc_chk33
-@calloc_chk33
-    %t58 =l sub %rt, 32
-    %t59 =l loadl %t58
-    %t60 =l add %t59, 16
-    %t61 =l loadl %t60
-    %t62 =w cnel %t61, 0
-    jnz %t62, @calloc_pop34, @calloc_slow32
-@calloc_pop34
-    %t63 =l loadl %t61
-    storel %t63, %t60
-    storel 1, %t61
-    %t64 =l add %t61, 8
-    storel %t64, %t54
-    jmp @calloc_done35
-@calloc_slow32
-    %t65 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t65, %t54
-    jmp @calloc_done35
-@calloc_done35
-    %t66 =l loadl %t54
-    storel 3, %t66
-    %t67 =l add %t66, 8
-    storel $nox_json_JsonError_vtable, %t67
-    %t68 =l add %t66, 16
-    storel 0, %t68
-    %t69 =l add %t66, 24
-    storel 0, %t69
-    %t70 =l add %t66, 32
-    storel 0, %t70
-    call $Exception___init___c(l %rt, l %t66, l %t52)
-    %t71 =w call $nox_exception_pending(l %rt)
-    jnz %t71, @ctor_init_failed36, @ctor_init_cont37
-@ctor_init_failed36
-    %t72 =w ceql %t66, 0
-    jnz %t72, @release_skip39, @release38
-@release38
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t66)
-    jmp @release_done40
-@release_skip39
-    jmp @release_done40
-@release_done40
-    jmp @ctor_init_cont37
-@ctor_init_cont37
-    %t73 =l sub %rt, 48
-    %t74 =w loadub %t73
-    %t75 =l sub %rt, 64
-    %t76 =l loadl %t75
-    jnz %t74, @exc_slow41, @exc_fast42
-@exc_fast42
-    %t77 =w cnel %t76, 0
-    jmp @exc_done43
-@exc_slow41
-    %t78 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done43
-@exc_done43
-    %t79 =w phi @exc_fast42 %t77, @exc_slow41 %t78
-    jnz %t79, @exc_propagate44, @exc_continue45
-@exc_propagate44
-    %t80 =l loadl %t1
-    %t81 =w ceql %t80, 0
-    jnz %t81, @release_skip47, @release46
-@release46
-    call $JsonValue_release(l %rt, l %t80)
-    jmp @release_done48
-@release_skip47
-    jmp @release_done48
-@release_done48
+@exc_continue30
+    jmp @if_end7
+@if_end7
+    %t54 =l add $str34, 16
+    %t55 =l loadl %t0
+    %t56 =l call $nox_str_concat(l %rt, l %t54, l %t55)
+    %t59 =l sub %rt, 24
+    %t60 =l loadl %t59
+    %t61 =w ceql %t60, 0
+    jnz %t61, @calloc_slow34, @calloc_chk35
+@calloc_chk35
+    %t62 =l sub %rt, 32
+    %t63 =l loadl %t62
+    %t64 =l add %t63, 16
+    %t65 =l loadl %t64
+    %t66 =w cnel %t65, 0
+    jnz %t66, @calloc_pop36, @calloc_slow34
+@calloc_pop36
+    %t67 =l loadl %t65
+    storel %t67, %t64
+    storel 1, %t65
+    %t68 =l add %t65, 8
+    storel %t68, %t58
+    jmp @calloc_done37
+@calloc_slow34
+    %t69 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t69, %t58
+    jmp @calloc_done37
+@calloc_done37
+    %t70 =l loadl %t58
+    storel 3, %t70
+    %t71 =l add %t70, 8
+    storel $nox_json_JsonError_vtable, %t71
+    %t72 =l add %t70, 16
+    storel 0, %t72
+    %t73 =l add %t70, 24
+    storel 0, %t73
+    %t74 =l add %t70, 32
+    storel 0, %t74
+    call $Exception___init___c(l %rt, l %t70, l %t56)
+    %t75 =w call $nox_exception_pending(l %rt)
+    jnz %t75, @ctor_init_failed38, @ctor_init_cont39
+@ctor_init_failed38
+    %t76 =w ceql %t70, 0
+    jnz %t76, @release_skip41, @release40
+@release40
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t70)
+    jmp @release_done42
+@release_skip41
+    jmp @release_done42
+@release_done42
+    jmp @ctor_init_cont39
+@ctor_init_cont39
+    %t77 =l sub %rt, 48
+    %t78 =w loadub %t77
+    %t79 =l sub %rt, 64
+    %t80 =l loadl %t79
+    jnz %t78, @exc_slow43, @exc_fast44
+@exc_fast44
+    %t81 =w cnel %t80, 0
+    jmp @exc_done45
+@exc_slow43
+    %t82 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done45
+@exc_done45
+    %t83 =w phi @exc_fast44 %t81, @exc_slow43 %t82
+    jnz %t83, @exc_propagate46, @exc_continue47
+@exc_propagate46
+    %t84 =l loadl %t1
+    %t85 =w ceql %t84, 0
+    jnz %t85, @release_skip49, @release48
+@release48
+    call $JsonValue_release(l %rt, l %t84)
+    jmp @release_done50
+@release_skip49
+    jmp @release_done50
+@release_done50
     storel 0, %t1
     ret 0
-@exc_continue45
-    %t82 =l add %t66, 24
-    storel 97, %t82
-    call $nox_raise(l %rt, l %t66, l 97)
-    %t83 =l sub %rt, 48
-    %t84 =w loadub %t83
-    %t85 =l sub %rt, 64
-    %t86 =l loadl %t85
-    jnz %t84, @exc_slow49, @exc_fast50
-@exc_fast50
-    %t87 =w cnel %t86, 0
-    jmp @exc_done51
-@exc_slow49
-    %t88 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done51
-@exc_done51
-    %t89 =w phi @exc_fast50 %t87, @exc_slow49 %t88
-    jnz %t89, @exc_propagate52, @exc_continue53
-@exc_propagate52
-    %t90 =l loadl %t1
-    %t91 =w ceql %t90, 0
-    jnz %t91, @release_skip55, @release54
-@release54
-    call $JsonValue_release(l %rt, l %t90)
-    jmp @release_done56
-@release_skip55
-    jmp @release_done56
-@release_done56
+@exc_continue47
+    %t86 =l add %t70, 24
+    storel 97, %t86
+    call $nox_raise(l %rt, l %t70, l 97)
+    %t87 =l sub %rt, 48
+    %t88 =w loadub %t87
+    %t89 =l sub %rt, 64
+    %t90 =l loadl %t89
+    jnz %t88, @exc_slow51, @exc_fast52
+@exc_fast52
+    %t91 =w cnel %t90, 0
+    jmp @exc_done53
+@exc_slow51
+    %t92 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done53
+@exc_done53
+    %t93 =w phi @exc_fast52 %t91, @exc_slow51 %t92
+    jnz %t93, @exc_propagate54, @exc_continue55
+@exc_propagate54
+    %t94 =l loadl %t1
+    %t95 =w ceql %t94, 0
+    jnz %t95, @release_skip57, @release56
+@release56
+    call $JsonValue_release(l %rt, l %t94)
+    jmp @release_done58
+@release_skip57
+    jmp @release_done58
+@release_done58
     storel 0, %t1
     ret 0
-@exc_continue53
+@exc_continue55
     jmp @if_end3
 @if_end3
-    %t92 =l loadl %t1
-    ret %t92
-@after_return57
-    %t93 =l loadl %t1
-    %t94 =w ceql %t93, 0
-    jnz %t94, @release_skip59, @release58
-@release58
-    call $JsonValue_release(l %rt, l %t93)
-    jmp @release_done60
-@release_skip59
-    jmp @release_done60
-@release_done60
+    %t96 =l loadl %t1
+    ret %t96
+@after_return59
+    %t97 =l loadl %t1
+    %t98 =w ceql %t97, 0
+    jnz %t98, @release_skip61, @release60
+@release60
+    call $JsonValue_release(l %rt, l %t97)
+    jmp @release_done62
+@release_skip61
+    jmp @release_done62
+@release_done62
     storel 0, %t1
-@fn_end61
+@fn_end63
     ret 0
 }
 export function w $nox_json_is_null(l %rt, l %p_v) {
@@ -16227,7 +16245,7 @@ export function w $main(w %argc, l %argv) {
     %t70 =w ceql %t61, 0
     jnz %t70, @print_none47, @print_some48
 @print_none47
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit2)
     call $printf(l $fmt_newline)
     jmp @print_opt_done49
 @print_some48
@@ -16357,7 +16375,7 @@ export function w $main(w %argc, l %argv) {
     %t115 =w ceql %t106, 0
     jnz %t115, @print_none83, @print_some84
 @print_none83
-    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_lit3)
     call $printf(l $fmt_newline)
     jmp @print_opt_done85
 @print_some84
@@ -16421,7 +16439,7 @@ export function w $main(w %argc, l %argv) {
     %t140 =w ceql %t139, 0
     jnz %t140, @print_none98, @print_some99
 @print_none98
-    call $printf(l $fmt_lit2)
+    call $printf(l $fmt_lit4)
     call $printf(l $fmt_newline)
     jmp @print_opt_done100
 @print_some99
@@ -16524,7 +16542,7 @@ export function w $main(w %argc, l %argv) {
     %t175 =w ceql %t174, 0
     jnz %t175, @print_none130, @print_some131
 @print_none130
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit5)
     call $printf(l $fmt_newline)
     jmp @print_opt_done132
 @print_some131
@@ -16627,7 +16645,7 @@ export function w $main(w %argc, l %argv) {
     %t209 =w ceql %t208, 0
     jnz %t209, @print_none160, @print_some161
 @print_none160
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit6)
     call $printf(l $fmt_newline)
     jmp @print_opt_done162
 @print_some161
@@ -17640,8 +17658,10 @@ data $str102 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str103 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
 data $str104 = { l 1073741824, l 2305843009213693981, b "cannot pop from an empty list", b 0 }
 data $str105 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
-data $fmt_lit0 = { b "None", b 0 }
-data $fmt_lit1 = { b "None", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
+data $fmt_lit1 = { b "i64", b 0 }
 data $fmt_lit2 = { b "None", b 0 }
 data $fmt_lit3 = { b "None", b 0 }
 data $fmt_lit4 = { b "None", b 0 }
+data $fmt_lit5 = { b "None", b 0 }
+data $fmt_lit6 = { b "None", b 0 }

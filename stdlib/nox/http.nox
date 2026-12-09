@@ -146,7 +146,7 @@ extern def nox_http_request_pool_raw(method: str, url: str, body: str, has_body:
 extern def nox_http_request_ex_raw(method: str, url: str, body: str, has_body: int, headers: dict[str, str], connect_ip: str, ca_file: str, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_request_raw(method: str, url: str, body: str, has_body: int, headers: dict[str, str], timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_response_error_kind(h: ptr) -> int from "zig-out/lib/noxrt.o"
-extern def nox_http_response_ok(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_http_response_ok(h: ptr) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_http_response_status(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_response_body(h: ptr) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_response_headers(h: ptr) -> dict[str, str] from "zig-out/lib/noxrt.o" with_rt
@@ -286,7 +286,7 @@ def listen_v6(port: int, v6_only: bool) -> int:
 
 def get(url: str, headers: dict[str, str]) -> HttpResponse:
     h: ptr = nox_http_get_raw(url, headers)
-    if nox_http_response_ok(h) == 0:
+    if int(nox_http_response_ok(h)) == 0:
         kind: int = nox_http_response_error_kind(h)
         nox_http_response_free(h)
         if kind == 4:
@@ -306,7 +306,7 @@ def get(url: str, headers: dict[str, str]) -> HttpResponse:
 
 def post(url: str, body: str, headers: dict[str, str]) -> HttpResponse:
     h: ptr = nox_http_post_raw(url, body, headers)
-    if nox_http_response_ok(h) == 0:
+    if int(nox_http_response_ok(h)) == 0:
         kind: int = nox_http_response_error_kind(h)
         nox_http_response_free(h)
         if kind == 4:
@@ -348,7 +348,7 @@ def _has_body(method: str, body: str) -> int:
     return 0
 
 def _finish_request(h: ptr, method: str, url: str) -> HttpResponse:
-    if nox_http_response_ok(h) == 0:
+    if int(nox_http_response_ok(h)) == 0:
         kind: int = nox_http_response_error_kind(h)
         nox_http_response_free(h)
         if kind == 4:
@@ -447,12 +447,12 @@ def options(url: str, headers: dict[str, str]) -> HttpResponse:
 # (iki kez çağrılabilir). Yönlendirmeler izlenmez; gövde yalnızca POST/PUT/PATCH ile gönderilebilir (`request` ile aynı).
 extern def nox_http_stream_open_raw(method: str, url: str, headers: dict[str, str], body: str, has_body: int, upload_len: int, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_stream_error_kind(h: ptr) -> int from "zig-out/lib/noxrt.o"
-extern def nox_http_stream_ok(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_http_stream_ok(h: ptr) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_status(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_headers(h: ptr) -> dict[str, str] from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_stream_read_raw(h: ptr, n: int) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_http_stream_write_raw(h: ptr, content: str) -> int from "zig-out/lib/noxrt.o"
-extern def nox_http_stream_finish_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_http_stream_write_raw(h: ptr, content: str) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_http_stream_finish_raw(h: ptr) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_close_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_error_name_raw() -> str from "zig-out/lib/noxrt.o" with_rt
 
@@ -481,7 +481,7 @@ class HttpStream:
         if n <= 0:
             raise HttpError("read_chunk needs a positive size: " + self.label)
         chunk: str = nox_http_stream_read_raw(self.handle, n)
-        if nox_http_stream_ok(self.handle) == 0:
+        if int(nox_http_stream_ok(self.handle)) == 0:
             self._fail("could not read the response body")
         return chunk
 
@@ -491,7 +491,7 @@ class HttpStream:
             raise HttpError("stream is closed: " + self.label)
         if not self.uploading:
             raise HttpError("this stream is not an upload: " + self.label)
-        if nox_http_stream_write_raw(self.handle, content) == 0:
+        if int(nox_http_stream_write_raw(self.handle, content)) == 0:
             self._fail("could not send the request body")
 
     # Yüklemeyi bitirir ve yanıt başlığını okur; sonrasında `status`/`headers` dolar ve gövde `read_chunk` ile okunur.
@@ -500,7 +500,7 @@ class HttpStream:
             raise HttpError("stream is closed: " + self.label)
         if not self.uploading:
             raise HttpError("this stream is not an upload: " + self.label)
-        if nox_http_stream_finish_raw(self.handle) == 0:
+        if int(nox_http_stream_finish_raw(self.handle)) == 0:
             self._fail("could not finish the upload")
         self.uploading = False
         self.status = nox_http_stream_status(self.handle)
@@ -519,7 +519,7 @@ class HttpStream:
 
 def _open_stream(method: str, url: str, body: str, has_body: int, headers: dict[str, str], upload_len: int, timeout_ms: int) -> HttpStream:
     h: ptr = nox_http_stream_open_raw(method, url, headers, body, has_body, upload_len, timeout_ms)
-    if nox_http_stream_ok(h) == 0:
+    if int(nox_http_stream_ok(h)) == 0:
         kind: int = nox_http_stream_error_kind(h)
         nox_http_stream_close_raw(h)
         if kind == 4:

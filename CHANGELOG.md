@@ -11,6 +11,29 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.223] - 2026-12-09
+
+### Eklendi
+- Aşama 7.6: dil sunucusu Nox'ta — yayımlanan `noxlsp` artık `selfhost/noxlsp.nox` (Zig `lsp_main.zig` + `lsp_nav.zig`nin tamamı: tanılamalar, biçimlendirme, tamamlama, hover, tanım, belge sembolleri, imza yardımı, semantik belirteçler, inlay ipuçları, çok dosyalı referans/yeniden adlandırma, TAB code action). Çıktı Zig sunucusuyla bayt-aynı (`scripts/lsp_diff.py`: 51 oturum, 10 866 ileti, 0 fark); büyük dosyada ~12× hızlı ve ~20× az bellek. `zig build noxc-nox` `zig-out/bin/noxlsp-nox`yi de derler.
+- Aşama 7.6: `noxc bindgen` Nox sürücüsünde (`selfhost/bindgen.nox`; `scripts/bindgen_diff.py` 102/102).
+- `nox.terminal.set_binary_stdio()`: stdin/stdout'u ikili kipe alır (Windows'ta CRLF çevirisi kapanır; POSIX'te etkisiz). Golden: `terminal_set_binary_stdio`.
+- Aşama 7.5: Zig'siz CI — `scripts/runtime_artifacts.py` (key/pack/fetch/setup), `.github/actions/setup-nox`, `.github/workflows/runtime.yml`. Çalışma zamanı yapıtları `runtime-<abi_hash>` ön-sürümüne manifest + SHA256 ile yüklenir; derleyici/stdlib değişikliklerinde hiçbir CI işi Zig kurmaz.
+- Çalışma zamanı paketlerine güven: `runtime.yml` her arşivi derleme kaynağı imzasıyla (Sigstore, `actions/attest-build-provenance`) imzalar; `setup-nox` `runtime_artifacts.py fetch --require-attestation` ile arşivin bu deponun `runtime.yml` iş akışından geldiğini `gh attestation verify` ile doğrular (SHA256 manifesti yalnız bozulmayı yakalar).
+- `scripts/check_runtime_call_abi.py` (precheck + `ci.yml`): IR korpusundaki her çalışma zamanı çağrısının argüman sayısı/sınıfları ve dönüş sınıfı runtime `export fn` imzasıyla karşılaştırılır (ABI damgası yalnız bellek düzenini kapsar).
+
+### Değişti
+- `setup-nox` ReleaseFast'te derleyiciyi iki aşamada kurar (tohum → stage1 → `noxc-nox`): test edilen ikili bu ağacın kod üreteci + bu ağacın çalışma zamanıyla üretilir (+~60 sn). Debug tek aşama (`NOX_SETUP_STAGES` ile değiştirilebilir).
+- `release.yml`: `noxlsp` sabit noktadaki stage3 `noxc` ile `selfhost/noxlsp.nox`tan derlenip paketlenir (Zig `noxlsp` arşiv/başvuru).
+- CI: `ci.yml`, `fast-ci.yml`, `stress.yml` (Nox işleri) ve `external-fixtures.yml` `setup-nox` kullanır; test matrisi Debug çalışma zamanıyla tüm Nox paketlerini koşar. Zig birim testleri (runtime, wasm köprüsü, Windows dahil) ve tarayıcı ön yüzü paritesi `runtime.yml`de, yalnız çalışma zamanı girdileri değişince. `mobile.yml` PR'da yalnız çalışma zamanı/mobil girdilerinde koşar. Selfhost QBE sabit noktası artık yayımlanmış tohumla.
+- `noxc bindgen` uçtan uca testleri `tests/compat/clients/bindgen.py` + `bindgen.clitest` (compat paketi, QBE + LLVM); `tests/cli/cases/lsp.clitest` Nox `noxlsp`yi sınar.
+
+### Kaldırıldı
+- `tests/golden/bindgen_golden_test.zig`, `tests/golden/compile_helpers.zig`, `shared/host_link.zig` ve `zig build ffi-test`.
+
+### Düzeltildi
+- `nox.terminal.read_raw` Windows'ta ikili kipte `_read` ile okur (önceden CRLF çevirisi bayt sayımını bozabiliyordu).
+- stdlib'deki 38 `extern def` 32 bit dönen çalışma zamanı işlevlerini `-> int` (64 bit) bildiriyordu; dönüşün üst 32 biti ABI gereği tanımsızdır (ör. `fs.exists`, `regex.is_match`, `crypto.*_verify`, `signal`, `terminal`, `http` akış/yanıt durumları). Bildirimler `-> i32` (x86 port okumaları `u8`/`u16`/`u32`), kullanımlar `int(...)`; IR anlık görüntüleri yenilendi.
+
 ## [2.2.222] - 2026-12-09
 
 ### Düzeltildi

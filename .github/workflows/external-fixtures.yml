@@ -29,8 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          path: nox-lang
 
       - uses: actions/checkout@v5
         with:
@@ -38,25 +36,20 @@ jobs:
           ref: v0.7.2
           path: aether
 
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >>"$GITHUB_PATH"
-
       - name: qbe kur (kaynaktan derle)
         run: |
-          cp nox-lang/third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
+          cp third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
           tar xf /tmp/qbe.tar.xz -C /tmp
           make -C /tmp/qbe-1.3 -j"$(nproc)"
           sudo cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe
 
-      - name: noxc'yi kaynaktan derle (ReleaseFast)
-        working-directory: nox-lang
-        run: |
-          zig build -Doptimize=ReleaseFast
-          echo "$GITHUB_WORKSPACE/nox-lang/zig-out/bin" >>"$GITHUB_PATH"
+      # Aşama 7.5: Zig'siz — çalışma zamanı paketi + Nox noxc (zig-out/bin/noxc).
+      - name: noxc (Nox sürücüsü, ReleaseFast çalışma zamanı; Zig'siz)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
+      - name: noxc'yi PATH'e ekle
+        run: echo "$GITHUB_WORKSPACE/zig-out/bin" >>"$GITHUB_PATH"
 
       - name: Paketi yerel checkout'a işaret ettir
         working-directory: aether
@@ -102,8 +95,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          path: nox-lang
 
       - uses: actions/checkout@v5
         with:
@@ -111,18 +102,13 @@ jobs:
           ref: v0.7.2
           path: aether
 
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >>"$GITHUB_PATH"
-
-      - name: noxc'yi kaynaktan derle (ReleaseFast, LLVM varsayılan backend)
-        working-directory: nox-lang
-        run: |
-          zig build -Doptimize=ReleaseFast
-          echo "$GITHUB_WORKSPACE/nox-lang/zig-out/bin" >>"$GITHUB_PATH"
+      # Aşama 7.5: Zig'siz — çalışma zamanı paketi + Nox noxc (zig-out/bin/noxc; LLVM varsayılan backend).
+      - name: noxc (Nox sürücüsü, ReleaseFast çalışma zamanı; Zig'siz)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
+      - name: noxc'yi PATH'e ekle
+        run: echo "$GITHUB_WORKSPACE/zig-out/bin" >>"$GITHUB_PATH"
 
       - name: Paketi yerel checkout'a işaret ettir
         working-directory: aether
@@ -150,15 +136,13 @@ jobs:
         working-directory: aether
         run: |
           noxc fetch
-          python3 "$GITHUB_WORKSPACE/nox-lang/scripts/aether_load_gate.py" "$GITHUB_WORKSPACE/aether" --noxc "$GITHUB_WORKSPACE/nox-lang/zig-out/bin/noxc"
+          python3 "$GITHUB_WORKSPACE/scripts/aether_load_gate.py" "$GITHUB_WORKSPACE/aether" --noxc "$GITHUB_WORKSPACE/zig-out/bin/noxc"
 
   nyx:
     name: Nyx (v0.22.0) — gerçek framework test paketi
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          path: nox-lang
 
       - uses: actions/checkout@v5
         with:
@@ -166,25 +150,20 @@ jobs:
           ref: v0.22.0
           path: nyx
 
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >>"$GITHUB_PATH"
-
       - name: qbe kur (kaynaktan derle)
         run: |
-          cp nox-lang/third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
+          cp third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
           tar xf /tmp/qbe.tar.xz -C /tmp
           make -C /tmp/qbe-1.3 -j"$(nproc)"
           sudo cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe
 
-      - name: noxc'yi kaynaktan derle (ReleaseFast)
-        working-directory: nox-lang
-        run: |
-          zig build -Doptimize=ReleaseFast
-          echo "$GITHUB_WORKSPACE/nox-lang/zig-out/bin" >>"$GITHUB_PATH"
+      # Aşama 7.5: Zig'siz — çalışma zamanı paketi + Nox noxc (zig-out/bin/noxc).
+      - name: noxc (Nox sürücüsü, ReleaseFast çalışma zamanı; Zig'siz)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
+      - name: noxc'yi PATH'e ekle
+        run: echo "$GITHUB_WORKSPACE/zig-out/bin" >>"$GITHUB_PATH"
 
       - name: Paketi yerel checkout'a işaret ettir
         working-directory: nyx

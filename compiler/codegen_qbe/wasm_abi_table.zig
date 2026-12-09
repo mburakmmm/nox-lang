@@ -702,6 +702,7 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_terminal_is_tty_raw", Entry{ .params = "L", .ret = 'W' } },
     .{ "nox_terminal_poll_raw", Entry{ .params = "L", .ret = 'W' } },
     .{ "nox_terminal_restore_raw", Entry{ .params = "", .ret = 'W' } },
+    .{ "nox_terminal_set_binary_raw", Entry{ .params = "", .ret = 'W' } },
     .{ "nox_terminal_set_echo_raw", Entry{ .params = "W", .ret = 'W' } },
     .{ "nox_terminal_size_raw", Entry{ .params = "L", .ret = 'L' } },
     .{ "nox_terminal_stdin_read_raw", Entry{ .params = "PL", .ret = 'P' } },

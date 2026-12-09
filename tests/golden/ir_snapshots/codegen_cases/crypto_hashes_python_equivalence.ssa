@@ -5973,11 +5973,20 @@ export function w $nox_crypto_constant_time_eq(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_constant_time_eq_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_constant_time_eq_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit1)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_secure_random_hex(l %rt, l %p_n_bytes) {
@@ -6317,11 +6326,20 @@ export function w $nox_crypto_argon2_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_argon2_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_argon2_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit2)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_bcrypt_hash(l %rt, l %p_password) {
@@ -6558,11 +6576,20 @@ export function w $nox_crypto_bcrypt_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_bcrypt_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_bcrypt_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit3)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_scrypt_hash(l %rt, l %p_password) {
@@ -6799,11 +6826,20 @@ export function w $nox_crypto_scrypt_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_scrypt_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_scrypt_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit4)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto__aead_alg(l %rt, l %p_algorithm) {
@@ -7912,7 +7948,7 @@ export function l $nox_crypto__buf_hex(l %rt, l %p_b) {
     %t65 =w or %t63, %t64
     jnz %t65, @ovf_trap29, @ovf_ok30
 @ovf_trap29
-    call $nox_int_overflow_trap(l %rt, l $fmt_lit1)
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit5)
     ret 0
 @ovf_ok30
     storel %t62, %t4
@@ -8550,7 +8586,7 @@ export function l $nox_crypto__hex_buf(l %rt, l %p_h) {
     %t168 =w or %t166, %t167
     jnz %t168, @ovf_trap89, @ovf_ok90
 @ovf_trap89
-    call $nox_int_overflow_trap(l %rt, l $fmt_lit2)
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit6)
     ret 0
 @ovf_ok90
     %t169 =w copy %t165
@@ -9479,7 +9515,7 @@ export function w $main(w %argc, l %argv) {
     %t224 =w ceql %t223, 0
     jnz %t224, @print_none2, @print_some3
 @print_none2
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit7)
     call $printf(l $fmt_newline)
     jmp @print_opt_done4
 @print_some3
@@ -9534,7 +9570,7 @@ export function w $main(w %argc, l %argv) {
     %t242 =w ceql %t234, 0
     jnz %t242, @print_none17, @print_some18
 @print_none17
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit8)
     call $printf(l $fmt_newline)
     jmp @print_opt_done19
 @print_some18
@@ -9589,7 +9625,7 @@ export function w $main(w %argc, l %argv) {
     %t260 =w ceql %t252, 0
     jnz %t260, @print_none32, @print_some33
 @print_none32
-    call $printf(l $fmt_lit5)
+    call $printf(l $fmt_lit9)
     call $printf(l $fmt_newline)
     jmp @print_opt_done34
 @print_some33
@@ -9634,7 +9670,7 @@ export function w $main(w %argc, l %argv) {
     %t273 =w ceql %t272, 0
     jnz %t273, @print_none44, @print_some45
 @print_none44
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit10)
     call $printf(l $fmt_newline)
     jmp @print_opt_done46
 @print_some45
@@ -9689,7 +9725,7 @@ export function w $main(w %argc, l %argv) {
     %t291 =w ceql %t283, 0
     jnz %t291, @print_none59, @print_some60
 @print_none59
-    call $printf(l $fmt_lit7)
+    call $printf(l $fmt_lit11)
     call $printf(l $fmt_newline)
     jmp @print_opt_done61
 @print_some60
@@ -9734,7 +9770,7 @@ export function w $main(w %argc, l %argv) {
     %t304 =w ceql %t303, 0
     jnz %t304, @print_none71, @print_some72
 @print_none71
-    call $printf(l $fmt_lit8)
+    call $printf(l $fmt_lit12)
     call $printf(l $fmt_newline)
     jmp @print_opt_done73
 @print_some72
@@ -9779,7 +9815,7 @@ export function w $main(w %argc, l %argv) {
     %t317 =w ceql %t316, 0
     jnz %t317, @print_none83, @print_some84
 @print_none83
-    call $printf(l $fmt_lit9)
+    call $printf(l $fmt_lit13)
     call $printf(l $fmt_newline)
     jmp @print_opt_done85
 @print_some84
@@ -9824,7 +9860,7 @@ export function w $main(w %argc, l %argv) {
     %t330 =w ceql %t329, 0
     jnz %t330, @print_none95, @print_some96
 @print_none95
-    call $printf(l $fmt_lit10)
+    call $printf(l $fmt_lit14)
     call $printf(l $fmt_newline)
     jmp @print_opt_done97
 @print_some96
@@ -9879,7 +9915,7 @@ export function w $main(w %argc, l %argv) {
     %t348 =w ceql %t340, 0
     jnz %t348, @print_none110, @print_some111
 @print_none110
-    call $printf(l $fmt_lit11)
+    call $printf(l $fmt_lit15)
     call $printf(l $fmt_newline)
     jmp @print_opt_done112
 @print_some111
@@ -9934,7 +9970,7 @@ export function w $main(w %argc, l %argv) {
     %t366 =w ceql %t358, 0
     jnz %t366, @print_none125, @print_some126
 @print_none125
-    call $printf(l $fmt_lit12)
+    call $printf(l $fmt_lit16)
     call $printf(l $fmt_newline)
     jmp @print_opt_done127
 @print_some126
@@ -9979,7 +10015,7 @@ export function w $main(w %argc, l %argv) {
     %t379 =w ceql %t378, 0
     jnz %t379, @print_none137, @print_some138
 @print_none137
-    call $printf(l $fmt_lit13)
+    call $printf(l $fmt_lit17)
     call $printf(l $fmt_newline)
     jmp @print_opt_done139
 @print_some138
@@ -10034,7 +10070,7 @@ export function w $main(w %argc, l %argv) {
     %t397 =w ceql %t389, 0
     jnz %t397, @print_none152, @print_some153
 @print_none152
-    call $printf(l $fmt_lit14)
+    call $printf(l $fmt_lit18)
     call $printf(l $fmt_newline)
     jmp @print_opt_done154
 @print_some153
@@ -10079,7 +10115,7 @@ export function w $main(w %argc, l %argv) {
     %t410 =w ceql %t409, 0
     jnz %t410, @print_none164, @print_some165
 @print_none164
-    call $printf(l $fmt_lit15)
+    call $printf(l $fmt_lit19)
     call $printf(l $fmt_newline)
     jmp @print_opt_done166
 @print_some165
@@ -10124,7 +10160,7 @@ export function w $main(w %argc, l %argv) {
     %t423 =w ceql %t422, 0
     jnz %t423, @print_none176, @print_some177
 @print_none176
-    call $printf(l $fmt_lit16)
+    call $printf(l $fmt_lit20)
     call $printf(l $fmt_newline)
     jmp @print_opt_done178
 @print_some177
@@ -10169,7 +10205,7 @@ export function w $main(w %argc, l %argv) {
     %t436 =w ceql %t435, 0
     jnz %t436, @print_none188, @print_some189
 @print_none188
-    call $printf(l $fmt_lit17)
+    call $printf(l $fmt_lit21)
     call $printf(l $fmt_newline)
     jmp @print_opt_done190
 @print_some189
@@ -10224,7 +10260,7 @@ export function w $main(w %argc, l %argv) {
     %t454 =w ceql %t446, 0
     jnz %t454, @print_none203, @print_some204
 @print_none203
-    call $printf(l $fmt_lit18)
+    call $printf(l $fmt_lit22)
     call $printf(l $fmt_newline)
     jmp @print_opt_done205
 @print_some204
@@ -10279,7 +10315,7 @@ export function w $main(w %argc, l %argv) {
     %t472 =w ceql %t464, 0
     jnz %t472, @print_none218, @print_some219
 @print_none218
-    call $printf(l $fmt_lit19)
+    call $printf(l $fmt_lit23)
     call $printf(l $fmt_newline)
     jmp @print_opt_done220
 @print_some219
@@ -10324,7 +10360,7 @@ export function w $main(w %argc, l %argv) {
     %t485 =w ceql %t484, 0
     jnz %t485, @print_none230, @print_some231
 @print_none230
-    call $printf(l $fmt_lit20)
+    call $printf(l $fmt_lit24)
     call $printf(l $fmt_newline)
     jmp @print_opt_done232
 @print_some231
@@ -10379,7 +10415,7 @@ export function w $main(w %argc, l %argv) {
     %t503 =w ceql %t495, 0
     jnz %t503, @print_none245, @print_some246
 @print_none245
-    call $printf(l $fmt_lit21)
+    call $printf(l $fmt_lit25)
     call $printf(l $fmt_newline)
     jmp @print_opt_done247
 @print_some246
@@ -10424,7 +10460,7 @@ export function w $main(w %argc, l %argv) {
     %t516 =w ceql %t515, 0
     jnz %t516, @print_none257, @print_some258
 @print_none257
-    call $printf(l $fmt_lit22)
+    call $printf(l $fmt_lit26)
     call $printf(l $fmt_newline)
     jmp @print_opt_done259
 @print_some258
@@ -10469,7 +10505,7 @@ export function w $main(w %argc, l %argv) {
     %t529 =w ceql %t528, 0
     jnz %t529, @print_none269, @print_some270
 @print_none269
-    call $printf(l $fmt_lit23)
+    call $printf(l $fmt_lit27)
     call $printf(l $fmt_newline)
     jmp @print_opt_done271
 @print_some270
@@ -10514,7 +10550,7 @@ export function w $main(w %argc, l %argv) {
     %t542 =w ceql %t541, 0
     jnz %t542, @print_none281, @print_some282
 @print_none281
-    call $printf(l $fmt_lit24)
+    call $printf(l $fmt_lit28)
     call $printf(l $fmt_newline)
     jmp @print_opt_done283
 @print_some282
@@ -10569,7 +10605,7 @@ export function w $main(w %argc, l %argv) {
     %t560 =w ceql %t552, 0
     jnz %t560, @print_none296, @print_some297
 @print_none296
-    call $printf(l $fmt_lit25)
+    call $printf(l $fmt_lit29)
     call $printf(l $fmt_newline)
     jmp @print_opt_done298
 @print_some297
@@ -10624,7 +10660,7 @@ export function w $main(w %argc, l %argv) {
     %t578 =w ceql %t570, 0
     jnz %t578, @print_none311, @print_some312
 @print_none311
-    call $printf(l $fmt_lit26)
+    call $printf(l $fmt_lit30)
     call $printf(l $fmt_newline)
     jmp @print_opt_done313
 @print_some312
@@ -10669,7 +10705,7 @@ export function w $main(w %argc, l %argv) {
     %t591 =w ceql %t590, 0
     jnz %t591, @print_none323, @print_some324
 @print_none323
-    call $printf(l $fmt_lit27)
+    call $printf(l $fmt_lit31)
     call $printf(l $fmt_newline)
     jmp @print_opt_done325
 @print_some324
@@ -10724,7 +10760,7 @@ export function w $main(w %argc, l %argv) {
     %t609 =w ceql %t601, 0
     jnz %t609, @print_none338, @print_some339
 @print_none338
-    call $printf(l $fmt_lit28)
+    call $printf(l $fmt_lit32)
     call $printf(l $fmt_newline)
     jmp @print_opt_done340
 @print_some339
@@ -10769,7 +10805,7 @@ export function w $main(w %argc, l %argv) {
     %t622 =w ceql %t621, 0
     jnz %t622, @print_none350, @print_some351
 @print_none350
-    call $printf(l $fmt_lit29)
+    call $printf(l $fmt_lit33)
     call $printf(l $fmt_newline)
     jmp @print_opt_done352
 @print_some351
@@ -10814,7 +10850,7 @@ export function w $main(w %argc, l %argv) {
     %t635 =w ceql %t634, 0
     jnz %t635, @print_none362, @print_some363
 @print_none362
-    call $printf(l $fmt_lit30)
+    call $printf(l $fmt_lit34)
     call $printf(l $fmt_newline)
     jmp @print_opt_done364
 @print_some363
@@ -10859,7 +10895,7 @@ export function w $main(w %argc, l %argv) {
     %t648 =w ceql %t647, 0
     jnz %t648, @print_none374, @print_some375
 @print_none374
-    call $printf(l $fmt_lit31)
+    call $printf(l $fmt_lit35)
     call $printf(l $fmt_newline)
     jmp @print_opt_done376
 @print_some375
@@ -10914,7 +10950,7 @@ export function w $main(w %argc, l %argv) {
     %t666 =w ceql %t658, 0
     jnz %t666, @print_none389, @print_some390
 @print_none389
-    call $printf(l $fmt_lit32)
+    call $printf(l $fmt_lit36)
     call $printf(l $fmt_newline)
     jmp @print_opt_done391
 @print_some390
@@ -10969,7 +11005,7 @@ export function w $main(w %argc, l %argv) {
     %t684 =w ceql %t676, 0
     jnz %t684, @print_none404, @print_some405
 @print_none404
-    call $printf(l $fmt_lit33)
+    call $printf(l $fmt_lit37)
     call $printf(l $fmt_newline)
     jmp @print_opt_done406
 @print_some405
@@ -11014,7 +11050,7 @@ export function w $main(w %argc, l %argv) {
     %t697 =w ceql %t696, 0
     jnz %t697, @print_none416, @print_some417
 @print_none416
-    call $printf(l $fmt_lit34)
+    call $printf(l $fmt_lit38)
     call $printf(l $fmt_newline)
     jmp @print_opt_done418
 @print_some417
@@ -11069,7 +11105,7 @@ export function w $main(w %argc, l %argv) {
     %t715 =w ceql %t707, 0
     jnz %t715, @print_none431, @print_some432
 @print_none431
-    call $printf(l $fmt_lit35)
+    call $printf(l $fmt_lit39)
     call $printf(l $fmt_newline)
     jmp @print_opt_done433
 @print_some432
@@ -11114,7 +11150,7 @@ export function w $main(w %argc, l %argv) {
     %t728 =w ceql %t727, 0
     jnz %t728, @print_none443, @print_some444
 @print_none443
-    call $printf(l $fmt_lit36)
+    call $printf(l $fmt_lit40)
     call $printf(l $fmt_newline)
     jmp @print_opt_done445
 @print_some444
@@ -11159,7 +11195,7 @@ export function w $main(w %argc, l %argv) {
     %t741 =w ceql %t740, 0
     jnz %t741, @print_none455, @print_some456
 @print_none455
-    call $printf(l $fmt_lit37)
+    call $printf(l $fmt_lit41)
     call $printf(l $fmt_newline)
     jmp @print_opt_done457
 @print_some456
@@ -11204,7 +11240,7 @@ export function w $main(w %argc, l %argv) {
     %t754 =w ceql %t753, 0
     jnz %t754, @print_none467, @print_some468
 @print_none467
-    call $printf(l $fmt_lit38)
+    call $printf(l $fmt_lit42)
     call $printf(l $fmt_newline)
     jmp @print_opt_done469
 @print_some468
@@ -11259,7 +11295,7 @@ export function w $main(w %argc, l %argv) {
     %t772 =w ceql %t764, 0
     jnz %t772, @print_none482, @print_some483
 @print_none482
-    call $printf(l $fmt_lit39)
+    call $printf(l $fmt_lit43)
     call $printf(l $fmt_newline)
     jmp @print_opt_done484
 @print_some483
@@ -11314,7 +11350,7 @@ export function w $main(w %argc, l %argv) {
     %t790 =w ceql %t782, 0
     jnz %t790, @print_none497, @print_some498
 @print_none497
-    call $printf(l $fmt_lit40)
+    call $printf(l $fmt_lit44)
     call $printf(l $fmt_newline)
     jmp @print_opt_done499
 @print_some498
@@ -11359,7 +11395,7 @@ export function w $main(w %argc, l %argv) {
     %t803 =w ceql %t802, 0
     jnz %t803, @print_none509, @print_some510
 @print_none509
-    call $printf(l $fmt_lit41)
+    call $printf(l $fmt_lit45)
     call $printf(l $fmt_newline)
     jmp @print_opt_done511
 @print_some510
@@ -11414,7 +11450,7 @@ export function w $main(w %argc, l %argv) {
     %t821 =w ceql %t813, 0
     jnz %t821, @print_none524, @print_some525
 @print_none524
-    call $printf(l $fmt_lit42)
+    call $printf(l $fmt_lit46)
     call $printf(l $fmt_newline)
     jmp @print_opt_done526
 @print_some525
@@ -11459,7 +11495,7 @@ export function w $main(w %argc, l %argv) {
     %t834 =w ceql %t833, 0
     jnz %t834, @print_none536, @print_some537
 @print_none536
-    call $printf(l $fmt_lit43)
+    call $printf(l $fmt_lit47)
     call $printf(l $fmt_newline)
     jmp @print_opt_done538
 @print_some537
@@ -11504,7 +11540,7 @@ export function w $main(w %argc, l %argv) {
     %t847 =w ceql %t846, 0
     jnz %t847, @print_none548, @print_some549
 @print_none548
-    call $printf(l $fmt_lit44)
+    call $printf(l $fmt_lit48)
     call $printf(l $fmt_newline)
     jmp @print_opt_done550
 @print_some549
@@ -11549,7 +11585,7 @@ export function w $main(w %argc, l %argv) {
     %t860 =w ceql %t859, 0
     jnz %t860, @print_none560, @print_some561
 @print_none560
-    call $printf(l $fmt_lit45)
+    call $printf(l $fmt_lit49)
     call $printf(l $fmt_newline)
     jmp @print_opt_done562
 @print_some561
@@ -11604,7 +11640,7 @@ export function w $main(w %argc, l %argv) {
     %t878 =w ceql %t870, 0
     jnz %t878, @print_none575, @print_some576
 @print_none575
-    call $printf(l $fmt_lit46)
+    call $printf(l $fmt_lit50)
     call $printf(l $fmt_newline)
     jmp @print_opt_done577
 @print_some576
@@ -11659,7 +11695,7 @@ export function w $main(w %argc, l %argv) {
     %t896 =w ceql %t888, 0
     jnz %t896, @print_none590, @print_some591
 @print_none590
-    call $printf(l $fmt_lit47)
+    call $printf(l $fmt_lit51)
     call $printf(l $fmt_newline)
     jmp @print_opt_done592
 @print_some591
@@ -11704,7 +11740,7 @@ export function w $main(w %argc, l %argv) {
     %t909 =w ceql %t908, 0
     jnz %t909, @print_none602, @print_some603
 @print_none602
-    call $printf(l $fmt_lit48)
+    call $printf(l $fmt_lit52)
     call $printf(l $fmt_newline)
     jmp @print_opt_done604
 @print_some603
@@ -11759,7 +11795,7 @@ export function w $main(w %argc, l %argv) {
     %t927 =w ceql %t919, 0
     jnz %t927, @print_none617, @print_some618
 @print_none617
-    call $printf(l $fmt_lit49)
+    call $printf(l $fmt_lit53)
     call $printf(l $fmt_newline)
     jmp @print_opt_done619
 @print_some618
@@ -11804,7 +11840,7 @@ export function w $main(w %argc, l %argv) {
     %t940 =w ceql %t939, 0
     jnz %t940, @print_none629, @print_some630
 @print_none629
-    call $printf(l $fmt_lit50)
+    call $printf(l $fmt_lit54)
     call $printf(l $fmt_newline)
     jmp @print_opt_done631
 @print_some630
@@ -11849,7 +11885,7 @@ export function w $main(w %argc, l %argv) {
     %t953 =w ceql %t952, 0
     jnz %t953, @print_none641, @print_some642
 @print_none641
-    call $printf(l $fmt_lit51)
+    call $printf(l $fmt_lit55)
     call $printf(l $fmt_newline)
     jmp @print_opt_done643
 @print_some642
@@ -11894,7 +11930,7 @@ export function w $main(w %argc, l %argv) {
     %t966 =w ceql %t965, 0
     jnz %t966, @print_none653, @print_some654
 @print_none653
-    call $printf(l $fmt_lit52)
+    call $printf(l $fmt_lit56)
     call $printf(l $fmt_newline)
     jmp @print_opt_done655
 @print_some654
@@ -11949,7 +11985,7 @@ export function w $main(w %argc, l %argv) {
     %t984 =w ceql %t976, 0
     jnz %t984, @print_none668, @print_some669
 @print_none668
-    call $printf(l $fmt_lit53)
+    call $printf(l $fmt_lit57)
     call $printf(l $fmt_newline)
     jmp @print_opt_done670
 @print_some669
@@ -12004,7 +12040,7 @@ export function w $main(w %argc, l %argv) {
     %t1002 =w ceql %t994, 0
     jnz %t1002, @print_none683, @print_some684
 @print_none683
-    call $printf(l $fmt_lit54)
+    call $printf(l $fmt_lit58)
     call $printf(l $fmt_newline)
     jmp @print_opt_done685
 @print_some684
@@ -12049,7 +12085,7 @@ export function w $main(w %argc, l %argv) {
     %t1015 =w ceql %t1014, 0
     jnz %t1015, @print_none695, @print_some696
 @print_none695
-    call $printf(l $fmt_lit55)
+    call $printf(l $fmt_lit59)
     call $printf(l $fmt_newline)
     jmp @print_opt_done697
 @print_some696
@@ -12104,7 +12140,7 @@ export function w $main(w %argc, l %argv) {
     %t1033 =w ceql %t1025, 0
     jnz %t1033, @print_none710, @print_some711
 @print_none710
-    call $printf(l $fmt_lit56)
+    call $printf(l $fmt_lit60)
     call $printf(l $fmt_newline)
     jmp @print_opt_done712
 @print_some711
@@ -12149,7 +12185,7 @@ export function w $main(w %argc, l %argv) {
     %t1046 =w ceql %t1045, 0
     jnz %t1046, @print_none722, @print_some723
 @print_none722
-    call $printf(l $fmt_lit57)
+    call $printf(l $fmt_lit61)
     call $printf(l $fmt_newline)
     jmp @print_opt_done724
 @print_some723
@@ -12194,7 +12230,7 @@ export function w $main(w %argc, l %argv) {
     %t1059 =w ceql %t1058, 0
     jnz %t1059, @print_none734, @print_some735
 @print_none734
-    call $printf(l $fmt_lit58)
+    call $printf(l $fmt_lit62)
     call $printf(l $fmt_newline)
     jmp @print_opt_done736
 @print_some735
@@ -12239,7 +12275,7 @@ export function w $main(w %argc, l %argv) {
     %t1072 =w ceql %t1071, 0
     jnz %t1072, @print_none746, @print_some747
 @print_none746
-    call $printf(l $fmt_lit59)
+    call $printf(l $fmt_lit63)
     call $printf(l $fmt_newline)
     jmp @print_opt_done748
 @print_some747
@@ -12294,7 +12330,7 @@ export function w $main(w %argc, l %argv) {
     %t1090 =w ceql %t1082, 0
     jnz %t1090, @print_none761, @print_some762
 @print_none761
-    call $printf(l $fmt_lit60)
+    call $printf(l $fmt_lit64)
     call $printf(l $fmt_newline)
     jmp @print_opt_done763
 @print_some762
@@ -12349,7 +12385,7 @@ export function w $main(w %argc, l %argv) {
     %t1108 =w ceql %t1100, 0
     jnz %t1108, @print_none776, @print_some777
 @print_none776
-    call $printf(l $fmt_lit61)
+    call $printf(l $fmt_lit65)
     call $printf(l $fmt_newline)
     jmp @print_opt_done778
 @print_some777
@@ -12394,7 +12430,7 @@ export function w $main(w %argc, l %argv) {
     %t1121 =w ceql %t1120, 0
     jnz %t1121, @print_none788, @print_some789
 @print_none788
-    call $printf(l $fmt_lit62)
+    call $printf(l $fmt_lit66)
     call $printf(l $fmt_newline)
     jmp @print_opt_done790
 @print_some789
@@ -12449,7 +12485,7 @@ export function w $main(w %argc, l %argv) {
     %t1139 =w ceql %t1131, 0
     jnz %t1139, @print_none803, @print_some804
 @print_none803
-    call $printf(l $fmt_lit63)
+    call $printf(l $fmt_lit67)
     call $printf(l $fmt_newline)
     jmp @print_opt_done805
 @print_some804
@@ -12494,7 +12530,7 @@ export function w $main(w %argc, l %argv) {
     %t1152 =w ceql %t1151, 0
     jnz %t1152, @print_none815, @print_some816
 @print_none815
-    call $printf(l $fmt_lit64)
+    call $printf(l $fmt_lit68)
     call $printf(l $fmt_newline)
     jmp @print_opt_done817
 @print_some816
@@ -12539,7 +12575,7 @@ export function w $main(w %argc, l %argv) {
     %t1165 =w ceql %t1164, 0
     jnz %t1165, @print_none827, @print_some828
 @print_none827
-    call $printf(l $fmt_lit65)
+    call $printf(l $fmt_lit69)
     call $printf(l $fmt_newline)
     jmp @print_opt_done829
 @print_some828
@@ -12584,7 +12620,7 @@ export function w $main(w %argc, l %argv) {
     %t1178 =w ceql %t1177, 0
     jnz %t1178, @print_none839, @print_some840
 @print_none839
-    call $printf(l $fmt_lit66)
+    call $printf(l $fmt_lit70)
     call $printf(l $fmt_newline)
     jmp @print_opt_done841
 @print_some840
@@ -12639,7 +12675,7 @@ export function w $main(w %argc, l %argv) {
     %t1196 =w ceql %t1188, 0
     jnz %t1196, @print_none854, @print_some855
 @print_none854
-    call $printf(l $fmt_lit67)
+    call $printf(l $fmt_lit71)
     call $printf(l $fmt_newline)
     jmp @print_opt_done856
 @print_some855
@@ -12694,7 +12730,7 @@ export function w $main(w %argc, l %argv) {
     %t1214 =w ceql %t1206, 0
     jnz %t1214, @print_none869, @print_some870
 @print_none869
-    call $printf(l $fmt_lit68)
+    call $printf(l $fmt_lit72)
     call $printf(l $fmt_newline)
     jmp @print_opt_done871
 @print_some870
@@ -12739,7 +12775,7 @@ export function w $main(w %argc, l %argv) {
     %t1227 =w ceql %t1226, 0
     jnz %t1227, @print_none881, @print_some882
 @print_none881
-    call $printf(l $fmt_lit69)
+    call $printf(l $fmt_lit73)
     call $printf(l $fmt_newline)
     jmp @print_opt_done883
 @print_some882
@@ -12794,7 +12830,7 @@ export function w $main(w %argc, l %argv) {
     %t1245 =w ceql %t1237, 0
     jnz %t1245, @print_none896, @print_some897
 @print_none896
-    call $printf(l $fmt_lit70)
+    call $printf(l $fmt_lit74)
     call $printf(l $fmt_newline)
     jmp @print_opt_done898
 @print_some897
@@ -12839,7 +12875,7 @@ export function w $main(w %argc, l %argv) {
     %t1258 =w ceql %t1257, 0
     jnz %t1258, @print_none908, @print_some909
 @print_none908
-    call $printf(l $fmt_lit71)
+    call $printf(l $fmt_lit75)
     call $printf(l $fmt_newline)
     jmp @print_opt_done910
 @print_some909
@@ -12884,7 +12920,7 @@ export function w $main(w %argc, l %argv) {
     %t1271 =w ceql %t1270, 0
     jnz %t1271, @print_none920, @print_some921
 @print_none920
-    call $printf(l $fmt_lit72)
+    call $printf(l $fmt_lit76)
     call $printf(l $fmt_newline)
     jmp @print_opt_done922
 @print_some921
@@ -12929,7 +12965,7 @@ export function w $main(w %argc, l %argv) {
     %t1284 =w ceql %t1283, 0
     jnz %t1284, @print_none932, @print_some933
 @print_none932
-    call $printf(l $fmt_lit73)
+    call $printf(l $fmt_lit77)
     call $printf(l $fmt_newline)
     jmp @print_opt_done934
 @print_some933
@@ -12984,7 +13020,7 @@ export function w $main(w %argc, l %argv) {
     %t1302 =w ceql %t1294, 0
     jnz %t1302, @print_none947, @print_some948
 @print_none947
-    call $printf(l $fmt_lit74)
+    call $printf(l $fmt_lit78)
     call $printf(l $fmt_newline)
     jmp @print_opt_done949
 @print_some948
@@ -13039,7 +13075,7 @@ export function w $main(w %argc, l %argv) {
     %t1320 =w ceql %t1312, 0
     jnz %t1320, @print_none962, @print_some963
 @print_none962
-    call $printf(l $fmt_lit75)
+    call $printf(l $fmt_lit79)
     call $printf(l $fmt_newline)
     jmp @print_opt_done964
 @print_some963
@@ -13084,7 +13120,7 @@ export function w $main(w %argc, l %argv) {
     %t1333 =w ceql %t1332, 0
     jnz %t1333, @print_none974, @print_some975
 @print_none974
-    call $printf(l $fmt_lit76)
+    call $printf(l $fmt_lit80)
     call $printf(l $fmt_newline)
     jmp @print_opt_done976
 @print_some975
@@ -13139,7 +13175,7 @@ export function w $main(w %argc, l %argv) {
     %t1351 =w ceql %t1343, 0
     jnz %t1351, @print_none989, @print_some990
 @print_none989
-    call $printf(l $fmt_lit77)
+    call $printf(l $fmt_lit81)
     call $printf(l $fmt_newline)
     jmp @print_opt_done991
 @print_some990
@@ -13184,7 +13220,7 @@ export function w $main(w %argc, l %argv) {
     %t1364 =w ceql %t1363, 0
     jnz %t1364, @print_none1001, @print_some1002
 @print_none1001
-    call $printf(l $fmt_lit78)
+    call $printf(l $fmt_lit82)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1003
 @print_some1002
@@ -13229,7 +13265,7 @@ export function w $main(w %argc, l %argv) {
     %t1377 =w ceql %t1376, 0
     jnz %t1377, @print_none1013, @print_some1014
 @print_none1013
-    call $printf(l $fmt_lit79)
+    call $printf(l $fmt_lit83)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1015
 @print_some1014
@@ -13274,7 +13310,7 @@ export function w $main(w %argc, l %argv) {
     %t1390 =w ceql %t1389, 0
     jnz %t1390, @print_none1025, @print_some1026
 @print_none1025
-    call $printf(l $fmt_lit80)
+    call $printf(l $fmt_lit84)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1027
 @print_some1026
@@ -13329,7 +13365,7 @@ export function w $main(w %argc, l %argv) {
     %t1408 =w ceql %t1400, 0
     jnz %t1408, @print_none1040, @print_some1041
 @print_none1040
-    call $printf(l $fmt_lit81)
+    call $printf(l $fmt_lit85)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1042
 @print_some1041
@@ -13384,7 +13420,7 @@ export function w $main(w %argc, l %argv) {
     %t1426 =w ceql %t1418, 0
     jnz %t1426, @print_none1055, @print_some1056
 @print_none1055
-    call $printf(l $fmt_lit82)
+    call $printf(l $fmt_lit86)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1057
 @print_some1056
@@ -13429,7 +13465,7 @@ export function w $main(w %argc, l %argv) {
     %t1439 =w ceql %t1438, 0
     jnz %t1439, @print_none1067, @print_some1068
 @print_none1067
-    call $printf(l $fmt_lit83)
+    call $printf(l $fmt_lit87)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1069
 @print_some1068
@@ -13484,7 +13520,7 @@ export function w $main(w %argc, l %argv) {
     %t1457 =w ceql %t1449, 0
     jnz %t1457, @print_none1082, @print_some1083
 @print_none1082
-    call $printf(l $fmt_lit84)
+    call $printf(l $fmt_lit88)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1084
 @print_some1083
@@ -13529,7 +13565,7 @@ export function w $main(w %argc, l %argv) {
     %t1470 =w ceql %t1469, 0
     jnz %t1470, @print_none1094, @print_some1095
 @print_none1094
-    call $printf(l $fmt_lit85)
+    call $printf(l $fmt_lit89)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1096
 @print_some1095
@@ -13574,7 +13610,7 @@ export function w $main(w %argc, l %argv) {
     %t1483 =w ceql %t1482, 0
     jnz %t1483, @print_none1106, @print_some1107
 @print_none1106
-    call $printf(l $fmt_lit86)
+    call $printf(l $fmt_lit90)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1108
 @print_some1107
@@ -13619,7 +13655,7 @@ export function w $main(w %argc, l %argv) {
     %t1496 =w ceql %t1495, 0
     jnz %t1496, @print_none1118, @print_some1119
 @print_none1118
-    call $printf(l $fmt_lit87)
+    call $printf(l $fmt_lit91)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1120
 @print_some1119
@@ -13674,7 +13710,7 @@ export function w $main(w %argc, l %argv) {
     %t1514 =w ceql %t1506, 0
     jnz %t1514, @print_none1133, @print_some1134
 @print_none1133
-    call $printf(l $fmt_lit88)
+    call $printf(l $fmt_lit92)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1135
 @print_some1134
@@ -13729,7 +13765,7 @@ export function w $main(w %argc, l %argv) {
     %t1532 =w ceql %t1524, 0
     jnz %t1532, @print_none1148, @print_some1149
 @print_none1148
-    call $printf(l $fmt_lit89)
+    call $printf(l $fmt_lit93)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1150
 @print_some1149
@@ -13774,7 +13810,7 @@ export function w $main(w %argc, l %argv) {
     %t1545 =w ceql %t1544, 0
     jnz %t1545, @print_none1160, @print_some1161
 @print_none1160
-    call $printf(l $fmt_lit90)
+    call $printf(l $fmt_lit94)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1162
 @print_some1161
@@ -13829,7 +13865,7 @@ export function w $main(w %argc, l %argv) {
     %t1563 =w ceql %t1555, 0
     jnz %t1563, @print_none1175, @print_some1176
 @print_none1175
-    call $printf(l $fmt_lit91)
+    call $printf(l $fmt_lit95)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1177
 @print_some1176
@@ -13874,7 +13910,7 @@ export function w $main(w %argc, l %argv) {
     %t1576 =w ceql %t1575, 0
     jnz %t1576, @print_none1187, @print_some1188
 @print_none1187
-    call $printf(l $fmt_lit92)
+    call $printf(l $fmt_lit96)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1189
 @print_some1188
@@ -13919,7 +13955,7 @@ export function w $main(w %argc, l %argv) {
     %t1589 =w ceql %t1588, 0
     jnz %t1589, @print_none1199, @print_some1200
 @print_none1199
-    call $printf(l $fmt_lit93)
+    call $printf(l $fmt_lit97)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1201
 @print_some1200
@@ -13964,7 +14000,7 @@ export function w $main(w %argc, l %argv) {
     %t1602 =w ceql %t1601, 0
     jnz %t1602, @print_none1211, @print_some1212
 @print_none1211
-    call $printf(l $fmt_lit94)
+    call $printf(l $fmt_lit98)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1213
 @print_some1212
@@ -14019,7 +14055,7 @@ export function w $main(w %argc, l %argv) {
     %t1620 =w ceql %t1612, 0
     jnz %t1620, @print_none1226, @print_some1227
 @print_none1226
-    call $printf(l $fmt_lit95)
+    call $printf(l $fmt_lit99)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1228
 @print_some1227
@@ -14074,7 +14110,7 @@ export function w $main(w %argc, l %argv) {
     %t1638 =w ceql %t1630, 0
     jnz %t1638, @print_none1241, @print_some1242
 @print_none1241
-    call $printf(l $fmt_lit96)
+    call $printf(l $fmt_lit100)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1243
 @print_some1242
@@ -14119,7 +14155,7 @@ export function w $main(w %argc, l %argv) {
     %t1651 =w ceql %t1650, 0
     jnz %t1651, @print_none1253, @print_some1254
 @print_none1253
-    call $printf(l $fmt_lit97)
+    call $printf(l $fmt_lit101)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1255
 @print_some1254
@@ -14174,7 +14210,7 @@ export function w $main(w %argc, l %argv) {
     %t1669 =w ceql %t1661, 0
     jnz %t1669, @print_none1268, @print_some1269
 @print_none1268
-    call $printf(l $fmt_lit98)
+    call $printf(l $fmt_lit102)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1270
 @print_some1269
@@ -14219,7 +14255,7 @@ export function w $main(w %argc, l %argv) {
     %t1682 =w ceql %t1681, 0
     jnz %t1682, @print_none1280, @print_some1281
 @print_none1280
-    call $printf(l $fmt_lit99)
+    call $printf(l $fmt_lit103)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1282
 @print_some1281
@@ -14264,7 +14300,7 @@ export function w $main(w %argc, l %argv) {
     %t1695 =w ceql %t1694, 0
     jnz %t1695, @print_none1292, @print_some1293
 @print_none1292
-    call $printf(l $fmt_lit100)
+    call $printf(l $fmt_lit104)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1294
 @print_some1293
@@ -14309,7 +14345,7 @@ export function w $main(w %argc, l %argv) {
     %t1708 =w ceql %t1707, 0
     jnz %t1708, @print_none1304, @print_some1305
 @print_none1304
-    call $printf(l $fmt_lit101)
+    call $printf(l $fmt_lit105)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1306
 @print_some1305
@@ -14364,7 +14400,7 @@ export function w $main(w %argc, l %argv) {
     %t1726 =w ceql %t1718, 0
     jnz %t1726, @print_none1319, @print_some1320
 @print_none1319
-    call $printf(l $fmt_lit102)
+    call $printf(l $fmt_lit106)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1321
 @print_some1320
@@ -14419,7 +14455,7 @@ export function w $main(w %argc, l %argv) {
     %t1744 =w ceql %t1736, 0
     jnz %t1744, @print_none1334, @print_some1335
 @print_none1334
-    call $printf(l $fmt_lit103)
+    call $printf(l $fmt_lit107)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1336
 @print_some1335
@@ -14464,7 +14500,7 @@ export function w $main(w %argc, l %argv) {
     %t1757 =w ceql %t1756, 0
     jnz %t1757, @print_none1346, @print_some1347
 @print_none1346
-    call $printf(l $fmt_lit104)
+    call $printf(l $fmt_lit108)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1348
 @print_some1347
@@ -14519,7 +14555,7 @@ export function w $main(w %argc, l %argv) {
     %t1775 =w ceql %t1767, 0
     jnz %t1775, @print_none1361, @print_some1362
 @print_none1361
-    call $printf(l $fmt_lit105)
+    call $printf(l $fmt_lit109)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1363
 @print_some1362
@@ -14564,7 +14600,7 @@ export function w $main(w %argc, l %argv) {
     %t1788 =w ceql %t1787, 0
     jnz %t1788, @print_none1373, @print_some1374
 @print_none1373
-    call $printf(l $fmt_lit106)
+    call $printf(l $fmt_lit110)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1375
 @print_some1374
@@ -14609,7 +14645,7 @@ export function w $main(w %argc, l %argv) {
     %t1801 =w ceql %t1800, 0
     jnz %t1801, @print_none1385, @print_some1386
 @print_none1385
-    call $printf(l $fmt_lit107)
+    call $printf(l $fmt_lit111)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1387
 @print_some1386
@@ -14654,7 +14690,7 @@ export function w $main(w %argc, l %argv) {
     %t1814 =w ceql %t1813, 0
     jnz %t1814, @print_none1397, @print_some1398
 @print_none1397
-    call $printf(l $fmt_lit108)
+    call $printf(l $fmt_lit112)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1399
 @print_some1398
@@ -14709,7 +14745,7 @@ export function w $main(w %argc, l %argv) {
     %t1832 =w ceql %t1824, 0
     jnz %t1832, @print_none1412, @print_some1413
 @print_none1412
-    call $printf(l $fmt_lit109)
+    call $printf(l $fmt_lit113)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1414
 @print_some1413
@@ -14764,7 +14800,7 @@ export function w $main(w %argc, l %argv) {
     %t1850 =w ceql %t1842, 0
     jnz %t1850, @print_none1427, @print_some1428
 @print_none1427
-    call $printf(l $fmt_lit110)
+    call $printf(l $fmt_lit114)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1429
 @print_some1428
@@ -14809,7 +14845,7 @@ export function w $main(w %argc, l %argv) {
     %t1863 =w ceql %t1862, 0
     jnz %t1863, @print_none1439, @print_some1440
 @print_none1439
-    call $printf(l $fmt_lit111)
+    call $printf(l $fmt_lit115)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1441
 @print_some1440
@@ -14864,7 +14900,7 @@ export function w $main(w %argc, l %argv) {
     %t1881 =w ceql %t1873, 0
     jnz %t1881, @print_none1454, @print_some1455
 @print_none1454
-    call $printf(l $fmt_lit112)
+    call $printf(l $fmt_lit116)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1456
 @print_some1455
@@ -14909,7 +14945,7 @@ export function w $main(w %argc, l %argv) {
     %t1894 =w ceql %t1893, 0
     jnz %t1894, @print_none1466, @print_some1467
 @print_none1466
-    call $printf(l $fmt_lit113)
+    call $printf(l $fmt_lit117)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1468
 @print_some1467
@@ -14954,7 +14990,7 @@ export function w $main(w %argc, l %argv) {
     %t1907 =w ceql %t1906, 0
     jnz %t1907, @print_none1478, @print_some1479
 @print_none1478
-    call $printf(l $fmt_lit114)
+    call $printf(l $fmt_lit118)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1480
 @print_some1479
@@ -14999,7 +15035,7 @@ export function w $main(w %argc, l %argv) {
     %t1920 =w ceql %t1919, 0
     jnz %t1920, @print_none1490, @print_some1491
 @print_none1490
-    call $printf(l $fmt_lit115)
+    call $printf(l $fmt_lit119)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1492
 @print_some1491
@@ -15054,7 +15090,7 @@ export function w $main(w %argc, l %argv) {
     %t1938 =w ceql %t1930, 0
     jnz %t1938, @print_none1505, @print_some1506
 @print_none1505
-    call $printf(l $fmt_lit116)
+    call $printf(l $fmt_lit120)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1507
 @print_some1506
@@ -15109,7 +15145,7 @@ export function w $main(w %argc, l %argv) {
     %t1956 =w ceql %t1948, 0
     jnz %t1956, @print_none1520, @print_some1521
 @print_none1520
-    call $printf(l $fmt_lit117)
+    call $printf(l $fmt_lit121)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1522
 @print_some1521
@@ -15154,7 +15190,7 @@ export function w $main(w %argc, l %argv) {
     %t1969 =w ceql %t1968, 0
     jnz %t1969, @print_none1532, @print_some1533
 @print_none1532
-    call $printf(l $fmt_lit118)
+    call $printf(l $fmt_lit122)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1534
 @print_some1533
@@ -15209,7 +15245,7 @@ export function w $main(w %argc, l %argv) {
     %t1987 =w ceql %t1979, 0
     jnz %t1987, @print_none1547, @print_some1548
 @print_none1547
-    call $printf(l $fmt_lit119)
+    call $printf(l $fmt_lit123)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1549
 @print_some1548
@@ -15254,7 +15290,7 @@ export function w $main(w %argc, l %argv) {
     %t2000 =w ceql %t1999, 0
     jnz %t2000, @print_none1559, @print_some1560
 @print_none1559
-    call $printf(l $fmt_lit120)
+    call $printf(l $fmt_lit124)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1561
 @print_some1560
@@ -15299,7 +15335,7 @@ export function w $main(w %argc, l %argv) {
     %t2013 =w ceql %t2012, 0
     jnz %t2013, @print_none1571, @print_some1572
 @print_none1571
-    call $printf(l $fmt_lit121)
+    call $printf(l $fmt_lit125)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1573
 @print_some1572
@@ -15344,7 +15380,7 @@ export function w $main(w %argc, l %argv) {
     %t2026 =w ceql %t2025, 0
     jnz %t2026, @print_none1583, @print_some1584
 @print_none1583
-    call $printf(l $fmt_lit122)
+    call $printf(l $fmt_lit126)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1585
 @print_some1584
@@ -15399,7 +15435,7 @@ export function w $main(w %argc, l %argv) {
     %t2044 =w ceql %t2036, 0
     jnz %t2044, @print_none1598, @print_some1599
 @print_none1598
-    call $printf(l $fmt_lit123)
+    call $printf(l $fmt_lit127)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1600
 @print_some1599
@@ -15454,7 +15490,7 @@ export function w $main(w %argc, l %argv) {
     %t2062 =w ceql %t2054, 0
     jnz %t2062, @print_none1613, @print_some1614
 @print_none1613
-    call $printf(l $fmt_lit124)
+    call $printf(l $fmt_lit128)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1615
 @print_some1614
@@ -15499,7 +15535,7 @@ export function w $main(w %argc, l %argv) {
     %t2075 =w ceql %t2074, 0
     jnz %t2075, @print_none1625, @print_some1626
 @print_none1625
-    call $printf(l $fmt_lit125)
+    call $printf(l $fmt_lit129)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1627
 @print_some1626
@@ -15554,7 +15590,7 @@ export function w $main(w %argc, l %argv) {
     %t2093 =w ceql %t2085, 0
     jnz %t2093, @print_none1640, @print_some1641
 @print_none1640
-    call $printf(l $fmt_lit126)
+    call $printf(l $fmt_lit130)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1642
 @print_some1641
@@ -15599,7 +15635,7 @@ export function w $main(w %argc, l %argv) {
     %t2106 =w ceql %t2105, 0
     jnz %t2106, @print_none1652, @print_some1653
 @print_none1652
-    call $printf(l $fmt_lit127)
+    call $printf(l $fmt_lit131)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1654
 @print_some1653
@@ -15644,7 +15680,7 @@ export function w $main(w %argc, l %argv) {
     %t2119 =w ceql %t2118, 0
     jnz %t2119, @print_none1664, @print_some1665
 @print_none1664
-    call $printf(l $fmt_lit128)
+    call $printf(l $fmt_lit132)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1666
 @print_some1665
@@ -15689,7 +15725,7 @@ export function w $main(w %argc, l %argv) {
     %t2132 =w ceql %t2131, 0
     jnz %t2132, @print_none1676, @print_some1677
 @print_none1676
-    call $printf(l $fmt_lit129)
+    call $printf(l $fmt_lit133)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1678
 @print_some1677
@@ -15744,7 +15780,7 @@ export function w $main(w %argc, l %argv) {
     %t2150 =w ceql %t2142, 0
     jnz %t2150, @print_none1691, @print_some1692
 @print_none1691
-    call $printf(l $fmt_lit130)
+    call $printf(l $fmt_lit134)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1693
 @print_some1692
@@ -15799,7 +15835,7 @@ export function w $main(w %argc, l %argv) {
     %t2168 =w ceql %t2160, 0
     jnz %t2168, @print_none1706, @print_some1707
 @print_none1706
-    call $printf(l $fmt_lit131)
+    call $printf(l $fmt_lit135)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1708
 @print_some1707
@@ -15844,7 +15880,7 @@ export function w $main(w %argc, l %argv) {
     %t2181 =w ceql %t2180, 0
     jnz %t2181, @print_none1718, @print_some1719
 @print_none1718
-    call $printf(l $fmt_lit132)
+    call $printf(l $fmt_lit136)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1720
 @print_some1719
@@ -15899,7 +15935,7 @@ export function w $main(w %argc, l %argv) {
     %t2199 =w ceql %t2191, 0
     jnz %t2199, @print_none1733, @print_some1734
 @print_none1733
-    call $printf(l $fmt_lit133)
+    call $printf(l $fmt_lit137)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1735
 @print_some1734
@@ -15944,7 +15980,7 @@ export function w $main(w %argc, l %argv) {
     %t2212 =w ceql %t2211, 0
     jnz %t2212, @print_none1745, @print_some1746
 @print_none1745
-    call $printf(l $fmt_lit134)
+    call $printf(l $fmt_lit138)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1747
 @print_some1746
@@ -15989,7 +16025,7 @@ export function w $main(w %argc, l %argv) {
     %t2225 =w ceql %t2224, 0
     jnz %t2225, @print_none1757, @print_some1758
 @print_none1757
-    call $printf(l $fmt_lit135)
+    call $printf(l $fmt_lit139)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1759
 @print_some1758
@@ -16034,7 +16070,7 @@ export function w $main(w %argc, l %argv) {
     %t2238 =w ceql %t2237, 0
     jnz %t2238, @print_none1769, @print_some1770
 @print_none1769
-    call $printf(l $fmt_lit136)
+    call $printf(l $fmt_lit140)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1771
 @print_some1770
@@ -16089,7 +16125,7 @@ export function w $main(w %argc, l %argv) {
     %t2256 =w ceql %t2248, 0
     jnz %t2256, @print_none1784, @print_some1785
 @print_none1784
-    call $printf(l $fmt_lit137)
+    call $printf(l $fmt_lit141)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1786
 @print_some1785
@@ -16144,7 +16180,7 @@ export function w $main(w %argc, l %argv) {
     %t2274 =w ceql %t2266, 0
     jnz %t2274, @print_none1799, @print_some1800
 @print_none1799
-    call $printf(l $fmt_lit138)
+    call $printf(l $fmt_lit142)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1801
 @print_some1800
@@ -16189,7 +16225,7 @@ export function w $main(w %argc, l %argv) {
     %t2287 =w ceql %t2286, 0
     jnz %t2287, @print_none1811, @print_some1812
 @print_none1811
-    call $printf(l $fmt_lit139)
+    call $printf(l $fmt_lit143)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1813
 @print_some1812
@@ -16244,7 +16280,7 @@ export function w $main(w %argc, l %argv) {
     %t2305 =w ceql %t2297, 0
     jnz %t2305, @print_none1826, @print_some1827
 @print_none1826
-    call $printf(l $fmt_lit140)
+    call $printf(l $fmt_lit144)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1828
 @print_some1827
@@ -16289,7 +16325,7 @@ export function w $main(w %argc, l %argv) {
     %t2318 =w ceql %t2317, 0
     jnz %t2318, @print_none1838, @print_some1839
 @print_none1838
-    call $printf(l $fmt_lit141)
+    call $printf(l $fmt_lit145)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1840
 @print_some1839
@@ -16334,7 +16370,7 @@ export function w $main(w %argc, l %argv) {
     %t2331 =w ceql %t2330, 0
     jnz %t2331, @print_none1850, @print_some1851
 @print_none1850
-    call $printf(l $fmt_lit142)
+    call $printf(l $fmt_lit146)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1852
 @print_some1851
@@ -16379,7 +16415,7 @@ export function w $main(w %argc, l %argv) {
     %t2344 =w ceql %t2343, 0
     jnz %t2344, @print_none1862, @print_some1863
 @print_none1862
-    call $printf(l $fmt_lit143)
+    call $printf(l $fmt_lit147)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1864
 @print_some1863
@@ -16434,7 +16470,7 @@ export function w $main(w %argc, l %argv) {
     %t2362 =w ceql %t2354, 0
     jnz %t2362, @print_none1877, @print_some1878
 @print_none1877
-    call $printf(l $fmt_lit144)
+    call $printf(l $fmt_lit148)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1879
 @print_some1878
@@ -16489,7 +16525,7 @@ export function w $main(w %argc, l %argv) {
     %t2380 =w ceql %t2372, 0
     jnz %t2380, @print_none1892, @print_some1893
 @print_none1892
-    call $printf(l $fmt_lit145)
+    call $printf(l $fmt_lit149)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1894
 @print_some1893
@@ -16534,7 +16570,7 @@ export function w $main(w %argc, l %argv) {
     %t2393 =w ceql %t2392, 0
     jnz %t2393, @print_none1904, @print_some1905
 @print_none1904
-    call $printf(l $fmt_lit146)
+    call $printf(l $fmt_lit150)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1906
 @print_some1905
@@ -16589,7 +16625,7 @@ export function w $main(w %argc, l %argv) {
     %t2411 =w ceql %t2403, 0
     jnz %t2411, @print_none1919, @print_some1920
 @print_none1919
-    call $printf(l $fmt_lit147)
+    call $printf(l $fmt_lit151)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1921
 @print_some1920
@@ -16634,7 +16670,7 @@ export function w $main(w %argc, l %argv) {
     %t2424 =w ceql %t2423, 0
     jnz %t2424, @print_none1931, @print_some1932
 @print_none1931
-    call $printf(l $fmt_lit148)
+    call $printf(l $fmt_lit152)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1933
 @print_some1932
@@ -16679,7 +16715,7 @@ export function w $main(w %argc, l %argv) {
     %t2437 =w ceql %t2436, 0
     jnz %t2437, @print_none1943, @print_some1944
 @print_none1943
-    call $printf(l $fmt_lit149)
+    call $printf(l $fmt_lit153)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1945
 @print_some1944
@@ -16724,7 +16760,7 @@ export function w $main(w %argc, l %argv) {
     %t2450 =w ceql %t2449, 0
     jnz %t2450, @print_none1955, @print_some1956
 @print_none1955
-    call $printf(l $fmt_lit150)
+    call $printf(l $fmt_lit154)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1957
 @print_some1956
@@ -16779,7 +16815,7 @@ export function w $main(w %argc, l %argv) {
     %t2468 =w ceql %t2460, 0
     jnz %t2468, @print_none1970, @print_some1971
 @print_none1970
-    call $printf(l $fmt_lit151)
+    call $printf(l $fmt_lit155)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1972
 @print_some1971
@@ -16834,7 +16870,7 @@ export function w $main(w %argc, l %argv) {
     %t2486 =w ceql %t2478, 0
     jnz %t2486, @print_none1985, @print_some1986
 @print_none1985
-    call $printf(l $fmt_lit152)
+    call $printf(l $fmt_lit156)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1987
 @print_some1986
@@ -16879,7 +16915,7 @@ export function w $main(w %argc, l %argv) {
     %t2499 =w ceql %t2498, 0
     jnz %t2499, @print_none1997, @print_some1998
 @print_none1997
-    call $printf(l $fmt_lit153)
+    call $printf(l $fmt_lit157)
     call $printf(l $fmt_newline)
     jmp @print_opt_done1999
 @print_some1998
@@ -16934,7 +16970,7 @@ export function w $main(w %argc, l %argv) {
     %t2517 =w ceql %t2509, 0
     jnz %t2517, @print_none2012, @print_some2013
 @print_none2012
-    call $printf(l $fmt_lit154)
+    call $printf(l $fmt_lit158)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2014
 @print_some2013
@@ -16979,7 +17015,7 @@ export function w $main(w %argc, l %argv) {
     %t2530 =w ceql %t2529, 0
     jnz %t2530, @print_none2024, @print_some2025
 @print_none2024
-    call $printf(l $fmt_lit155)
+    call $printf(l $fmt_lit159)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2026
 @print_some2025
@@ -17024,7 +17060,7 @@ export function w $main(w %argc, l %argv) {
     %t2543 =w ceql %t2542, 0
     jnz %t2543, @print_none2036, @print_some2037
 @print_none2036
-    call $printf(l $fmt_lit156)
+    call $printf(l $fmt_lit160)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2038
 @print_some2037
@@ -17069,7 +17105,7 @@ export function w $main(w %argc, l %argv) {
     %t2556 =w ceql %t2555, 0
     jnz %t2556, @print_none2048, @print_some2049
 @print_none2048
-    call $printf(l $fmt_lit157)
+    call $printf(l $fmt_lit161)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2050
 @print_some2049
@@ -17124,7 +17160,7 @@ export function w $main(w %argc, l %argv) {
     %t2574 =w ceql %t2566, 0
     jnz %t2574, @print_none2063, @print_some2064
 @print_none2063
-    call $printf(l $fmt_lit158)
+    call $printf(l $fmt_lit162)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2065
 @print_some2064
@@ -17179,7 +17215,7 @@ export function w $main(w %argc, l %argv) {
     %t2592 =w ceql %t2584, 0
     jnz %t2592, @print_none2078, @print_some2079
 @print_none2078
-    call $printf(l $fmt_lit159)
+    call $printf(l $fmt_lit163)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2080
 @print_some2079
@@ -17224,7 +17260,7 @@ export function w $main(w %argc, l %argv) {
     %t2605 =w ceql %t2604, 0
     jnz %t2605, @print_none2090, @print_some2091
 @print_none2090
-    call $printf(l $fmt_lit160)
+    call $printf(l $fmt_lit164)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2092
 @print_some2091
@@ -17279,7 +17315,7 @@ export function w $main(w %argc, l %argv) {
     %t2623 =w ceql %t2615, 0
     jnz %t2623, @print_none2105, @print_some2106
 @print_none2105
-    call $printf(l $fmt_lit161)
+    call $printf(l $fmt_lit165)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2107
 @print_some2106
@@ -17324,7 +17360,7 @@ export function w $main(w %argc, l %argv) {
     %t2636 =w ceql %t2635, 0
     jnz %t2636, @print_none2117, @print_some2118
 @print_none2117
-    call $printf(l $fmt_lit162)
+    call $printf(l $fmt_lit166)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2119
 @print_some2118
@@ -17369,7 +17405,7 @@ export function w $main(w %argc, l %argv) {
     %t2649 =w ceql %t2648, 0
     jnz %t2649, @print_none2129, @print_some2130
 @print_none2129
-    call $printf(l $fmt_lit163)
+    call $printf(l $fmt_lit167)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2131
 @print_some2130
@@ -17414,7 +17450,7 @@ export function w $main(w %argc, l %argv) {
     %t2662 =w ceql %t2661, 0
     jnz %t2662, @print_none2141, @print_some2142
 @print_none2141
-    call $printf(l $fmt_lit164)
+    call $printf(l $fmt_lit168)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2143
 @print_some2142
@@ -17469,7 +17505,7 @@ export function w $main(w %argc, l %argv) {
     %t2680 =w ceql %t2672, 0
     jnz %t2680, @print_none2156, @print_some2157
 @print_none2156
-    call $printf(l $fmt_lit165)
+    call $printf(l $fmt_lit169)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2158
 @print_some2157
@@ -17524,7 +17560,7 @@ export function w $main(w %argc, l %argv) {
     %t2698 =w ceql %t2690, 0
     jnz %t2698, @print_none2171, @print_some2172
 @print_none2171
-    call $printf(l $fmt_lit166)
+    call $printf(l $fmt_lit170)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2173
 @print_some2172
@@ -17569,7 +17605,7 @@ export function w $main(w %argc, l %argv) {
     %t2711 =w ceql %t2710, 0
     jnz %t2711, @print_none2183, @print_some2184
 @print_none2183
-    call $printf(l $fmt_lit167)
+    call $printf(l $fmt_lit171)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2185
 @print_some2184
@@ -17624,7 +17660,7 @@ export function w $main(w %argc, l %argv) {
     %t2729 =w ceql %t2721, 0
     jnz %t2729, @print_none2198, @print_some2199
 @print_none2198
-    call $printf(l $fmt_lit168)
+    call $printf(l $fmt_lit172)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2200
 @print_some2199
@@ -17669,7 +17705,7 @@ export function w $main(w %argc, l %argv) {
     %t2742 =w ceql %t2741, 0
     jnz %t2742, @print_none2210, @print_some2211
 @print_none2210
-    call $printf(l $fmt_lit169)
+    call $printf(l $fmt_lit173)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2212
 @print_some2211
@@ -17714,7 +17750,7 @@ export function w $main(w %argc, l %argv) {
     %t2755 =w ceql %t2754, 0
     jnz %t2755, @print_none2222, @print_some2223
 @print_none2222
-    call $printf(l $fmt_lit170)
+    call $printf(l $fmt_lit174)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2224
 @print_some2223
@@ -17759,7 +17795,7 @@ export function w $main(w %argc, l %argv) {
     %t2768 =w ceql %t2767, 0
     jnz %t2768, @print_none2234, @print_some2235
 @print_none2234
-    call $printf(l $fmt_lit171)
+    call $printf(l $fmt_lit175)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2236
 @print_some2235
@@ -17814,7 +17850,7 @@ export function w $main(w %argc, l %argv) {
     %t2786 =w ceql %t2778, 0
     jnz %t2786, @print_none2249, @print_some2250
 @print_none2249
-    call $printf(l $fmt_lit172)
+    call $printf(l $fmt_lit176)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2251
 @print_some2250
@@ -17869,7 +17905,7 @@ export function w $main(w %argc, l %argv) {
     %t2804 =w ceql %t2796, 0
     jnz %t2804, @print_none2264, @print_some2265
 @print_none2264
-    call $printf(l $fmt_lit173)
+    call $printf(l $fmt_lit177)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2266
 @print_some2265
@@ -17914,7 +17950,7 @@ export function w $main(w %argc, l %argv) {
     %t2817 =w ceql %t2816, 0
     jnz %t2817, @print_none2276, @print_some2277
 @print_none2276
-    call $printf(l $fmt_lit174)
+    call $printf(l $fmt_lit178)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2278
 @print_some2277
@@ -17969,7 +18005,7 @@ export function w $main(w %argc, l %argv) {
     %t2835 =w ceql %t2827, 0
     jnz %t2835, @print_none2291, @print_some2292
 @print_none2291
-    call $printf(l $fmt_lit175)
+    call $printf(l $fmt_lit179)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2293
 @print_some2292
@@ -18014,7 +18050,7 @@ export function w $main(w %argc, l %argv) {
     %t2848 =w ceql %t2847, 0
     jnz %t2848, @print_none2303, @print_some2304
 @print_none2303
-    call $printf(l $fmt_lit176)
+    call $printf(l $fmt_lit180)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2305
 @print_some2304
@@ -18059,7 +18095,7 @@ export function w $main(w %argc, l %argv) {
     %t2861 =w ceql %t2860, 0
     jnz %t2861, @print_none2315, @print_some2316
 @print_none2315
-    call $printf(l $fmt_lit177)
+    call $printf(l $fmt_lit181)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2317
 @print_some2316
@@ -18104,7 +18140,7 @@ export function w $main(w %argc, l %argv) {
     %t2874 =w ceql %t2873, 0
     jnz %t2874, @print_none2327, @print_some2328
 @print_none2327
-    call $printf(l $fmt_lit178)
+    call $printf(l $fmt_lit182)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2329
 @print_some2328
@@ -18159,7 +18195,7 @@ export function w $main(w %argc, l %argv) {
     %t2892 =w ceql %t2884, 0
     jnz %t2892, @print_none2342, @print_some2343
 @print_none2342
-    call $printf(l $fmt_lit179)
+    call $printf(l $fmt_lit183)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2344
 @print_some2343
@@ -18214,7 +18250,7 @@ export function w $main(w %argc, l %argv) {
     %t2910 =w ceql %t2902, 0
     jnz %t2910, @print_none2357, @print_some2358
 @print_none2357
-    call $printf(l $fmt_lit180)
+    call $printf(l $fmt_lit184)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2359
 @print_some2358
@@ -18259,7 +18295,7 @@ export function w $main(w %argc, l %argv) {
     %t2923 =w ceql %t2922, 0
     jnz %t2923, @print_none2369, @print_some2370
 @print_none2369
-    call $printf(l $fmt_lit181)
+    call $printf(l $fmt_lit185)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2371
 @print_some2370
@@ -18314,7 +18350,7 @@ export function w $main(w %argc, l %argv) {
     %t2941 =w ceql %t2933, 0
     jnz %t2941, @print_none2384, @print_some2385
 @print_none2384
-    call $printf(l $fmt_lit182)
+    call $printf(l $fmt_lit186)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2386
 @print_some2385
@@ -18359,7 +18395,7 @@ export function w $main(w %argc, l %argv) {
     %t2954 =w ceql %t2953, 0
     jnz %t2954, @print_none2396, @print_some2397
 @print_none2396
-    call $printf(l $fmt_lit183)
+    call $printf(l $fmt_lit187)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2398
 @print_some2397
@@ -18404,7 +18440,7 @@ export function w $main(w %argc, l %argv) {
     %t2967 =w ceql %t2966, 0
     jnz %t2967, @print_none2408, @print_some2409
 @print_none2408
-    call $printf(l $fmt_lit184)
+    call $printf(l $fmt_lit188)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2410
 @print_some2409
@@ -18449,7 +18485,7 @@ export function w $main(w %argc, l %argv) {
     %t2980 =w ceql %t2979, 0
     jnz %t2980, @print_none2420, @print_some2421
 @print_none2420
-    call $printf(l $fmt_lit185)
+    call $printf(l $fmt_lit189)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2422
 @print_some2421
@@ -18504,7 +18540,7 @@ export function w $main(w %argc, l %argv) {
     %t2998 =w ceql %t2990, 0
     jnz %t2998, @print_none2435, @print_some2436
 @print_none2435
-    call $printf(l $fmt_lit186)
+    call $printf(l $fmt_lit190)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2437
 @print_some2436
@@ -18559,7 +18595,7 @@ export function w $main(w %argc, l %argv) {
     %t3016 =w ceql %t3008, 0
     jnz %t3016, @print_none2450, @print_some2451
 @print_none2450
-    call $printf(l $fmt_lit187)
+    call $printf(l $fmt_lit191)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2452
 @print_some2451
@@ -18604,7 +18640,7 @@ export function w $main(w %argc, l %argv) {
     %t3029 =w ceql %t3028, 0
     jnz %t3029, @print_none2462, @print_some2463
 @print_none2462
-    call $printf(l $fmt_lit188)
+    call $printf(l $fmt_lit192)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2464
 @print_some2463
@@ -18659,7 +18695,7 @@ export function w $main(w %argc, l %argv) {
     %t3047 =w ceql %t3039, 0
     jnz %t3047, @print_none2477, @print_some2478
 @print_none2477
-    call $printf(l $fmt_lit189)
+    call $printf(l $fmt_lit193)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2479
 @print_some2478
@@ -18704,7 +18740,7 @@ export function w $main(w %argc, l %argv) {
     %t3060 =w ceql %t3059, 0
     jnz %t3060, @print_none2489, @print_some2490
 @print_none2489
-    call $printf(l $fmt_lit190)
+    call $printf(l $fmt_lit194)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2491
 @print_some2490
@@ -18749,7 +18785,7 @@ export function w $main(w %argc, l %argv) {
     %t3073 =w ceql %t3072, 0
     jnz %t3073, @print_none2501, @print_some2502
 @print_none2501
-    call $printf(l $fmt_lit191)
+    call $printf(l $fmt_lit195)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2503
 @print_some2502
@@ -18794,7 +18830,7 @@ export function w $main(w %argc, l %argv) {
     %t3086 =w ceql %t3085, 0
     jnz %t3086, @print_none2513, @print_some2514
 @print_none2513
-    call $printf(l $fmt_lit192)
+    call $printf(l $fmt_lit196)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2515
 @print_some2514
@@ -18839,7 +18875,7 @@ export function w $main(w %argc, l %argv) {
     %t3099 =w ceql %t3098, 0
     jnz %t3099, @print_none2525, @print_some2526
 @print_none2525
-    call $printf(l $fmt_lit193)
+    call $printf(l $fmt_lit197)
     call $printf(l $fmt_newline)
     jmp @print_opt_done2527
 @print_some2526
@@ -19724,11 +19760,11 @@ data $str234 = { l 1073741824, l 2305843009213693975, b "list index out of range
 data $str235 = { l 1073741824, l 2305843009213693974, b "str index out of range", b 0 }
 data $fmt_lit0 = { b "u8", b 0 }
 data $fmt_lit1 = { b "i64", b 0 }
-data $fmt_lit2 = { b "u8", b 0 }
-data $fmt_lit3 = { b "None", b 0 }
-data $fmt_lit4 = { b "None", b 0 }
-data $fmt_lit5 = { b "None", b 0 }
-data $fmt_lit6 = { b "None", b 0 }
+data $fmt_lit2 = { b "i64", b 0 }
+data $fmt_lit3 = { b "i64", b 0 }
+data $fmt_lit4 = { b "i64", b 0 }
+data $fmt_lit5 = { b "i64", b 0 }
+data $fmt_lit6 = { b "u8", b 0 }
 data $fmt_lit7 = { b "None", b 0 }
 data $fmt_lit8 = { b "None", b 0 }
 data $fmt_lit9 = { b "None", b 0 }
@@ -19916,3 +19952,7 @@ data $fmt_lit190 = { b "None", b 0 }
 data $fmt_lit191 = { b "None", b 0 }
 data $fmt_lit192 = { b "None", b 0 }
 data $fmt_lit193 = { b "None", b 0 }
+data $fmt_lit194 = { b "None", b 0 }
+data $fmt_lit195 = { b "None", b 0 }
+data $fmt_lit196 = { b "None", b 0 }
+data $fmt_lit197 = { b "None", b 0 }

@@ -20,6 +20,7 @@ step "selfhost/ast_schema.nox güncel mi (ast.zig yansımasından)"; "$PY" scrip
 step "selfhost/parser.nox güncel mi (parser.nox.in + token/AST şeması)"; "$PY" scripts/gen_selfhost_parser.py --check
 step "WASM http stub uyumu";                            "$PY" scripts/check_wasm_http_stubs.py
 step "WASM ABI tablosu eksiksizliği";                    "$PY" scripts/check_wasm_abi_table.py
+step "Kod üreteci ↔ çalışma zamanı imza uyumu";          "$PY" scripts/check_runtime_call_abi.py
 step "fixture oracle (R1-P1.10)";                         "$PY" scripts/fixture_oracle.py
 step "Zig sonuç-konumu örtüşmesi (R1-P1.7d)";            "$PY" scripts/check_zig_result_alias.py
 step "native-runtime ABI manifesti güncel mi (symbols/layout.tsv)"; "$PY" scripts/gen_runtime_abi_manifest.py --check

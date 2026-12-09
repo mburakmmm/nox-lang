@@ -3915,11 +3915,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -4335,19 +4344,19 @@ export function w $main(w %argc, l %argv) {
     %t18 =d call $sqrt(d d_16)
     %t19 =d call $floor(d d_2.7)
     call $nox_print_str(l %t9)
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     call $nox_print_str(l %t13)
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     call $nox_print_str(l %t17)
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     %t20 =l call $nox_float_to_str(l %rt, d %t18)
     call $nox_print_str(l %t20)
     call $nox_str_release(l %rt, l %t20)
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     %t21 =l call $nox_float_to_str(l %rt, d %t19)
     call $nox_print_str(l %t21)
     call $nox_str_release(l %rt, l %t21)
-    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_lit2)
     %t22 =w ceql %t9, 0
     jnz %t22, @release_skip7, @release6
 @release6
@@ -4868,5 +4877,6 @@ data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $fmt_lit0 = { b " ", b 0 }
-data $fmt_lit1 = { b "\n", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
+data $fmt_lit1 = { b " ", b 0 }
+data $fmt_lit2 = { b "\n", b 0 }

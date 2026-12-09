@@ -15,10 +15,10 @@
 # wasm ve freestanding'de sinyal yoktur: `install` False döner. `nox.http.serve*` kendi SIGTERM/SIGINT işleyicisini
 # kurar; son kuran kazanır, ikisini birlikte kullanmayın.
 extern def nox_signal_number_raw(which: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_signal_install_raw(sig: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_signal_pending_raw(sig: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_signal_take_raw(sig: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_signal_raise_raw(sig: int) -> int from "zig-out/lib/noxrt.o"
+extern def nox_signal_install_raw(sig: int) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_signal_pending_raw(sig: int) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_signal_take_raw(sig: int) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_signal_raise_raw(sig: int) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_signal_host_sleep_raw(ms: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_signal_service_run_raw(name: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_signal_service_stopped_raw(code: int) -> None from "zig-out/lib/noxrt.o"
@@ -41,23 +41,23 @@ def sigusr2() -> int:
     return nox_signal_number_raw(4)
 
 def install(sig: int) -> bool:
-    return nox_signal_install_raw(sig) == 1
+    return int(nox_signal_install_raw(sig)) == 1
 
 def pending(sig: int) -> bool:
-    return nox_signal_pending_raw(sig) == 1
+    return int(nox_signal_pending_raw(sig)) == 1
 
 def take(sig: int) -> bool:
-    return nox_signal_take_raw(sig) == 1
+    return int(nox_signal_take_raw(sig)) == 1
 
 # Bu sürece `sig` sinyalini gönderir (testler ve kendi kendini durdurma için).
 def send_self(sig: int) -> bool:
-    return nox_signal_raise_raw(sig) == 1
+    return int(nox_signal_raise_raw(sig)) == 1
 
 def wait(sig: int, timeout_ms: int) -> bool:
     started: nox.time.Instant = nox.time.instant_now()
     poll: int = 1
     while True:
-        if nox_signal_take_raw(sig) == 1:
+        if int(nox_signal_take_raw(sig)) == 1:
             return True
         remaining: int = timeout_ms - started.elapsed_ms()
         if remaining <= 0:

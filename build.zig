@@ -697,13 +697,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    // Golden ve compat testleri ayrı modül kökleridir. Bağlama kuyruğu
-    // relative import ile paylaşılmaz (`diag_sink` ile aynı gerekçe).
-    const host_link_mod = b.createModule(.{
-        .root_source_file = b.path("shared/host_link.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
 
     // Faz F.0.3 (bkz. plan dosyası "Panik/tanı çıktısı enjeksiyonu"):
     // `abi_layout_mod` İLE AYNI gerekçe — `runtime/errors/diag_sink.zig`
@@ -859,6 +852,12 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&usf_build_info.step);
         noxc_nox_build.step.dependOn(b.getInstallStep());
         noxc_nox_step.dependOn(&noxc_nox_build.step);
+        // Aşama 7.6: Nox ile yazılmış dil sunucusu (`selfhost/noxlsp.nox`), Nox sürücüsüyle derlenir -> zig-out/bin/noxlsp-nox
+        // (yayında `noxlsp` adıyla paketlenir; Zig `noxlsp` arşiv/başvuru olarak kalır, parite: scripts/lsp_diff.py).
+        const noxlsp_nox_build = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", b.fmt("noxc-nox{s}", .{target.result.exeFileExt()}) }), "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxlsp-nox" }), "selfhost/noxlsp.nox" });
+        noxlsp_nox_build.has_side_effects = true;
+        noxlsp_nox_build.step.dependOn(&noxc_nox_build.step);
+        noxc_nox_step.dependOn(&noxlsp_nox_build.step);
     }
     // noxc-nightly (`--selfhost-obj` + `mkdir -p` kabuk adımı) Windows'ta DESTEKLENMEZ; `noxc-nox` destekli.
     if (target.result.os.tag == .windows) {
@@ -1931,22 +1930,7 @@ pub fn build(b: *std.Build) void {
 
     // Aşama 7.4c/d (v2.2.221): `extern def` (extern_ffi) ve `@ffi.callback` (ffi_callback_golden) testleri Nox koşucusunda
     // (`tests/compat/clients/extern_ffi.py`, C yardımcıları `tests/compat/c_ext/*.c`; eski `zig_ext/util.zig` → `c_ext/util.c`).
-    // `noxc bindgen` testi bindgen'in kendisiyle birlikte (Aşama 7.6) taşınır; o zamana dek burada kalır.
-    // v2.1.103: `noxc bindgen` uçtan uca (gerçek C başlığı/kaynağı, iki backend).
-    const bindgen_mod = b.createModule(.{
-        .root_source_file = b.path("tests/golden/bindgen_golden_test.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "nox", .module = nox_mod },
-            .{ .name = "host_link", .module = host_link_mod },
-        },
-    });
-    const bindgen_test = b.addTest(.{ .root_module = bindgen_mod });
-    bindgen_test.step.dependOn(&install_noxrt.step);
-    test_step.dependOn(&addTimedTestRun(b, bindgen_test, win_test_timeout_s).step);
-    const ffi_test_step = b.step("ffi-test", "Yalnızca noxc bindgen uçtan uca testini çalıştırır (extern def / @ffi.callback: tests/suites/compat.suite)");
-    ffi_test_step.dependOn(&addTimedTestRun(b, bindgen_test, win_test_timeout_s).step);
+    // Aşama 7.6: `noxc bindgen` uçtan uca testi (eski `tests/golden/bindgen_golden_test.zig`) → `tests/compat/clients/bindgen.py` (Nox koşucusu, compat.suite).
 
     // Aşama 7.4c (v2.2.221): `http_stdlib_golden` → `tests/compat/clients/http_client.py`; search/upgrade/publish → `tests/cli/cases/*.clitest` (7.4b-2b).
 

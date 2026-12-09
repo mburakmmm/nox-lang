@@ -42,21 +42,22 @@ class TerminalCapabilities:
         self.supports_truecolor = supports_truecolor
         self.color_depth = color_depth
 
-extern def nox_terminal_is_tty_raw(fd: int) -> int from "zig-out/lib/noxrt.o"
+extern def nox_terminal_is_tty_raw(fd: int) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_terminal_size_raw(which: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_enable_raw_raw() -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_disable_raw_raw() -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_is_raw_raw() -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_restore_raw() -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_set_echo_raw(enabled: int) -> int from "zig-out/lib/noxrt.o"
-extern def nox_terminal_poll_raw(timeout_ms: int) -> int from "zig-out/lib/noxrt.o"
+extern def nox_terminal_enable_raw_raw() -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_terminal_disable_raw_raw() -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_terminal_is_raw_raw() -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_terminal_restore_raw() -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_terminal_set_echo_raw(enabled: int) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_terminal_poll_raw(timeout_ms: int) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_terminal_stdin_read_raw(max_bytes: int) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_terminal_stdout_write_raw(s: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_terminal_stdout_write_raw(s: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_terminal_flush_raw() -> None from "zig-out/lib/noxrt.o"
+extern def nox_terminal_set_binary_raw() -> i32 from "zig-out/lib/noxrt.o"
 
 # `fd` (0 stdin, 1 stdout, 2 stderr) bir terminale mi bağlı?
 def is_tty(fd: int = 1) -> bool:
-    return nox_terminal_is_tty_raw(fd) == 1
+    return int(nox_terminal_is_tty_raw(fd)) == 1
 
 # Ortam değişkeni yoksa boş dize (`nox.os.getenv` yoksa hata verir).
 def _env(name: str) -> str:
@@ -104,31 +105,31 @@ def get_capabilities() -> TerminalCapabilities:
 
 # stdin'i ham moda alır. Başarısızsa `TerminalError` (terminal değil, desteklenmiyor).
 def enable_raw_mode() -> None:
-    if nox_terminal_enable_raw_raw() != 0:
+    if int(nox_terminal_enable_raw_raw()) != 0:
         raise TerminalError("cannot enable raw mode (stdin is not a terminal or the platform has no terminal control)")
 
 def disable_raw_mode() -> None:
-    if nox_terminal_disable_raw_raw() != 0:
+    if int(nox_terminal_disable_raw_raw()) != 0:
         raise TerminalError("cannot restore the terminal settings")
 
 def is_raw_mode() -> bool:
-    return nox_terminal_is_raw_raw() == 1
+    return int(nox_terminal_is_raw_raw()) == 1
 
 # Sayaçtan bağımsız: özgün terminal ayarlarını geri yükler (hata/`finally` kurtarması).
 def restore_state() -> None:
-    nox_terminal_restore_raw()
+    int(nox_terminal_restore_raw())
 
 # Parola girişi için echo'yu kapat/aç.
 def set_echo(enabled: bool) -> None:
     flag: int = 0
     if enabled:
         flag = 1
-    if nox_terminal_set_echo_raw(flag) != 0:
+    if int(nox_terminal_set_echo_raw(flag)) != 0:
         raise TerminalError("cannot change terminal echo (stdin is not a terminal)")
 
 # stdin'de okunacak veri var mı? En çok `timeout_ms` bekler (negatif: süresiz). Fiber içinde yalnızca çağıran görev bekler.
 def poll_input(timeout_ms: int) -> bool:
-    return nox_terminal_poll_raw(timeout_ms) == 1
+    return int(nox_terminal_poll_raw(timeout_ms)) == 1
 
 # stdin'de hazır olan en çok `max_bytes` baytı döndürür (beklemez; yoksa boş dize). Bayt-güvenli.
 def read_raw(max_bytes: int = 256) -> str:
@@ -136,8 +137,14 @@ def read_raw(max_bytes: int = 256) -> str:
 
 # Satır sonu eklemeden stdout'a yazar; önce `print` tamponunu boşaltır, böylece sıra korunur.
 def write_raw(content: str) -> None:
-    if nox_terminal_stdout_write_raw(content) != 0:
+    if int(nox_terminal_stdout_write_raw(content)) != 0:
         raise TerminalError("cannot write to the terminal")
+
+# stdin/stdout'u ikili kipe alır (v2.2.223): Windows'ta `read_raw`/`write_raw` satır sonu çevirisi yapmaz (bayt sayılı protokoller,
+# ör. LSP `Content-Length` çerçevesi). POSIX'te zaten ikilidir, etkisizdir. Başarısızsa `TerminalError`.
+def set_binary_stdio() -> None:
+    if int(nox_terminal_set_binary_raw()) != 0:
+        raise TerminalError("cannot switch stdin/stdout to binary mode")
 
 # `print` tamponunu boşaltır (`write_raw` zaten tamponsuzdur).
 def flush() -> None:

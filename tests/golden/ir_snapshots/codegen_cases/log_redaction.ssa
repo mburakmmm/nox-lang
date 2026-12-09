@@ -5094,11 +5094,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -6372,7 +6381,7 @@ export function $nox_log_debug(l %rt, l %p_message) {
     %t33 =w ceql %t32, 0
     jnz %t33, @print_none4, @print_some5
 @print_none4
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     call $printf(l $fmt_newline)
     jmp @print_opt_done6
 @print_some5
@@ -6471,7 +6480,7 @@ export function $nox_log_info(l %rt, l %p_message) {
     %t33 =w ceql %t32, 0
     jnz %t33, @print_none4, @print_some5
 @print_none4
-    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_lit2)
     call $printf(l $fmt_newline)
     jmp @print_opt_done6
 @print_some5
@@ -6570,7 +6579,7 @@ export function $nox_log_warn(l %rt, l %p_message) {
     %t33 =w ceql %t32, 0
     jnz %t33, @print_none4, @print_some5
 @print_none4
-    call $printf(l $fmt_lit2)
+    call $printf(l $fmt_lit3)
     call $printf(l $fmt_newline)
     jmp @print_opt_done6
 @print_some5
@@ -6669,7 +6678,7 @@ export function $nox_log_error(l %rt, l %p_message) {
     %t33 =w ceql %t32, 0
     jnz %t33, @print_none4, @print_some5
 @print_none4
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit4)
     call $printf(l $fmt_newline)
     jmp @print_opt_done6
 @print_some5
@@ -7808,7 +7817,7 @@ export function w $main(w %argc, l %argv) {
     %t11 =w ceql %t9, 0
     jnz %t11, @print_none3, @print_some4
 @print_none3
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit5)
     call $printf(l $fmt_newline)
     jmp @print_opt_done5
 @print_some4
@@ -7866,7 +7875,7 @@ export function w $main(w %argc, l %argv) {
     %t31 =w ceql %t29, 0
     jnz %t31, @print_none16, @print_some17
 @print_none16
-    call $printf(l $fmt_lit5)
+    call $printf(l $fmt_lit6)
     call $printf(l $fmt_newline)
     jmp @print_opt_done18
 @print_some17
@@ -7924,7 +7933,7 @@ export function w $main(w %argc, l %argv) {
     %t51 =w ceql %t49, 0
     jnz %t51, @print_none29, @print_some30
 @print_none29
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit7)
     call $printf(l $fmt_newline)
     jmp @print_opt_done31
 @print_some30
@@ -7979,7 +7988,7 @@ export function w $main(w %argc, l %argv) {
     %t69 =w ceql %t67, 0
     jnz %t69, @print_none42, @print_some43
 @print_none42
-    call $printf(l $fmt_lit7)
+    call $printf(l $fmt_lit8)
     call $printf(l $fmt_newline)
     jmp @print_opt_done44
 @print_some43
@@ -8034,7 +8043,7 @@ export function w $main(w %argc, l %argv) {
     %t87 =w ceql %t85, 0
     jnz %t87, @print_none55, @print_some56
 @print_none55
-    call $printf(l $fmt_lit8)
+    call $printf(l $fmt_lit9)
     call $printf(l $fmt_newline)
     jmp @print_opt_done57
 @print_some56
@@ -8089,7 +8098,7 @@ export function w $main(w %argc, l %argv) {
     %t105 =w ceql %t103, 0
     jnz %t105, @print_none68, @print_some69
 @print_none68
-    call $printf(l $fmt_lit9)
+    call $printf(l $fmt_lit10)
     call $printf(l $fmt_newline)
     jmp @print_opt_done70
 @print_some69
@@ -8636,7 +8645,7 @@ data $str75 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str76 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str77 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str78 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $fmt_lit0 = { b "None", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }
 data $fmt_lit3 = { b "None", b 0 }
@@ -8646,3 +8655,4 @@ data $fmt_lit6 = { b "None", b 0 }
 data $fmt_lit7 = { b "None", b 0 }
 data $fmt_lit8 = { b "None", b 0 }
 data $fmt_lit9 = { b "None", b 0 }
+data $fmt_lit10 = { b "None", b 0 }

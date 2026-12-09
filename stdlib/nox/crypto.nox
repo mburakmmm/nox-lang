@@ -74,7 +74,7 @@ def blake3(data: str) -> str:
 # stdlib'de HMAC/zaman-sabit-karşılaştırma/güvenli-rastgelelik
 # ilkelleri YOKTU.
 extern def nox_crypto_hmac_sha256_hex_raw(key: str, data: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_crypto_constant_time_eq_raw(a: str, b: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_crypto_constant_time_eq_raw(a: str, b: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_crypto_secure_random_hex_raw(n_bytes: int) -> str from "zig-out/lib/noxrt.o" with_rt
 
 # `key` İLE `data`nın HMAC-SHA256'sı (küçük harf hex, 64 karakter) —
@@ -92,7 +92,7 @@ def hmac_sha256(key: str, data: str) -> str:
 # ilk FARKLI bayta rastlayınca DURDUĞUNDAN, bir saldırgan yanıt SÜRESİNDEN
 # doğru değeri bayt-bayt SIZDIRABİLİR (zamanlama yan-kanalı saldırısı).
 def constant_time_eq(a: str, b: str) -> bool:
-    return nox_crypto_constant_time_eq_raw(a, b) != 0
+    return int(nox_crypto_constant_time_eq_raw(a, b)) != 0
 
 # `n_bytes` bayt GÜVENLİ (kriptografik, OS-düzeyi) rastgelelik üretip
 # küçük harf hex (`n_bytes * 2` karakter) olarak döner — oturum belirteci/
@@ -123,11 +123,11 @@ def secure_random_hex(n_bytes: int) -> str:
 # saldırılarına AÇIKTIR) — parola saklama İçin HER ZAMAN bu üçünden
 # BİRİNİ (argon2id ÖNERİLİR, OWASP'ın 2024 önerisiyle UYUMLU) kullanın.
 extern def nox_crypto_argon2_hash_raw(password: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_crypto_argon2_verify_raw(hash: str, password: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_crypto_argon2_verify_raw(hash: str, password: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_crypto_bcrypt_hash_raw(password: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_crypto_bcrypt_verify_raw(hash: str, password: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_crypto_bcrypt_verify_raw(hash: str, password: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_crypto_scrypt_hash_raw(password: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_crypto_scrypt_verify_raw(hash: str, password: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_crypto_scrypt_verify_raw(hash: str, password: str) -> i32 from "zig-out/lib/noxrt.o"
 
 # Argon2id (OWASP'ın 2024 parola-saklama önerisinde İLK sırada önerilen
 # algoritma) İLE bir parolayı hash'ler — dönen dize (`$argon2id$v=19$...`)
@@ -149,7 +149,7 @@ def argon2_hash(password: str) -> str:
 # AYNI şekilde `False` DÖNER — hangi nedenle başarısız olduğu bilinçli
 # olarak AYIRT EDİLMEZ (bir yan-kanal sızıntısı olmasın diye).
 def argon2_verify(hash: str, password: str) -> bool:
-    return nox_crypto_argon2_verify_raw(hash, password) != 0
+    return int(nox_crypto_argon2_verify_raw(hash, password)) != 0
 
 # bcrypt İLE bir parolayı hash'ler ($2b$... biçimi) — eski sistemlerle
 # uyumluluk/dosya-boyutu ÖNEMLİYSE argon2id YERİNE tercih edilebilir
@@ -162,7 +162,7 @@ def bcrypt_hash(password: str) -> str:
     return result
 
 def bcrypt_verify(hash: str, password: str) -> bool:
-    return nox_crypto_bcrypt_verify_raw(hash, password) != 0
+    return int(nox_crypto_bcrypt_verify_raw(hash, password)) != 0
 
 # scrypt İLE bir parolayı hash'ler — bellek-sert (memory-hard) bir
 # alternatif, ÖZEL donanım (ASIC/FPGA) saldırılarına argon2id/bcrypt'ten
@@ -176,7 +176,7 @@ def scrypt_hash(password: str) -> str:
     return result
 
 def scrypt_verify(hash: str, password: str) -> bool:
-    return nox_crypto_scrypt_verify_raw(hash, password) != 0
+    return int(nox_crypto_scrypt_verify_raw(hash, password)) != 0
 
 # AEAD (kimlik doğrulamalı şifreleme, v2.1.195): ChaCha20-Poly1305, XChaCha20-Poly1305, AES-256-GCM, AES-128-GCM — Zig'in `std.crypto.aead`i. Anahtar, nonce ve MÜHÜR onaltılık (hex) dizelerdir
 # (`secure_random_hex(32)` anahtar, `secure_random_hex(12)` nonce üretir). `plaintext` ikili-güvenlidir (str uzunluğu başlıkta). Mühür = hex(şifreli metin || 16 baytlık etiket).

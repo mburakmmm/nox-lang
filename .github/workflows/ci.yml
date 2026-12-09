@@ -125,7 +125,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
       - name: qbe kur (kaynaktan derle)
         run: |
           cp third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
@@ -140,8 +139,9 @@ jobs:
           key: pip-docs-Markdown3.11-Pygments2.21.0-PyYAML6.0.3-${{ runner.os }}
       - name: Python bağımlılıkları
         run: python3 -m pip install --quiet "Markdown==3.11" "Pygments==2.21.0" "PyYAML==6.0.3"
-      - name: Derleyiciyi kur
-        run: zig build
+      # Aşama 7.5: Zig'siz — çalışma zamanı paketi (runtime-<abi_hash> release'i) + Nox noxc (zig-out/bin/noxc).
+      - name: Derleyiciyi kur (Zig'siz)
+        uses: ./.github/actions/setup-nox
       - name: Dokümanları denetle
         run: python3 scripts/check_docs.py
       # AGENTS §2.6: runtime/ altına onaysız yeni global/threadlocal durum eklenemez (bkz. project/global-state-allowlist.tsv).
@@ -188,6 +188,9 @@ jobs:
       # 2.3 madde 5.5: IR korpusunun çağırdığı her çalışma zamanı sembolü WASM ABI tablosunda olmalı (eksik girdi WASM'da `unreachable` saplamasına dönüşür).
       - name: WASM ABI tablosu eksiksiz mi
         run: python3 scripts/check_wasm_abi_table.py
+      # v2.2.223: IR korpusundaki her çalışma zamanı çağrısının argüman/dönüş sınıfları runtime `export fn` imzasıyla uyuşmalı (ABI damgası imzaları kapsamaz).
+      - name: Kod üreteci ↔ çalışma zamanı imza uyumu
+        run: python3 scripts/check_runtime_call_abi.py
       # v2.0.180: release'in SBOM üreteci (sürümler depodan okunur) çürümesin: SQLite/QBE/Zig sürümü okunamazsa burada kırmızı olur, release'te değil.
       - name: SBOM üreteci
         run: python3 scripts/gen_sbom.py --check v0.0.0-ci
@@ -243,9 +246,6 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-
-      # CI.1: önbellekli + sağlama toplamı doğrulamalı Zig (bkz. .github/actions/setup-zig/action.yml).
-      - uses: ./.github/actions/setup-zig
 
       # v2.0.160: WASM `--asyncify` testleri (`wasm-opt --asyncify`: fetch/TCP/postgres/mysql/process/serve host
       # yetenekleri) `wasm-opt` (binaryen) PATH'te yoksa SESSİZCE atlanıyordu — CI'de bu test grubu hiç koşmuyordu.
@@ -342,9 +342,13 @@ jobs:
           mkdir -p /tmp/nox_cores /tmp/nox_crash_artifacts
           sudo sysctl -w kernel.core_pattern=/tmp/nox_cores/core.%e.%p
 
-      # CI.2: `zig build` ile `zig build test` AYRI adım kalır (üstteki soğuk-önbellek yarışı notu); mod matrisle gelir.
-      - name: zig build (${{ matrix.optimize }})
-        run: zig build -Doptimize=${{ matrix.optimize }}
+      # Aşama 7.5: Zig'siz araç zinciri — `runtime-<abi_hash>` release'inden doğrulanmış çalışma zamanı paketi (mod matrisle gelir) +
+      # yayımlanmış tohumla derlenen Nox noxc/noxlsp. Zig birim testleri (runtime, wasm köprüsü) .github/workflows/runtime.yml'de,
+      # yalnız çalışma zamanı girdileri değişince koşar. Paket yoksa (çalışma zamanı değişikliği) eylem Zig ile yerelde derler.
+      - name: Nox araç zinciri (${{ matrix.optimize }})
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ${{ matrix.optimize }}
 
       # v2.1.72: `nox.zip` çıktısının Python `zipfile` ile okunabildiği (yönteme göre) doğrulanır; python3 yoksa atlanır.
       - name: nox.zip Python zipfile birlikte-çalışma denetimi
@@ -380,8 +384,11 @@ jobs:
       # ayarlanır — kernel.core_pattern'in KENDİSİ (yukarıdaki adım) HER
       # zaten süreç İçİn geçerli sistem-genelinde bir ayar, AMA HER sürecin
       # KENDİ core-dump İZNİ (RLIMIT_CORE) AYRI/miras alınan bir şeydir.
-      - name: zig build test (Debug)
+      # Aşama 7.5: Debug çalışma zamanıyla (sızıntı/çift serbest bırakma denetimi açık) TÜM Nox paketleri (eski `zig build test` yerine).
+      - name: Nox test paketleri (Debug, tümü)
         if: matrix.optimize == 'Debug'
+        env:
+          NOX_REQUIRE_PATCHED_QBE: "1"
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
             ulimit -c unlimited
@@ -400,8 +407,7 @@ jobs:
             WATCHDOG_PID=$!
             trap 'kill $WATCHDOG_PID 2>/dev/null || true' EXIT
           fi
-          # CI.3: `--summary all` adım-başına süreyi (golden/cli/runtime test adımları) raporlar; sharding kararı bu veriyle verilir.
-          zig build test --summary all
+          NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh -j 4
 
       # `if: always()` — "zig build test (Debug)" BAŞARISIZ olsa BİLE
       # çalışır (asıl amaç TAM OLARAK BU: bir çöküş OLDUĞUNDA teşhis
@@ -460,20 +466,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # (ReleaseFast derlemesi artık yukarıdaki matris-modlu `zig build` adımıdır.)
-      - name: zig build test (ReleaseFast)
-        if: matrix.optimize == 'ReleaseFast'
-        run: zig build test -Doptimize=ReleaseFast --summary all
-
       # Aşama 7.4c/d (v2.2.221): ikili üzerinden çalışan uyumluluk/hedef testleri (HTTP/TLS/WS/çok çekirdek/extern def, `--target`, freestanding + QEMU
       # çekirdek önyüklemesi, wasm hedefleri + tarayıcı ön yüzü paritesi) eski Zig test adımları yerine Nox koşucusunda; girdileri (wasm çalışma
       # zamanları, ön yüz, ReleaseFast wasm kökü) ayrı kurulur. Yamalı QBE CI'da zorunludur (windows-x64 tam bağlama atlanmaz).
-      - name: Nox uyumluluk + hedef paketleri
+      # Aşama 7.5: tarayıcı ön yüzü (`noxc-frontend.wasm`, Zig arşiv derleyicisi) pakete girmez; o testler burada atlanır, runtime.yml'de koşar.
+      - name: Nox uyumluluk + hedef paketleri (ReleaseFast)
+        if: matrix.optimize == 'ReleaseFast'
         env:
           NOX_REQUIRE_PATCHED_QBE: "1"
-        run: |
-          zig build noxc-nox wasm-rt wasm-compiler wasm-rt-fast -Doptimize=${{ matrix.optimize }}
-          NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite compat,targets -j 4
+        run: NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite compat,targets -j 4
 
   # Faz LL.1 (bkz. nox-teknik-spesifikasyon.md §3.71): GERÇEK Windows
   # desteği YOK — `runtime/async_rt/io_reactor.zig` şu an yalnızca macOS
@@ -486,13 +487,11 @@ jobs:
   # native Windows'ta İLKE OLARAK çalışabilir olmalı. Bu iş ana matrisin
   # YANINDA durur ve `zig build test` ile aynı korpusu Windows'ta çalıştırır.
   windows-frontend:
-    name: Windows (tam zig build test korpusu)
+    name: Windows (Nox araç zinciri + duman testleri)
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/setup-zig
 
       # Aşama 7.2a (v2.2.212): Windows'ta varsayılan LLVM yolu artık `zig cc` değil, MinGW hedefli `clang` (LLVM-MinGW, sabitlenmiş sürüm, UCRT).
       - name: LLVM-MinGW kur (varsayılan LLVM yolu)
@@ -515,48 +514,6 @@ jobs:
           foreach ($t in @("clang.exe", "wasm-ld.exe", "ld.lld.exe")) { if (-not (Test-Path "$d\$t")) { throw "$d\$t yok" } }
           & "$d\clang.exe" --print-targets | Select-String "wasm32"
           "NOX_LLVM_BIN=$d" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: zig build noxc (yalnızca derleyici ön-ucu + stdlib)
-        run: zig build noxc
-
-      - name: zig build frontend-test (yalnızca lexer/parser/checker testleri)
-        run: zig build frontend-test
-
-      - name: Duman testi — noxc.exe check
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          Set-Content -Path smoke.nox -Value "print(1)" -NoNewline
-          & ".\zig-out\bin\noxc.exe" check smoke.nox
-          if ($LASTEXITCODE -ne 0) { throw "noxc check basarisiz (exit $LASTEXITCODE)" }
-
-      # Faz LL.2/LL.3 (bkz. nox-teknik-spesifikasyon.md §3.71): `cc`/`gcc`
-      # (MinGW-w64) `windows-latest`te VARSAYILAN olarak `C:\mingw64\bin`
-      # altında PATH'te BULUNDUĞU (GERÇEK bir keşif adımıyla DOĞRULANDI,
-      # commit geçmişine bkz.) — `build.zig`nin `compile_swap_asm` adımı
-      # (QBE'nin AT&T assembly'sini `cc -c` İLE derleyen) BU YÜZDEN
-      # native windows-latest'te ÇALIŞABİLİR. `async-rt-test` adımı, TÜM
-      # `noxrt`in (dolayısıyla HENÜZ Windows'a taşınmamış TÜM stdlib_shims'in)
-      # BEKLENMESİNE GEREK KALMADAN, YALNIZCA fiber/io_reactor/scheduler/
-      # channel katmanının (Windows x64 fiber assembly'si + `WSAPoll`
-      # tabanlı reaktör DAHİL) GERÇEKTEN native Windows'ta ÇALIŞTIĞINI
-      # doğrular (bkz. o build.zig adımının belge notu, "runtime/
-      # stdlib_shims'e hiç bağımlı değil").
-      - name: zig build async-rt-test (yalnızca fiber/io_reactor/scheduler/channel)
-        run: zig build async-rt-test
-
-      # Faz LL.4/LL.5 SONRASI (bkz. nox-teknik-spesifikasyon.md §3.71):
-      # runtime'ın TAMAMI GERÇEK Windows CI'de sıfır
-      # hatayla derleniyor. Faz LL.6: `noxrt.o` bir ARA (GERÇEK bir Zig
-      # derleyici hatası yüzünden — bkz. `build.zig`nin `swap_asm_o_path`
-      # belge notu, "zig build-obj, COFF hedefinde addObjectFile ile
-      # eklenen HAM bir nesne dosyası VARKEN Zig'in KENDİ derlediği TÜM
-      # içeriği SESSİZCE atıyor") yalnızca 515 bayta düşüyordu — `build.
-      # zig`de fiber assembly'si Windows'ta `noxrt.o`nun DIŞINDA AYRI
-      # kurulup nihai `cc` bağlamasına AYRI bir girdi olarak eklenerek
-      # (bkz. `compiler/main.zig`nin `cc_argv`ı) ÇÖZÜLDÜ.
-      - name: zig build (TAM — noxrt.o dahil runtime)
-        run: zig build
 
       # Faz LL.6 (bkz. nox-teknik-spesifikasyon.md §3.71): `qbe`nin Windows
       # İçin ÖNCEDEN derlenmiş bir paketi YOK (macOS'un Homebrew'ü/Linux'un
@@ -607,6 +564,19 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\qbe-1.3\qbe.exe" "$env:RUNNER_TEMP\qbe.exe"
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
 
+      # Aşama 7.5: Zig'siz — Windows çalışma zamanı paketi + yayımlanmış tohum `noxc.exe` ile Nox noxc (zig-out\bin\noxc.exe = Nox sürücüsü).
+      # Zig birim testleri (eski `zig build frontend-test`/`async-rt-test`/`zig build test`) .github/workflows/runtime.yml'de.
+      - name: Nox araç zinciri (Zig'siz)
+        uses: ./.github/actions/setup-nox
+
+      - name: Duman testi — noxc.exe check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-Content -Path smoke.nox -Value "print(1)" -NoNewline
+          & ".\zig-out\bin\noxc.exe" check smoke.nox
+          if ($LASTEXITCODE -ne 0) { throw "noxc check basarisiz (exit $LASTEXITCODE)" }
+
       # Faz LL.6 — GERÇEK bir Nox programının uçtan uca (lex→parse→check→
       # codegen→qbe→cc→çalıştır) Windows'ta ÇALIŞTIĞININ İLK doğrulaması.
       # `subcommand_test.zig`nin AYNI deseni: exit code 0 VE stdout'un
@@ -625,7 +595,7 @@ jobs:
       # v2.0 madde 1: Windows'ta LLVM backend'i (`--backend llvm`) — `.ll` + `zig cc -target x86_64-windows-gnu`
       # (swap_asm + `-lntdll -lws2_32 -lcrypt32` QBE yoluyla aynı). Sınıf/liste/dict/spawn/f-string/istisna içeren
       # bir program KENDİ ürettiği çıktıyla (QBE yolu ile BİREBİR aynı) doğrulanır.
-      - name: Duman testi — noxc.exe run --backend llvm (zig cc ile bağlama)
+      - name: Duman testi — noxc.exe run --backend llvm/qbe
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -870,26 +840,6 @@ jobs:
             Write-Host "'$name' derlemesi basarili."
           }
 
-      # Linux ve macOS ile aynı `zig build test` korpusu. qbe PATH'te,
-      # OpenSSL kurulu. `-Dwin-test-timeout=3600` her testin adını basar ve
-      # 3600 saniyede bitmeyen testi `TIMEOUT: <ad>` ile düşürür. İşin 180
-      # dakikalık sınırı, koşucunun kendisi asılırsa yedektir.
-      # v2.1.36: 300 saniye, "TÜM golden fixture'lar" testi için artık yetmiyordu (v2.1.19, v2.1.23, v2.1.31:
-      # tek test 500+ fixture'ı Windows Debug'ta derleyip çalıştırır; korpus büyüdükçe süre 300 sn'yi aştı).
-      # v2.1.86: 900 sn de aşıldı (v2.1.83/84: korpus yeni fixture'larla ~900 sn sınırına yaklaşmıştı; v2.1.80-82'de başarıyla geçmişti) → 1800.
-      # v2.1.106: v2.1.104'ün koşusunda 1800 sn de aşıldı (SIMD/threads/FFI fixture'ları eklendi; korpus ~% büyüdü) → 3600 (işin 180 dk sınırı hâlâ yedektir);
-      # yorumlayıcı/atomik/Callback fixture'ları Windows'ta atlanır (wasm köprüsü Windows'ta tests/compat altında zaten sınanıyor).
-      # v2.2.45: Windows'ta `install runtime/async_rt/swap_x86_64.o to lib/swap_asm.o` adımı, aynı dosyayı kullanan bir test süreciyle yarışınca `error.Unexpected NTSTATUS=0xc0000123
-      # (FILE_DELETED)` ile düşebiliyor (v2.2.32 ve v2.2.44'te görüldü; testlerin kendisi geçiyor). Bir kez yeniden denenir: geçen testler önbellekten gelir, gerçek bir test hatası
-      # ikinci denemede de kırmızı kalır.
-      - name: zig build test (Debug)
-        run: |
-          zig build test -Dwin-test-timeout=3600 --summary all
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "zig build test ilk denemede başarısız; bir kez yeniden deneniyor (Windows dosya-yarışı dalgalanması olabilir)"
-            zig build test -Dwin-test-timeout=3600 --summary all
-          }
-
   # v2.0.8: hosted riscv64 dumanı. Tam dil korpusu değil. Sınıf/liste/spawn,
   # fibonacci, sözlük yazdırma ve satır taşıma hata sırası qemu-user altında çalışır.
   riscv64-smoke:
@@ -898,7 +848,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
       - name: qbe kur (kaynaktan derle)
         run: |
           cp third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
@@ -916,8 +865,8 @@ jobs:
             apt_retry install -y -qq qemu-user
           fi
           apt_retry install -y -qq lld  # 7.2b: çapraz bağlama `ld.lld` (paketteki tarif)
-      - name: noxc ve riscv64 runtime
-        run: zig build
+      - name: Nox araç zinciri (Zig'siz; riscv64 runtime pakette)
+        uses: ./.github/actions/setup-nox
       - name: class_list_spawn, fibonacci, sozluk ve hata sirasi
         run: |
           set -euo pipefail
@@ -951,11 +900,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
       - name: qbe kur (yamalı, kaynaktan derle, önbellekli)
         uses: ./.github/actions/setup-qbe
-      - name: noxc (ReleaseFast)
-        run: zig build -Doptimize=ReleaseFast
+      - name: Çalışma zamanı (ReleaseFast, Zig'siz)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
       # Aşama 7.3: LLVM yayın yolu tohum olarak önceki yayımlanmış `noxc`yi (scripts/seed.lock, SHA256 sabitli) kullanır; QBE yedek Zig tohumunu
       # ve 6.2 derleme süresi bütçesini (Nox noxc ≤ 2× Zig noxc) denetler.
       - name: Sabit nokta (LLVM, yayımlanmış tohum)
@@ -963,8 +913,8 @@ jobs:
       # Aşama 7.4: golden paketleri (tests/suites/*.suite) Nox koşucusuyla, yayımlanacak derleyiciye (stage3) karşı.
       - name: Nox test paketleri (stage3 noxc)
         run: NOXC=zig-out/bootstrap/llvm/stage3/bin/noxc sh scripts/nox_test.sh -j 8
-      - name: Sabit nokta (QBE, Zig tohumu + bütçe)
-        run: python3 scripts/bootstrap.py --backend qbe --seed zig
+      - name: Sabit nokta (QBE, yayımlanmış tohum)
+        run: python3 scripts/bootstrap.py --backend qbe --seed release
 
   # v2.0.181 (Faz 11.1): Linux'ta ÇAPRAZ derlenen Windows `.exe`lerin gerçekten çalıştığının kanıtı. İş 1 (ubuntu) her programı iki backend ile (`--backend llvm` ve yamalı QBE ile `--backend qbe`)
   # `--target windows-x64` olarak derler ve artefakt yükler; iş 2 (windows-latest) bunları indirip ÇALIŞTIRIR ve çıktıyı `.expected` dosyasıyla karşılaştırır. Windows'taki yerel derleme bunu kanıtlamaz:
@@ -975,7 +925,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
       - name: qbe kur (yamalı, kaynaktan derle, önbellekli)
         uses: ./.github/actions/setup-qbe
       - name: lld kur (7.2b çapraz bağlama; lld-link / ld64.lld)
@@ -983,8 +932,8 @@ jobs:
           apt_retry() { for i in 1 2 3 4; do if sudo apt-get "$@"; then return 0; fi; echo "apt-get $* başarısız (deneme $i), 15 sn sonra yeniden"; sleep 15; done; return 1; }
           apt_retry update -qq
           apt_retry install -y -qq lld
-      - name: noxc ve Windows runtime
-        run: zig build
+      - name: Nox araç zinciri (Zig'siz; Windows/macOS runtime pakette)
+        uses: ./.github/actions/setup-nox
       - name: Programları iki backend ile çapraz derle
         run: |
           set -euo pipefail

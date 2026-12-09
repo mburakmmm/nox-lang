@@ -9,15 +9,15 @@
 #   sig: str = nox.ed25519.sign(seed_hex, mesaj)               # 128 hex karakter; ileti ham baytlar (NUL dahil); geçersizse ""
 #   ok2: bool = nox.ed25519.public_key_valid(pub_hex)          # kanonik, eğri üzerinde bir açık anahtar mı
 
-extern def nox_ed25519_verify_raw(pub_hex: str, msg: str, sig_hex: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_ed25519_verify_raw(pub_hex: str, msg: str, sig_hex: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_ed25519_fingerprint_raw(pub_hex: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_ed25519_public_raw(seed_hex: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_ed25519_sign_raw(seed_hex: str, msg: str) -> str from "zig-out/lib/noxrt.o" with_rt
-extern def nox_ed25519_public_valid_raw(pub_hex: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_ed25519_public_valid_raw(pub_hex: str) -> i32 from "zig-out/lib/noxrt.o"
 
 # `sig_hex`, `pub_hex` açık anahtarıyla `msg` iletisi üzerinde GEÇERLİ bir Ed25519 imzasıysa True. Her bozuk girdi (yanlış uzunluk, hex olmayan, geçersiz nokta) False verir, istisna fırlatmaz.
 def verify(pub_hex: str, msg: str, sig_hex: str) -> bool:
-    return nox_ed25519_verify_raw(pub_hex, msg, sig_hex) != 0
+    return int(nox_ed25519_verify_raw(pub_hex, msg, sig_hex)) != 0
 
 def fingerprint(pub_hex: str) -> str:
     return nox_ed25519_fingerprint_raw(pub_hex)
@@ -32,4 +32,4 @@ def sign(seed_hex: str, msg: str) -> str:
 
 # `pub_hex` (64 hex karakter) geçerli bir Ed25519 açık anahtarıysa (kanonik kodlama, eğri üzerinde nokta) True; aksi halde False.
 def public_key_valid(pub_hex: str) -> bool:
-    return nox_ed25519_public_valid_raw(pub_hex) != 0
+    return int(nox_ed25519_public_valid_raw(pub_hex)) != 0

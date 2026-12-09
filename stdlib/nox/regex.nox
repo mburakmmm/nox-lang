@@ -1,7 +1,7 @@
 # TODO 8.8 — nox.regex: Python `re` alt kümesi (grup, alternation, {m,n}, \d\w\s\b, geri başvuru, ileri bakış).
 # Motor `runtime/stdlib_shims/regex.zig`dedir (açık yığınlı geri-izleme VM'i); bu dosya Python benzeri yüzeyi kurar.
 # Konumlar BAYT indeksidir (`Match.start`/`end`); `Match.text`/`group()` alt dizeleri doğru verir.
-extern def nox_regex_is_match_raw(pattern: str, text: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_regex_is_match_raw(pattern: str, text: str) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_regex_find_raw(pattern: str, text: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_regex_error_raw(pattern: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_regex_group_count_raw(pattern: str) -> int from "zig-out/lib/noxrt.o"
@@ -116,7 +116,7 @@ def is_full_match(pattern: str, text: str, flags: int = 0) -> bool:
 
 # Eski API: geçersiz desende istisna FIRLATMAZ (false/-1).
 def is_match(pattern: str, text: str) -> bool:
-    return nox_regex_is_match_raw(pattern, text) != 0
+    return int(nox_regex_is_match_raw(pattern, text)) != 0
 
 def find(pattern: str, text: str) -> int:
     return nox_regex_find_raw(pattern, text)

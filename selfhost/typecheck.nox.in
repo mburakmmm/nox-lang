@@ -18379,6 +18379,13 @@ def ck_diag_msg(i: int) -> list[int]:
 def ck_unsupported_why() -> str:
     return CG.why
 
+# Aşama 7.6 (`noxlsp`): ölümcül tip hatası anındaki `Checker.current_span` alanı (k: 0..5 = start_byte, end_byte, start_line,
+# start_col, end_line, end_col); konum yoksa 0.
+def ck_result_span(a: Ast, k: int) -> int:
+    if CG.cur_span < 0:
+        return 0
+    return a.n[CG.cur_span + k]
+
 # Metin alma: which 0 = sonuç kodu adı, 1 = sonuç iletisi, 2 = i. tanılamanın kodu, 3 = i. tanılamanın iletisi. Dönüş: bayt sayısı (veri `nox_ck_out_buffer`).
 def nox_ck_text(which: int, i: int) -> int:
     ck: Ck = CG

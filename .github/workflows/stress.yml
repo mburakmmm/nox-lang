@@ -32,6 +32,8 @@ name: Eşzamanlılık stres testi (gecelik)
 # matrisindeki `llvm_golden_test.zig`/`http_serve_multicore_pool_golden_
 # test.zig` AYNI varsayımla, HİÇBİR ek kurulum OLMADAN ZATEN çalışıyor).
 
+# Aşama 7.5: `stress` (worker_pool Zig stres testi) ve `tsan` (TSan'lı runtime derler) çalışma zamanı testidir, Zig'de kalır; Nox ikilisi
+# kullanan diğer işler `.github/actions/setup-nox` ile Zig'siz koşar.
 on:
   schedule:
     - cron: '0 3 * * *'
@@ -82,25 +84,15 @@ jobs:
         include:
           - os: macos-15
             name: macOS (aarch64)
-            zig_arch: aarch64-macos
           - os: ubuntu-latest
             name: Linux (x86-64)
-            zig_arch: x86_64-linux
           - os: ubuntu-24.04-arm
             name: Linux (aarch64)
-            zig_arch: aarch64-linux
     name: HTTP/TLS soak (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-${{ matrix.zig_arch }}-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-${{ matrix.zig_arch }}-0.16.0" >>"$GITHUB_PATH"
 
       - name: qbe kur (macOS)
         if: runner.os == 'macOS'
@@ -115,8 +107,10 @@ jobs:
           sudo cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe
 
       # Aşama 7.4c (v2.2.221): soak Nox koşucusunda (`tests/suites/stress.suite`, Python istemcisi `tests/compat/clients/http_soak.py`).
-      - name: noxc-nox (ReleaseFast)
-        run: zig build noxc-nox -Doptimize=ReleaseFast
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
 
       - name: HTTP/TLS soak (300 saniye)
         run: NOX_SOAK_SECONDS=300 sh scripts/nox_test.sh --suite stress --filter http_soak -j 1
@@ -132,29 +126,21 @@ jobs:
         include:
           - os: macos-15
             name: macOS (aarch64)
-            zig_arch: aarch64-macos
           - os: ubuntu-latest
             name: Linux (x86-64)
-            zig_arch: x86_64-linux
           - os: ubuntu-24.04-arm
             name: Linux (aarch64)
-            zig_arch: aarch64-linux
     name: Eşzamanlılık torture (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-${{ matrix.zig_arch }}-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-${{ matrix.zig_arch }}-0.16.0" >>"$GITHUB_PATH"
-
       # Aşama 7.4c (v2.2.221): torture Nox koşucusunda (`tests/suites/stress.suite`, `tests/compat/clients/concurrency.py`).
-      - name: noxc-nox (ReleaseFast)
-        run: zig build noxc-nox -Doptimize=ReleaseFast
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
 
       - name: Eşzamanlılık torture (8 seed × 15000 görev)
         run: NOX_TORTURE_SEED_COUNT=8 NOX_TORTURE_TASKS=15000 sh scripts/nox_test.sh --suite stress --filter concurrency -j 2
@@ -167,14 +153,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >>"$GITHUB_PATH"
-      - name: zig build (ReleaseFast)
-        run: zig build -Doptimize=ReleaseFast
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
       - name: 3000 eşzamanlı istek
         run: scripts/http_fiber_load.sh 3000 16
 
@@ -185,14 +167,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >>"$GITHUB_PATH"
-      - name: zig build
-        run: zig build
+      - name: Nox araç zinciri (Debug, Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: Debug
       - name: Fuzz (1500 mutasyon)
         run: python3 scripts/http_server_fuzz.py --iterations 1500 --case-timeout 4
       # v2.0.127: HTTP/2 (h2c) çerçeve/HPACK/akış kontrolü ihlalleri, sel ve rapid-reset: sunucu ölmemeli, askıda kalmamalı, yeni bağlantılar sağlıklı kalmalı.
@@ -208,25 +186,18 @@ jobs:
         include:
           - os: macos-15
             name: macOS (aarch64)
-            zig_arch: aarch64-macos
           - os: ubuntu-latest
             name: Linux (x86-64)
-            zig_arch: x86_64-linux
     name: M:N paylaşılan durum stresi (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
-      - name: Zig kur
-        run: |
-          set -euo pipefail
-          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-${{ matrix.zig_arch }}-0.16.0.tar.xz"
-          tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-${{ matrix.zig_arch }}-0.16.0" >>"$GITHUB_PATH"
-
-      - name: zig build (Debug çalışma zamanı, sızıntı denetimi açık)
-        run: zig build
+      - name: Nox araç zinciri (Debug çalışma zamanı, sızıntı denetimi açık; Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: Debug
 
       - name: M:N paylaşılan durum stresi
         run: BACKENDS=llvm scripts/mn_shared_stress.sh 20

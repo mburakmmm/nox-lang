@@ -7216,11 +7216,20 @@ export function w $nox_crypto_constant_time_eq(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_constant_time_eq_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_constant_time_eq_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit1)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_secure_random_hex(l %rt, l %p_n_bytes) {
@@ -7560,11 +7569,20 @@ export function w $nox_crypto_argon2_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_argon2_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_argon2_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit2)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_bcrypt_hash(l %rt, l %p_password) {
@@ -7801,11 +7819,20 @@ export function w $nox_crypto_bcrypt_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_bcrypt_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_bcrypt_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit3)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto_scrypt_hash(l %rt, l %p_password) {
@@ -8042,11 +8069,20 @@ export function w $nox_crypto_scrypt_verify(l %rt, l %p_hash, l %p_password) {
     storel %p_password, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_crypto_scrypt_verify_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_crypto_scrypt_verify_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit4)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_crypto__aead_alg(l %rt, l %p_algorithm) {
@@ -9155,7 +9191,7 @@ export function l $nox_crypto__buf_hex(l %rt, l %p_b) {
     %t65 =w or %t63, %t64
     jnz %t65, @ovf_trap29, @ovf_ok30
 @ovf_trap29
-    call $nox_int_overflow_trap(l %rt, l $fmt_lit1)
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit5)
     ret 0
 @ovf_ok30
     storel %t62, %t4
@@ -9793,7 +9829,7 @@ export function l $nox_crypto__hex_buf(l %rt, l %p_h) {
     %t168 =w or %t166, %t167
     jnz %t168, @ovf_trap89, @ovf_ok90
 @ovf_trap89
-    call $nox_int_overflow_trap(l %rt, l $fmt_lit2)
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit6)
     ret 0
 @ovf_ok90
     %t169 =w copy %t165
@@ -10645,11 +10681,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit7)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -12233,7 +12278,7 @@ export function $show(l %rt, l %p_b64) {
     %t84 =l loadl %t4
     %t85 =l call $nox_str_slice_op(l %rt, l %t84, l 0, w 1, l 16, w 1, l 0, w 0)
     call $nox_print_str(l %t68)
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit8)
     jnz %t70, @print_true46, @print_false47
 @print_true46
     call $printf(l $fmt_bool_true_frag)
@@ -12242,11 +12287,11 @@ export function $show(l %rt, l %p_b64) {
     call $printf(l $fmt_bool_false_frag)
     jmp @print_done48
 @print_done48
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit8)
     call $printf(l $fmt_int_frag, ..., l %t83)
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit8)
     call $nox_print_str(l %t85)
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit9)
     %t86 =w ceql %t85, 0
     jnz %t86, @release_skip50, @release49
 @release49
@@ -12302,7 +12347,7 @@ export function $show(l %rt, l %p_b64) {
     %t102 =w ceql %t101, 0
     jnz %t102, @print_none62, @print_some63
 @print_none62
-    call $printf(l $fmt_lit5)
+    call $printf(l $fmt_lit10)
     call $printf(l $fmt_newline)
     jmp @print_opt_done64
 @print_some63
@@ -13280,7 +13325,7 @@ export function $roundtrip(l %rt, w %p_compress) {
     %t400 =l loadl %t6
     %t401 =l call $nox_str_slice_op(l %rt, l %t400, l 0, w 1, l 16, w 1, l 0, w 0)
     call $nox_print_str(l %t311)
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit11)
     jnz %t393, @print_true209, @print_false210
 @print_true209
     call $printf(l $fmt_bool_true_frag)
@@ -13289,11 +13334,11 @@ export function $roundtrip(l %rt, w %p_compress) {
     call $printf(l $fmt_bool_false_frag)
     jmp @print_done211
 @print_done211
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit11)
     call $printf(l $fmt_int_frag, ..., l %t399)
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit11)
     call $nox_print_str(l %t401)
-    call $printf(l $fmt_lit7)
+    call $printf(l $fmt_lit12)
     %t402 =w ceql %t401, 0
     jnz %t402, @release_skip213, @release212
 @release212
@@ -14476,9 +14521,14 @@ data $str72 = { l 1073741824, l 2305843009213693975, b "list index out of range"
 data $str73 = { l 1073741824, l 2305843009213693974, b "str index out of range", b 0 }
 data $fmt_lit0 = { b "u8", b 0 }
 data $fmt_lit1 = { b "i64", b 0 }
-data $fmt_lit2 = { b "u8", b 0 }
-data $fmt_lit3 = { b " ", b 0 }
-data $fmt_lit4 = { b "\n", b 0 }
-data $fmt_lit5 = { b "None", b 0 }
-data $fmt_lit6 = { b " ", b 0 }
-data $fmt_lit7 = { b "\n", b 0 }
+data $fmt_lit2 = { b "i64", b 0 }
+data $fmt_lit3 = { b "i64", b 0 }
+data $fmt_lit4 = { b "i64", b 0 }
+data $fmt_lit5 = { b "i64", b 0 }
+data $fmt_lit6 = { b "u8", b 0 }
+data $fmt_lit7 = { b "i64", b 0 }
+data $fmt_lit8 = { b " ", b 0 }
+data $fmt_lit9 = { b "\n", b 0 }
+data $fmt_lit10 = { b "None", b 0 }
+data $fmt_lit11 = { b " ", b 0 }
+data $fmt_lit12 = { b "\n", b 0 }

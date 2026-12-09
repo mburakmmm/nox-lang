@@ -9,8 +9,11 @@ git clone https://github.com/mburakmmm/nox-lang
 cd nox-lang
 zig build                  # needs Zig 0.16; builds noxc, noxlsp, the runtime, installs the stdlib into zig-out/
 zig-out/bin/noxc run examples/...      # try it
-zig build test --summary all           # the full suite
+zig build test --summary all           # the remaining Zig tests (runtime)
+sh scripts/nox_test.sh                 # the Nox test suites
 ```
+
+Working only on the compiler (`selfhost/`) or the standard library does not need Zig: `python3 scripts/runtime_artifacts.py setup` downloads the published runtime for your tree, verifies it and builds `zig-out/bin/noxc-nox` with the released seed compiler (see [Testing](testing.md#ci-without-zig)).
 
 Rebuild with `zig build` after editing `stdlib/**` — `zig-out/bin/noxc` uses the installed copy of the standard library. You also need `qbe` (for the QBE back end) and `clang` or `zig` (for LLVM).
 

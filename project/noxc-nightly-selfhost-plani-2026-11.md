@@ -269,12 +269,16 @@ Runtime'ın Nox'a taşınması bu aşamanın önkoşulu DEĞİLDİR (7.7, ayrı 
     Kalan Zig: wasm yorumlayıcı köprüsü testleri + hpack/mysql_proto/wasm_parser fuzz (runtime'a özgü), `tests/unit` + lexer/parser fuzz (Zig'le birlikte silinir).
   - [x] 7.4d (v2.2.221) wasm/kernel/freestanding/target → `targets.suite` (`targets.py`, `freestanding.py`, `wasm.py`); wasm korpusu `scripts/wasm_corpus.py`;
     `codegen_golden_test` silindi (hostLinkArgv birim testi bindgen testine). bindgen golden testi bindgen'le birlikte 7.6'da taşınır.
-- [ ] 7.5 (**karar 2026-12-09:** runtime yapıtları GitHub release varlığı `runtime-<abi_hash>`, manifest+SHA256 ile sabitlenir) CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
+- [x] 7.5 (v2.2.223) (**karar 2026-12-09:** runtime yapıtları GitHub release varlığı `runtime-<abi_hash>`, manifest+SHA256 ile sabitlenir) CI ayrımı: (i) derleyici/stdlib/test işleri Zig kurmaz, sabitlenmiş runtime yapıtlarını indirir; (ii) yalnız `runtime/` değişince çalışan
   "runtime build" işi Zig ile yapıtları üretir ve yayınlar. **Kabul:** yalnız derleyici/stdlib değiştiren bir PR'da hiçbir CI işinde Zig kurulmaz.
-- [ ] 7.6 (**karar 2026-12-09: Nox'a taşınır**, tam geçiş kuralıyla) LSP/bindgen: Nox'a taşınır mı, yoksa ayrı bir araç olarak Zig ile mi kalır (5.4 kararıyla birlikte).
-- [ ] 7.7 (Uzun vade, ayrı onay) Runtime'ın Nox'a taşınması (native-runtime readiness R4+) — tamamlanınca Zig "runtime build" işinden de düşer.
+  **Yapıldı:** `scripts/runtime_artifacts.py` (key/pack/fetch/setup; içerik anahtarı = Zig sürümü + mod + CPU tabanı + runtime girdilerinin git blob'ları),
+  `.github/actions/setup-nox` (paket yoksa Zig'e düşer), `.github/workflows/runtime.yml` (yol filtreli: Zig birim testleri + paket yayını, ön yüz paritesi);
+  ci/fast-ci/stress(Nox işleri)/external-fixtures Zig kurmaz, mobile.yml PR'da yol filtreli. Ayrıntı: spec §3.647, docs/internals/testing.md "CI without Zig".
+- [x] 7.6 (v2.2.223) (**karar 2026-12-09: Nox'a taşınır**, tam geçiş kuralıyla) LSP/bindgen: `selfhost/noxlsp.nox.in` (Zig lsp_main+lsp_nav tamamı; `scripts/lsp_diff.py` 51 oturum/10 866 ileti 0 fark,
+  mutantlar yakalandı, ~12× hızlı, RSS düz) ve `selfhost/bindgen.nox` (`scripts/bindgen_diff.py` 102/102); bindgen golden testi compat paketine taşındı, Zig testi silindi.
+- [~] 7.7 **İPTAL (kullanıcı kararı 2026-12-09, uzun süre için):** runtime'ın Nox'a taşınması (native-runtime readiness R4+) yapılmayacak. Runtime Zig'de kalır; Zig yalnız 7.5'in "runtime build" işinde (ve runtime'a özgü testlerde) kullanılır.
 
-**Sıra:** 7.0 → 7.1 + 7.2 (Aşama 6'dan bağımsız, hemen başlayabilir) → Aşama 6 sabit nokta → 7.3 → 7.4 + 7.5 → 7.6 → 7.7.
+**Sıra:** 7.0 → 7.1 + 7.2 (Aşama 6'dan bağımsız, hemen başlayabilir) → Aşama 6 sabit nokta → 7.3 → 7.4 + 7.5 → 7.6 (7.7 iptal).
 
 ## 9.6 Aşama 8 — Gömülü araç zinciri (selfhost sonrası)
 

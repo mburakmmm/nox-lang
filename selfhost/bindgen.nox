@@ -1,0 +1,3158 @@
+# noxc-nox (Aşama 7.6): `noxc bindgen` — `compiler/bindgen.zig`nin birebir Nox karşılığı. C başlığından Nox binding'i üretir.
+#
+# Boru hattı: `cc -E` ile ön işlenmiş metin (+ `cc -E -dM` ile makro tanımları) -> `lex` -> tolerant bir C BİLDİRİM ayrıştırıcısı -> üretici
+# (Nox `extern def`/sabit çıktısı + gerektiğinde C kabuğu). Ayrıştırıcı tolerandır: sistem başlıklarındaki anlamadığı bildirimi sessizce atlar (yalnızca hedef
+# başlıktaki bir bildirim ayrıştırılamazsa uyarı üretir); işlev GÖVDELERİ ve ilklendiriciler dengeli parantezle atlanır.
+#
+# Veri modeli: C tipleri değiştirilemez kayıtlar olarak `P.tys` tablosunda tutulur ve tamsayı indeksle anılır (Zig `*const CType`). Sabit ifadeler `int` (i64) ile
+# hesaplanır; Zig i128 kullanır, ama i64 dışına taşan bir ara/sonuç değeri burada "hesaplanamaz" sayılır (Zig'de de i64 dışı makrolar atlanır; i64 dışı bir
+# `enum`/`static const` değeri Nox'ta zaten geçerli bir tamsayı değişmezi DEĞİLDİR).
+import nox.os
+import nox.fs
+import nox.json
+import nox.strings
+from nox.fs import FsError
+from nox.json import JsonValue, JsonError
+from nox.process import Command, Output, ProcessError
+
+from loader import nox_str_from_addr
+from formatter import nox_u8list_extend_from_str, nox_u8list_to_str
+
+I64_MAX: int = 9223372036854775807
+I64_MIN: int = -9223372036854775807 - 1
+
+# Belirteç türleri (Zig `TokKind`).
+TK_IDENT: int = 0
+TK_NUMBER: int = 1
+TK_STRING: int = 2
+TK_CHAR: int = 3
+TK_PUNCT: int = 4
+TK_EOF: int = 5
+
+# C tip türleri (Zig `CType` etiketleri).
+T_VOID: int = 0
+T_BOOL: int = 1
+T_INT: int = 2
+T_F32: int = 3
+T_F64: int = 4
+T_PTR: int = 5
+T_ARRAY: int = 6
+T_FUNC: int = 7
+T_RECORD: int = 8
+T_ENUM: int = 9
+T_NAMED: int = 10
+T_UNSUP: int = 11
+T_LDOUBLE: int = 12
+T_WIDE: int = 13
+
+# `Wide` (bits alanında): 0 cfloat, 1 cdouble, 2 i128, 3 u128.
+WIDE_DISPLAY: list[str] = ["cfloat", "cdouble", "i128", "u128"]
+WIDE_CTEXT: list[str] = ["float _Complex", "double _Complex", "__int128", "unsigned __int128"]
+
+PUNCT3: list[str] = ["...", "<<=", ">>="]
+PUNCT2: list[str] = ["->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "##"]
+
+NOX_RESERVED: list[str] = [
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from",
+    "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+    "None", "True", "False", "lowlevel", "extern", "defer", "spawn", "match", "case", "enum", "print", "len", "str", "int", "float", "bool",
+    "list", "dict", "ptr", "range", "abs", "min", "max", "round", "sum", "input", "type", "self", "super", "sizeof", "alignof", "offsetof",
+    "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "usize", "isize", "detach", "adopt", "main",
+]
+
+QUALIFIERS: list[str] = ["const", "volatile", "restrict", "__restrict", "__restrict__", "_Atomic", "__const", "__volatile__", "__const__"]
+ATTR_WORDS: list[str] = ["__attribute__", "__attribute", "__asm__", "__asm", "asm", "__declspec", "_Alignas", "__alignas"]
+MARKER_WORDS: list[str] = ["__extension__", "_Noreturn", "__noreturn__", "_Nonnull", "_Nullable", "_Null_unspecified", "__unaligned", "__cdecl", "__stdcall", "__fastcall", "_Thread_local", "__thread"]
+CAST_KWS: list[str] = ["int", "unsigned", "signed", "long", "short", "char", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t", "size_t", "_Bool"]
+
+BUILTIN_NAMES: list[str] = ["int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t", "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t", "off_t", "time_t"]
+BUILTIN_BITS: list[int] = [8, 8, 16, 16, 32, 32, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64]
+BUILTIN_SIGNED: list[bool] = [True, False, True, False, True, False, True, False, False, True, True, True, False, True, False, True, True]
+BUILTIN_SIZE: list[bool] = [False, False, False, False, False, False, False, False, True, True, True, True, True, False, False, False, False]
+
+USAGE: str = "usage: noxc bindgen <header.h> --lib <library> [options]\n\n  --lib <name|path>     where the C symbols live: a system library name (\"m\") or an object/archive path (\"build/libfoo.a\")  [required]\n  -o <file.nox>         output file (default: <header>.nox in the current directory)\n  --prefix <p[,p2]>     only emit functions/constants whose name starts with <p> (case-insensitive, comma-separated; REQUIRED to emit #define constants)\n  -I <dir>, -D <n[=v]>  forwarded to the C preprocessor / shim compiler\n  --shim <file.c>       generated C shim for static inline functions and `float` (default: <out>_shim.c)\n  --shim-lib <file.o>   object name written into the generated `from` clauses (default: <out>_shim.o)\n  --no-compile          do not compile the shim (you compile it yourself: cc -c <shim.c> -I<header dir>)\n  --no-classes          do not generate the high-level classes (only the raw functions)\n  --cc <compiler>       C compiler (default: cc)\n"
+
+
+# ------------------------------------------------------------------------------------------------ yapılandırma
+
+
+class VariadicShim:
+    function: str
+    name: str
+    args: list[str]
+
+    def __init__(self, function: str, name: str, args: list[str]) -> None:
+        self.function = function
+        self.name = name
+        self.args = args
+
+
+class ClassFree:
+    record: str
+    free: str
+
+    def __init__(self, record: str, free: str) -> None:
+        self.record = record
+        self.free = free
+
+
+class Config:
+    variadic: list[VariadicShim]
+    long_double_as_f64: bool
+    event_callbacks: list[str]
+    unchecked_accessors: bool
+    classes: list[ClassFree]
+    owned_returns: list[str]
+
+    def __init__(self) -> None:
+        self.variadic = []
+        self.long_double_as_f64 = False
+        self.event_callbacks = []
+        self.unchecked_accessors = False
+        self.classes = []
+        self.owned_returns = []
+
+
+class Options:
+    header: str
+    lib: str
+    shim_lib: str
+    include_name: str
+    prefix: str
+    classes: bool
+    config: Config
+
+    def __init__(self, header: str, lib: str, shim_lib: str, include_name: str) -> None:
+        self.header = header
+        self.lib = lib
+        self.shim_lib = shim_lib
+        self.include_name = include_name
+        self.prefix = ""
+        self.classes = True
+        self.config = Config()
+
+
+class ConfigError(Exception):
+    pass
+
+
+# Zig `std.json.Scanner` sözdizimi denetimi: geçerliyse "", girdi değer ortasında biterse `UnexpectedEndOfInput`, aksi `SyntaxError`.
+class Js:
+    s: str
+    n: int
+    i: int
+    err: str
+    # Yinelenen nesne anahtarı da denetlenir mi (`std.json.Value` ayrıştırması; `noxlsp`). Bindgen'in tipli yapılandırması kendi sırasıyla denetler.
+    dups: bool
+
+    def __init__(self, s: str) -> None:
+        self.s = s
+        self.n = len(s.encode())
+        self.i = 0
+        self.err = ""
+        self.dups = False
+
+
+def js_c(j: Js) -> int:
+    return nox.strings.byte_at(j.s, j.i)
+
+
+def js_c_at(j: Js, i: int) -> int:
+    return nox.strings.byte_at(j.s, i)
+
+
+def js_ws(j: Js) -> None:
+    while j.i < j.n:
+        c: int = js_c(j)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            j.i = j.i + 1
+        else:
+            return
+
+
+def js_fail(j: Js, eof: bool) -> bool:
+    if j.err == "":
+        j.err = "UnexpectedEndOfInput" if eof else "SyntaxError"
+    return False
+
+
+def js_lit(j: Js, word: str) -> bool:
+    for k in range(len(word)):
+        if j.i >= j.n:
+            return js_fail(j, True)
+        if js_c(j) != nox.strings.byte_at(word, k):
+            return js_fail(j, False)
+        j.i = j.i + 1
+    return True
+
+
+def js_digits(j: Js) -> bool:
+    if j.i >= j.n:
+        return js_fail(j, True)
+    if not is_digit(js_c(j)):
+        return js_fail(j, False)
+    while j.i < j.n and is_digit(js_c(j)):
+        j.i = j.i + 1
+    return True
+
+
+def js_number(j: Js) -> bool:
+    if js_c(j) == 45:
+        j.i = j.i + 1
+    if j.i >= j.n:
+        return js_fail(j, True)
+    if js_c(j) == 48:
+        j.i = j.i + 1
+    elif not js_digits(j):
+        return False
+    if j.i < j.n and js_c(j) == 46:
+        j.i = j.i + 1
+        if not js_digits(j):
+            return False
+    if j.i < j.n and (js_c(j) == 101 or js_c(j) == 69):
+        j.i = j.i + 1
+        if j.i < j.n and (js_c(j) == 43 or js_c(j) == 45):
+            j.i = j.i + 1
+        if not js_digits(j):
+            return False
+    return True
+
+
+def js_string(j: Js) -> bool:
+    j.i = j.i + 1
+    while True:
+        if j.i >= j.n:
+            return js_fail(j, True)
+        c: int = js_c(j)
+        if c == 34:
+            j.i = j.i + 1
+            return True
+        if c < 32:
+            return js_fail(j, False)
+        if c == 92:
+            j.i = j.i + 1
+            if j.i >= j.n:
+                return js_fail(j, True)
+            e: int = js_c(j)
+            if e == 117:
+                for k in range(4):
+                    j.i = j.i + 1
+                    if j.i >= j.n:
+                        return js_fail(j, True)
+                    h: int = js_c(j)
+                    if not (is_digit(h) or (h >= 97 and h <= 102) or (h >= 65 and h <= 70)):
+                        return js_fail(j, False)
+            elif not (e == 34 or e == 92 or e == 47 or e == 98 or e == 102 or e == 110 or e == 114 or e == 116):
+                return js_fail(j, False)
+        j.i = j.i + 1
+    return True
+
+
+def js_value(j: Js) -> bool:
+    js_ws(j)
+    if j.i >= j.n:
+        return js_fail(j, True)
+    c: int = js_c(j)
+    if c == 123 or c == 91:
+        close: int = 125 if c == 123 else 93
+        j.i = j.i + 1
+        js_ws(j)
+        if j.i >= j.n:
+            return js_fail(j, True)
+        if js_c(j) == close:
+            j.i = j.i + 1
+            return True
+        keys: dict[str, bool] = {}
+        while True:
+            key: str = ""
+            if c == 123:
+                js_ws(j)
+                if j.i >= j.n:
+                    return js_fail(j, True)
+                if js_c(j) != 34:
+                    return js_fail(j, False)
+                k0: int = j.i
+                if not js_string(j):
+                    return False
+                kb: list[u8] = []
+                for q in range(k0 + 1, j.i - 1):
+                    kb.append(u8(js_c_at(j, q)))
+                key = nox_u8list_to_str(kb)
+                js_ws(j)
+                if j.i >= j.n:
+                    return js_fail(j, True)
+                if js_c(j) != 58:
+                    return js_fail(j, False)
+                j.i = j.i + 1
+            if not js_value(j):
+                return False
+            # Zig `Value.jsonParse`: yinelenen anahtar, değeri tamamlandığı anda `DuplicateField` (ham anahtar metni karşılaştırılır).
+            if c == 123 and j.dups:
+                if key in keys:
+                    if j.err == "":
+                        j.err = "DuplicateField"
+                    return False
+                keys[key] = True
+            js_ws(j)
+            if j.i >= j.n:
+                return js_fail(j, True)
+            d: int = js_c(j)
+            j.i = j.i + 1
+            if d == close:
+                return True
+            if d != 44:
+                return js_fail(j, False)
+    if c == 34:
+        return js_string(j)
+    if c == 116:
+        return js_lit(j, "true")
+    if c == 102:
+        return js_lit(j, "false")
+    if c == 110:
+        return js_lit(j, "null")
+    if c == 45 or is_digit(c):
+        return js_number(j)
+    return js_fail(j, False)
+
+
+def json_syntax_error(text: str) -> str:
+    return json_scan_error(text, False)
+
+
+# `std.json.parseFromSlice(std.json.Value, ...)` hata adı: "" (geçerli), `UnexpectedEndOfInput`, `SyntaxError` ya da (`dups`) `DuplicateField`.
+def json_scan_error(text: str, dups: bool) -> str:
+    j: Js = Js(text)
+    j.dups = dups
+    if not js_value(j):
+        return j.err
+    js_ws(j)
+    if j.i < j.n:
+        return "SyntaxError"
+    return ""
+
+
+def json_str_list(v: JsonValue) -> list[str]:
+    out: list[str] = []
+    if not nox.json.is_array(v):
+        raise ConfigError("UnexpectedToken")
+    for i in range(nox.json.array_len(v)):
+        e: JsonValue = nox.json.array_get(v, i)
+        if not nox.json.is_string(e):
+            raise ConfigError("UnexpectedToken")
+        out.append(nox.json.as_string(e))
+    return out
+
+
+def json_str(v: JsonValue) -> str:
+    if not nox.json.is_string(v):
+        raise ConfigError("UnexpectedToken")
+    return nox.json.as_string(v)
+
+
+def parse_variadic(v: JsonValue) -> VariadicShim:
+    if not nox.json.is_object(v):
+        raise ConfigError("UnexpectedToken")
+    seen: dict[str, bool] = {}
+    vs: VariadicShim = VariadicShim("", "", [])
+    for i in range(nox.json.object_len(v)):
+        key: str = nox.json.object_key(v, i)
+        val: JsonValue = nox.json.object_value(v, i)
+        if key == "function" or key == "name" or key == "args":
+            if key in seen:
+                raise ConfigError("DuplicateField")
+            seen[key] = True
+        if key == "function":
+            vs.function = json_str(val)
+        elif key == "name":
+            vs.name = json_str(val)
+        elif key == "args":
+            vs.args = json_str_list(val)
+    if not ("function" in seen) or not ("name" in seen) or not ("args" in seen):
+        raise ConfigError("MissingField")
+    return vs
+
+
+def parse_class_free(v: JsonValue) -> ClassFree:
+    if not nox.json.is_object(v):
+        raise ConfigError("UnexpectedToken")
+    seen: dict[str, bool] = {}
+    cf: ClassFree = ClassFree("", "")
+    for i in range(nox.json.object_len(v)):
+        key: str = nox.json.object_key(v, i)
+        val: JsonValue = nox.json.object_value(v, i)
+        if key == "record" or key == "free":
+            if key in seen:
+                raise ConfigError("DuplicateField")
+            seen[key] = True
+        if key == "record":
+            cf.record = json_str(val)
+        elif key == "free":
+            cf.free = json_str(val)
+    if not ("record" in seen) or not ("free" in seen):
+        raise ConfigError("MissingField")
+    return cf
+
+
+CONFIG_KEYS: list[str] = ["variadic", "long_double", "event_callbacks", "unchecked_accessors", "classes", "owned_returns"]
+
+
+# `bindgen.json` metnini ayrıştırır (Zig `parseConfig`: `std.json.parseFromSliceLeaky`, bilinmeyen alanlar yok sayılır; alanlar belge sırasıyla
+# denetlenir, yinelenen alan `DuplicateField`, eksik zorunlu alan `MissingField`, yanlış tip — `null` dahil — `UnexpectedToken`).
+def parse_config(text: str) -> Config:
+    se: str = json_syntax_error(text)
+    if se != "":
+        raise ConfigError(se)
+    cfg: Config = Config()
+    root: JsonValue = nox.json.parse("null")
+    try:
+        root = nox.json.parse(text)
+    except JsonError as e:
+        # Sözdizimi geçerliyken `nox.json` yalnız yinelenen nesne anahtarını reddeder (Zig `std.json`: `DuplicateField`).
+        raise ConfigError("DuplicateField")
+    if not nox.json.is_object(root):
+        raise ConfigError("UnexpectedToken")
+    seen: dict[str, bool] = {}
+    for i in range(nox.json.object_len(root)):
+        key: str = nox.json.object_key(root, i)
+        val: JsonValue = nox.json.object_value(root, i)
+        if key in CONFIG_KEYS:
+            if key in seen:
+                raise ConfigError("DuplicateField")
+            seen[key] = True
+        if key == "variadic":
+            if not nox.json.is_array(val):
+                raise ConfigError("UnexpectedToken")
+            vl: list[VariadicShim] = []
+            for k in range(nox.json.array_len(val)):
+                vl.append(parse_variadic(nox.json.array_get(val, k)))
+            cfg.variadic = vl
+        elif key == "long_double":
+            cfg.long_double_as_f64 = json_str(val) == "f64"
+        elif key == "event_callbacks":
+            cfg.event_callbacks = json_str_list(val)
+        elif key == "unchecked_accessors":
+            if not nox.json.is_bool(val):
+                raise ConfigError("UnexpectedToken")
+            cfg.unchecked_accessors = nox.json.as_bool(val)
+        elif key == "classes":
+            if not nox.json.is_array(val):
+                raise ConfigError("UnexpectedToken")
+            cl: list[ClassFree] = []
+            for k2 in range(nox.json.array_len(val)):
+                cl.append(parse_class_free(nox.json.array_get(val, k2)))
+            cfg.classes = cl
+        elif key == "owned_returns":
+            cfg.owned_returns = json_str_list(val)
+    return cfg
+
+
+# ------------------------------------------------------------------------------------------------ sözcük çözümleyici
+
+
+class Toks:
+    k: list[int]
+    t: list[str]
+    tin: list[bool]
+    ln: list[int]
+
+    def __init__(self) -> None:
+        self.k = []
+        self.t = []
+        self.tin = []
+        self.ln = []
+
+
+def at(base: int, i: int) -> int:
+    c: int = 0
+    lowlevel:
+        c = int(ptr_read(ptr_offset(ptr[u8](base), i)))
+    return c
+
+
+def buf_addr(bs: list[u8]) -> int:
+    q: int = 0
+    if len(bs) == 0:
+        return 0
+    lowlevel:
+        q = ptr_to_int(ptr_of(bs))
+    return q
+
+
+def is_alpha(c: int) -> bool:
+    return (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
+
+
+def is_digit(c: int) -> bool:
+    return c >= 48 and c <= 57
+
+
+def is_ident_start(c: int) -> bool:
+    return is_alpha(c) or c == 95 or c == 36
+
+
+def is_ident_char(c: int) -> bool:
+    return is_alpha(c) or is_digit(c) or c == 95 or c == 36
+
+
+def base_name(path: str) -> str:
+    i: int = len(path)
+    while i > 0:
+        ch: str = path[i - 1]
+        if ch == "/" or ch == "\\":
+            return path[i:len(path)]
+        i = i - 1
+    return path
+
+
+def push_tok(tk: Toks, kind: int, text: str, in_target: bool, line: int) -> None:
+    tk.k.append(kind)
+    tk.t.append(text)
+    tk.tin.append(in_target)
+    tk.ln.append(line)
+
+
+def starts_at(base: int, n: int, i: int, p: str) -> bool:
+    m: int = len(p)
+    if i + m > n:
+        return False
+    for j in range(m):
+        if at(base, i + j) != nox.strings.byte_at(p, j):
+            return False
+    return True
+
+
+# `# 12 "dosya" bayraklar` satırından dosya adı (yoksa "").
+def linemarker_file(line: str) -> tuple[bool, str]:
+    q1: int = line.find("\"")
+    if q1 < 0:
+        return (False, "")
+    rest: str = line[q1 + 1:len(line)]
+    q2: int = rest.find("\"")
+    if q2 < 0:
+        return (False, "")
+    return (True, rest[0:q2])
+
+
+def lex(text: str, target_base: str, all_in_target: bool) -> Toks:
+    bs: list[u8] = []
+    nox_u8list_extend_from_str(bs, text)
+    base: int = buf_addr(bs)
+    n: int = len(bs)
+    tk: Toks = Toks()
+    i: int = 0
+    line_no: int = 1
+    in_target: bool = all_in_target
+    at_line_start: bool = True
+    while i < n:
+        c: int = at(base, i)
+        if c == 10:
+            line_no = line_no + 1
+            at_line_start = True
+            i = i + 1
+            continue
+        if c == 32 or c == 9 or c == 13 or c == 12:
+            i = i + 1
+            continue
+        if c == 35 and at_line_start:
+            e: int = i
+            while e < n and at(base, e) != 10:
+                e = e + 1
+            if not all_in_target:
+                lm: tuple[bool, str] = linemarker_file(nox_str_from_addr(base + i, e - i))
+                if lm[0]:
+                    in_target = base_name(lm[1]) == target_base
+            i = e
+            continue
+        at_line_start = False
+        if c == 47 and i + 1 < n and at(base, i + 1) == 47:
+            while i < n and at(base, i) != 10:
+                i = i + 1
+            continue
+        if c == 47 and i + 1 < n and at(base, i + 1) == 42:
+            i = i + 2
+            while i + 1 < n and not (at(base, i) == 42 and at(base, i + 1) == 47):
+                if at(base, i) == 10:
+                    line_no = line_no + 1
+                i = i + 1
+            i = i + 2
+            continue
+        if is_ident_start(c):
+            e2: int = i + 1
+            while e2 < n and is_ident_char(at(base, e2)):
+                e2 = e2 + 1
+            # dize/karakter önekleri: L"..", u8"..", u".."
+            if e2 < n and (at(base, e2) == 34 or at(base, e2) == 39):
+                pre: str = nox_str_from_addr(base + i, e2 - i)
+                if pre == "L" or pre == "u8" or pre == "u" or pre == "U":
+                    i = e2
+                    continue
+            push_tok(tk, TK_IDENT, nox_str_from_addr(base + i, e2 - i), in_target, line_no)
+            i = e2
+            continue
+        if is_digit(c) or (c == 46 and i + 1 < n and is_digit(at(base, i + 1))):
+            e3: int = i + 1
+            while e3 < n:
+                d: int = at(base, e3)
+                if is_ident_char(d) or d == 46:
+                    e3 = e3 + 1
+                    continue
+                if d == 43 or d == 45:
+                    pd: int = at(base, e3 - 1)
+                    if pd == 101 or pd == 69 or pd == 112 or pd == 80:
+                        e3 = e3 + 1
+                        continue
+                break
+            push_tok(tk, TK_NUMBER, nox_str_from_addr(base + i, e3 - i), in_target, line_no)
+            i = e3
+            continue
+        if c == 34 or c == 39:
+            e4: int = i + 1
+            while e4 < n and at(base, e4) != c:
+                if at(base, e4) == 92:
+                    e4 = e4 + 1
+                e4 = e4 + 1
+            e4 = e4 + 1
+            if e4 > n:
+                e4 = n
+            push_tok(tk, TK_STRING if c == 34 else TK_CHAR, nox_str_from_addr(base + i, e4 - i), in_target, line_no)
+            i = e4
+            continue
+        ln: int = 1
+        for p3 in PUNCT3:
+            if ln == 1 and starts_at(base, n, i, p3):
+                ln = 3
+        if ln == 1:
+            for p2 in PUNCT2:
+                if ln == 1 and starts_at(base, n, i, p2):
+                    ln = 2
+        push_tok(tk, TK_PUNCT, nox_str_from_addr(base + i, ln), in_target, line_no)
+        i = i + ln
+    push_tok(tk, TK_EOF, "", in_target, line_no)
+    return tk
+
+
+# ------------------------------------------------------------------------------------------------ C tür modeli
+
+
+class Ty:
+    k: int
+    bits: int
+    signed: bool
+    is_size: bool
+    is_char: bool
+    to: int
+    cp: bool
+    alen: int
+    sig: int
+    name: str
+
+    def __init__(self, k: int) -> None:
+        self.k = k
+        self.bits = 0
+        self.signed = False
+        self.is_size = False
+        self.is_char = False
+        self.to = -1
+        self.cp = False
+        self.alen = -1
+        self.sig = -1
+        self.name = ""
+
+
+class Param:
+    name: str
+    ty: int
+
+    def __init__(self, name: str, ty: int) -> None:
+        self.name = name
+        self.ty = ty
+
+
+class FuncSig:
+    ret: int
+    params: list[Param]
+    variadic: bool
+
+    def __init__(self, ret: int, params: list[Param], variadic: bool) -> None:
+        self.ret = ret
+        self.params = params
+        self.variadic = variadic
+
+
+class FuncDecl:
+    name: str
+    sig: int
+    is_inline: bool
+    line: int
+
+    def __init__(self, name: str, sig: int, is_inline: bool, line: int) -> None:
+        self.name = name
+        self.sig = sig
+        self.is_inline = is_inline
+        self.line = line
+
+
+class Field:
+    name: str
+    ty: int
+    bitfield: bool
+    is_const: bool
+
+    def __init__(self, name: str, ty: int, bitfield: bool, is_const: bool) -> None:
+        self.name = name
+        self.ty = ty
+        self.bitfield = bitfield
+        self.is_const = is_const
+
+
+class Record:
+    tag: str
+    is_union: bool
+    fields: list[Field]
+    complete: bool
+    fields_ok: bool
+    in_target: bool
+
+    def __init__(self, tag: str, is_union: bool) -> None:
+        self.tag = tag
+        self.is_union = is_union
+        self.fields = []
+        self.complete = False
+        self.fields_ok = False
+        self.in_target = False
+
+
+class GlobalDecl:
+    name: str
+    ty: int
+    is_const: bool
+    line: int
+
+    def __init__(self, name: str, ty: int, is_const: bool, line: int) -> None:
+        self.name = name
+        self.ty = ty
+        self.is_const = is_const
+        self.line = line
+
+
+class ConstDecl:
+    name: str
+    ty_text: str
+    value: int
+
+    def __init__(self, name: str, ty_text: str, value: int) -> None:
+        self.name = name
+        self.ty_text = ty_text
+        self.value = value
+
+
+class Specs:
+    is_typedef: bool
+    is_static: bool
+    is_inline: bool
+    is_extern: bool
+    is_const: bool
+    base: int
+
+    def __init__(self) -> None:
+        self.is_typedef = False
+        self.is_static = False
+        self.is_inline = False
+        self.is_extern = False
+        self.is_const = False
+        self.base = -1
+
+
+class Declared:
+    name: str
+    ty: int
+
+    def __init__(self, name: str, ty: int) -> None:
+        self.name = name
+        self.ty = ty
+
+
+class P:
+    tk: Toks
+    pos: int
+    tys: list[Ty]
+    sigs: list[FuncSig]
+    typedefs: dict[str, int]
+    enum_consts: dict[str, int]
+    funcs: list[FuncDecl]
+    consts: list[ConstDecl]
+    recs: list[Record]
+    rec_idx: dict[str, int]
+    record_alias: dict[str, str]
+    globals: list[GlobalDecl]
+    long_bits: int
+    char_signed: bool
+    warnings: list[str]
+    anon_counter: int
+    builtin_cache: dict[str, int]
+    unsup_cache: dict[str, int]
+    t_void: int
+    t_i32: int
+
+    def __init__(self, tk: Toks) -> None:
+        self.tk = tk
+        self.pos = 0
+        self.tys = []
+        self.sigs = []
+        self.typedefs = {}
+        self.enum_consts = {}
+        self.funcs = []
+        self.consts = []
+        self.recs = []
+        self.rec_idx = {}
+        self.record_alias = {}
+        self.globals = []
+        self.long_bits = 64
+        self.char_signed = True
+        self.warnings = []
+        self.anon_counter = 0
+        self.builtin_cache = {}
+        self.unsup_cache = {}
+        self.t_void = -1
+        self.t_i32 = -1
+
+
+def new_ty(p: P, t: Ty) -> int:
+    p.tys.append(t)
+    return len(p.tys) - 1
+
+
+def mk(p: P, k: int) -> int:
+    return new_ty(p, Ty(k))
+
+
+def mk_int(p: P, bits: int, signed: bool, is_size: bool, is_char: bool) -> int:
+    t: Ty = Ty(T_INT)
+    t.bits = bits
+    t.signed = signed
+    t.is_size = is_size
+    t.is_char = is_char
+    return new_ty(p, t)
+
+
+def mk_named(p: P, k: int, name: str) -> int:
+    t: Ty = Ty(k)
+    t.name = name
+    return new_ty(p, t)
+
+
+def mk_ptr(p: P, to: int, cp: bool) -> int:
+    t: Ty = Ty(T_PTR)
+    t.to = to
+    t.cp = cp
+    return new_ty(p, t)
+
+
+def mk_wide(p: P, w: int) -> int:
+    t: Ty = Ty(T_WIDE)
+    t.bits = w
+    return new_ty(p, t)
+
+
+def void_ty(p: P) -> int:
+    if p.t_void < 0:
+        p.t_void = mk(p, T_VOID)
+    return p.t_void
+
+
+def i32_ty(p: P) -> int:
+    if p.t_i32 < 0:
+        p.t_i32 = mk_int(p, 32, True, False, False)
+    return p.t_i32
+
+
+def cur_k(p: P) -> int:
+    return p.tk.k[p.pos]
+
+
+def cur_t(p: P) -> str:
+    return p.tk.t[p.pos]
+
+
+def peek_at(p: P, n: int) -> int:
+    idx: int = p.pos + n
+    last: int = len(p.tk.k) - 1
+    if idx > last:
+        idx = last
+    return idx
+
+
+def at_eof(p: P) -> bool:
+    return p.tk.k[p.pos] == TK_EOF
+
+
+def is_p(p: P, s: str) -> bool:
+    return p.tk.k[p.pos] == TK_PUNCT and p.tk.t[p.pos] == s
+
+
+def is_id(p: P, s: str) -> bool:
+    return p.tk.k[p.pos] == TK_IDENT and p.tk.t[p.pos] == s
+
+
+def accept_p(p: P, s: str) -> bool:
+    if is_p(p, s):
+        p.pos = p.pos + 1
+        return True
+    return False
+
+
+def warn(p: P, msg: str) -> None:
+    p.warnings.append(msg)
+
+
+# Eşleşen kapanış parantezine kadar atlar (`pos` açılış belirtecinde başlar, kapanışın ARDINDA biter).
+def skip_balanced(p: P) -> None:
+    op: str = cur_t(p)
+    cl: str = "}"
+    if op == "(":
+        cl = ")"
+    elif op == "[":
+        cl = "]"
+    depth: int = 0
+    while not at_eof(p):
+        if cur_k(p) == TK_PUNCT:
+            t: str = cur_t(p)
+            if t == op:
+                depth = depth + 1
+            if t == cl:
+                depth = depth - 1
+                p.pos = p.pos + 1
+                if depth == 0:
+                    return
+                continue
+        p.pos = p.pos + 1
+
+
+def skip_attrs(p: P) -> None:
+    while cur_k(p) == TK_IDENT:
+        t: str = cur_t(p)
+        if t in ATTR_WORDS:
+            p.pos = p.pos + 1
+            if is_p(p, "("):
+                skip_balanced(p)
+        elif t in MARKER_WORDS:
+            p.pos = p.pos + 1
+        else:
+            break
+
+
+def is_qualifier(t: str) -> bool:
+    return t in QUALIFIERS
+
+
+# Bir tanımlayıcıdan hemen sonra bildirici işareti (`;`, `,`, `(`, `[`, `=`, `)`, `:`) geliyorsa o tanımlayıcı tip adı DEĞİL, bildirici adıdır.
+def is_declarator_following(p: P) -> bool:
+    j: int = peek_at(p, 1)
+    if p.tk.k[j] != TK_PUNCT:
+        return False
+    t: str = p.tk.t[j]
+    return t == ";" or t == "," or t == "[" or t == "=" or t == ")" or t == ":"
+
+
+def parse_specs(p: P) -> Specs:
+    sp: Specs = Specs()
+    n_long: int = 0
+    n_short: bool = False
+    is_signed: bool = False
+    is_unsigned: bool = False
+    kw_int: bool = False
+    kw_char: bool = False
+    kw_float: bool = False
+    kw_double: bool = False
+    kw_bool: bool = False
+    kw_void: bool = False
+    kw_complex: bool = False
+    kw_int128: bool = False
+    int128_unsigned: bool = False
+    have_type: bool = False
+    while not at_eof(p):
+        skip_attrs(p)
+        if cur_k(p) != TK_IDENT:
+            break
+        s: str = cur_t(p)
+        if s == "typedef":
+            sp.is_typedef = True
+        elif s == "static":
+            sp.is_static = True
+        elif s == "extern":
+            sp.is_extern = True
+        elif s == "inline" or s == "__inline" or s == "__inline__":
+            sp.is_inline = True
+        elif s == "register" or s == "auto":
+            pass
+        elif is_qualifier(s):
+            if s == "const" or s == "__const" or s == "__const__":
+                sp.is_const = True
+        elif s == "void":
+            kw_void = True
+            have_type = True
+        elif s == "char":
+            kw_char = True
+            have_type = True
+        elif s == "short":
+            n_short = True
+            have_type = True
+        elif s == "int":
+            kw_int = True
+            have_type = True
+        elif s == "long":
+            n_long = n_long + 1
+            have_type = True
+        elif s == "float":
+            kw_float = True
+            have_type = True
+        elif s == "double":
+            kw_double = True
+            have_type = True
+        elif s == "signed" or s == "__signed__" or s == "__signed":
+            is_signed = True
+            have_type = True
+        elif s == "unsigned":
+            is_unsigned = True
+            have_type = True
+        elif s == "_Bool" or (s == "bool" and not ("bool" in p.typedefs)):
+            # C23'te `bool` anahtar sözcüktür (gcc 15+ varsayılanı); eski standartlarda <stdbool.h> makrosu zaten `_Bool`a açılır
+            kw_bool = True
+            have_type = True
+        elif s == "_Complex" or s == "__complex__":
+            kw_complex = True
+            have_type = True
+        elif s == "__int128" or s == "__int128_t" or s == "__uint128_t":
+            kw_int128 = True
+            if s == "__uint128_t":
+                int128_unsigned = True
+            have_type = True
+        elif s == "__builtin_va_list":
+            sp.base = mk_ptr(p, void_ty(p), False)
+            have_type = True
+        elif s == "struct" or s == "union":
+            p.pos = p.pos + 1
+            sp.base = parse_record(p, s == "union")
+            have_type = True
+            continue
+        elif s == "enum":
+            p.pos = p.pos + 1
+            sp.base = parse_enum(p)
+            have_type = True
+            continue
+        elif s == "typeof" or s == "__typeof__" or s == "__typeof" or s == "_Atomic":
+            p.pos = p.pos + 1
+            if is_p(p, "("):
+                skip_balanced(p)
+            sp.base = mk_named(p, T_UNSUP, "typeof")
+            have_type = True
+            continue
+        elif not have_type and s in p.typedefs:
+            sp.base = mk_named(p, T_NAMED, s)
+            have_type = True
+        elif not have_type and (s.endswith("_t") or s.startswith("__")) and not is_declarator_following(p):
+            # bilinmeyen typedef adı (kaçırılmış sistem tipi): isimli olarak tut, çözümlenemezse desteklenmez sayılır
+            sp.base = mk_named(p, T_NAMED, s)
+            have_type = True
+        else:
+            break
+        p.pos = p.pos + 1
+    if sp.base < 0:
+        if kw_complex:
+            if kw_double and n_long > 0:
+                sp.base = mk_named(p, T_UNSUP, "long double _Complex")
+            elif kw_float:
+                sp.base = mk_wide(p, 0)
+            else:
+                sp.base = mk_wide(p, 1)
+        elif kw_int128:
+            sp.base = mk_wide(p, 3 if (int128_unsigned or is_unsigned) else 2)
+        elif kw_void:
+            sp.base = void_ty(p)
+        elif kw_bool:
+            sp.base = mk(p, T_BOOL)
+        elif kw_float:
+            sp.base = mk(p, T_F32)
+        elif kw_double:
+            sp.base = mk(p, T_LDOUBLE) if n_long > 0 else mk(p, T_F64)
+        elif kw_char:
+            sgn: bool = p.char_signed
+            if is_signed:
+                sgn = True
+            elif is_unsigned:
+                sgn = False
+            sp.base = mk_int(p, 8, sgn, False, not is_signed and not is_unsigned)
+        elif n_short:
+            sp.base = mk_int(p, 16, not is_unsigned, False, False)
+        elif n_long > 0:
+            sp.base = mk_int(p, 64 if n_long >= 2 else p.long_bits, not is_unsigned, False, False)
+        elif kw_int or is_signed or is_unsigned:
+            sp.base = mk_int(p, 32, not is_unsigned, False, False)
+    return sp
+
+
+def put_record(p: P, rec: Record) -> None:
+    if rec.tag in p.rec_idx:
+        p.recs[p.rec_idx[rec.tag]] = rec
+    else:
+        p.rec_idx[rec.tag] = len(p.recs)
+        p.recs.append(rec)
+
+
+def parse_record(p: P, is_union: bool) -> int:
+    skip_attrs(p)
+    tag: str = ""
+    in_target: bool = p.tk.tin[p.pos]
+    if cur_k(p) == TK_IDENT:
+        tag = cur_t(p)
+        p.pos = p.pos + 1
+    else:
+        p.anon_counter = p.anon_counter + 1
+        tag = "__anon_record_" + str(p.anon_counter)
+    skip_attrs(p)
+    if is_p(p, "{"):
+        body_start: int = p.pos
+        rec: Record = Record(tag, is_union)
+        rec.complete = True
+        rec.in_target = in_target
+        fields: list[Field] = []
+        if parse_record_body(p, fields):
+            rec.fields = fields
+            rec.fields_ok = True
+        else:
+            p.pos = body_start
+            skip_balanced(p)
+        put_record(p, rec)
+    elif not (tag in p.rec_idx):
+        put_record(p, Record(tag, is_union))
+    skip_attrs(p)
+    return mk_named(p, T_RECORD, tag)
+
+
+# `{` üzerinde başlar; alanları okuyup `}`in ardında biter (False: Zig `error.BadField`).
+def parse_record_body(p: P, out: list[Field]) -> bool:
+    p.pos = p.pos + 1
+    while not at_eof(p) and not is_p(p, "}"):
+        if accept_p(p, ";"):
+            continue
+        sp: Specs = parse_specs(p)
+        if sp.base < 0:
+            return False
+        base: int = sp.base
+        if accept_p(p, ";"):
+            # adsız iç struct/union (C11): alanları üst kayıtta doğrudan erişilir
+            if p.tys[base].k == T_RECORD:
+                out.append(Field("", base, False, False))
+            continue
+        while True:
+            d: Declared = parse_declarator(p, base, sp.is_const, True)
+            bit: bool = False
+            if accept_p(p, ":"):
+                bit = True
+                while not at_eof(p) and not is_p(p, ",") and not is_p(p, ";"):
+                    if is_p(p, "("):
+                        skip_balanced(p)
+                    else:
+                        p.pos = p.pos + 1
+            skip_attrs(p)
+            if len(d.name) > 0:
+                out.append(Field(d.name, d.ty, bit, sp.is_const))
+            if accept_p(p, ","):
+                continue
+            if not accept_p(p, ";"):
+                return False
+            break
+    if not accept_p(p, "}"):
+        return False
+    return True
+
+
+def parse_enum(p: P) -> int:
+    skip_attrs(p)
+    tag: str = ""
+    if cur_k(p) == TK_IDENT:
+        tag = cur_t(p)
+        p.pos = p.pos + 1
+    else:
+        p.anon_counter = p.anon_counter + 1
+        tag = "__anon_enum_" + str(p.anon_counter)
+    skip_attrs(p)
+    if is_p(p, "{"):
+        p.pos = p.pos + 1
+        next_ok: bool = True
+        next_val: int = 0
+        while not at_eof(p) and not is_p(p, "}"):
+            skip_attrs(p)
+            if cur_k(p) != TK_IDENT:
+                p.pos = p.pos + 1
+                continue
+            name: str = cur_t(p)
+            in_target: bool = p.tk.tin[p.pos]
+            p.pos = p.pos + 1
+            skip_attrs(p)
+            ok: bool = next_ok
+            val: int = next_val
+            if accept_p(p, "="):
+                start: int = p.pos
+                while not at_eof(p) and not is_p(p, ",") and not is_p(p, "}"):
+                    if is_p(p, "(") or is_p(p, "[") or is_p(p, "{"):
+                        skip_balanced(p)
+                    else:
+                        p.pos = p.pos + 1
+                ev: Ev = eval_range(p, start, p.pos)
+                ok = not ev.bad
+                val = ev.val
+            if ok:
+                p.enum_consts[name] = val
+                if in_target:
+                    p.consts.append(ConstDecl(name, "i32", val))
+                if val == I64_MAX:
+                    next_ok = False
+                else:
+                    next_ok = True
+                    next_val = val + 1
+            else:
+                next_ok = False
+            accept_p(p, ",")
+        accept_p(p, "}")
+    return mk_named(p, T_ENUM, tag)
+
+
+# ---- bildiriciler
+
+
+class Suffix:
+    is_arr: bool
+    alen: int
+    params: list[Param]
+    variadic: bool
+
+    def __init__(self, is_arr: bool, alen: int, params: list[Param], variadic: bool) -> None:
+        self.is_arr = is_arr
+        self.alen = alen
+        self.params = params
+        self.variadic = variadic
+
+
+# `(` zaten tüketildi.
+def parse_params(p: P) -> Suffix:
+    lst: list[Param] = []
+    variadic: bool = False
+    if accept_p(p, ")"):
+        return Suffix(False, -1, lst, False)
+    while not at_eof(p):
+        if is_p(p, "..."):
+            p.pos = p.pos + 1
+            variadic = True
+            break
+        sp: Specs = parse_specs(p)
+        base: int = sp.base
+        if base < 0:
+            base = i32_ty(p)
+        d: Declared = parse_declarator(p, base, sp.is_const, True)
+        ty: int = d.ty
+        # dizi/işlev parametreleri işaretçiye çürür
+        k: int = p.tys[ty].k
+        if k == T_ARRAY:
+            ty = mk_ptr(p, p.tys[ty].to, False)
+        elif k == T_FUNC:
+            ty = mk_ptr(p, void_ty(p), False)
+        lst.append(Param(d.name, ty))
+        if not accept_p(p, ","):
+            break
+    accept_p(p, ")")
+    # `(void)` = parametresiz
+    if len(lst) == 1 and p.tys[lst[0].ty].k == T_VOID and len(lst[0].name) == 0:
+        lst = []
+    return Suffix(False, -1, lst, variadic)
+
+
+def parse_declarator(p: P, base: int, base_const: bool, abstract_ok: bool) -> Declared:
+    t: int = base
+    last_const: bool = base_const
+    while is_p(p, "*"):
+        p.pos = p.pos + 1
+        t = mk_ptr(p, t, last_const)
+        last_const = False
+        while cur_k(p) == TK_IDENT:
+            skip_attrs(p)
+            if cur_k(p) == TK_IDENT and is_qualifier(cur_t(p)):
+                if cur_t(p) == "const":
+                    last_const = False
+                p.pos = p.pos + 1
+            else:
+                break
+    skip_attrs(p)
+    name: str = ""
+    inner_start: int = 0
+    has_inner: bool = False
+    if is_p(p, "("):
+        j: int = peek_at(p, 1)
+        nk: int = p.tk.k[j]
+        nt: str = p.tk.t[j]
+        grouping: bool = (nk == TK_PUNCT and (nt == "*" or nt == "(" or nt == "^")) or (nk == TK_IDENT and (nt == "__attribute__" or nt == "__cdecl" or nt == "__stdcall"))
+        if grouping:
+            inner_start = p.pos + 1
+            skip_balanced(p)
+            has_inner = True
+    if not has_inner and cur_k(p) == TK_IDENT and not (abstract_ok and is_qualifier(cur_t(p))):
+        name = cur_t(p)
+        p.pos = p.pos + 1
+    skip_attrs(p)
+    # sonekler: önce hepsini topla, sonra sağdan sola uygula
+    suffixes: list[Suffix] = []
+    while True:
+        if is_p(p, "["):
+            open_pos: int = p.pos
+            skip_balanced(p)
+            alen: int = -1
+            if p.pos - open_pos >= 3:
+                ev: Ev = eval_range(p, open_pos + 1, p.pos - 1)
+                if not ev.bad and ev.val >= 0 and ev.val <= 4294967295:
+                    alen = ev.val
+            suffixes.append(Suffix(True, alen, [], False))
+        elif is_p(p, "("):
+            p.pos = p.pos + 1
+            suffixes.append(parse_params(p))
+        else:
+            break
+        skip_attrs(p)
+    i: int = len(suffixes)
+    while i > 0:
+        i = i - 1
+        sf: Suffix = suffixes[i]
+        if sf.is_arr:
+            at2: Ty = Ty(T_ARRAY)
+            at2.to = t
+            at2.alen = sf.alen
+            t = new_ty(p, at2)
+        else:
+            p.sigs.append(FuncSig(t, sf.params, sf.variadic))
+            ft: Ty = Ty(T_FUNC)
+            ft.sig = len(p.sigs) - 1
+            t = new_ty(p, ft)
+    if has_inner:
+        saved: int = p.pos
+        p.pos = inner_start
+        inner: Declared = parse_declarator(p, t, False, abstract_ok)
+        p.pos = saved
+        return inner
+    return Declared(name, t)
+
+
+# ---- üst düzey
+
+
+def recover(p: P) -> None:
+    # sonraki `;` ya da dengeli `{...}` sonuna kadar
+    while not at_eof(p):
+        if is_p(p, ";"):
+            p.pos = p.pos + 1
+            return
+        if is_p(p, "{") or is_p(p, "(") or is_p(p, "["):
+            was_brace: bool = is_p(p, "{")
+            skip_balanced(p)
+            if was_brace:
+                return
+            continue
+        p.pos = p.pos + 1
+
+
+def parse_top(p: P) -> None:
+    while not at_eof(p):
+        if accept_p(p, ";"):
+            continue
+        if is_id(p, "_Static_assert") or is_id(p, "static_assert"):
+            p.pos = p.pos + 1
+            if is_p(p, "("):
+                skip_balanced(p)
+            accept_p(p, ";")
+            continue
+        start: int = p.pos
+        in_target: bool = p.tk.tin[p.pos]
+        line: int = p.tk.ln[p.pos]
+        if not parse_decl(p, in_target, line):
+            p.pos = start
+            if in_target:
+                warn(p, "line " + str(line) + ": could not parse a declaration, skipped")
+            recover(p)
+            if p.pos == start:
+                p.pos = p.pos + 1
+
+
+def skip_init(p: P) -> None:
+    while not at_eof(p) and not is_p(p, ",") and not is_p(p, ";"):
+        if is_p(p, "(") or is_p(p, "[") or is_p(p, "{"):
+            skip_balanced(p)
+        else:
+            p.pos = p.pos + 1
+
+
+# False: Zig `error.NoType`.
+def parse_decl(p: P, in_target: bool, line: int) -> bool:
+    sp: Specs = parse_specs(p)
+    if sp.base < 0:
+        return False
+    base: int = sp.base
+    if accept_p(p, ";"):
+        return True
+    while True:
+        d: Declared = parse_declarator(p, base, sp.is_const, False)
+        skip_attrs(p)
+        dk: int = p.tys[d.ty].k
+        if sp.is_typedef:
+            if len(d.name) > 0:
+                p.typedefs[d.name] = d.ty
+                if dk == T_RECORD and not (p.tys[d.ty].name in p.record_alias):
+                    p.record_alias[p.tys[d.ty].name] = d.name
+        elif dk == T_FUNC:
+            if len(d.name) > 0 and in_target:
+                p.funcs.append(FuncDecl(d.name, p.tys[d.ty].sig, sp.is_static or sp.is_inline, line))
+        elif len(d.name) > 0 and in_target and not sp.is_static and (sp.is_extern or not is_p(p, "{")):
+            # dış değişken (extern T x; ya da tanım): okuma/yazma erişimcileri üretilir
+            p.globals.append(GlobalDecl(d.name, d.ty, sp.is_const, line))
+            if is_p(p, "="):
+                p.pos = p.pos + 1
+                skip_init(p)
+            if accept_p(p, ","):
+                continue
+            accept_p(p, ";")
+            return True
+        elif len(d.name) > 0 and sp.is_static and sp.is_const and in_target and is_p(p, "="):
+            # static const <int> NAME = <const-expr>;
+            ik: Ty = resolve_int(p, d.ty)
+            if ik.k == T_INT:
+                p.pos = p.pos + 1
+                s: int = p.pos
+                skip_init(p)
+                ev: Ev = eval_range(p, s, p.pos)
+                if not ev.bad:
+                    p.enum_consts[d.name] = ev.val
+                    p.consts.append(ConstDecl(d.name, int_nox_name(ik), ev.val))
+                if accept_p(p, ","):
+                    continue
+                accept_p(p, ";")
+                return True
+        if is_p(p, "="):
+            p.pos = p.pos + 1
+            skip_init(p)
+        if is_p(p, "{"):
+            skip_balanced(p)
+            return True
+        if accept_p(p, ","):
+            continue
+        accept_p(p, ";")
+        return True
+    return True
+
+
+# ---- typedef çözümleme
+
+
+def builtin_typedef(p: P, name: str) -> int:
+    if name in p.builtin_cache:
+        return p.builtin_cache[name]
+    for i in range(len(BUILTIN_NAMES)):
+        if BUILTIN_NAMES[i] == name:
+            t: int = mk_int(p, BUILTIN_BITS[i], BUILTIN_SIGNED[i], BUILTIN_SIZE[i], False)
+            p.builtin_cache[name] = t
+            return t
+    return -1
+
+
+def resolve(p: P, t: int) -> int:
+    c: int = t
+    guard: int = 0
+    while p.tys[c].k == T_NAMED and guard < 32:
+        n: str = p.tys[c].name
+        b: int = builtin_typedef(p, n)
+        if b >= 0:
+            return b
+        if n in p.typedefs:
+            c = p.typedefs[n]
+        else:
+            if not (n in p.unsup_cache):
+                p.unsup_cache[n] = mk_named(p, T_UNSUP, n)
+            return p.unsup_cache[n]
+        guard = guard + 1
+    return c
+
+
+# Tamsayı ise o tamsayı tipi (`.k == T_INT`), değilse `.k != T_INT` (Zig `resolveInt` null).
+def resolve_int(p: P, t: int) -> Ty:
+    r: Ty = p.tys[resolve(p, t)]
+    if r.k == T_INT:
+        return r
+    if r.k == T_BOOL:
+        b: Ty = Ty(T_INT)
+        b.bits = 8
+        b.signed = False
+        return b
+    return Ty(T_VOID)
+
+
+# ------------------------------------------------------------------------------------------------ ifade değerlendirici
+
+
+class MacroEval:
+    p: P
+    bodies: dict[str, str]
+    cache: dict[str, int]
+    cache_ok: dict[str, bool]
+    depth: int
+
+    def __init__(self, p: P) -> None:
+        self.p = p
+        self.bodies = {}
+        self.cache = {}
+        self.cache_ok = {}
+        self.depth = 0
+
+
+class Ev:
+    tk: Toks
+    p: P
+    pos: int
+    hi: int
+    m: MacroEval
+    use_macros: bool
+    bad: bool
+    val: int
+
+    def __init__(self, tk: Toks, p: P, lo: int, hi: int, m: MacroEval, use_macros: bool) -> None:
+        self.tk = tk
+        self.p = p
+        self.pos = lo
+        self.hi = hi
+        self.m = m
+        self.use_macros = use_macros
+        self.bad = False
+        self.val = 0
+
+
+def eval_range(p: P, start: int, end: int) -> Ev:
+    ev: Ev = Ev(p.tk, p, start, end, MacroEval(p), False)
+    v: int = ev_ternary(ev)
+    if ev.bad:
+        return ev
+    if ev.pos != ev.hi:
+        ev.bad = True
+        return ev
+    ev.val = v
+    return ev
+
+
+def ev_is_p(ev: Ev, s: str) -> bool:
+    if ev.pos >= ev.hi:
+        return False
+    return ev.tk.k[ev.pos] == TK_PUNCT and ev.tk.t[ev.pos] == s
+
+
+def ev_ternary(ev: Ev) -> int:
+    c: int = ev_bin(ev, 1)
+    if ev.bad:
+        return 0
+    if ev_is_p(ev, "?"):
+        ev.pos = ev.pos + 1
+        a: int = ev_ternary(ev)
+        if ev.bad:
+            return 0
+        if not ev_is_p(ev, ":"):
+            ev.bad = True
+            return 0
+        ev.pos = ev.pos + 1
+        b: int = ev_ternary(ev)
+        if ev.bad:
+            return 0
+        return a if c != 0 else b
+    return c
+
+
+def prec(op: str) -> int:
+    if op == "*" or op == "/" or op == "%":
+        return 10
+    if op == "+" or op == "-":
+        return 9
+    if op == "<<" or op == ">>":
+        return 8
+    if op == "<" or op == ">" or op == "<=" or op == ">=":
+        return 7
+    if op == "==" or op == "!=":
+        return 6
+    if op == "&":
+        return 5
+    if op == "^":
+        return 4
+    if op == "|":
+        return 3
+    if op == "&&":
+        return 2
+    if op == "||":
+        return 1
+    return 0
+
+
+def ev_bin(ev: Ev, min_prec: int) -> int:
+    lhs: int = ev_unary(ev)
+    if ev.bad:
+        return 0
+    while ev.pos < ev.hi:
+        if ev.tk.k[ev.pos] != TK_PUNCT:
+            break
+        op: str = ev.tk.t[ev.pos]
+        pr: int = prec(op)
+        if pr == 0 or pr < min_prec:
+            break
+        ev.pos = ev.pos + 1
+        rhs: int = ev_bin(ev, pr + 1)
+        if ev.bad:
+            return 0
+        lhs = apply_op(ev, op, lhs, rhs)
+        if ev.bad:
+            return 0
+    return lhs
+
+
+def add_ok(l: int, r: int) -> bool:
+    if r > 0:
+        return l <= I64_MAX - r
+    if r < 0:
+        return l >= I64_MIN - r
+    return True
+
+
+def sub_ok(l: int, r: int) -> bool:
+    if r > 0:
+        return l >= I64_MIN + r
+    if r < 0:
+        return l <= I64_MAX + r
+    return True
+
+
+def abs_u(x: int) -> int:
+    return -x if x < 0 else x
+
+
+def mul_ok(l: int, r: int) -> bool:
+    if l == 0 or r == 0:
+        return True
+    if l == I64_MIN or r == I64_MIN:
+        return l == 1 or r == 1
+    return abs_u(l) <= I64_MAX // abs_u(r)
+
+
+def bfail(ev: Ev) -> int:
+    ev.bad = True
+    return 0
+
+
+# İşaretli bölme sıfıra doğru (Zig `@divTrunc`/`@rem`); Nox `//`/`%` taban bölmesidir.
+def div_trunc(l: int, r: int) -> int:
+    q: int = abs_u(l) // abs_u(r)
+    return -q if (l < 0) != (r < 0) else q
+
+
+def shr_arith(l: int, r: int) -> int:
+    if r >= 63:
+        return 0 if l >= 0 else -1
+    if l >= 0:
+        return l >> r
+    return -(((-(l + 1)) >> r)) - 1
+
+
+def apply_op(ev: Ev, op: str, l: int, r: int) -> int:
+    if op == "*":
+        if not mul_ok(l, r):
+            return bfail(ev)
+        return l * r
+    if op == "/":
+        if r == 0 or l == I64_MIN or r == I64_MIN:
+            return bfail(ev)
+        return div_trunc(l, r)
+    if op == "%":
+        if r == 0 or l == I64_MIN or r == I64_MIN:
+            return bfail(ev)
+        return l - div_trunc(l, r) * r
+    if op == "+":
+        if not add_ok(l, r):
+            return bfail(ev)
+        return l + r
+    if op == "-":
+        if not sub_ok(l, r):
+            return bfail(ev)
+        return l - r
+    if op == "<<":
+        if r < 0 or r > 100:
+            return bfail(ev)
+        if l == 0 or r == 0:
+            return l
+        if r >= 63:
+            return bfail(ev)
+        hi: int = 1 << (63 - r)
+        if l < -hi or l > hi - 1:
+            return bfail(ev)
+        if l < 0:
+            if l == -hi:
+                return I64_MIN
+            return -((-l) << r)
+        return l << r
+    if op == ">>":
+        if r < 0 or r > 100:
+            return bfail(ev)
+        return shr_arith(l, r)
+    if op == "<":
+        return 1 if l < r else 0
+    if op == ">":
+        return 1 if l > r else 0
+    if op == "<=":
+        return 1 if l <= r else 0
+    if op == ">=":
+        return 1 if l >= r else 0
+    if op == "==":
+        return 1 if l == r else 0
+    if op == "!=":
+        return 1 if l != r else 0
+    if op == "&":
+        return l & r
+    if op == "^":
+        return l ^ r
+    if op == "|":
+        return l | r
+    if op == "&&":
+        return 1 if (l != 0 and r != 0) else 0
+    if op == "||":
+        return 1 if (l != 0 or r != 0) else 0
+    return bfail(ev)
+
+
+def looks_like_cast(ev: Ev) -> bool:
+    # `(` tipAnahtarı/typedef-adı ... `)` ardından bir işlenen
+    if ev.pos + 2 >= ev.hi:
+        return False
+    if ev.tk.k[ev.pos + 1] != TK_IDENT:
+        return False
+    t: str = ev.tk.t[ev.pos + 1]
+    return (t in ev.p.typedefs) or (t in CAST_KWS)
+
+
+def ev_unary(ev: Ev) -> int:
+    if ev.pos >= ev.hi:
+        return bfail(ev)
+    k: int = ev.tk.k[ev.pos]
+    t: str = ev.tk.t[ev.pos]
+    if k == TK_PUNCT:
+        if t == "-":
+            ev.pos = ev.pos + 1
+            v: int = ev_unary(ev)
+            if ev.bad:
+                return 0
+            if v == I64_MIN:
+                return bfail(ev)
+            return -v
+        if t == "+":
+            ev.pos = ev.pos + 1
+            return ev_unary(ev)
+        if t == "~":
+            ev.pos = ev.pos + 1
+            v2: int = ev_unary(ev)
+            if ev.bad:
+                return 0
+            return -1 - v2
+        if t == "!":
+            ev.pos = ev.pos + 1
+            v3: int = ev_unary(ev)
+            if ev.bad:
+                return 0
+            return 1 if v3 == 0 else 0
+        if t == "(":
+            if looks_like_cast(ev):
+                # tür belirtecini `)`e kadar atla, değeri değiştirme
+                while ev.pos < ev.hi and not ev_is_p(ev, ")"):
+                    ev.pos = ev.pos + 1
+                ev.pos = ev.pos + 1
+                return ev_unary(ev)
+            ev.pos = ev.pos + 1
+            v4: int = ev_ternary(ev)
+            if ev.bad:
+                return 0
+            if not ev_is_p(ev, ")"):
+                return bfail(ev)
+            ev.pos = ev.pos + 1
+            return v4
+        return bfail(ev)
+    ev.pos = ev.pos + 1
+    if k == TK_NUMBER:
+        return parse_c_int(ev, t)
+    if k == TK_CHAR:
+        n: int = len(t)
+        if n >= 3 and t[1] != "\\":
+            return nox.strings.byte_at(t, 1)
+        if n >= 4 and t[1] == "\\":
+            e: str = t[2]
+            if e == "n":
+                return 10
+            if e == "t":
+                return 9
+            if e == "r":
+                return 13
+            if e == "0":
+                return 0
+            if e == "\\":
+                return 92
+            if e == "'":
+                return 39
+            return bfail(ev)
+        return bfail(ev)
+    if k == TK_IDENT:
+        if t in ev.p.enum_consts:
+            return ev.p.enum_consts[t]
+        if ev.use_macros:
+            mv: MacroEval = ev.m
+            r: tuple[bool, int] = macro_lookup(mv, t)
+            if r[0]:
+                return r[1]
+        return bfail(ev)
+    return bfail(ev)
+
+
+def digit_val(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 122:
+        return c - 97 + 10
+    if c >= 65 and c <= 90:
+        return c - 65 + 10
+    return 99
+
+
+# Zig `std.fmt.parseInt(i128, s, base)` (i64 aralığı; `_` ayırıcısı ve işaret yok: C sayı belirteçlerinde görülmez).
+def parse_digits(ev: Ev, s: str, lo: int, base: int) -> int:
+    n: int = len(s)
+    if lo >= n:
+        return bfail(ev)
+    v: int = 0
+    for i in range(lo, n):
+        d: int = digit_val(nox.strings.byte_at(s, i))
+        if d >= base:
+            return bfail(ev)
+        if v > (I64_MAX - d) // base:
+            return bfail(ev)
+        v = v * base + d
+    return v
+
+
+def parse_c_int(ev: Ev, text: str) -> int:
+    e: int = len(text)
+    while e > 0:
+        c: str = text[e - 1]
+        if c == "u" or c == "U" or c == "l" or c == "L":
+            e = e - 1
+        else:
+            break
+    if e == 0:
+        return bfail(ev)
+    s: str = text[0:e]
+    if s.find(".") >= 0:
+        return bfail(ev)
+    if e > 2 and s[0] == "0" and (s[1] == "x" or s[1] == "X"):
+        return parse_digits(ev, s, 2, 16)
+    if e > 2 and s[0] == "0" and (s[1] == "b" or s[1] == "B"):
+        return parse_digits(ev, s, 2, 2)
+    if e > 1 and s[0] == "0":
+        return parse_digits(ev, s, 1, 8)
+    return parse_digits(ev, s, 0, 10)
+
+
+# Makro gövdesini tamsayı sabiti olarak hesaplar (Zig `MacroEval.lookup`; sonuç — null dahil — önbelleğe alınır).
+def macro_lookup(m: MacroEval, name: str) -> tuple[bool, int]:
+    if name in m.cache_ok:
+        return (m.cache_ok[name], m.cache[name])
+    if not (name in m.bodies):
+        return (False, 0)
+    if m.depth > 16:
+        return (False, 0)
+    m.depth = m.depth + 1
+    toks: Toks = lex(m.bodies[name], "", True)
+    ev: Ev = Ev(toks, m.p, 0, len(toks.k) - 1, m, True)
+    v: int = ev_ternary(ev)
+    ok: bool = not ev.bad and ev.pos == ev.hi
+    m.depth = m.depth - 1
+    m.cache_ok[name] = ok
+    m.cache[name] = v if ok else 0
+    return (ok, v if ok else 0)
+
+
+# ------------------------------------------------------------------------------------------------ üretici
+
+
+class Buf:
+    parts: list[str]
+
+    def __init__(self) -> None:
+        self.parts = []
+
+    def add(self, s: str) -> None:
+        if len(s) > 0:
+            self.parts.append(s)
+
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def is_reserved(name: str) -> bool:
+    return name in NOX_RESERVED
+
+
+def int_nox_name(k: Ty) -> str:
+    if k.is_size:
+        return "isize" if k.signed else "usize"
+    return ("i" if k.signed else "u") + str(k.bits)
+
+
+class NoxType:
+    ok: bool
+    reason: str
+    nox: str
+    c: str
+    is_f32: bool
+    needs_shim: bool
+    has_rec: bool
+    rec: str
+    rec_tag: str
+
+    def __init__(self, nox: str, c: str) -> None:
+        self.ok = True
+        self.reason = ""
+        self.nox = nox
+        self.c = c
+        self.is_f32 = False
+        self.needs_shim = False
+        self.has_rec = False
+        self.rec = ""
+        self.rec_tag = ""
+
+
+def nt_fail(reason: str) -> NoxType:
+    t: NoxType = NoxType("", "")
+    t.ok = False
+    t.reason = reason
+    return t
+
+
+class ClsField:
+    display: str
+    name: str
+    nox: str
+    get_n: str
+    set_n: str
+
+    def __init__(self, display: str, name: str, nox: str, get_n: str, set_n: str) -> None:
+        self.display = display
+        self.name = name
+        self.nox = nox
+        self.get_n = get_n
+        self.set_n = set_n
+
+
+class ClsParam:
+    name: str
+    nox: str
+    cls: str
+
+    def __init__(self, name: str, nox: str, cls: str) -> None:
+        self.name = name
+        self.nox = nox
+        self.cls = cls
+
+
+class ClsFn:
+    name: str
+    params: list[ClsParam]
+    ret_nox: str
+    ret_cls: str
+    ret_owned: bool
+
+    def __init__(self, name: str, params: list[ClsParam], ret_nox: str, ret_cls: str, ret_owned: bool) -> None:
+        self.name = name
+        self.params = params
+        self.ret_nox = ret_nox
+        self.ret_cls = ret_cls
+        self.ret_owned = ret_owned
+
+
+class Em:
+    p: P
+    opts: Options
+    warnings: list[str]
+    by_value: dict[str, str]
+    wide_used: list[bool]
+    cls_fields: list[ClsField]
+    cls_fns: list[ClsFn]
+    cls_new: dict[str, str]
+    cls_free: dict[str, str]
+    cls_order: list[str]
+
+    def __init__(self, p: P, opts: Options) -> None:
+        self.p = p
+        self.opts = opts
+        self.warnings = []
+        self.by_value = {}
+        self.wide_used = [False, False, False, False]
+        self.cls_fields = []
+        self.cls_fns = []
+        self.cls_new = {}
+        self.cls_free = {}
+        self.cls_order = []
+
+
+def ewarn(em: Em, msg: str) -> None:
+    em.warnings.append(msg)
+
+
+# Kaydın yardımcı/erişimci adlarında kullanılan görünen ad: typedef takma adı, yoksa (adsız değilse) etiket ("" = yok).
+def record_display(em: Em, tag: str) -> str:
+    if tag in em.p.record_alias:
+        return em.p.record_alias[tag]
+    if tag.startswith("__anon_record_"):
+        return ""
+    return tag
+
+
+# Kaydın C tür metni (`Vec` ya da `struct vec`/`union u`; "" = yok).
+def record_ctext(em: Em, tag: str) -> str:
+    if tag in em.p.record_alias:
+        return em.p.record_alias[tag]
+    if tag.startswith("__anon_record_"):
+        return ""
+    if not (tag in em.p.rec_idx):
+        return ""
+    rec: Record = em.p.recs[em.p.rec_idx[tag]]
+    return ("union " if rec.is_union else "struct ") + tag
+
+
+def c_int_name(k: Ty) -> str:
+    if k.is_size:
+        return "intptr_t" if k.signed else "size_t"
+    return ("" if k.signed else "u") + "int" + str(k.bits) + "_t"
+
+
+# `as_param`: `const char *` parametreleri `str` olur. Desteklenmeyenler `ok == False` + neden.
+def map_type(em: Em, t: int, as_param: bool) -> NoxType:
+    p: P = em.p
+    ri: int = resolve(p, t)
+    r: Ty = p.tys[ri]
+    k: int = r.k
+    if k == T_VOID:
+        return NoxType("None", "void")
+    if k == T_BOOL:
+        return NoxType("bool", "_Bool")
+    if k == T_INT:
+        return NoxType(int_nox_name(r), c_int_name(r))
+    if k == T_F64:
+        return NoxType("float", "double")
+    if k == T_F32:
+        f: NoxType = NoxType("float", "double")
+        f.is_f32 = True
+        f.needs_shim = True
+        return f
+    if k == T_ENUM:
+        return NoxType("i32", "int32_t")
+    if k == T_PTR:
+        if as_param and r.cp:
+            to: Ty = p.tys[resolve(p, r.to)]
+            # yalnızca düz `char` (metin): `unsigned char`/`uint8_t`/`signed char` ikili veridir ve `ptr` kalır
+            if to.k == T_INT and to.is_char:
+                return NoxType("str", "const char *")
+        return NoxType("ptr", "void *")
+    if k == T_ARRAY or k == T_FUNC:
+        return NoxType("ptr", "void *")
+    if k == T_RECORD:
+        tag: str = r.name
+        if not (tag in p.rec_idx):
+            return nt_fail("struct/union with an unknown definition")
+        rec: Record = p.recs[p.rec_idx[tag]]
+        if not rec.complete:
+            return nt_fail("incomplete (opaque) struct/union cannot be passed by value")
+        # özgün (çözülmemiş) tipte typedef adı varsa onu, yoksa etiketli metni kullan
+        ct: str = ""
+        if p.tys[t].k == T_NAMED:
+            ct = p.tys[t].name
+        else:
+            ct = record_ctext(em, tag)
+            if ct == "":
+                return nt_fail("anonymous struct/union")
+        em.by_value[tag] = ct
+        rv: NoxType = NoxType("ptr", "const void *")
+        rv.needs_shim = True
+        rv.has_rec = True
+        rv.rec = ct
+        rv.rec_tag = tag
+        return rv
+    if k == T_LDOUBLE:
+        if em.opts.config.long_double_as_f64:
+            ld: NoxType = NoxType("float", "double")
+            ld.needs_shim = True
+            return ld
+        return nt_fail("unsupported type 'long double' (set \"long_double\": \"f64\" in --config to narrow it to float)")
+    if k == T_WIDE:
+        w: int = r.bits
+        em.wide_used[w] = True
+        wv: NoxType = NoxType("ptr", "const void *")
+        wv.needs_shim = True
+        wv.has_rec = True
+        wv.rec = WIDE_CTEXT[w]
+        wv.rec_tag = "__wide_" + WIDE_DISPLAY[w]
+        return wv
+    if k == T_UNSUP:
+        return nt_fail("unsupported type '" + r.name + "'")
+    return nt_fail("unresolved type")
+
+
+# `prefix` virgülle ayrılmış birden çok önek olabilir (`sqlite3_,sqlite_`); BÜYÜK/küçük harf duyarsız.
+def matches_prefix(em: Em, name: str) -> bool:
+    if len(em.opts.prefix) == 0:
+        return True
+    for pre in em.opts.prefix.split(","):
+        if len(pre) == 0:
+            continue
+        if len(name) >= len(pre) and nox.strings.eq_ignore_case(name[0:len(pre)], pre):
+            return True
+    return False
+
+
+def trim_sp_tab(s: str) -> str:
+    a: int = 0
+    b: int = len(s)
+    while a < b and (s[a] == " " or s[a] == "\t"):
+        a = a + 1
+    while b > a and (s[b - 1] == " " or s[b - 1] == "\t"):
+        b = b - 1
+    return s[a:b]
+
+
+def parse_u8(s: str) -> int:
+    if len(s) == 0:
+        return -1
+    v: int = 0
+    for i in range(len(s)):
+        c: int = nox.strings.byte_at(s, i)
+        if c < 48 or c > 57:
+            return -1
+        v = v * 10 + c - 48
+        if v > 255:
+            return -1
+    return v
+
+
+class BgOut:
+    nox: str
+    shim: str
+    warnings: list[str]
+    n_funcs: int
+    n_shims: int
+    n_consts: int
+
+    def __init__(self, nox: str, shim: str, warnings: list[str], n_funcs: int, n_shims: int, n_consts: int) -> None:
+        self.nox = nox
+        self.shim = shim
+        self.warnings = warnings
+        self.n_funcs = n_funcs
+        self.n_shims = n_shims
+        self.n_consts = n_consts
+
+
+def ends_star(c: str) -> bool:
+    return c.endswith("*")
+
+
+def generate_from_text(pp_text: str, defines_text: str, opts: Options, all_in_target: bool) -> BgOut:
+    toks: Toks = lex(pp_text, base_name(opts.header), all_in_target)
+    p: P = P(toks)
+
+    # makro sabitleri (ve hedef ABI: `long` genişliği, düz `char` işaretliliği)
+    macros: MacroEval = MacroEval(p)
+    macro_names: list[str] = []
+    for ln in defines_text.split("\n"):
+        if not ln.startswith("#define "):
+            continue
+        rest: str = ln[8:len(ln)]
+        e: int = 0
+        while e < len(rest) and is_ident_char(nox.strings.byte_at(rest, e)):
+            e = e + 1
+        if e == 0:
+            continue
+        name: str = rest[0:e]
+        if e < len(rest) and rest[e] == "(":
+            continue
+        body: str = trim_sp_tab(rest[e:len(rest)])
+        macros.bodies[name] = body
+        macro_names.append(name)
+        if name == "__SIZEOF_LONG__":
+            nb: int = parse_u8(body)
+            if nb >= 0 and nb * 8 <= 255:
+                p.long_bits = nb * 8
+        elif name == "__CHAR_UNSIGNED__":
+            p.char_signed = False
+    parse_top(p)
+
+    em: Em = Em(p, opts)
+    for w in p.warnings:
+        em.warnings.append(w)
+
+    nox: Buf = Buf()
+    shim: Buf = Buf()
+    n_funcs: int = 0
+    n_shims: int = 0
+    n_consts: int = 0
+
+    hb: str = base_name(opts.header)
+    nox.add("# Generated by `noxc bindgen` from " + hb + ". Do not edit by hand: regenerate.\n#\n# Pointers are `ptr`; `const char *` parameters are `str`; enums are `i32`.\n# Functions marked (shim) are `static inline` or take a `float`: they call a generated C shim.\n\n")
+    shim.add("/* Generated by `noxc bindgen` from " + hb + ". Compile with the same flags as the library: cc -c <this file> -I<header dir>. */\n#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include \"" + opts.include_name + "\"\n\n")
+    shim_prelude: int = len(shim.parts)
+
+    # sabitler: enum üyeleri + static const + makrolar
+    emitted: dict[str, bool] = {}
+    for c in p.consts:
+        if not matches_prefix(em, c.name) or (c.name in emitted):
+            continue
+        if is_reserved(c.name):
+            continue
+        emitted[c.name] = True
+        nox.add(c.name + ": " + c.ty_text + " = " + c.ty_text + "(" + str(c.value) + ")\n")
+        n_consts = n_consts + 1
+    if len(opts.prefix) > 0:
+        macro_names.sort()
+        for mn in macro_names:
+            if not matches_prefix(em, mn) or (mn in emitted) or is_reserved(mn):
+                continue
+            mb: str = macros.bodies[mn]
+            if len(mb) >= 2 and mb[0] == "\"" and mb[len(mb) - 1] == "\"":
+                emitted[mn] = True
+                nox.add(mn + ": str = " + mb + "\n")
+                n_consts = n_consts + 1
+                continue
+            mr: tuple[bool, int] = macro_lookup(macros, mn)
+            if mr[0]:
+                emitted[mn] = True
+                nox.add(mn + ": int = " + str(mr[1]) + "\n")
+                n_consts = n_consts + 1
+    if n_consts > 0:
+        nox.add("\n")
+
+    # dış ad çakışması denetimi: kütüphanenin (ve kabuğun) tüm işlev adları
+    taken: dict[str, bool] = {}
+    for f0 in p.funcs:
+        taken[f0.name] = True
+    for g0 in p.globals:
+        taken[g0.name] = True
+
+    # işlevler
+    seen: dict[str, bool] = {}
+    pending: Buf = Buf()
+    for f in p.funcs:
+        if not matches_prefix(em, f.name) or (f.name in seen):
+            continue
+        seen[f.name] = True
+        sig: FuncSig = p.sigs[f.sig]
+        if sig.variadic:
+            configured: bool = False
+            for vs in opts.config.variadic:
+                if vs.function != f.name:
+                    continue
+                configured = True
+                if emit_variadic_shim(em, f, vs, nox, shim, taken):
+                    n_funcs = n_funcs + 1
+                    n_shims = n_shims + 1
+            if not configured:
+                ewarn(em, "line " + str(f.line) + ": skipped " + f.name + ": variadic function (add a fixed-signature version under \"variadic\" in --config)")
+            continue
+        ret_t: NoxType = map_type(em, sig.ret, False)
+        if not ret_t.ok:
+            ewarn(em, "line " + str(f.line) + ": skipped " + f.name + ": return type: " + ret_t.reason)
+            continue
+        params: list[NoxType] = []
+        ok: bool = True
+        for i in range(len(sig.params)):
+            pt: NoxType = map_type(em, sig.params[i].ty, True)
+            if not pt.ok:
+                ewarn(em, "line " + str(f.line) + ": skipped " + f.name + ": parameter " + str(i + 1) + ": " + pt.reason)
+                ok = False
+                break
+            params.append(pt)
+        if not ok:
+            continue
+        needs_shim: bool = f.is_inline or ret_t.needs_shim or is_reserved(f.name)
+        for pt2 in params:
+            needs_shim = needs_shim or pt2.needs_shim
+
+        # parametre adları
+        names: list[str] = []
+        for i in range(len(params)):
+            raw: str = sig.params[i].name
+            if len(raw) == 0:
+                names.append("a" + str(i))
+            elif is_reserved(raw):
+                names.append(raw + "_")
+            else:
+                names.append(raw)
+        n_funcs = n_funcs + 1
+        meta_skip: bool = False
+        if not needs_shim:
+            event_cb: bool = f.name in opts.config.event_callbacks
+            cbp: CallbackPattern = CallbackPattern()
+            if not event_cb:
+                cbp = detect_callback(em, f)
+            if cbp.found:
+                meta_skip = True
+                cs: FuncSig = p.sigs[p.tys[resolve(p, p.tys[resolve(p, sig.params[cbp.cb_idx].ty)].to)].sig]
+                nox.add("@ffi.callback(\"" + names[cbp.cb_idx] + "\", \"" + names[cbp.ud_outer] + "\"")
+                if cbp.ud_pos != len(cs.params) - 1:
+                    nox.add(", ud_index=" + str(cbp.ud_pos))
+                nox.add(")\n")
+            nox.add("extern def " + f.name + "(")
+            for i in range(len(names)):
+                if i > 0:
+                    nox.add(", ")
+                ty_text: str = params[i].nox
+                if cbp.found and i == cbp.cb_idx:
+                    ty_text = cbp.type_text
+                nox.add(names[i] + ": " + ty_text)
+            nox.add(") -> " + ret_t.nox + " from \"" + opts.lib + "\"\n")
+        else:
+            n_shims = n_shims + 1
+            shim_name: str = "nox_shim_" + f.name
+            ret_is_rec: bool = ret_t.has_rec
+            # C kabuğu: değerle dönen struct, son parametre `void *nox_ret` ile yazılır
+            shim.add(("void" if ret_is_rec else ret_t.c) + " " + shim_name + "(")
+            if len(names) == 0 and not ret_is_rec:
+                shim.add("void")
+            for i in range(len(names)):
+                if i > 0:
+                    shim.add(", ")
+                shim.add(params[i].c + ("" if ends_star(params[i].c) else " ") + names[i])
+            if ret_is_rec:
+                shim.add((", " if len(names) > 0 else "") + "void *nox_ret")
+            shim.add(") { ")
+            if ret_is_rec:
+                shim.add("*(" + ret_t.rec + " *)nox_ret = ")
+            elif ret_t.c != "void":
+                shim.add("return ")
+            shim.add(f.name + "(")
+            for i in range(len(names)):
+                if i > 0:
+                    shim.add(", ")
+                if params[i].has_rec:
+                    shim.add("*(" + params[i].rec + " *)" + names[i])
+                else:
+                    shim.add(names[i])
+            shim.add("); }\n")
+            # Nox: ham extern + sarmalayıcı (v2.1.141: sarmalayıcı C adıyla; dış sembolü olan işlevde sembol `@link_name("nox_w_<ad>")` ile ayrılır)
+            wrapper_name: str = f.name + "_" if is_reserved(f.name) else f.name
+            wrapper_link: str = ""
+            if not f.is_inline or is_reserved(f.name):
+                wrapper_link = "nox_w_" + f.name
+            nox.add("extern def " + shim_name + "(")
+            for i in range(len(names)):
+                if i > 0:
+                    nox.add(", ")
+                nox.add(names[i] + ": " + params[i].nox)
+            if ret_is_rec:
+                nox.add((", " if len(names) > 0 else "") + "nox_ret: ptr")
+            nox.add(") -> " + ("None" if ret_is_rec else ret_t.nox) + " from \"" + opts.shim_lib + "\"\n")
+            out_list: Buf = pending if ret_is_rec else nox
+            if wrapper_link != "":
+                out_list.add("@link_name(\"" + wrapper_link + "\")\n")
+            out_list.add("def " + wrapper_name + "(")
+            for i in range(len(names)):
+                if i > 0:
+                    out_list.add(", ")
+                out_list.add(names[i] + ": " + params[i].nox)
+            out_list.add(") -> " + ret_t.nox + ":\n")
+            if ret_is_rec:
+                helper: str = ""
+                if ret_t.rec_tag.startswith("__wide_"):
+                    helper = ret_t.rec_tag[7:len(ret_t.rec_tag)]
+                else:
+                    helper = record_display(em, ret_t.rec_tag)
+                    if helper == "":
+                        helper = "rec"
+                out_list.add("    nox_ret: ptr = " + helper + "_new()\n    " + shim_name + "(")
+                for nm in names:
+                    out_list.add(nm + ", ")
+                out_list.add("nox_ret)\n    return nox_ret\n")
+            else:
+                out_list.add("    ")
+                if ret_t.nox != "None":
+                    out_list.add("return ")
+                out_list.add(shim_name + "(")
+                for i in range(len(names)):
+                    if i > 0:
+                        out_list.add(", ")
+                    out_list.add(names[i])
+                out_list.add(")\n")
+        if not meta_skip:
+            collect_fn_meta(em, f, names, params, ret_t)
+    if len(pending.parts) > 0:
+        nox.add("\n# by-value struct/union wrappers: arguments are pointers to the struct memory; a returned struct is a NEW block the caller frees with <Name>_free\n")
+        nox.add(pending.text())
+
+    # `_Complex` / `__int128` yardımcıları (kullanılanlar için bir kez)
+    for wi in range(4):
+        if em.wide_used[wi]:
+            emit_wide(em, wi, nox, shim, taken)
+
+    # struct/union yardımcıları ve alan erişimcileri; değerle geçirilen kayıtlar için de yardımcılar
+    rec_names: list[str] = []
+    for rec in p.recs:
+        wanted_by_value: bool = rec.tag in em.by_value
+        display: str = record_display(em, rec.tag)
+        if display == "":
+            continue
+        if (rec.in_target and rec.complete and matches_prefix(em, display)) or wanted_by_value:
+            rec_names.append(rec.tag)
+    rec_names.sort()
+    if len(rec_names) > 0:
+        nox.add("\n# struct/union helpers: <Name>_new / _free / _size and per-field <Name>_get_<f> / <Name>_set_<f> (struct memory is always a `ptr`)\n# OWNERSHIP: <Name>_free only releases blocks made by <Name>_new (or returned by-value wrappers). Never call it on a pointer the library owns (use the library's own destroy/free function), and it does not free memory that fields point to.\n")
+    for tag in rec_names:
+        rc: Record = p.recs[p.rec_idx[tag]]
+        disp: str = record_display(em, tag)
+        ctext: str = record_ctext(em, tag)
+        if ctext == "":
+            continue
+        emit_record(em, rc, disp, ctext, nox, shim, taken)
+
+    # global değişkenler
+    for g in p.globals:
+        if not matches_prefix(em, g.name):
+            continue
+        rk: int = p.tys[resolve(p, g.ty)].k
+        if rk == T_ARRAY or rk == T_RECORD or rk == T_WIDE:
+            nm2: str = unique_name(taken, g.name + "_ptr")
+            shim.add("void *" + nm2 + "(void) { return (void *)&" + g.name + "; }\n")
+            nox.add("extern def " + nm2 + "() -> ptr from \"" + opts.shim_lib + "\"\n")
+            n_shims = n_shims + 1
+            continue
+        mt: NoxType = map_type(em, g.ty, False)
+        if not mt.ok:
+            ewarn(em, "line " + str(g.line) + ": skipped global " + g.name + ": " + mt.reason)
+            continue
+        get: str = unique_name(taken, g.name + "_get")
+        cast: str = "(void *)" if ends_star(mt.c) else ("(double)" if mt.is_f32 else "")
+        shim.add(mt.c + " " + get + "(void) { return " + cast + g.name + "; }\n")
+        nox.add("extern def " + get + "() -> " + mt.nox + " from \"" + opts.shim_lib + "\"\n")
+        if not g.is_const:
+            st: str = unique_name(taken, g.name + "_set")
+            shim.add("void " + st + "(" + mt.c + ("" if ends_star(mt.c) else " ") + "v) { " + g.name + " = (__typeof__(" + g.name + "))v; }\n")
+            nox.add("extern def " + st + "(v: " + mt.nox + ") -> None from \"" + opts.shim_lib + "\"\n")
+        n_shims = n_shims + 1
+
+    # yüksek seviyeli sınıflar (ham katmanın üstünde; varsayılan açık, `--no-classes` ile kapalı)
+    if opts.classes:
+        emit_classes(em, nox, taken)
+
+    # yalnızca yapı yardımcıları/erişimcileri kabuğa yazıldıysa da kabuk dosyası gerekir
+    if n_shims == 0 and len(shim.parts) > shim_prelude:
+        n_shims = 1
+    return BgOut(nox.text(), shim.text(), em.warnings, n_funcs, n_shims, n_consts)
+
+
+class CallbackPattern:
+    found: bool
+    cb_idx: int
+    ud_outer: int
+    ud_pos: int
+    type_text: str
+
+    def __init__(self) -> None:
+        self.found = False
+        self.cb_idx = 0
+        self.ud_outer = 0
+        self.ud_pos = 0
+        self.type_text = ""
+
+
+def is_void_ptr(p: P, t: int) -> bool:
+    r: Ty = p.tys[resolve(p, t)]
+    return r.k == T_PTR and p.tys[resolve(p, r.to)].k == T_VOID
+
+
+# `T (*cb)(..., void *ud, ...)` parametresi + yanında bir `void *` userdata parametresi varsa `@ffi.callback` kalıbını bulur.
+def detect_callback(em: Em, f: FuncDecl) -> CallbackPattern:
+    p: P = em.p
+    ps: list[Param] = p.sigs[f.sig].params
+    res: CallbackPattern = CallbackPattern()
+    for i in range(len(ps)):
+        r: Ty = p.tys[resolve(p, ps[i].ty)]
+        if r.k != T_PTR:
+            continue
+        target: Ty = p.tys[resolve(p, r.to)]
+        if target.k != T_FUNC:
+            continue
+        cs: FuncSig = p.sigs[target.sig]
+        if cs.variadic:
+            continue
+        # callback imzasında userdata adayı: `const` OLMAYAN `void *` (birden çoksa sonuncusu)
+        ud_pos: int = -1
+        for k in range(len(cs.params)):
+            cr: Ty = p.tys[resolve(p, cs.params[k].ty)]
+            if cr.k == T_PTR and not cr.cp and p.tys[resolve(p, cr.to)].k == T_VOID:
+                ud_pos = k
+        if ud_pos < 0:
+            continue
+        # dış işlevde yanındaki `void *` parametresi (önce sonraki, sonra önceki)
+        ud_outer: int = -1
+        for ci in [i + 1, i - 1]:
+            if ud_outer >= 0:
+                break
+            if ci < 0 or ci >= len(ps):
+                continue
+            if is_void_ptr(p, ps[ci].ty):
+                ud_outer = ci
+        if ud_outer < 0:
+            continue
+        # callback tipi: her parametre/dönüş Nox'ta ifade edilebilmeli (f32/struct değil)
+        text: str = "("
+        ok: bool = True
+        for kk in range(len(cs.params)):
+            mt: NoxType = map_type(em, cs.params[kk].ty, False)
+            if not mt.ok or mt.is_f32 or mt.has_rec:
+                ok = False
+                break
+            if kk > 0:
+                text = text + ", "
+            text = text + mt.nox
+        if not ok:
+            continue
+        rt: NoxType = map_type(em, cs.ret, False)
+        if not rt.ok:
+            continue
+        if rt.is_f32 or rt.has_rec:
+            continue
+        res.found = True
+        res.cb_idx = i
+        res.ud_outer = ud_outer
+        res.ud_pos = ud_pos
+        res.type_text = text + ") -> " + rt.nox
+        return res
+    return res
+
+
+# `_Complex` (`<ad>_make(re, im)`, `_re`, `_im`) ve `__int128` (`<ad>_make(lo, hi)`, `_lo`, `_hi`) için bellek bloğu yardımcıları.
+def emit_wide(em: Em, w: int, nox: Buf, shim: Buf, taken: dict[str, bool]) -> None:
+    lib: str = em.opts.shim_lib
+    d: str = WIDE_DISPLAY[w]
+    c: str = WIDE_CTEXT[w]
+    new_n: str = unique_name(taken, d + "_new")
+    free_n: str = unique_name(taken, d + "_free")
+    size_n: str = unique_name(taken, d + "_size")
+    shim.add("void *" + new_n + "(void) { return calloc(1, sizeof(" + c + ")); }\nvoid " + free_n + "(void *p) { free(p); }\nsize_t " + size_n + "(void) { return sizeof(" + c + "); }\n")
+    nox.add("\n# " + c + " values are `ptr` blocks: " + d + "_new / " + d + "_free / " + d + "_size, built with " + d + "_make\nextern def " + new_n + "() -> ptr from \"" + lib + "\"\nextern def " + free_n + "(p: ptr) -> None from \"" + lib + "\"\nextern def " + size_n + "() -> usize from \"" + lib + "\"\n")
+    make_n: str = unique_name(taken, d + "_make")
+    if w == 0 or w == 1:
+        base: str = "float" if w == 0 else "double"
+        re_n: str = unique_name(taken, d + "_re")
+        im_n: str = unique_name(taken, d + "_im")
+        shim.add("void *" + make_n + "(double re, double im) { " + c + " *p = malloc(sizeof(" + c + ")); *p = __builtin_complex((" + base + ")re, (" + base + ")im); return p; }\n")
+        shim.add("double " + re_n + "(const void *p) { return __real__ *(const " + c + " *)p; }\ndouble " + im_n + "(const void *p) { return __imag__ *(const " + c + " *)p; }\n")
+        nox.add("extern def " + make_n + "(re: float, im: float) -> ptr from \"" + lib + "\"\nextern def " + re_n + "(p: ptr) -> float from \"" + lib + "\"\nextern def " + im_n + "(p: ptr) -> float from \"" + lib + "\"\n")
+    else:
+        lo_n: str = unique_name(taken, d + "_lo")
+        hi_n: str = unique_name(taken, d + "_hi")
+        shim.add("void *" + make_n + "(uint64_t lo, uint64_t hi) { " + c + " *p = malloc(sizeof(" + c + ")); *p = (" + c + ")(((unsigned __int128)hi << 64) | lo); return p; }\n")
+        shim.add("uint64_t " + lo_n + "(const void *p) { return (uint64_t)*(const " + c + " *)p; }\nuint64_t " + hi_n + "(const void *p) { return (uint64_t)((unsigned __int128)*(const " + c + " *)p >> 64); }\n")
+        nox.add("extern def " + make_n + "(lo: u64, hi: u64) -> ptr from \"" + lib + "\"\nextern def " + lo_n + "(p: ptr) -> u64 from \"" + lib + "\"\nextern def " + hi_n + "(p: ptr) -> u64 from \"" + lib + "\"\n")
+
+
+class Extra:
+    nox: str
+    c: str
+
+    def __init__(self, nox: str, c: str) -> None:
+        self.nox = nox
+        self.c = c
+
+
+# `bindgen.json`daki sabit imzalı bir `...` sürümünü üretir. False: sürüm üretilemedi (uyarı yazıldı).
+def emit_variadic_shim(em: Em, f: FuncDecl, vs: VariadicShim, nox: Buf, shim: Buf, taken: dict[str, bool]) -> bool:
+    p: P = em.p
+    sig: FuncSig = p.sigs[f.sig]
+    ret_t: NoxType = map_type(em, sig.ret, False)
+    if not ret_t.ok:
+        ewarn(em, "line " + str(f.line) + ": variadic " + vs.name + ": return type: " + ret_t.reason)
+        return False
+    if ret_t.has_rec:
+        ewarn(em, "line " + str(f.line) + ": variadic " + vs.name + ": by-value struct/wide return is not supported")
+        return False
+    params: list[NoxType] = []
+    for i in range(len(sig.params)):
+        pt: NoxType = map_type(em, sig.params[i].ty, True)
+        if not pt.ok:
+            ewarn(em, "line " + str(f.line) + ": variadic " + vs.name + ": parameter " + str(i + 1) + ": " + pt.reason)
+            return False
+        if pt.has_rec:
+            ewarn(em, "line " + str(f.line) + ": variadic " + vs.name + ": by-value struct/wide parameter " + str(i + 1) + " is not supported")
+            return False
+        params.append(pt)
+    extras: list[Extra] = []
+    for t in vs.args:
+        if t == "int":
+            extras.append(Extra("i32", "int"))
+        elif t == "long":
+            extras.append(Extra("i64", "long long"))
+        elif t == "double":
+            extras.append(Extra("float", "double"))
+        elif t == "str":
+            extras.append(Extra("str", "const char *"))
+        elif t == "ptr":
+            extras.append(Extra("ptr", "void *"))
+        elif t == "size":
+            extras.append(Extra("usize", "size_t"))
+        else:
+            ewarn(em, "variadic " + vs.name + ": unknown argument type '" + t + "' (use int, long, double, str, ptr, size)")
+            return False
+    name: str = unique_name(taken, vs.name)
+    shim.add(ret_t.c + " " + name + "(")
+    first: bool = True
+    for i in range(len(params)):
+        if not first:
+            shim.add(", ")
+        first = False
+        shim.add(params[i].c + ("" if ends_star(params[i].c) else " ") + "a" + str(i))
+    for i in range(len(extras)):
+        if not first:
+            shim.add(", ")
+        first = False
+        shim.add(extras[i].c + ("" if ends_star(extras[i].c) else " ") + "x" + str(i))
+    if first:
+        shim.add("void")
+    shim.add(") { ")
+    if ret_t.c != "void":
+        shim.add("return ")
+    shim.add(f.name + "(")
+    firstc: bool = True
+    for i in range(len(params)):
+        if not firstc:
+            shim.add(", ")
+        firstc = False
+        shim.add("a" + str(i))
+    for i in range(len(extras)):
+        if not firstc:
+            shim.add(", ")
+        firstc = False
+        shim.add("x" + str(i))
+    shim.add("); }\n")
+    nox.add("extern def " + name + "(")
+    firstn: bool = True
+    for i in range(len(params)):
+        if not firstn:
+            nox.add(", ")
+        firstn = False
+        nox.add("a" + str(i) + ": " + params[i].nox)
+    for i in range(len(extras)):
+        if not firstn:
+            nox.add(", ")
+        firstn = False
+        nox.add("x" + str(i) + ": " + extras[i].nox)
+    nox.add(") -> " + ret_t.nox + " from \"" + em.opts.shim_lib + "\"\n")
+    return True
+
+
+# Kayıt (struct/union) tipi: `T` (değerle) ya da `T *` (işaretçiyle) → görünen ad ("" = kayıt değil), değerle mi.
+def rec_of(em: Em, ty: int) -> tuple[str, bool]:
+    p: P = em.p
+    r: Ty = p.tys[resolve(p, ty)]
+    if r.k == T_RECORD:
+        return (record_display(em, r.name), True)
+    if r.k == T_PTR:
+        inner: Ty = p.tys[resolve(p, r.to)]
+        if inner.k == T_RECORD:
+            return (record_display(em, inner.name), False)
+    return ("", False)
+
+
+def collect_fn_meta(em: Em, f: FuncDecl, names: list[str], params: list[NoxType], ret_t: NoxType) -> None:
+    sig: FuncSig = em.p.sigs[f.sig]
+    ps: list[ClsParam] = []
+    for i in range(len(params)):
+        ro: tuple[str, bool] = rec_of(em, sig.params[i].ty)
+        ps.append(ClsParam(names[i], params[i].nox, ro[0]))
+    ret_cls: str = ""
+    ret_owned: bool = False
+    rr: tuple[str, bool] = rec_of(em, sig.ret)
+    if rr[0] != "":
+        ret_cls = rr[0]
+        ret_owned = rr[1]
+        if not rr[1] and f.name in em.opts.config.owned_returns:
+            ret_owned = True
+    em.cls_fns.append(ClsFn(f.name, ps, ret_t.nox, ret_cls, ret_owned))
+
+
+def pascal(s: str) -> str:
+    out: list[str] = []
+    up: bool = True
+    for i in range(len(s)):
+        c: str = s[i]
+        if c == "_":
+            up = True
+            continue
+        out.append(c.upper() if up else c)
+        up = False
+    return "".join(out)
+
+
+def valid_ident(s: str) -> bool:
+    if len(s) == 0 or is_digit(nox.strings.byte_at(s, 0)):
+        return False
+    for i in range(len(s)):
+        if not is_ident_char(nox.strings.byte_at(s, i)):
+            return False
+    return not is_reserved(s)
+
+
+# Sınıf üyesi adı olabilir mi? Anahtar sözcükler (NOX_RESERVED'in ilk 42'si) ve `self`/`super` olamaz; yerleşik işlev adları serbesttir.
+def valid_member_name(s: str) -> bool:
+    if len(s) == 0 or is_digit(nox.strings.byte_at(s, 0)) or s.startswith("__"):
+        return False
+    for i in range(len(s)):
+        if not is_ident_char(nox.strings.byte_at(s, i)):
+            return False
+    for j in range(42):
+        if NOX_RESERVED[j] == s:
+            return False
+    return s != "self" and s != "super"
+
+
+# Ham katmanın ÜSTÜNE Nox sınıfları üretir (yapıcı/`__del__`, skaler alan erişimcileri, metotlar, `@staticmethod` fabrikalar).
+def emit_classes(em: Em, nox: Buf, taken: dict[str, bool]) -> None:
+    cls_names: dict[str, str] = {}
+    free_fn: dict[str, str] = {}
+    order: list[str] = []
+    for disp0 in em.cls_order:
+        free_fn[disp0] = em.cls_free[disp0]
+        order.append(disp0)
+    for cf in em.opts.config.classes:
+        if not (cf.record in free_fn):
+            order.append(cf.record)
+        free_fn[cf.record] = cf.free
+    order.sort()
+    kept: list[str] = []
+    for disp in order:
+        cn: str = pascal(disp)
+        if not valid_ident(cn) or (cn in taken):
+            ewarn(em, "class for '" + disp + "' skipped: name '" + cn + "' is unavailable")
+            continue
+        # opak (yardımcısız) kayıt yalnızca bir işlev onu kullanıyorsa sınıf olur
+        if not (disp in em.cls_new):
+            used: bool = False
+            for fnm in em.cls_fns:
+                if fnm.ret_cls != "" and fnm.ret_cls == disp:
+                    used = True
+                for pp in fnm.params:
+                    if pp.cls != "" and pp.cls == disp:
+                        used = True
+            if not used:
+                continue
+        cls_names[disp] = cn
+        kept.append(disp)
+    if len(kept) == 0:
+        return
+    nox.add("\n# ---- high-level classes (generated; the raw functions above stay available) ----\n# A class owns its C block when `owned` is true: `__del__` releases it with the matching free function. A pointer returned by the library is wrapped as BORROWED\n# (`owned=False`) unless the function is listed in `owned_returns` of --config; opaque handles need `classes` (record + free function) in --config.\n")
+    for disp in kept:
+        cn2: str = cls_names[disp]
+        free_name: str = free_fn[disp]
+        nox.add("\nclass " + cn2 + ":\n    _p: ptr\n    _own: bool\n\n    def __init__(self: " + cn2 + ", p: ptr, owned: bool) -> None:\n        self._p = p\n        self._own = owned\n\n    def __del__(self: " + cn2 + ") -> None:\n        if self._own:\n            " + free_name + "(self._p)\n")
+        used_methods: dict[str, bool] = {}
+        used_methods["__init__"] = True
+        used_methods["__del__"] = True
+        if disp in em.cls_new:
+            used_methods["new"] = True
+            nox.add("\n    @staticmethod\n    def new() -> " + cn2 + ":\n        return " + cn2 + "(" + em.cls_new[disp] + "(), True)\n")
+        # skaler alanlar
+        for fld in em.cls_fields:
+            if fld.display != disp or not valid_member_name(fld.name) or fld.name.startswith("_"):
+                continue
+            if not (fld.name in used_methods):
+                used_methods[fld.name] = True
+                nox.add("\n    def " + fld.name + "(self: " + cn2 + ") -> " + fld.nox + ":\n        return " + fld.get_n + "(self._p)\n")
+            if fld.set_n != "":
+                setter: str = "set_" + fld.name
+                if not (setter in used_methods):
+                    used_methods[setter] = True
+                    nox.add("\n    def " + setter + "(self: " + cn2 + ", v: " + fld.nox + ") -> None:\n        " + fld.set_n + "(self._p, v)\n")
+        # metotlar / statik fabrikalar — ad öneki: önce `<kayıt>_`, sonra kaydın son `_parça`sı atılmış hali (`sqlite3_stmt` -> `sqlite3_`)
+        prefix: str = disp + "_"
+        prefix2: str = ""
+        u: int = disp.rfind("_")
+        if u >= 0:
+            prefix2 = disp[0:u] + "_"
+        for fnm2 in em.cls_fns:
+            is_method: bool = len(fnm2.params) > 0 and fnm2.params[0].cls != "" and fnm2.params[0].cls == disp
+            is_static: bool = not is_method and fnm2.ret_cls != "" and fnm2.ret_cls == disp
+            if not is_method and not is_static:
+                continue
+            if fnm2.name == free_name:
+                continue
+            mname: str = fnm2.name
+            if fnm2.name.startswith(prefix) and len(fnm2.name) > len(prefix):
+                mname = fnm2.name[len(prefix):len(fnm2.name)]
+            elif len(prefix2) > 0 and fnm2.name.startswith(prefix2) and len(fnm2.name) > len(prefix2):
+                mname = fnm2.name[len(prefix2):len(fnm2.name)]
+            if not valid_member_name(mname):
+                continue
+            if mname in used_methods:
+                ewarn(em, "method '" + cn2 + "." + mname + "' skipped (name already used)")
+                continue
+            used_methods[mname] = True
+            ret_text: str = fnm2.ret_nox
+            if fnm2.ret_cls != "" and (fnm2.ret_cls in cls_names):
+                ret_text = cls_names[fnm2.ret_cls]
+            if is_static:
+                nox.add("\n    @staticmethod")
+            nox.add("\n    def " + mname + "(")
+            first: bool = True
+            if is_method:
+                nox.add("self: " + cn2)
+                first = False
+            for i in range(len(fnm2.params)):
+                pa: ClsParam = fnm2.params[i]
+                if is_method and i == 0:
+                    continue
+                if not first:
+                    nox.add(", ")
+                first = False
+                pty: str = pa.nox
+                if pa.cls != "" and (pa.cls in cls_names):
+                    pty = cls_names[pa.cls]
+                nox.add(pa.name + ": " + pty)
+            nox.add(") -> " + ret_text + ":\n        ")
+            returns_value: bool = fnm2.ret_nox != "None"
+            wrap_cls: str = ""
+            if fnm2.ret_cls != "" and (fnm2.ret_cls in cls_names):
+                wrap_cls = cls_names[fnm2.ret_cls]
+            if returns_value:
+                nox.add("return ")
+            if wrap_cls != "":
+                nox.add(wrap_cls + "(")
+            nox.add(fnm2.name + "(")
+            for i in range(len(fnm2.params)):
+                pb: ClsParam = fnm2.params[i]
+                if i > 0:
+                    nox.add(", ")
+                if is_method and i == 0:
+                    nox.add("self._p")
+                elif pb.cls != "" and (pb.cls in cls_names):
+                    nox.add(pb.name + "._p")
+                else:
+                    nox.add(pb.name)
+            nox.add(")")
+            if wrap_cls != "":
+                nox.add(", " + ("True" if fnm2.ret_owned else "False") + ")")
+            nox.add("\n")
+
+
+def unique_name(taken: dict[str, bool], base: str) -> str:
+    name: str = base
+    while name in taken:
+        name = name + "_"
+    taken[name] = True
+    return name
+
+
+# Bir struct/union için `_new/_free/_size` ve (alanları ayrıştırılmışsa) alan erişimcileri; erişim C derleyicisince derlenen kabuktan geçer.
+def emit_record(em: Em, rec: Record, display: str, ctext: str, nox: Buf, shim: Buf, taken: dict[str, bool]) -> None:
+    lib: str = em.opts.shim_lib
+    new_n: str = unique_name(taken, display + "_new")
+    free_n: str = unique_name(taken, display + "_free")
+    size_n: str = unique_name(taken, display + "_size")
+    shim.add("void *" + new_n + "(void) { return calloc(1, sizeof(" + ctext + ")); }\nvoid " + free_n + "(void *p) { free(p); }\nsize_t " + size_n + "(void) { return sizeof(" + ctext + "); }\n")
+    nox.add("extern def " + new_n + "() -> ptr from \"" + lib + "\"\nextern def " + free_n + "(p: ptr) -> None from \"" + lib + "\"\nextern def " + size_n + "() -> usize from \"" + lib + "\"\n")
+    if not (display in em.cls_new):
+        em.cls_order.append(display)
+    em.cls_new[display] = new_n
+    em.cls_free[display] = free_n
+    if rec.in_target and rec.fields_ok:
+        emit_fields(em, rec, display, ctext, nox, shim, taken)
+
+
+def emit_fields(em: Em, rec: Record, display: str, ctext: str, nox: Buf, shim: Buf, taken: dict[str, bool]) -> None:
+    p: P = em.p
+    lib: str = em.opts.shim_lib
+    for f in rec.fields:
+        if len(f.name) == 0:
+            # adsız iç struct/union: alanları doğrudan `p->alan` ile erişilir
+            if p.tys[f.ty].k == T_RECORD:
+                itag: str = p.tys[f.ty].name
+                if itag in p.rec_idx:
+                    inner: Record = p.recs[p.rec_idx[itag]]
+                    if inner.fields_ok:
+                        emit_fields(em, inner, display, ctext, nox, shim, taken)
+            continue
+        acc: str = "((" + ctext + " *)p)->" + f.name
+        r: Ty = p.tys[resolve(p, f.ty)]
+        if r.k == T_ARRAY:
+            er: Ty = p.tys[resolve(p, r.to)]
+            ptr_n: str = unique_name(taken, display + "_" + f.name + "_ptr")
+            shim.add("void *" + ptr_n + "(void *p) { return (void *)" + acc + "; }\n")
+            nox.add("extern def " + ptr_n + "(p: ptr) -> ptr from \"" + lib + "\"\n")
+            if r.alen >= 0:
+                nox.add(display + "_" + f.name + "_LEN: int = " + str(r.alen) + "\n")
+            if er.k == T_RECORD:
+                addr_n: str = unique_name(taken, display + "_get_" + f.name)
+                guard: str = ""
+                if r.alen >= 0 and not em.opts.config.unchecked_accessors:
+                    guard = "if (i >= " + str(r.alen) + ") return (void *)0; "
+                shim.add("void *" + addr_n + "(void *p, size_t i) { " + guard + "return (void *)&" + acc + "[i]; }\n")
+                nox.add("extern def " + addr_n + "(p: ptr, i: usize) -> ptr from \"" + lib + "\"\n")
+                continue
+            mt: NoxType = map_type(em, r.to, False)
+            if not mt.ok:
+                ewarn(em, "skipped field " + display + "." + f.name + ": " + mt.reason)
+                continue
+            get_n: str = unique_name(taken, display + "_get_" + f.name)
+            cast: str = "(void *)" if ends_star(mt.c) else ("(double)" if mt.is_f32 else "")
+            checked: bool = r.alen >= 0 and not em.opts.config.unchecked_accessors
+            get_guard: str = ""
+            if checked:
+                get_guard = "if (i >= " + str(r.alen) + ") return " + ("(void *)" if ends_star(mt.c) else "") + "0; "
+            shim.add(mt.c + " " + get_n + "(void *p, size_t i) { " + get_guard + "return " + cast + acc + "[i]; }\n")
+            nox.add("extern def " + get_n + "(p: ptr, i: usize) -> " + mt.nox + " from \"" + lib + "\"\n")
+            if not f.is_const:
+                set_n: str = unique_name(taken, display + "_set_" + f.name)
+                set_guard: str = ""
+                if checked:
+                    set_guard = "if (i >= " + str(r.alen) + ") return; "
+                shim.add("void " + set_n + "(void *p, size_t i, " + mt.c + ("" if ends_star(mt.c) else " ") + "v) { " + set_guard + acc + "[i] = (__typeof__(" + acc + "[0]))v; }\n")
+                nox.add("extern def " + set_n + "(p: ptr, i: usize, v: " + mt.nox + ") -> None from \"" + lib + "\"\n")
+        elif r.k == T_RECORD or r.k == T_WIDE:
+            addr2: str = unique_name(taken, display + "_get_" + f.name)
+            shim.add("void *" + addr2 + "(void *p) { return (void *)&" + acc + "; }\n")
+            nox.add("extern def " + addr2 + "(p: ptr) -> ptr from \"" + lib + "\"\n")
+            if not f.is_const:
+                set2: str = unique_name(taken, display + "_set_" + f.name)
+                shim.add("void " + set2 + "(void *p, const void *v) { " + acc + " = *(const __typeof__(" + acc + ") *)v; }\n")
+                nox.add("extern def " + set2 + "(p: ptr, v: ptr) -> None from \"" + lib + "\"\n")
+        else:
+            mt2: NoxType = map_type(em, f.ty, False)
+            if not mt2.ok:
+                ewarn(em, "skipped field " + display + "." + f.name + ": " + mt2.reason)
+                continue
+            get2: str = unique_name(taken, display + "_get_" + f.name)
+            cast2: str = "(void *)" if ends_star(mt2.c) else ("(double)" if mt2.is_f32 else "")
+            shim.add(mt2.c + " " + get2 + "(void *p) { return " + cast2 + acc + "; }\n")
+            nox.add("extern def " + get2 + "(p: ptr) -> " + mt2.nox + " from \"" + lib + "\"\n")
+            cls_set: str = ""
+            if not f.is_const:
+                set3: str = unique_name(taken, display + "_set_" + f.name)
+                cls_set = set3
+                # bit alanlarında `__typeof__` kullanılamaz: düz atama (örtük dönüşüm)
+                rhs: str = "v" if f.bitfield else "(__typeof__(" + acc + "))v"
+                shim.add("void " + set3 + "(void *p, " + mt2.c + ("" if ends_star(mt2.c) else " ") + "v) { " + acc + " = " + rhs + "; }\n")
+                nox.add("extern def " + set3 + "(p: ptr, v: " + mt2.nox + ") -> None from \"" + lib + "\"\n")
+            em.cls_fields.append(ClsField(display, f.name, mt2.nox, get2, cls_set))
+
+
+# ------------------------------------------------------------------------------------------------ komut satırı
+
+
+def stem_of(path: str) -> str:
+    b: str = base_name(path)
+    d: int = b.rfind(".")
+    if d >= 0:
+        return b[0:d]
+    return b
+
+
+def dir_of(path: str) -> str:
+    i: int = len(path)
+    while i > 0:
+        ch: str = path[i - 1]
+        if ch == "/" or ch == "\\":
+            return path[0:i - 1]
+        i = i - 1
+    return "."
+
+
+def strip_cr(text: str) -> str:
+    if text.find("\r") < 0:
+        return text
+    return text.replace("\r", "")
+
+
+def slash_path(p: str) -> str:
+    return p.replace("\\", "/")
+
+
+def eprint(s: str) -> None:
+    nox.os.write_stderr(s)
+
+
+class Run:
+    started: bool
+    status: int
+    out: str
+    err: str
+
+    def __init__(self, started: bool, status: int, out: str, err: str) -> None:
+        self.started = started
+        self.status = status
+        self.out = out
+        self.err = err
+
+
+def run_capture(argv: list[str]) -> Run:
+    try:
+        o: Output = Command(argv[0]).arg_list(argv[1:len(argv)]).run()
+        return Run(True, o.status, o.stdout, o.stderr)
+    except ProcessError as e:
+        return Run(False, -1, "", "")
+    return Run(False, -1, "", "")
+
+
+def write_out(path: str, data: str) -> bool:
+    try:
+        nox.fs.write_string(path, data)
+    except FsError as e:
+        eprint("error: AccessDenied\n")
+        return False
+    return True
+
+
+VALUE_OPTS: list[str] = ["--lib", "-o", "--prefix", "--shim", "--shim-lib", "--config", "--cc", "-I", "-D"]
+
+
+# `noxc bindgen` komutu (Zig `runCli`). Çıkış kodunu döndürür.
+def run_cli(args: list[str]) -> int:
+    header: str = ""
+    has_header: bool = False
+    lib: str = ""
+    has_lib: bool = False
+    out_path: str = ""
+    prefix: str = ""
+    shim_path: str = ""
+    shim_lib: str = ""
+    no_compile: bool = False
+    no_classes: bool = False
+    config_path: str = ""
+    cc: str = "cc"
+    cpp_flags: list[str] = []
+    i: int = 0
+    while i < len(args):
+        arg: str = args[i]
+        if arg in VALUE_OPTS:
+            if i + 1 >= len(args):
+                eprint(arg + ": missing value\n" + USAGE)
+                return 2
+            i = i + 1
+            v: str = args[i]
+            if arg == "--lib":
+                lib = v
+                has_lib = True
+            elif arg == "-o":
+                out_path = v
+            elif arg == "--prefix":
+                prefix = v
+            elif arg == "--shim":
+                shim_path = v
+            elif arg == "--shim-lib":
+                shim_lib = v
+            elif arg == "--config":
+                config_path = v
+            elif arg == "--cc":
+                cc = v
+            else:
+                cpp_flags.append(arg)
+                cpp_flags.append(v)
+        elif arg.startswith("-I") or arg.startswith("-D"):
+            cpp_flags.append(arg)
+        elif arg == "--no-compile":
+            no_compile = True
+        elif arg == "--no-classes":
+            no_classes = True
+        elif arg == "--help" or arg == "-h":
+            eprint(USAGE)
+            return 0
+        elif arg.startswith("-"):
+            eprint("unknown option: " + arg + "\n" + USAGE)
+            return 2
+        elif not has_header:
+            header = arg
+            has_header = True
+        else:
+            eprint("unexpected argument: " + arg + "\n" + USAGE)
+            return 2
+        i = i + 1
+    if not has_header:
+        eprint(USAGE)
+        return 2
+    if not has_lib:
+        eprint("--lib is required\n" + USAGE)
+        return 2
+    out_v: str = out_path if out_path != "" else stem_of(header) + ".nox"
+    out_stem: str = out_v[0:len(out_v) - 4] if out_v.endswith(".nox") else out_v
+    shim_v: str = shim_path if shim_path != "" else out_stem + "_shim.c"
+    shim_lib_v: str = shim_lib if shim_lib != "" else out_stem + "_shim.o"
+
+    # 1) ön işleme (+ makro tanımları)
+    pp_argv: list[str] = [cc, "-x", "c", "-E"]
+    for fl in cpp_flags:
+        pp_argv.append(fl)
+    pp_argv.append(header)
+    pp: Run = run_capture(pp_argv)
+    if not pp.started:
+        eprint("could not run '" + cc + "': FileNotFound\n")
+        return 1
+    if pp.status != 0:
+        eprint("preprocessing " + header + " failed:\n" + pp.err + "\n")
+        return 1
+    dm_argv: list[str] = [cc, "-x", "c", "-E", "-dM"]
+    for fl2 in cpp_flags:
+        dm_argv.append(fl2)
+    dm_argv.append(header)
+    dm: Run = run_capture(dm_argv)
+    if not dm.started:
+        eprint("could not run '" + cc + "'\n")
+        return 1
+
+    # 2) üretim
+    opts: Options = Options(header, slash_path(lib), slash_path(shim_lib_v), base_name(header))
+    opts.prefix = prefix
+    opts.classes = not no_classes
+    if config_path != "":
+        text: str = ""
+        try:
+            text = nox.fs.read_to_string(config_path)
+        except FsError as e:
+            eprint("could not read --config " + config_path + ": " + ("FileNotFound" if not nox.fs.exists(config_path) else "AccessDenied") + "\n")
+            return 1
+        try:
+            opts.config = parse_config(text)
+        except ConfigError as ce:
+            eprint("invalid --config " + config_path + ": " + str(ce) + "\n")
+            return 1
+    # Windows yolları ters eğik çizgi içerir; Windows'ta ön işlemci çıktısı CRLF verir (bkz. Zig `runCli`).
+    result: BgOut = generate_from_text(strip_cr(pp.out), strip_cr(dm.out), opts, False)
+    if not write_out(out_v, result.nox):
+        return 1
+    if result.n_shims > 0:
+        if not write_out(shim_v, result.shim):
+            return 1
+    for w in result.warnings:
+        eprint("warning: " + w + "\n")
+    eprint(out_v + ": " + str(result.n_funcs) + " function(s) (" + str(result.n_shims) + " through the C shim), " + str(result.n_consts) + " constant(s), " + str(len(result.warnings)) + " warning(s)\n")
+
+    # 3) kabuğu derle
+    if result.n_shims > 0 and not no_compile:
+        cc_argv: list[str] = [cc, "-c", "-fPIC", shim_v, "-o", shim_lib_v, "-I", dir_of(header)]
+        for fl3 in cpp_flags:
+            cc_argv.append(fl3)
+        cr: Run = run_capture(cc_argv)
+        if not cr.started:
+            eprint("could not run '" + cc + "'\n")
+            return 1
+        if cr.status != 0:
+            eprint("compiling the shim failed:\n" + cr.err + "\n")
+            return 1
+        eprint(shim_lib_v + ": compiled\n")
+    elif result.n_shims > 0:
+        eprint("compile the shim yourself: " + cc + " -c -fPIC " + shim_v + " -o " + shim_lib_v + " -I " + dir_of(header) + "\n")
+    return 0

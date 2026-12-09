@@ -145,8 +145,31 @@ pub export fn nox_terminal_stdin_read_raw(rt: ?*anyopaque, max_bytes: i64) ?*any
     if (comptime supported) {
         const r = std.c.read(0, &buf, cap);
         if (r > 0) n = @intCast(r);
+    } else if (comptime builtin.os.tag == .windows) {
+        // v2.2.223 (Aşama 7.6, Nox `noxlsp`): Windows'ta CRT `_read`; bayt-güvenli sözleşme için stdin ikili kipe alınır (CRLF çevirisi yok).
+        _ = win_crt._setmode(0, win_crt.O_BINARY);
+        const r = win_crt._read(0, &buf, @intCast(cap));
+        if (r > 0) n = @intCast(r);
     }
     return @ptrCast(str_mod.nox_str_from_bytes(rt, buf[0..n]));
+}
+
+const win_crt = struct {
+    const O_BINARY: c_int = 0x8000;
+    extern "c" fn _setmode(fd: c_int, mode: c_int) c_int;
+    extern "c" fn _read(fd: c_int, buf: [*]u8, n: c_uint) c_int;
+};
+
+/// stdin/stdout'u ikili kipe alır: Windows'ta CRT `_setmode(_O_BINARY)` (ham yazmada `\n` → `\r\n` çevirisi kapanır; bayt sayılı
+/// protokoller — ör. LSP `Content-Length` çerçevesi — için gerekir). POSIX'te zaten ikilidir: 0 döner. Başarısızsa -1.
+pub export fn nox_terminal_set_binary_raw() i32 {
+    if (comptime builtin.os.tag == .windows) {
+        stdout_flush.flushStdout();
+        if (win_crt._setmode(0, win_crt.O_BINARY) < 0) return -1;
+        if (win_crt._setmode(1, win_crt.O_BINARY) < 0) return -1;
+        return 0;
+    }
+    return 0;
 }
 
 /// `s`yi satır sonu eklemeden stdout'a yazar (kısmi yazmalara karşı döngülü). Başarılıysa 0.
@@ -206,4 +229,9 @@ test "terminal: desteklenmeyen/terminal olmayan ortamda güvenli varsayılanlar"
     try std.testing.expectEqual(@as(i32, 0), nox_terminal_is_raw_raw());
     try std.testing.expectEqual(@as(i32, 0), nox_terminal_is_tty_raw(7)); // geçersiz fd
     try std.testing.expectEqual(@as(i32, 0), nox_terminal_disable_raw_raw()); // eşleşmemiş disable zararsız
+}
+
+test "terminal: set_binary POSIX'te etkisiz, Windows'ta stdio'yu ikili kipe alır" {
+    try std.testing.expectEqual(@as(i32, 0), nox_terminal_set_binary_raw());
+    try std.testing.expectEqual(@as(i32, 0), nox_terminal_set_binary_raw()); // tekrar çağrı zararsız
 }

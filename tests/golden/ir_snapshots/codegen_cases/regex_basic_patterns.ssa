@@ -6369,11 +6369,20 @@ export function w $nox_regex_is_match(l %rt, l %p_pattern, l %p_text) {
     storel %p_text, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_regex_is_match_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_regex_is_match_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_regex_find(l %rt, l %p_pattern, l %p_text) {
@@ -10426,25 +10435,13 @@ export function w $main(w %argc, l %argv) {
     %t4 =l alloc8 8
     %t5 =l alloc8 8
     %t6 =l alloc8 8
-    %t7 =l alloc4 4
+    %t7 =l alloc8 8
     %t8 =l alloc8 8
     %t9 =l alloc8 8
-    %t10 =l alloc4 4
+    %t10 =l alloc8 8
     %t11 =l alloc8 8
     %t12 =l alloc8 8
-    %t13 =l alloc4 4
-    %t14 =l alloc8 8
-    %t15 =l alloc8 8
-    %t16 =l alloc4 4
-    %t17 =l alloc8 8
-    %t18 =l alloc8 8
-    %t19 =l alloc8 8
-    %t20 =l alloc8 8
-    %t21 =l alloc8 8
-    %t22 =l alloc8 8
-    %t23 =l alloc8 8
-    %t24 =l alloc8 8
-    %t25 =l alloc8 8
+    %t13 =l alloc8 8
     %rt =l call $nox_runtime_init()
     call $nox_os_init(w %argc, l %argv)
     call $nox_register_dispatch_table(l $nox_trace_dispatch, l $nox_gc_free_dispatch, l $nox_class_release_dispatch, l $nox_class_name_dispatch, l $nox_json_make_json_value)
@@ -10454,142 +10451,170 @@ export function w $main(w %argc, l %argv) {
     storel 4, %t2
     storel 8, %t3
     storel 16, %t4
-    %t26 =l call $nox_globals_get(l %rt)
-    %t27 =l add %t26, 0
-    storel 4611686018427387904, %t27
-    %t28 =l add $str27, 16
-    storel %t28, %t5
-    %t29 =l add $str28, 16
-    storel %t29, %t6
-    %t30 =l loadl %t5
-    %t31 =l loadl %t6
-    %t32 =l call $nox_regex_is_match_raw(l %t30, l %t31)
+    %t14 =l call $nox_globals_get(l %rt)
+    %t15 =l add %t14, 0
+    storel 4611686018427387904, %t15
+    %t16 =l add $str27, 16
+    %t17 =l add $str28, 16
+    %t18 =w call $nox_regex_is_match(l %rt, l %t16, l %t17)
+    %t19 =l sub %rt, 48
+    %t20 =w loadub %t19
+    %t21 =l sub %rt, 64
+    %t22 =l loadl %t21
+    jnz %t20, @exc_slow0, @exc_fast1
+@exc_fast1
+    %t23 =w cnel %t22, 0
+    jmp @exc_done2
+@exc_slow0
+    %t24 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done2
+@exc_done2
+    %t25 =w phi @exc_fast1 %t23, @exc_slow0 %t24
+    jnz %t25, @exc_propagate3, @exc_continue4
+@exc_propagate3
+    call $nox_unhandled_exception(l %rt)
+    ret 0
+@exc_continue4
+    jnz %t18, @print_true5, @print_false6
+@print_true5
+    call $printf(l $fmt_bool_true)
+    jmp @print_done7
+@print_false6
+    call $printf(l $fmt_bool_false)
+    jmp @print_done7
+@print_done7
+    %t26 =l add $str29, 16
+    %t27 =l add $str30, 16
+    %t28 =w call $nox_regex_is_match(l %rt, l %t26, l %t27)
+    %t29 =l sub %rt, 48
+    %t30 =w loadub %t29
+    %t31 =l sub %rt, 64
+    %t32 =l loadl %t31
+    jnz %t30, @exc_slow8, @exc_fast9
+@exc_fast9
     %t33 =w cnel %t32, 0
-    storew %t33, %t7
-    jmp @inline_done0
-@after_inline_return1
-    jmp @inline_done0
-@inline_done0
-    %t34 =w loadw %t7
-    jnz %t34, @print_true2, @print_false3
-@print_true2
+    jmp @exc_done10
+@exc_slow8
+    %t34 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done10
+@exc_done10
+    %t35 =w phi @exc_fast9 %t33, @exc_slow8 %t34
+    jnz %t35, @exc_propagate11, @exc_continue12
+@exc_propagate11
+    call $nox_unhandled_exception(l %rt)
+    ret 0
+@exc_continue12
+    jnz %t28, @print_true13, @print_false14
+@print_true13
     call $printf(l $fmt_bool_true)
-    jmp @print_done4
-@print_false3
+    jmp @print_done15
+@print_false14
     call $printf(l $fmt_bool_false)
-    jmp @print_done4
-@print_done4
-    %t35 =l add $str29, 16
-    storel %t35, %t8
-    %t36 =l add $str30, 16
-    storel %t36, %t9
-    %t37 =l loadl %t8
-    %t38 =l loadl %t9
-    %t39 =l call $nox_regex_is_match_raw(l %t37, l %t38)
-    %t40 =w cnel %t39, 0
-    storew %t40, %t10
-    jmp @inline_done5
-@after_inline_return6
-    jmp @inline_done5
-@inline_done5
-    %t41 =w loadw %t10
-    jnz %t41, @print_true7, @print_false8
-@print_true7
+    jmp @print_done15
+@print_done15
+    %t36 =l add $str31, 16
+    %t37 =l add $str32, 16
+    %t38 =w call $nox_regex_is_match(l %rt, l %t36, l %t37)
+    %t39 =l sub %rt, 48
+    %t40 =w loadub %t39
+    %t41 =l sub %rt, 64
+    %t42 =l loadl %t41
+    jnz %t40, @exc_slow16, @exc_fast17
+@exc_fast17
+    %t43 =w cnel %t42, 0
+    jmp @exc_done18
+@exc_slow16
+    %t44 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done18
+@exc_done18
+    %t45 =w phi @exc_fast17 %t43, @exc_slow16 %t44
+    jnz %t45, @exc_propagate19, @exc_continue20
+@exc_propagate19
+    call $nox_unhandled_exception(l %rt)
+    ret 0
+@exc_continue20
+    jnz %t38, @print_true21, @print_false22
+@print_true21
     call $printf(l $fmt_bool_true)
-    jmp @print_done9
-@print_false8
+    jmp @print_done23
+@print_false22
     call $printf(l $fmt_bool_false)
-    jmp @print_done9
-@print_done9
-    %t42 =l add $str31, 16
-    storel %t42, %t11
-    %t43 =l add $str32, 16
-    storel %t43, %t12
-    %t44 =l loadl %t11
-    %t45 =l loadl %t12
-    %t46 =l call $nox_regex_is_match_raw(l %t44, l %t45)
-    %t47 =w cnel %t46, 0
-    storew %t47, %t13
-    jmp @inline_done10
-@after_inline_return11
-    jmp @inline_done10
-@inline_done10
-    %t48 =w loadw %t13
-    jnz %t48, @print_true12, @print_false13
-@print_true12
+    jmp @print_done23
+@print_done23
+    %t46 =l add $str33, 16
+    %t47 =l add $str34, 16
+    %t48 =w call $nox_regex_is_match(l %rt, l %t46, l %t47)
+    %t49 =l sub %rt, 48
+    %t50 =w loadub %t49
+    %t51 =l sub %rt, 64
+    %t52 =l loadl %t51
+    jnz %t50, @exc_slow24, @exc_fast25
+@exc_fast25
+    %t53 =w cnel %t52, 0
+    jmp @exc_done26
+@exc_slow24
+    %t54 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done26
+@exc_done26
+    %t55 =w phi @exc_fast25 %t53, @exc_slow24 %t54
+    jnz %t55, @exc_propagate27, @exc_continue28
+@exc_propagate27
+    call $nox_unhandled_exception(l %rt)
+    ret 0
+@exc_continue28
+    jnz %t48, @print_true29, @print_false30
+@print_true29
     call $printf(l $fmt_bool_true)
-    jmp @print_done14
-@print_false13
+    jmp @print_done31
+@print_false30
     call $printf(l $fmt_bool_false)
-    jmp @print_done14
-@print_done14
-    %t49 =l add $str33, 16
-    storel %t49, %t14
-    %t50 =l add $str34, 16
-    storel %t50, %t15
-    %t51 =l loadl %t14
-    %t52 =l loadl %t15
-    %t53 =l call $nox_regex_is_match_raw(l %t51, l %t52)
-    %t54 =w cnel %t53, 0
-    storew %t54, %t16
-    jmp @inline_done15
-@after_inline_return16
-    jmp @inline_done15
-@inline_done15
-    %t55 =w loadw %t16
-    jnz %t55, @print_true17, @print_false18
-@print_true17
-    call $printf(l $fmt_bool_true)
-    jmp @print_done19
-@print_false18
-    call $printf(l $fmt_bool_false)
-    jmp @print_done19
-@print_done19
+    jmp @print_done31
+@print_done31
     %t56 =l add $str35, 16
-    storel %t56, %t17
+    storel %t56, %t5
     %t57 =l add $str36, 16
-    storel %t57, %t18
-    %t58 =l loadl %t17
-    %t59 =l loadl %t18
+    storel %t57, %t6
+    %t58 =l loadl %t5
+    %t59 =l loadl %t6
     %t60 =l call $nox_regex_find_raw(l %t58, l %t59)
-    storel %t60, %t19
-    jmp @inline_done20
-@after_inline_return21
-    jmp @inline_done20
-@inline_done20
-    %t61 =l loadl %t19
+    storel %t60, %t7
+    jmp @inline_done32
+@after_inline_return33
+    jmp @inline_done32
+@inline_done32
+    %t61 =l loadl %t7
     call $printf(l $fmt_int, ..., l %t61)
     %t62 =l add $str37, 16
-    storel %t62, %t20
+    storel %t62, %t8
     %t63 =l add $str38, 16
-    storel %t63, %t21
-    %t64 =l loadl %t20
-    %t65 =l loadl %t21
+    storel %t63, %t9
+    %t64 =l loadl %t8
+    %t65 =l loadl %t9
     %t66 =l call $nox_regex_find_raw(l %t64, l %t65)
-    storel %t66, %t22
-    jmp @inline_done22
-@after_inline_return23
-    jmp @inline_done22
-@inline_done22
-    %t67 =l loadl %t22
+    storel %t66, %t10
+    jmp @inline_done34
+@after_inline_return35
+    jmp @inline_done34
+@inline_done34
+    %t67 =l loadl %t10
     call $printf(l $fmt_int, ..., l %t67)
     %t68 =l add $str39, 16
-    storel %t68, %t23
+    storel %t68, %t11
     %t69 =l add $str40, 16
-    storel %t69, %t24
-    %t70 =l loadl %t23
-    %t71 =l loadl %t24
+    storel %t69, %t12
+    %t70 =l loadl %t11
+    %t71 =l loadl %t12
     %t72 =l call $nox_regex_find_raw(l %t70, l %t71)
-    storel %t72, %t25
-    jmp @inline_done24
-@after_inline_return25
-    jmp @inline_done24
-@inline_done24
-    %t73 =l loadl %t25
+    storel %t72, %t13
+    jmp @inline_done36
+@after_inline_return37
+    jmp @inline_done36
+@inline_done36
+    %t73 =l loadl %t13
     call $printf(l $fmt_int, ..., l %t73)
     call $nox_deinit_globals(l %rt)
     call $nox_runtime_deinit(l %rt)
-@fn_end26
+@fn_end38
     ret 0
 }
 export function $List_nox_regex_Match_release(l %rt, l %p) {
@@ -11363,3 +11388,4 @@ data $str44 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str45 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
 data $str46 = { l 1073741824, l 2305843009213693974, b "str index out of range", b 0 }
 data $str47 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }

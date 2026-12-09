@@ -10973,11 +10973,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -12480,9 +12489,9 @@ export function $amain(l %rt) {
     %t34 =l add $str15, 16
     %t35 =l loadl %t1
     call $nox_print_str(l %t34)
-    call $printf(l $fmt_lit0)
-    call $printf(l $fmt_int_frag, ..., l %t35)
     call $printf(l $fmt_lit1)
+    call $printf(l $fmt_int_frag, ..., l %t35)
+    call $printf(l $fmt_lit2)
     %t36 =l loadl %t0
     call $nox_async_destroy_task(l %rt, l %t36)
     storel 0, %t0
@@ -12748,7 +12757,7 @@ export function $misc(l %rt) {
     %t118 =w ceql %t116, 0
     jnz %t118, @print_none40, @print_some41
 @print_none40
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit5)
     jmp @print_opt_done42
 @print_some41
     call $printf(l $fmt_lbracket)
@@ -12779,11 +12788,11 @@ export function $misc(l %rt) {
     call $printf(l $fmt_rbracket)
     jmp @print_opt_done42
 @print_opt_done42
-    call $printf(l $fmt_lit2)
+    call $printf(l $fmt_lit3)
     %t130 =w ceql %t117, 0
     jnz %t130, @print_none48, @print_some49
 @print_none48
-    call $printf(l $fmt_lit5)
+    call $printf(l $fmt_lit6)
     jmp @print_opt_done50
 @print_some49
     call $printf(l $fmt_lbracket)
@@ -12814,7 +12823,7 @@ export function $misc(l %rt) {
     call $printf(l $fmt_rbracket)
     jmp @print_opt_done50
 @print_opt_done50
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit4)
     storel 0, %t4
     %t142 =l loadl %t0
     %t143 =l loadl %t142
@@ -12859,7 +12868,7 @@ export function $misc(l %rt) {
     %t161 =w ceql %t160, 0
     jnz %t161, @print_none66, @print_some67
 @print_none66
-    call $printf(l $fmt_lit6)
+    call $printf(l $fmt_lit7)
     call $printf(l $fmt_newline)
     jmp @print_opt_done68
 @print_some67
@@ -13165,9 +13174,9 @@ export function $misc(l %rt) {
     %t249 =l loadl %t7
     %t250 =l loadl %t8
     call $printf(l $fmt_int_frag, ..., l %t249)
-    call $printf(l $fmt_lit7)
-    call $nox_print_str(l %t250)
     call $printf(l $fmt_lit8)
+    call $nox_print_str(l %t250)
+    call $printf(l $fmt_lit9)
     %t253 =l sub %rt, 24
     %t254 =l loadl %t253
     %t255 =w ceql %t254, 0
@@ -13570,7 +13579,7 @@ export function $misc(l %rt) {
     %t394 =w ceql %t393, 0
     jnz %t394, @print_none246, @print_some247
 @print_none246
-    call $printf(l $fmt_lit9)
+    call $printf(l $fmt_lit10)
     call $printf(l $fmt_newline)
     jmp @print_opt_done248
 @print_some247
@@ -14155,9 +14164,9 @@ export function $misc(l %rt) {
     %t710 =l add $str20, 16
     %t711 =l loadl %t17
     call $nox_print_str(l %t710)
-    call $printf(l $fmt_lit10)
-    call $printf(l $fmt_int_frag, ..., l %t711)
     call $printf(l $fmt_lit11)
+    call $printf(l $fmt_int_frag, ..., l %t711)
+    call $printf(l $fmt_lit12)
     jmp @if_end528
 @if_else530
     jmp @while_end262
@@ -14559,9 +14568,9 @@ export function $misc(l %rt) {
     ret
 @exc_continue594
     call $printf(l $fmt_int_frag, ..., l %t712)
-    call $printf(l $fmt_lit12)
-    call $printf(l $fmt_int_frag, ..., l %t769)
     call $printf(l $fmt_lit13)
+    call $printf(l $fmt_int_frag, ..., l %t769)
+    call $printf(l $fmt_lit14)
     %t826 =l loadl %t0
     %t827 =w ceql %t826, 0
     jnz %t827, @release_skip649, @release648
@@ -17335,17 +17344,18 @@ data $str24 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str25 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
 data $str26 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
 data $str27 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
-data $fmt_lit0 = { b " ", b 0 }
-data $fmt_lit1 = { b "\n", b 0 }
-data $fmt_lit2 = { b " ", b 0 }
-data $fmt_lit3 = { b "\n", b 0 }
-data $fmt_lit4 = { b "None", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
+data $fmt_lit1 = { b " ", b 0 }
+data $fmt_lit2 = { b "\n", b 0 }
+data $fmt_lit3 = { b " ", b 0 }
+data $fmt_lit4 = { b "\n", b 0 }
 data $fmt_lit5 = { b "None", b 0 }
 data $fmt_lit6 = { b "None", b 0 }
-data $fmt_lit7 = { b " ", b 0 }
-data $fmt_lit8 = { b "\n", b 0 }
-data $fmt_lit9 = { b "None", b 0 }
-data $fmt_lit10 = { b " ", b 0 }
-data $fmt_lit11 = { b "\n", b 0 }
-data $fmt_lit12 = { b " ", b 0 }
-data $fmt_lit13 = { b "\n", b 0 }
+data $fmt_lit7 = { b "None", b 0 }
+data $fmt_lit8 = { b " ", b 0 }
+data $fmt_lit9 = { b "\n", b 0 }
+data $fmt_lit10 = { b "None", b 0 }
+data $fmt_lit11 = { b " ", b 0 }
+data $fmt_lit12 = { b "\n", b 0 }
+data $fmt_lit13 = { b " ", b 0 }
+data $fmt_lit14 = { b "\n", b 0 }

@@ -7,7 +7,7 @@ Nox is tested far more heavily than a typical language implementation of its siz
 ```sh
 sh scripts/nox_test.sh                       # golden suites with the Nox compiler (tests/suites/*.suite)
 sh scripts/nox_test.sh --suite typecheck -j 8 --filter err_
-zig build test --summary all                 # the remaining Zig test steps (runtime, CLI, compat)
+zig build test --summary all                 # the remaining Zig test steps (runtime, WASM bridge, fuzz)
 ```
 
 The compiler is written in Nox and the Zig compiler is frozen as a backup seed, so the golden suites run against a `noxc` binary through the Nox test runner (`tests/runner/runner.nox`). `scripts/nox_test.sh` builds the runner with `$NOXC` (default `zig-out/bin/noxc-nox`; CI uses the bootstrap stage3 compiler, the one that is released) and runs every suite. Each `.suite` file lists cases and a mode:
@@ -23,7 +23,25 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 
 `--update` rewrites the expected files from the actual output: use it only for an intended behaviour change and review the diff. `--fast` (or `NOX_TEST_FAST=1`) skips cases marked `!slow`. `scripts/check_fixture_registration.py` (part of the pre-commit check) fails if a `codegen_cases` or `typecheck_cases` fixture is not listed in a suite.
 
-`zig build test` now covers only what is still written in Zig: runtime unit tests, the WASM interpreter bridge, the remaining fuzz targets and the `noxc bindgen` test (it moves with bindgen itself). Every test that drives the `noxc` binary runs in the Nox runner. After intentionally changing code generation, rewrite the IR snapshots with `sh scripts/nox_test.sh --suite ir --update` and review the diff.
+`zig build test` now covers only what is still written in Zig: runtime unit tests, the WASM interpreter bridge and the remaining fuzz targets. Every test that drives the `noxc` binary runs in the Nox runner, including `noxc bindgen` end to end (`tests/compat/cases/bindgen.clitest`) and the language server (`tests/cli/cases/lsp.clitest`, against `zig-out/bin/noxlsp-nox`). After intentionally changing code generation, rewrite the IR snapshots with `sh scripts/nox_test.sh --suite ir --update` and review the diff.
+
+## CI without Zig
+
+The compiler (`selfhost/`) and the standard library are tested without installing Zig. The runtime is still Zig, so its build outputs (`noxrt*.o`, `noxclibs*.a`, the wasm, freestanding and cross runtimes, `lib/sysroot`) are published as a release asset and downloaded:
+
+```sh
+python3 scripts/runtime_artifacts.py key   --optimize Debug     # content key and asset name for this tree
+python3 scripts/runtime_artifacts.py setup --optimize Debug     # download + verify the runtime, build noxc-nox and noxlsp-nox
+```
+
+- `.github/workflows/runtime.yml` runs only when a runtime input changes (`runtime/`, `shared/`, `compiler/`, `third_party/`, `tools/`, `build.zig`, `build.zig.zon`, `scripts/gen_sysroots.py`). It runs the Zig unit tests and, on `main`, builds one archive per platform and mode with the release CPU baselines and uploads it to the `runtime-<abi_hash>` pre-release (`<abi_hash>` is the FNV-1a hash of `shared/abi_layout.zig`, the same value the runtime stamps into its objects).
+- An archive is named `noxrt-<platform>-<mode>-<key>.tar.gz`. The key hashes the Zig version, the mode, the CPU baseline and the git blob of every runtime input, so a change under `selfhost/`, `stdlib/` or `tests/` never needs a new runtime. Next to it, `<name>.manifest.json` lists the SHA-256 of the archive and of every file in it; `fetch` checks all of them and the key and ABI hash before anything is used.
+- `.github/actions/setup-nox` restores or downloads the archive, installs `stdlib/` from the tree, writes `selfhost/build_info.nox`, and builds `zig-out/bin/noxc-nox` from the released seed compiler (`scripts/seed.lock`). Only when no archive exists for the key (a runtime change, or one not yet published) does it install Zig and build the runtime locally.
+- `ci.yml`, `fast-ci.yml`, `stress.yml` and `external-fixtures.yml` use it. Zig remains only in `runtime.yml`, `release.yml` (which builds the shipped runtime), the `stress` and `tsan` jobs of `stress.yml` (runtime tests), and `mobile.yml`, which runs on pull requests only when runtime or mobile inputs change.
+- Trust: SHA-256 only proves an archive arrived intact. Each archive is also signed with build provenance (`actions/attest-build-provenance`) in `runtime.yml`, and `setup-nox` runs `fetch --require-attestation` (`gh attestation verify --signer-workflow <repo>/.github/workflows/runtime.yml`): an archive uploaded by hand or by another workflow is rejected even if its manifest matches.
+- Compiler and runtime from the same tree: in ReleaseFast, `setup` builds in two stages (seed → stage1 → `noxc-nox`), so the tested compiler binary is produced by this tree's code generator and linked against this tree's runtime. Debug setups stay single-stage (a Debug-linked stage1 is too slow); `NOX_SETUP_STAGES=1|2` overrides.
+- `scripts/check_runtime_call_abi.py` (precheck and `ci.yml`) compares every runtime call in the IR snapshot corpus with the runtime's `export fn` signature: argument count, argument classes (`l`/`w`/`d`/`s`) and return class. The ABI stamp only covers memory layout; this catches a code generator or `extern def` that calls the runtime with the wrong signature. A 32-bit runtime result must be declared `-> i32` (or `u8`/`u16`/`u32`) and widened with `int(...)`, never read as `-> int`.
+- The browser compiler front end (`noxc-frontend.wasm`) is built by the archived Zig compiler and embeds the standard library, so it is not part of the archive; its parity tests run in `runtime.yml`.
 
 ## Suites
 

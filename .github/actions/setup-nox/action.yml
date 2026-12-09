@@ -1,0 +1,92 @@
+name: Nox araç zinciri (Zig'siz; Aşama 7.5)
+description: >
+  Çalışma zamanı yapıtlarını (noxrt*.o, noxclibs*.a, wasm/freestanding nesneleri, sysroot) `runtime-<abi_hash>` release varlığından
+  indirir, SHA256 ve runtime.yml derleme kaynağı imzasıyla doğrular (`scripts/runtime_artifacts.py`), stdlib'i ağaçtan kurar, yayımlanmış
+  tohum `noxc` ile Nox derleyicisini (ReleaseFast: tohum -> stage1 -> zig-out/bin/noxc-nox; Debug: tohum -> noxc-nox; = zig-out/bin/noxc) ve Nox dil sunucusunu (zig-out/bin/noxlsp-nox) derler. Derleyici (selfhost/) ve stdlib
+  değişiklikleri çalışma zamanı anahtarına girmez: bu PR'larda Zig HİÇ kurulmaz. Anahtara ait paket yoksa (çalışma zamanı değişikliği ya da
+  henüz yayımlanmamış paket) Zig kurulup çalışma zamanı yerelde derlenir; `zig` çıktısı o zaman `true` olur. Windows'ta önce C araç zinciri
+  (LLVM-MinGW) kurulmuş olmalıdır.
+
+inputs:
+  optimize:
+    description: Çalışma zamanı modu (Debug | ReleaseFast)
+    required: false
+    default: Debug
+
+outputs:
+  zig:
+    description: "'true' ise paket bulunamadı ve Zig ile yerelde derlendi"
+    value: ${{ steps.fetch.outputs.miss == 'true' }}
+  key:
+    description: Çalışma zamanı içerik anahtarı
+    value: ${{ steps.key.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        OPT: ${{ inputs.optimize }}
+      run: |
+        set -euo pipefail
+        PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+        echo "PY=$PY" >>"$GITHUB_ENV"
+        "$PY" scripts/runtime_artifacts.py key --optimize "$OPT" | tee /dev/stderr | sed 's/ /=/' >>"$GITHUB_OUTPUT"
+
+    # Tohum (scripts/seed.lock) ve doğrulanmış çalışma zamanı paketi önbelleklenir: aynı anahtarla release'e yeniden çıkılmaz.
+    - uses: actions/cache@v4
+      with:
+        path: zig-out/seed
+        key: nox-seed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/seed.lock') }}
+
+    - id: rtcache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          zig-out/lib
+          zig-out/wasm-rt-fast
+          zig-out/runtime.stamp
+        key: nox-rt-${{ steps.key.outputs.name }}
+
+    # Release'ten inen arşivin bu deponun runtime.yml iş akışında derlendiği (Sigstore derleme kaynağı imzası) zorunlu doğrulanır.
+    - id: fetch
+      shell: bash
+      env:
+        OPT: ${{ inputs.optimize }}
+        GH_TOKEN: ${{ github.token }}
+        NOX_RUNTIME_REQUIRE_ATTESTATION: "1"
+      run: |
+        set +e
+        "$PY" scripts/runtime_artifacts.py setup --optimize "$OPT" --as-noxc
+        rc=$?
+        if [ "$rc" = 3 ]; then
+          echo "::notice::çalışma zamanı paketi yayımlanmamış (${{ steps.key.outputs.name }}): Zig ile yerelde derleniyor"
+          echo "miss=true" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        exit "$rc"
+
+    # Yalnız release'ten indirilip doğrulanan paket önbelleğe yazılır (Zig ile yerelde derlenen çalışma zamanı yazılmaz).
+    - if: steps.fetch.outputs.miss != 'true' && steps.rtcache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          zig-out/lib
+          zig-out/wasm-rt-fast
+          zig-out/runtime.stamp
+        key: nox-rt-${{ steps.key.outputs.name }}
+
+    - if: steps.fetch.outputs.miss == 'true'
+      uses: ./.github/actions/setup-zig
+
+    - if: steps.fetch.outputs.miss == 'true'
+      shell: bash
+      env:
+        OPT: ${{ inputs.optimize }}
+      run: |
+        set -euo pipefail
+        zig build -Doptimize="$OPT" wasm-rt-fast
+        zig build noxc-nox -Doptimize="$OPT"
+        exe=""; [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+        cp "zig-out/bin/noxc-nox$exe" "zig-out/bin/noxc$exe"

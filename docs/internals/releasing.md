@@ -37,8 +37,8 @@ suites and the external-integration fixtures (the Aether and Nyx frameworks comp
 Pushing a `v*` tag triggers `release.yml`:
 
 1. **Gate job** — verifies that the tag, `build.zig.zon` and `CHANGELOG.md` agree, then **waits for the `ci.yml` run on the tagged commit and fails the release unless it succeeded**. A red commit is never published.
-2. **Build jobs** — build `noxc`, `noxlsp`, `noxrt.o`, `noxrt-freestanding.o` and the standard library in `ReleaseFast` for macOS arm64, Linux x86-64, Linux arm64 and Windows x86-64 (with explicit `-Dcpu` baselines so the binaries run on
-   older machines), bundle `qbe` where applicable, and upload archives plus SHA-256 files to the **draft** GitHub release (opened by the `create-release` job).
+2. **Build jobs** — build `noxrt.o`, `noxrt-freestanding.o` and the standard library in `ReleaseFast` for macOS arm64, Linux x86-64, Linux arm64 and Windows x86-64 (with explicit `-Dcpu` baselines so the binaries run on
+   older machines), build the shipped `noxc` (the Nox driver, from a fixed-point bootstrap) and `noxlsp` (`selfhost/noxlsp.nox`, compiled by that `noxc`), bundle `qbe` where applicable, and upload archives plus SHA-256 files to the **draft** GitHub release (opened by the `create-release` job).
    The Windows job also builds the **installer** (`packaging/windows/nox.iss`, Inno Setup) and runs `packaging/windows/test-installer.ps1` on it — silent install, reinstall (no duplicate `PATH` entry), uninstall, and a check
    that the user's `PATH` is restored byte for byte — before uploading `nox-lang-<tag>-windows-x64-setup.exe` and its SHA-256. A failing installer test stops the release. To iterate on the installer without cutting a release, push to a branch
    that changes `packaging/windows/**` (or run *Windows installer* manually): it builds the installer from an existing release's archive and runs the same test.

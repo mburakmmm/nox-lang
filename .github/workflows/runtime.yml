@@ -1,0 +1,269 @@
+# Aşama 7.5: Zig yalnız çalışma zamanı için. Bu iş akışı YALNIZ çalışma zamanı girdileri değiştiğinde koşar (yollar
+# scripts/runtime_artifacts.py RUNTIME_INPUTS ile aynı): Zig birim testleri (runtime, wasm köprüsü, arşiv Zig derleyicisi) ve
+# çalışma zamanı paketleri. main'e push'ta (ve elle tetiklemede) paketler `runtime-<abi_hash>` release'ine (ön-sürüm, "latest" değil)
+# yüklenir; ci.yml / fast-ci.yml / stress.yml işleri `.github/actions/setup-nox` ile bunları indirir ve Zig kurmaz.
+# Paket CPU tabanları release.yml ile aynıdır (derleyen koşucunun yerel CPU'suna bağlanmaz).
+name: Runtime (Zig)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "runtime/**"
+      - "shared/**"
+      - "compiler/**"
+      - "third_party/**"
+      - "tools/**"
+      - "build.zig"
+      - "build.zig.zon"
+      - "scripts/gen_sysroots.py"
+      - "scripts/runtime_artifacts.py"
+      - ".github/workflows/runtime.yml"
+  pull_request:
+    paths:
+      - "runtime/**"
+      - "shared/**"
+      - "compiler/**"
+      - "third_party/**"
+      - "tools/**"
+      - "build.zig"
+      - "build.zig.zon"
+      - "scripts/gen_sysroots.py"
+      - "scripts/runtime_artifacts.py"
+      - ".github/workflows/runtime.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: runtime-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        asset: [macos-arm64, linux-x64, linux-arm64, windows-x64]
+        optimize: [Debug, ReleaseFast]
+        include:
+          - asset: macos-arm64
+            os: macos-15
+            cpu: apple_m1
+          - asset: linux-x64
+            os: ubuntu-latest
+            cpu: x86_64_v2
+          - asset: linux-arm64
+            os: ubuntu-24.04-arm
+            cpu: baseline
+          - asset: windows-x64
+            os: windows-latest
+            cpu: x86_64_v2
+    name: paket ${{ matrix.asset }} · ${{ matrix.optimize }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      id-token: write      # Sigstore derleme kaynağı imzası
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-zig
+      - name: zig build (${{ matrix.optimize }}, -Dcpu=${{ matrix.cpu }})
+        shell: bash
+        run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=${{ matrix.cpu }} wasm-rt-fast install
+      - name: Paketle (manifest + SHA256)
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          "$PY" scripts/runtime_artifacts.py pack --optimize ${{ matrix.optimize }} --out runtime-pack | tee pack.log
+          echo "tag=$(awk '/^tag /{print $2}' pack.log)" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: runtime-${{ matrix.asset }}-${{ matrix.optimize }}
+          path: runtime-pack/
+          retention-days: 7
+      # Derleme kaynağı imzası (v2.2.223): setup-nox / runtime_artifacts.py fetch --require-attestation arşivin bu iş akışından geldiğini
+      # `gh attestation verify --signer-workflow .../runtime.yml` ile doğrular; release'e elle konan ya da başka iş akışının yüklediği arşiv reddedilir.
+      - name: Derleme kaynağı imzası
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: runtime-pack/*.tar.gz
+      - name: runtime-<abi_hash> release'ine yükle
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pack.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$TAG (çalışma zamanı yapıtları)" \
+              --notes "Aşama 7.5: CI'nin Zig'siz kullandığı çalışma zamanı paketleri (scripts/runtime_artifacts.py). Kullanıcı sürümü değildir." \
+              || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null  # eşzamanlı matris işi oluşturduysa
+          fi
+          # Önce manifest, sonra arşiv: indirici manifest'i bulup arşivi bulamazsa açık hata verir (yarım paket sessizce kullanılmaz).
+          gh release upload "$TAG" runtime-pack/*.tar.gz runtime-pack/*.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" runtime-pack/*.manifest.json --clobber --repo "$GITHUB_REPOSITORY"
+          # Budama: aynı platform+mod için en yeni 4 anahtar kalır (eski commit'lerin CI'ı o zaman Zig ile derlemeye düşer).
+          prefix="noxrt-${{ matrix.asset }}-$(echo '${{ matrix.optimize }}' | sed -e 's/ReleaseFast/release-fast/' -e 's/Debug/debug/')-"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq "[.assets[] | select(.name | startswith(\"$prefix\")) | select(.name | endswith(\".manifest.json\"))] | sort_by(.createdAt) | reverse | .[4:] | .[].name" |
+          while read -r man; do
+            base="${man%.manifest.json}"
+            for n in "$base.manifest.json" "$base.tar.gz" "$base.tar.gz.sha256"; do
+              gh release delete-asset "$TAG" "$n" --yes --repo "$GITHUB_REPOSITORY" || true
+            done
+          done
+
+  # Zig birim testleri: çalışma zamanı (alloc/ARC/döngü çözücü/async/io), wasm köprüsü + fuzz, arşiv Zig derleyicisi. Nox paketleri ci.yml'de.
+  zig-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, ubuntu-24.04-arm]
+    name: zig build test · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-zig
+      - uses: ./.github/actions/setup-qbe
+      - name: zig build
+        shell: bash
+        run: zig build
+      - name: zig build test
+        shell: bash
+        run: zig build test --summary all
+
+  # Eski ci.yml `windows-frontend` işinin Zig kısmı (frontend-test, async-rt-test, tam `zig build test`); Nox duman testleri ci.yml'de kaldı.
+  zig-tests-windows:
+    name: zig build test · windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-zig
+      - name: LLVM-MinGW kur (varsayılan LLVM yolu)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "20261202"
+          $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$v/llvm-mingw-$v-ucrt-x86_64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\llvm-mingw-$v-ucrt-x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: NOX_LLVM_BIN (çapraz/wasm için tam LLVM)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $d = "C:\Program Files\LLVM\bin"
+          foreach ($t in @("clang.exe", "wasm-ld.exe", "ld.lld.exe")) { if (-not (Test-Path "$d\$t")) { throw "$d\$t yok" } }
+          & "$d\clang.exe" --print-targets | Select-String "wasm32"
+          "NOX_LLVM_BIN=$d" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: qbe kur (Windows — kaynaktan, dogrudan cc ile derle)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item "third_party\qbe\qbe-1.3.tar.xz" "$env:RUNNER_TEMP\qbe.tar.xz"  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
+          tar xf "$env:RUNNER_TEMP\qbe.tar.xz" -C "$env:RUNNER_TEMP"
+          Push-Location "$env:RUNNER_TEMP\qbe-1.3"
+          Set-Content -Path config.h -Value "#define Deftgt T_amd64_win"
+          $winabi = Get-Content -Path "amd64\winabi.c" -Raw
+          $needle = "emit(Ocopy, Kl, instr->to, SLOT(-slot_offset), R);"
+          if (-not $winabi.Contains($needle)) { throw "qbe amd64_win yamasi: beklenen satir bulunamadi (upstream degismis olabilir)" }
+          $winabi = $winabi.Replace($needle, "emit(Ocopy, instr->cls, instr->to, SLOT(-slot_offset), R);")
+          Set-Content -Path "amd64\winabi.c" -Value $winabi -NoNewline
+          cc -O2 -std=c99 -o qbe.exe *.c amd64/*.c arm64/*.c rv64/*.c
+          if ($LASTEXITCODE -ne 0) { throw "qbe derlemesi basarisiz (exit $LASTEXITCODE)" }
+          Pop-Location
+          Copy-Item "$env:RUNNER_TEMP\qbe-1.3\qbe.exe" "$env:RUNNER_TEMP\qbe.exe"
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
+      - name: OpenSSL kur (Windows — TLS testleri icin)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          # NOT: `choco`nun KENDİ çıktısı (`Out-Null` İLE GİZLENMEDEN)
+          # GÖRÜNÜR bırakılır. **GERÇEK bir CI çalıştırmasıyla BULUNAN İKİ
+          # hata:** (1) `openssl.light` (v3.1.4) GERÇEKTE `C:\Program
+          # Files\OpenSSL`e kurulur (`OpenSSL-Win64` DEĞİL — bkz. çıktının
+          # KENDİSİ, "Deployed to 'C:\Program Files\OpenSSL\'"); (2) BUNU
+          # BİLMEDEN önce eklenen "C:\Program Files altında HERHANGİ bir
+          # `libssl-*.dll`" SON ÇARE taraması, `windows-latest` çalıştırıcısında
+          # ÖNCEDEN kurulu AWS CLI'nin KENDİ BAĞIMSIZ `libssl-3.dll`sini
+          # (`C:\Program Files\Amazon\AWSCLIV2\`, alfabetik olarak
+          # "OpenSSL"DEN ÖNCE geldiği İçİn İLK eşleşen) buluyordu — bu
+          # BAŞKA bir uygulamanın KENDİ paketlediği, uyumsuz/eksik bir
+          # libssl kopyası olduğundan `newServerCtx` SESSİZCE başarısız
+          # oluyordu (TLS sunucusu HİÇ dinlemeye BAŞLAMADI). Düzeltme: KESİN
+          # kurulum yolu `C:\Program Files\OpenSSL` İLK sırada denenir,
+          # GENİŞ "C:\ TARAMASI" YEDEĞİ TAMAMEN KALDIRILDI (yanlış-pozitif
+          # riski, HİÇ bulamamaktan DAHA KÖTÜ — sessizce YANLIŞ bir
+          # kütüphaneyi seçip anlaşılmaz bir zaman aşımına yol açar).
+          choco install openssl.light -y --no-progress
+          $ErrorActionPreference = "Stop"
+
+          $roots = @(
+            "C:\Program Files\OpenSSL",
+            "C:\Program Files\OpenSSL-Win64",
+            "C:\Program Files (x86)\OpenSSL-Win64",
+            "C:\Program Files\OpenSSL-Win32",
+            "C:\ProgramData\chocolatey\lib\openssl.light",
+            "C:\ProgramData\chocolatey\lib\openssl"
+          )
+          $dll = $null
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $dll = Get-ChildItem -Path $root -Filter "libssl-*.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($dll) { break }
+            }
+          }
+          if (-not $dll) { throw "libssl DLL bulunamadi (openssl.light kurulumu basarisiz olabilir ya da kurulum yolu tekrar degismis olabilir)" }
+          Write-Host "libssl bulundu: $($dll.FullName)"
+          Add-Content -Path $env:GITHUB_ENV -Value "NOX_OPENSSL_LIB=$($dll.FullName)"
+
+          # NOT: `libssl-3-x64.dll`, KENDİ `libcrypto-3-x64.dll` bağımlılığını
+          # (Windows PE import tablosu ÜZERİNDEN) taşır. `LoadLibraryA` MUTLAK
+          # bir yolla ÇAĞRILDIĞINDA SADECE O TEK DLL'i o yoldan yükler —
+          # onun BAĞIMLILIKLARI (libcrypto) YİNE standart Windows DLL arama
+          # SIRASIYLA (uygulamanın kendi dizini, sistem dizini, PATH) çözülür;
+          # `libssl-3-x64.dll`nin BULUNDUĞU dizin bu aramaya DAHİL DEĞİLDİR
+          # (aksi halde LOAD_WITH_ALTERED_SEARCH_PATH GEREKİR). Bu YÜZDEN
+          # OpenSSL dizini PATH'e EKLENMEZSE, `LoadLibraryA(libssl yolu)`
+          # SESSİZCE BAŞARISIZ olabilir (libcrypto bulunamadığı İçİn) — bu,
+          # `newServerCtx`nin `ensureLoaded()` adımında BAŞARISIZ olup TLS
+          # sunucusunun HİÇ dinlemeye BAŞLAMAMASINA yol açar. Düzeltme: OpenSSL
+          # dizinini bu JOB'un KALAN adımları İçin PATH'e EKLE.
+          $cryptoDll = Get-ChildItem -Path $dll.DirectoryName -Filter "libcrypto-*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($cryptoDll) { Write-Host "libcrypto bulundu: $($cryptoDll.FullName)" } else { Write-Host "UYARI: libcrypto-*.dll $($dll.DirectoryName) icinde bulunamadi" }
+          Add-Content -Path $env:GITHUB_PATH -Value $dll.DirectoryName
+      - name: zig build
+        run: zig build
+      - name: zig build test (Debug)
+        run: |
+          zig build test -Dwin-test-timeout=3600 --summary all
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "zig build test ilk denemede başarısız; bir kez yeniden deneniyor (Windows dosya-yarışı dalgalanması olabilir)"
+            zig build test -Dwin-test-timeout=3600 --summary all
+          }
+
+  # Tarayıcı ön yüzü (`noxc-frontend.wasm`: Zig arşiv derleyicisi, stdlib gömülü) çalışma zamanı paketine girmez; Nox `noxc` ile IR paritesi burada.
+  frontend-parity:
+    name: Tarayıcı ön yüzü paritesi (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-zig
+      - uses: ./.github/actions/setup-qbe
+      - name: wasm-ld kur
+        run: sudo apt-get install -y -qq lld binaryen || true
+      - name: zig build noxc-nox wasm-rt wasm-compiler
+        run: zig build noxc-nox wasm-rt wasm-compiler
+      - name: Ön yüz paritesi (compat/wasm frontend_*)
+        run: sh scripts/nox_test.sh --suite compat --filter frontend -j 2

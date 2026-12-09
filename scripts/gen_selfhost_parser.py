@@ -36,6 +36,8 @@ TEMPLATES = [
     (os.path.join(ROOT, "selfhost/syntax_report.nox.in"), os.path.join(ROOT, "selfhost/syntax_report.nox")),
     # Aşama 5.1d-2: --host-abi/--export-*/expand/public-api için düz AST erişimi (host_adapt.zig/public_api.zig karşılığı hostabi.nox).
     (os.path.join(ROOT, "selfhost/hostast.nox.in"), os.path.join(ROOT, "selfhost/hostast.nox")),
+    # Aşama 7.6: Nox `noxlsp` (compiler/lsp_main.zig + lsp_nav.zig portu; ayrı giriş dosyası → bin/noxlsp).
+    (os.path.join(ROOT, "selfhost/noxlsp.nox.in"), os.path.join(ROOT, "selfhost/noxlsp.nox")),
 ]
 
 HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).

@@ -6010,11 +6010,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -82522,7 +82531,7 @@ export function $show(l %rt, l %p_text) {
     %t27 =w ceql %t19, 0
     jnz %t27, @print_none16, @print_some17
 @print_none16
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     call $printf(l $fmt_newline)
     jmp @print_opt_done18
 @print_some17
@@ -82582,7 +82591,7 @@ export function $show(l %rt, l %p_text) {
     %t46 =w ceql %t45, 0
     jnz %t46, @print_none32, @print_some33
 @print_none32
-    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_lit2)
     call $printf(l $fmt_newline)
     jmp @print_opt_done34
 @print_some33
@@ -84510,5 +84519,6 @@ data $str469 = { l 1073741824, l 2305843009213693981, b "cannot pop from an empt
 data $str470 = { l 1073741824, l 2305843009213693982, b "float(): invalid number format", b 0 }
 data $str471 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
 data $str472 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
-data $fmt_lit0 = { b "None", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
+data $fmt_lit2 = { b "None", b 0 }

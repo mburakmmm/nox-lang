@@ -1,6 +1,6 @@
 # The language server (noxlsp)
 
-`noxlsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server for Nox that speaks JSON-RPC over standard input/output. It ships in the release archive next to `noxc`.
+`noxlsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server for Nox that speaks JSON-RPC over standard input/output. It ships in the release archive next to `noxc`. It is written in Nox (`selfhost/noxlsp.nox`) and uses the same lexer, parser, module loader, type checker and formatter as `noxc`, so diagnostics and formatting match the compiler exactly.
 
 ## Capabilities
 

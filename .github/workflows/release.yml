@@ -223,6 +223,10 @@ jobs:
       - name: Nox noxc (bootstrap, sabit nokta)
         run: python3 scripts/bootstrap.py --backend llvm --seed release
 
+      # Aşama 7.6: yayımlanan `noxlsp` = Nox ile yazılmış dil sunucusu (selfhost/noxlsp.nox), sabit noktadaki stage3 `noxc` ile derlenir.
+      - name: Nox noxlsp (stage3 noxc ile)
+        run: zig-out/bootstrap/llvm/stage3/bin/noxc build --backend llvm -o zig-out/nox/noxlsp selfhost/noxlsp.nox
+
       - name: Paketle
         run: |
           set -euo pipefail
@@ -230,7 +234,7 @@ jobs:
           stage="nox-lang-${version}-${{ matrix.asset }}"
           mkdir -p "$stage/bin" "$stage/lib"
           cp zig-out/bootstrap/llvm/stage3/bin/noxc "$stage/bin/"
-          cp zig-out/bin/noxlsp "$stage/bin/"
+          cp zig-out/nox/noxlsp "$stage/bin/"
           cp "$(command -v qbe)" "$stage/bin/qbe"
           cp zig-out/lib/noxrt.o "$stage/lib/"
           # v2.1.176: `nox.lz4/xxhash/yyjson/pcre2/brotli` ve `nox.zstd.compress` için isteğe bağlı C kütüphane arşivi (v2.1.172'den beri gerekli; yoksa bu modüller bağlanmaz).
@@ -383,6 +387,13 @@ jobs:
           python scripts/bootstrap.py --backend llvm --seed release
           if ($LASTEXITCODE -ne 0) { throw "bootstrap basarisiz (exit $LASTEXITCODE)" }
 
+      # Aşama 7.6: Nox `noxlsp.exe` (stage3 `noxc.exe` ile; macOS/Linux işiyle aynı).
+      - name: Nox noxlsp (stage3 noxc ile)
+        shell: pwsh
+        run: |
+          & ".\zig-out\bootstrap\llvm\stage3\bin\noxc.exe" build --backend llvm -o zig-out\nox\noxlsp selfhost\noxlsp.nox
+          if ($LASTEXITCODE -ne 0) { throw "noxlsp derlemesi basarisiz (exit $LASTEXITCODE)" }
+
       - name: Duman testi — noxc.exe run
         shell: pwsh
         run: |
@@ -400,7 +411,7 @@ jobs:
           $stage = "nox-lang-$version-windows-x64"
           New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\lib" | Out-Null
           Copy-Item "zig-out\bootstrap\llvm\stage3\bin\noxc.exe" "$stage\bin\"
-          Copy-Item "zig-out\bin\noxlsp.exe" "$stage\bin\"
+          Copy-Item "zig-out\nox\noxlsp.exe" "$stage\bin\"
           Copy-Item "$env:RUNNER_TEMP\qbe.exe" "$stage\bin\"
           Copy-Item "zig-out\lib\noxrt.o" "$stage\lib\"
           Copy-Item "zig-out\lib\noxclibs.a" "$stage\lib\"

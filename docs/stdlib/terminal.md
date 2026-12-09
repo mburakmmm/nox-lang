@@ -22,6 +22,7 @@ from nox.terminal import TerminalError, TerminalSize, TerminalCapabilities
 | `read_raw(max_bytes=256)` | the bytes that are available right now (empty string if none); never waits |
 | `write_raw(s)` | writes `s` to stdout without a trailing newline; flushes pending `print` output first so the order is kept |
 | `flush()` | flushes buffered `print` output |
+| `set_binary_stdio()` | puts stdin and stdout in binary mode, so Windows does not translate `\n` to `\r\n` (byte-exact protocols such as LSP framing); no effect on POSIX. `TerminalError` if it fails |
 
 `read_raw` returns a `str` that is byte-safe: NUL bytes and incomplete UTF-8 are preserved exactly. A multi-byte character (or an escape sequence such as
 `ESC [ A`) can arrive in more than one read, so key decoders should buffer the bytes.

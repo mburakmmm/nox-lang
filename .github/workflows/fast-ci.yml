@@ -6,7 +6,7 @@ name: Fast CI
 # yeşil olacağı ANLAMINA GELMEZ.
 #
 # Kapsam: workflow YAML geçerliliği, küresel durum izni listesi, runtime ABI manifesti, derleyici ön-ucu (lexer/parser/checker/
-# biçimlendirici) testleri ve golden IR anlık görüntü farkı (Nox koşucusu `ir` paketi; v2.2.219'a kadar `ir-diff-test`). Yerel ölçüm (temiz worktree, Apple Silicon): noxc 31 sn,
+# biçimlendirici; Aşama 7.5'ten beri Nox paketleri) testleri ve golden IR anlık görüntü farkı (Nox koşucusu `ir` paketi). Zig kurulmaz. Yerel ölçüm (temiz worktree, Apple Silicon): noxc 31 sn,
 # frontend-test 18 sn, ir-diff-test 29 sn; GitHub Linux'ta `zig build` ~3 dk ölçüldü (CI #45597580504) → toplam hedef ~6-10 dk.
 #
 # Eski commit'in koşusu yeni push'ta iptal edilir (cancel-in-progress): bu workflow release kapısı DEĞİLDİR, iptal güvenlidir.
@@ -31,7 +31,6 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
       - uses: ./.github/actions/setup-qbe
       - name: pip önbelleği
         uses: actions/cache@v4
@@ -49,14 +48,12 @@ jobs:
       - name: Native runtime ABI manifesti kaynakla senkron mu
         run: python3 scripts/gen_runtime_abi_manifest.py --check
 
-      # `zig build` ile `zig build <test>` AYRI adımlar (ci.yml'deki soğuk-önbellek yarışı notu).
-      - name: zig build (Debug)
-        run: zig build
-      - name: Ön-uç testleri (lexer/parser/checker)
-        run: zig build frontend-test --summary all
+      # Aşama 7.5: Zig'siz — doğrulanmış çalışma zamanı paketi + Nox noxc (`.github/actions/setup-nox`). Ön-uç testleri Nox paketlerindedir
+      # (ast/fmt/typecheck: Nox ayrıştırıcı/biçimlendirici/denetleyici); arşiv Zig ön-ucunun `frontend-test`i runtime.yml'de.
+      - name: Nox araç zinciri (Debug, Zig'siz)
+        uses: ./.github/actions/setup-nox
+      - name: Ön-uç paketleri (ast, fmt, typecheck)
+        run: sh scripts/nox_test.sh --suite ast,fmt,typecheck -j 4
       # Aşama 7.4b (v2.2.219): IR anlık görüntüleri Nox koşucusunda (`tests/suites/ir.suite`, yayımlanan Nox kod üreteci; `--emit-asm`, bağlama yok).
       - name: Golden IR anlık görüntü farkı (Nox koşucusu)
-        run: |
-          zig build noxc-nox
-          sh scripts/nox_test.sh --suite ir -j 4
-      # `runtime-test` BİLİNÇLİ YOK: yerelde (hızlı Mac) 386 sn ölçüldü → Fast CI bütçesini (5-10 dk) aşar; tam CI'da koşar.
+        run: sh scripts/nox_test.sh --suite ir -j 4

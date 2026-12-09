@@ -1,0 +1,2619 @@
+# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
+# Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
+# Aşama 7.6: `noxlsp` — Nox ile yazılmış LSP sunucusu (`compiler/lsp_main.zig` + `compiler/lsp_nav.zig`nin tam karşılığı).
+#
+# stdio üzerinden JSON-RPC 2.0 (`Content-Length` çerçevesi). Yetenekler Zig sunucusuyla aynıdır: tanılama (lex → parse → proje/bağımlılık
+# farkında import çözümlemesi, salt-okunur → tip denetimi), tamamlama, tanım, hover, biçimlendirme, belge sembolleri, imza yardımı,
+# anlamsal belirteçler, parametre ipuçları, referanslar, yeniden adlandırma ve sekme girintisi hızlı düzeltmesi.
+#
+# Gezinme HER ZAMAN kullanıcının ham (stdlib ile birleştirilmemiş) AST'si üzerinde çalışır: span'ler yalnız kullanıcının kendi metnine
+# göre anlamlıdır. Tip denetimi ayrı, taze bir ayrıştırma üzerinde yapılır (birleştirme AST'yi büyütür).
+#
+# Bilinçli farklar (Zig sunucusu sıralamayı karma tablo düzenine bırakır): tamamlama öğeleri kapsam → üst düzey → yerleşik → anahtar
+# kelime sırasıyla; çok dosyalı referans/yeniden adlandırma sonuçları açık belge sırası + dizin yürüyüşü sırasıyla gelir. İçerik aynıdır.
+# Derleme: `noxc build -o <bin>/noxlsp selfhost/noxlsp.nox` (scripts/gen_selfhost_parser.py bu dosyadan üretir).
+
+import nox.os
+import nox.fs
+import nox.json
+import nox.strings
+import nox.terminal
+import parser
+import formatter
+import loader
+import project
+import typecheck
+import types
+import bindgen
+from ast_schema import Ast
+from lexer import Lx, lex
+from parser import pk, pkx, pky
+from loader import Ld, Resolved, LoadError, sget, buf_addr, nox_str_from_addr
+from formatter import nox_u8list_extend_from_str, nox_u8list_to_str
+from project import Manifest, ManifestError, Lockfile
+from nox.json import JsonValue, JsonError
+from nox.os import OsError
+from nox.terminal import TerminalError
+
+NONE_REF: int = -4611686018427387904
+MAX_LINE: int = 65536
+
+K_IDENT: int = 4
+K_NEWLINE: int = 89
+K_INDENT: int = 90
+K_DEDENT: int = 91
+K_EOF: int = 92
+K_LPAREN: int = 49
+K_RPAREN: int = 50
+K_DOT: int = 48
+K_COMMA: int = 47
+K_ASSIGN: int = 76
+K_AS: int = 28
+K_FROM: int = 32
+K_IMPORT: int = 36
+
+# `lsp_nav.SymbolKind`
+SK_FUNCTION: int = 0
+SK_CLASS: int = 1
+SK_PARAMETER: int = 2
+SK_LOCAL: int = 3
+SK_BUILTIN: int = 4
+SK_KEYWORD: int = 5
+
+BUILTIN_NAMES: list[str] = ["print", "len", "input", "abs", "min", "max", "round", "pow", "hex", "oct", "bin", "sum", "sorted", "reversed", "list", "bool", "any", "all", "divmod", "chr", "ord", "map", "filter", "enumerate", "set", "repr", "zip"]
+BUILTIN_DETAILS: list[str] = [
+    "def print(*args) -> None  (builtin)",
+    "def len(x) -> int  (builtin)",
+    "def input(prompt: str = \"\") -> str  (builtin)",
+    "def abs(x)  (builtin, keeps the numeric type)",
+    "def min(*args)  (builtin, keeps the numeric type)",
+    "def max(*args)  (builtin, keeps the numeric type)",
+    "def round(x: float) -> int  (builtin)",
+    "def pow(a, b, m=None)  (builtin: int/int -> int, float/float -> float, 3-arg modular)",
+    "def hex(n: int) -> str  (builtin)",
+    "def oct(n: int) -> str  (builtin)",
+    "def bin(n: int) -> str  (builtin)",
+    "def sum(xs: list[...])  (builtin)",
+    "def sorted(xs, key=None, reverse=False) -> list  (builtin)",
+    "def reversed(xs) -> list  (builtin)",
+    "def list(iterable) -> list  (builtin: list/str/dict/range)",
+    "def bool(x) -> bool  (builtin)",
+    "def any(xs: list[bool]) -> bool  (builtin)",
+    "def all(xs: list[bool]) -> bool  (builtin)",
+    "def divmod(a: int, b: int) -> tuple[int, int]  (builtin)",
+    "def chr(cp: int) -> str  (builtin)",
+    "def ord(s: str) -> int  (builtin)",
+    "def map(f, xs) -> list  (builtin, not lazy)",
+    "def filter(f, xs) -> list  (builtin, not lazy)",
+    "def enumerate(xs) -> list[tuple[int, T]]  (builtin)",
+    "def set(iterable) -> set[T]  (builtin; declare the type for set())",
+    "def repr(x) -> str  (builtin)",
+    "def zip(a, b) -> list[tuple]  (builtin)",
+]
+KEYWORDS: list[str] = ["def", "class", "if", "elif", "else", "while", "for", "in", "return", "pass", "and", "or", "not", "True", "False", "None", "raise", "try", "except", "finally", "as", "protocol", "extern", "from", "async", "await", "spawn", "import", "with", "defer", "lambda", "is", "lowlevel", "break", "continue", "assert"]
+
+
+# ---------------------------------------------------------------- span / ayrıştırma
+
+# `Span` (yalnız satır/sütun; bayt alanları LSP çıktısında kullanılmaz). `is_none`: Zig `Span.isNone` (iki satır da 0).
+class Sp:
+    sl: int
+    sc: int
+    el: int
+    ec: int
+
+    def __init__(self, sl: int, sc: int, el: int, ec: int) -> None:
+        self.sl = sl
+        self.sc = sc
+        self.el = el
+        self.ec = ec
+
+
+def sp_none() -> Sp:
+    return Sp(0, 0, 0, 0)
+
+
+def sp_is_none(s: Sp) -> bool:
+    return s.sl == 0 and s.el == 0
+
+
+def sp_eq(a: Sp, b: Sp) -> bool:
+    return a.sl == b.sl and a.sc == b.sc and a.el == b.el and a.ec == b.ec
+
+
+# `lsp_nav.spansMatch`
+def sp_match(a: Sp, b: Sp) -> bool:
+    return (not sp_is_none(a)) and sp_eq(a, b)
+
+
+# Ayrıştırılmış belge (`lsp_nav.ParsedNav`): kaynak baytları AST ile birlikte tutulur (AST dizeleri kaynağa adresle başvurur).
+class Nav:
+    ok: bool
+    src: list[u8]
+    a: Ast
+    body: int
+    tk: list[int]
+
+    def __init__(self, ok: bool, src: list[u8], a: Ast, body: int, tk: list[int]) -> None:
+        self.ok = ok
+        self.src = src
+        self.a = a
+        self.body = body
+        self.tk = tk
+
+
+def text_bytes(text: str) -> list[u8]:
+    out: list[u8] = []
+    nox_u8list_extend_from_str(out, text)
+    return out
+
+
+# `lsp_nav.parseForNav`: lex + parse; biri başarısızsa `ok = False` (o an gezinme verisi yok, hata değildir).
+def parse_nav(text: str) -> Nav:
+    src: list[u8] = text_bytes(text)
+    base: int = buf_addr(src)
+    lx: Lx = Lx(base, len(src), False)
+    if lex(lx) != 0:
+        return Nav(False, src, Ast(0, 0), 0, [])
+    if parser.nox_parse_run(base, len(src)) != 0:
+        return Nav(False, src, Ast(0, 0), 0, [])
+    return Nav(True, src, parser.parse_ast(), parser.parse_body(), lx.out)
+
+
+def tk_count(nv: Nav) -> int:
+    return len(nv.tk) // 5
+
+
+def tk_kind(nv: Nav, i: int) -> int:
+    return nv.tk[i * 5]
+
+
+def tk_line(nv: Nav, i: int) -> int:
+    return nv.tk[i * 5 + 1]
+
+
+def tk_col(nv: Nav, i: int) -> int:
+    return nv.tk[i * 5 + 2]
+
+
+# Zig `mkToken`: `end_col = col + lexeme.len`, `end_line = line`.
+def tk_end_col(nv: Nav, i: int) -> int:
+    return nv.tk[i * 5 + 2] + nv.tk[i * 5 + 4] - nv.tk[i * 5 + 3]
+
+
+def tk_lexeme(nv: Nav, i: int) -> str:
+    sb: int = nv.tk[i * 5 + 3]
+    return nox_str_from_addr(buf_addr(nv.src) + sb, nv.tk[i * 5 + 4] - sb)
+
+
+def tk_is(nv: Nav, i: int, name: str) -> bool:
+    return tk_kind(nv, i) == K_IDENT and tk_lexeme(nv, i) == name
+
+
+# `tokenSpan`/`span_of_token`
+def tk_span(nv: Nav, i: int) -> Sp:
+    return Sp(tk_line(nv, i), tk_col(nv, i), tk_line(nv, i), tk_end_col(nv, i))
+
+
+# ---- düz AST erişimi ----
+
+def fs_(a: Ast, id: int, off: int) -> str:
+    return sget(a, a.n[id + off], a.n[id + off + 1])
+
+
+def has_opt(a: Ast, id: int, off: int) -> bool:
+    return a.n[id + off] != NONE_REF
+
+
+def sl_(a: Ast, id: int, off: int) -> int:
+    return pk(a.n[id + off], a.n[id + off + 1])
+
+
+def sl_len(s: int) -> int:
+    return pky(s)
+
+
+def sl_at(a: Ast, s: int, i: int) -> int:
+    return a.l[pkx(s) + i]
+
+
+def strs_(a: Ast, id: int, off: int) -> list[str]:
+    st: int = a.n[id + off]
+    out: list[str] = []
+    for i in range(a.n[id + off + 1]):
+        out.append(sget(a, a.l[st + 2 * i], a.l[st + 2 * i + 1]))
+    return out
+
+
+def st_tag(a: Ast, st: int) -> int:
+    return a.n[a.n[st + 0]]
+
+
+def st_pay(a: Ast, st: int) -> int:
+    return a.n[a.n[st + 0] + 1]
+
+
+def st_span(a: Ast, st: int) -> Sp:
+    sid: int = a.n[st + 2]
+    if sid < 0:
+        return sp_none()
+    return Sp(a.n[sid + 2], a.n[sid + 3], a.n[sid + 4], a.n[sid + 5])
+
+
+# `spanOfBody`: ilk deyimin başından son deyimin sonuna; boş gövde ya da uçlardan biri konumsuzsa none.
+def span_of_body(a: Ast, body: int) -> Sp:
+    n: int = sl_len(body)
+    if n == 0:
+        return sp_none()
+    f: Sp = st_span(a, sl_at(a, body, 0))
+    l: Sp = st_span(a, sl_at(a, body, n - 1))
+    if sp_is_none(f) or sp_is_none(l):
+        return sp_none()
+    return Sp(f.sl, f.sc, l.el, l.ec)
+
+
+def line_in_span(s: Sp, line1: int) -> bool:
+    return (not sp_is_none(s)) and line1 >= s.sl and line1 <= s.el
+
+
+# `typeExprToString`
+def te_str(a: Ast, te: int) -> str:
+    tag: int = a.n[te]
+    if tag == 0:
+        return sget(a, a.n[te + 1], a.n[te + 2])
+    if tag == 1:
+        g: int = a.n[te + 1]
+        parts: list[str] = [fs_(a, g, 0), "["]
+        args: int = sl_(a, g, 2)
+        for i in range(sl_len(args)):
+            if i > 0:
+                parts.append(", ")
+            parts.append(te_str(a, sl_at(a, args, i)))
+        parts.append("]")
+        return "".join(parts)
+    if tag == 2:
+        ft: int = a.n[te + 1]
+        fparts: list[str] = ["("]
+        ps: int = sl_(a, ft, 0)
+        for j in range(sl_len(ps)):
+            if j > 0:
+                fparts.append(", ")
+            fparts.append(te_str(a, sl_at(a, ps, j)))
+        fparts.append(") -> ")
+        fparts.append(te_str(a, a.n[ft + 2]))
+        return "".join(fparts)
+    if tag == 3:
+        return te_str(a, a.n[te + 1]) + " | None"
+    segs: list[str] = []
+    st: int = a.n[te + 1]
+    for k in range(a.n[te + 2]):
+        segs.append(sget(a, a.l[st + 2 * k], a.l[st + 2 * k + 1]))
+    return ".".join(segs)
+
+
+def fd_name(a: Ast, fd: int) -> str:
+    return fs_(a, fd, 0)
+
+
+def param_name(a: Ast, p: int) -> str:
+    return fs_(a, p, 0)
+
+
+# `funcSignature`
+def func_sig(a: Ast, fd: int) -> str:
+    parts: list[str] = []
+    if a.n[fd + 10] != 0:
+        parts.append("async ")
+    parts.append("def ")
+    parts.append(fd_name(a, fd))
+    parts.append("(")
+    ps: int = sl_(a, fd, 4)
+    for i in range(sl_len(ps)):
+        if i > 0:
+            parts.append(", ")
+        p: int = sl_at(a, ps, i)
+        parts.append(param_name(a, p))
+        parts.append(": ")
+        parts.append(te_str(a, a.n[p + 6]))
+    parts.append(") -> ")
+    parts.append(te_str(a, a.n[fd + 6]))
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- sembol tabloları (lsp_nav)
+
+# İsimle anahtarlı sembol tablosu (Zig `StringHashMapUnmanaged(SymbolInfo)`): aynı ad yeniden konursa değer ÜZERİNE yazılır.
+class SymTab:
+    idx: dict[str, int]
+    names: list[str]
+    kinds: list[int]
+    details: list[str]
+    spans: list[Sp]
+
+    def __init__(self) -> None:
+        self.idx = {}
+        self.names = []
+        self.kinds = []
+        self.details = []
+        self.spans = []
+
+
+def tab_put(t: SymTab, name: str, kind: int, detail: str, s: Sp) -> None:
+    if name in t.idx:
+        i: int = t.idx[name]
+        t.kinds[i] = kind
+        t.details[i] = detail
+        t.spans[i] = s
+        return
+    t.idx[name] = len(t.names)
+    t.names.append(name)
+    t.kinds.append(kind)
+    t.details.append(detail)
+    t.spans.append(s)
+
+
+def tab_find(t: SymTab, name: str) -> int:
+    if name in t.idx:
+        return t.idx[name]
+    return -1
+
+
+# `collectTopLevel` (`wd`: ayrıntı metni üretilsin mi; yalnız span/tür gereken taramalarda atlanır).
+def collect_top(a: Ast, body: int, t: SymTab, wd: bool) -> None:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        tag: int = st_tag(a, st)
+        if tag == 7:
+            fd: int = st_pay(a, st)
+            tab_put(t, fd_name(a, fd), SK_FUNCTION, func_sig(a, fd) if wd else "", st_span(a, st))
+        elif tag == 8:
+            cd: int = st_pay(a, st)
+            ms: int = sl_(a, cd, 16)
+            cname: str = fs_(a, cd, 0)
+            tab_put(t, cname, SK_CLASS, ("class " + cname + "  (" + str(sl_len(ms)) + " methods)") if wd else "", st_span(a, st))
+            for k in range(sl_len(ms)):
+                m: int = sl_at(a, ms, k)
+                tab_put(t, fd_name(a, m), SK_FUNCTION, func_sig(a, m) if wd else "", span_of_body(a, sl_(a, m, 8)))
+
+
+# `literalTypeName`
+def literal_type(a: Ast, e: int) -> str:
+    tag: int = a.n[e]
+    if tag == 0:
+        return "int"
+    if tag == 1:
+        return "float"
+    if tag == 2:
+        return "bool"
+    if tag == 3:
+        return "str"
+    return ""
+
+
+def put_params(a: Ast, t: SymTab, fd: int, s: Sp, wd: bool) -> None:
+    ps: int = sl_(a, fd, 4)
+    for i in range(sl_len(ps)):
+        p: int = sl_at(a, ps, i)
+        pn: str = param_name(a, p)
+        tab_put(t, pn, SK_PARAMETER, (pn + ": " + te_str(a, a.n[p + 6]) + "  (parameter)") if wd else "", s)
+
+
+# `collectScopeAt`
+def collect_scope(a: Ast, body: int, line1: int, t: SymTab, wd: bool) -> None:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        tag: int = st_tag(a, st)
+        p: int = st_pay(a, st)
+        if tag == 1:
+            if a.n[p + 5] != 0:
+                continue
+            vn: str = fs_(a, p, 0)
+            detail: str = ""
+            if wd:
+                if a.n[p + 7] != 0:
+                    lt: str = literal_type(a, a.n[p + 3])
+                    if lt != "":
+                        detail = vn + ": " + lt + "  (inferred)"
+                    else:
+                        detail = vn + "  (type inferred by ':=')"
+                else:
+                    detail = vn + ": " + te_str(a, a.n[p + 2])
+            tab_put(t, vn, SK_LOCAL, detail, st_span(a, st))
+        elif tag == 7:
+            s: Sp = st_span(a, st)
+            if line_in_span(s, line1):
+                put_params(a, t, p, s, wd)
+                collect_scope(a, sl_(a, p, 8), line1, t, wd)
+        elif tag == 8:
+            ms: int = sl_(a, p, 16)
+            for k in range(sl_len(ms)):
+                m: int = sl_at(a, ms, k)
+                mb: int = sl_(a, m, 8)
+                msp: Sp = span_of_body(a, mb)
+                if line_in_span(msp, line1):
+                    put_params(a, t, m, msp, wd)
+                    collect_scope(a, mb, line1, t, wd)
+        elif tag == 4:
+            collect_scope(a, sl_(a, p, 1), line1, t, wd)
+            ecs: int = sl_(a, p, 3)
+            for e in range(sl_len(ecs)):
+                collect_scope(a, sl_(a, sl_at(a, ecs, e), 1), line1, t, wd)
+            if has_opt(a, p, 5):
+                collect_scope(a, sl_(a, p, 5), line1, t, wd)
+        elif tag == 5:
+            collect_scope(a, sl_(a, p, 1), line1, t, wd)
+        elif tag == 6:
+            fv: str = fs_(a, p, 0)
+            tab_put(t, fv, SK_LOCAL, (fv + "  (for variable)") if wd else "", st_span(a, st))
+            collect_scope(a, sl_(a, p, 3), line1, t, wd)
+        elif tag == 13:
+            collect_scope(a, sl_(a, p, 0), line1, t, wd)
+            xs: int = sl_(a, p, 2)
+            for x in range(sl_len(xs)):
+                xc: int = sl_at(a, xs, x)
+                if has_opt(a, xc, 2):
+                    bn: str = fs_(a, xc, 2)
+                    tab_put(t, bn, SK_LOCAL, (bn + "  (except variable)") if wd else "", st_span(a, st))
+                collect_scope(a, sl_(a, xc, 4), line1, t, wd)
+            if has_opt(a, p, 4):
+                collect_scope(a, sl_(a, p, 4), line1, t, wd)
+        elif tag == 21:
+            if has_opt(a, p, 1):
+                wn: str = fs_(a, p, 1)
+                tab_put(t, wn, SK_LOCAL, (wn + "  (with baglami)") if wd else "", st_span(a, st))
+            collect_scope(a, sl_(a, p, 3), line1, t, wd)
+        elif tag == 14:
+            collect_scope(a, sl_(a, p, 0), line1, t, wd)
+
+
+# `resolveAt` sonucu (`found = False`: çözülemedi; `sp` none: tanım hedefi yok — yerleşik/anahtar kelime).
+class Res:
+    found: bool
+    kind: int
+    detail: str
+    sp: Sp
+
+    def __init__(self, found: bool, kind: int, detail: str, sp: Sp) -> None:
+        self.found = found
+        self.kind = kind
+        self.detail = detail
+        self.sp = sp
+
+
+def res_none() -> Res:
+    return Res(False, -1, "", sp_none())
+
+
+# `resolveAt`: önce kapsam (parametre/yereller), sonra üst düzey tanımlar, sonra yerleşik ve anahtar kelime listeleri.
+def resolve_at(nv: Nav, line1: int, name: str) -> Res:
+    sc: SymTab = SymTab()
+    collect_scope(nv.a, nv.body, line1, sc, True)
+    i: int = tab_find(sc, name)
+    if i >= 0:
+        return Res(True, sc.kinds[i], sc.details[i], sc.spans[i])
+    top: SymTab = SymTab()
+    collect_top(nv.a, nv.body, top, True)
+    j: int = tab_find(top, name)
+    if j >= 0:
+        return Res(True, top.kinds[j], top.details[j], top.spans[j])
+    for b in range(len(BUILTIN_NAMES)):
+        if BUILTIN_NAMES[b] == name:
+            return Res(True, SK_BUILTIN, BUILTIN_DETAILS[b], sp_none())
+    for kw in KEYWORDS:
+        if kw == name:
+            return Res(True, SK_KEYWORD, "keyword", sp_none())
+    return res_none()
+
+
+# Çok sayıda belirteci çözen taramalar (referans, anlamsal belirteç) için önbellekli çözücü: üst düzey tablo bir kez, kapsam satır
+# başına bir kez toplanır (sonuç `resolve_at` ile aynıdır; ayrıntı metni üretilmez).
+class Rc:
+    nv: Nav
+    top: SymTab
+    lines: dict[int, SymTab]
+
+    def __init__(self, nv: Nav) -> None:
+        self.nv = nv
+        self.top = SymTab()
+        collect_top(nv.a, nv.body, self.top, False)
+        self.lines = {}
+
+
+def rc_scope(rc: Rc, line1: int) -> SymTab:
+    if line1 in rc.lines:
+        return rc.lines[line1]
+    t: SymTab = SymTab()
+    collect_scope(rc.nv.a, rc.nv.body, line1, t, False)
+    rc.lines[line1] = t
+    return t
+
+
+# Kapsam ya da üst düzeyde bulunan sembolün türü (`symbolKindOfDetail`); yoksa -1.
+def rc_kind(rc: Rc, line1: int, name: str) -> int:
+    sc: SymTab = rc_scope(rc, line1)
+    i: int = tab_find(sc, name)
+    if i >= 0:
+        return sc.kinds[i]
+    j: int = tab_find(rc.top, name)
+    if j >= 0:
+        return rc.top.kinds[j]
+    return -1
+
+
+# `resolveAt(...).span` (çözülemeyen ya da yerleşik/anahtar kelime: none).
+def rc_span(rc: Rc, line1: int, name: str) -> Sp:
+    sc: SymTab = rc_scope(rc, line1)
+    i: int = tab_find(sc, name)
+    if i >= 0:
+        return sc.spans[i]
+    j: int = tab_find(rc.top, name)
+    if j >= 0:
+        return rc.top.spans[j]
+    return sp_none()
+
+
+# `completionItems`
+def completion_items(nv: Nav, line1: int) -> SymTab:
+    sc: SymTab = SymTab()
+    collect_scope(nv.a, nv.body, line1, sc, True)
+    top: SymTab = SymTab()
+    collect_top(nv.a, nv.body, top, True)
+    out: SymTab = SymTab()
+    for i in range(len(sc.names)):
+        out.names.append(sc.names[i])
+        out.kinds.append(sc.kinds[i])
+        out.details.append(sc.details[i])
+        out.spans.append(sc.spans[i])
+    for j in range(len(top.names)):
+        if tab_find(sc, top.names[j]) < 0:
+            out.names.append(top.names[j])
+            out.kinds.append(top.kinds[j])
+            out.details.append(top.details[j])
+            out.spans.append(top.spans[j])
+    for b in range(len(BUILTIN_NAMES)):
+        out.names.append(BUILTIN_NAMES[b])
+        out.kinds.append(SK_BUILTIN)
+        out.details.append(BUILTIN_DETAILS[b])
+        out.spans.append(sp_none())
+    for kw in KEYWORDS:
+        out.names.append(kw)
+        out.kinds.append(SK_KEYWORD)
+        out.details.append("keyword")
+        out.spans.append(sp_none())
+    return out
+
+
+# `identifierAt`: konumu kapsayan `.identifier` belirtecinin dizini; yoksa -1.
+def identifier_at(nv: Nav, line1: int, col1: int) -> int:
+    for i in range(tk_count(nv)):
+        if tk_kind(nv, i) != K_IDENT or tk_line(nv, i) != line1:
+            continue
+        if col1 >= tk_col(nv, i) and col1 <= tk_end_col(nv, i):
+            return i
+    return -1
+
+
+def is_layout(k: int) -> bool:
+    return k == K_NEWLINE or k == K_INDENT or k == K_DEDENT
+
+
+# `tokenIndexAt`
+def token_index_at(nv: Nav, line1: int, col1: int) -> int:
+    before: int = -1
+    for i in range(tk_count(nv)):
+        k: int = tk_kind(nv, i)
+        if is_layout(k) or k == K_EOF:
+            continue
+        ln: int = tk_line(nv, i)
+        if ln == line1 and col1 >= tk_col(nv, i) and col1 <= tk_end_col(nv, i):
+            return i
+        if ln < line1 or (ln == line1 and tk_end_col(nv, i) < col1):
+            before = i
+    return before
+
+
+# `enclosingParen`
+def enclosing_paren(nv: Nav, start: int) -> int:
+    depth: int = 0
+    i: int = start
+    while True:
+        k: int = tk_kind(nv, i)
+        if k == K_RPAREN:
+            depth = depth + 1
+        if k == K_LPAREN:
+            if depth == 0:
+                return i
+            depth = depth - 1
+        if i == 0:
+            return -1
+        i = i - 1
+    return -1
+
+
+def reversed_strs(xs: list[str]) -> list[str]:
+    out: list[str] = []
+    n: int = len(xs)
+    while n > 0:
+        n = n - 1
+        out.append(xs[n])
+    return out
+
+
+# `calleeChain`
+def callee_chain(nv: Nav, paren: int) -> list[str]:
+    if paren == 0:
+        return []
+    i: int = paren - 1
+    while is_layout(tk_kind(nv, i)):
+        if i == 0:
+            return []
+        i = i - 1
+    rev: list[str] = []
+    while tk_kind(nv, i) == K_IDENT:
+        rev.append(tk_lexeme(nv, i))
+        if i == 0:
+            break
+        if tk_kind(nv, i - 1) != K_DOT:
+            break
+        if i < 2:
+            break
+        i = i - 2
+    return reversed_strs(rev)
+
+
+# `activeParam`
+def active_param(nv: Nav, paren: int, cursor: int) -> int:
+    depth: int = 0
+    commas: int = 0
+    i: int = paren + 1
+    n: int = tk_count(nv)
+    while i <= cursor and i < n:
+        k: int = tk_kind(nv, i)
+        if k == K_LPAREN:
+            depth = depth + 1
+        if k == K_RPAREN and depth == 0:
+            break
+        if k == K_RPAREN and depth > 0:
+            depth = depth - 1
+        if depth == 0 and k == K_COMMA:
+            commas = commas + 1
+        i = i + 1
+    return commas
+
+
+# `functionByName`: ilk eşleşen üst düzey işlev ya da sınıf metodu (FuncDef düğümü); yoksa -1.
+def function_by_name(a: Ast, body: int, name: str) -> int:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        tag: int = st_tag(a, st)
+        if tag == 7:
+            if fd_name(a, st_pay(a, st)) == name:
+                return st_pay(a, st)
+        elif tag == 8:
+            ms: int = sl_(a, st_pay(a, st), 16)
+            for k in range(sl_len(ms)):
+                if fd_name(a, sl_at(a, ms, k)) == name:
+                    return sl_at(a, ms, k)
+    return -1
+
+
+# `constructorOf`
+def constructor_of(a: Ast, body: int, class_name: str) -> int:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        if st_tag(a, st) != 8:
+            continue
+        cd: int = st_pay(a, st)
+        if fs_(a, cd, 0) != class_name:
+            continue
+        ms: int = sl_(a, cd, 16)
+        for k in range(sl_len(ms)):
+            if fd_name(a, sl_at(a, ms, k)) == "__init__":
+                return sl_at(a, ms, k)
+    return -1
+
+
+# `SignatureInfo` (`found = False`: imza yok).
+class Sig:
+    found: bool
+    label: str
+    params: list[str]
+    active: int
+
+    def __init__(self, found: bool, label: str, params: list[str], active: int) -> None:
+        self.found = found
+        self.label = label
+        self.params = params
+        self.active = active
+
+
+def sig_none() -> Sig:
+    return Sig(False, "", [], 0)
+
+
+# `signatureFor`
+def signature_for(a: Ast, body: int, chain: list[str], active: int) -> Sig:
+    if len(chain) == 0:
+        return sig_none()
+    name: str = chain[len(chain) - 1]
+    fd: int = function_by_name(a, body, name)
+    if fd < 0:
+        fd = constructor_of(a, body, name)
+    if fd < 0:
+        return sig_none()
+    skip_self: bool = fd_name(a, fd) == "__init__"
+    params: list[str] = []
+    ps: int = sl_(a, fd, 4)
+    for i in range(sl_len(ps)):
+        pn: str = param_name(a, sl_at(a, ps, i))
+        if skip_self and pn == "self":
+            continue
+        params.append(pn)
+    shown: int = active
+    if len(params) > 0 and active >= len(params):
+        shown = len(params) - 1
+    return Sig(True, name + "(" + ", ".join(params) + ")", params, shown)
+
+
+# `callSiteAt` (`ok = False`: imleç bir çağrının içinde değil).
+class Site:
+    ok: bool
+    chain: list[str]
+    active: int
+
+    def __init__(self, ok: bool, chain: list[str], active: int) -> None:
+        self.ok = ok
+        self.chain = chain
+        self.active = active
+
+
+def call_site_at(nv: Nav, line1: int, col1: int) -> Site:
+    at: int = token_index_at(nv, line1, col1)
+    if at < 0:
+        return Site(False, [], 0)
+    paren: int = enclosing_paren(nv, at)
+    if paren < 0:
+        return Site(False, [], 0)
+    return Site(True, callee_chain(nv, paren), active_param(nv, paren, at))
+
+
+# `ImportRef` (`found = False`: bağlama yok; `symbol == ""`: modül içe aktarımı).
+class Imp:
+    found: bool
+    segments: list[str]
+    symbol: str
+    local: str
+
+    def __init__(self, found: bool, segments: list[str], symbol: str, local: str) -> None:
+        self.found = found
+        self.segments = segments
+        self.symbol = symbol
+        self.local = local
+
+
+def imp_none() -> Imp:
+    return Imp(False, [], "", "")
+
+
+# `importBinding`
+def import_binding(a: Ast, body: int, name: str) -> Imp:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        tag: int = st_tag(a, st)
+        p: int = st_pay(a, st)
+        if tag == 16:
+            ns: int = sl_(a, p, 2)
+            for k in range(sl_len(ns)):
+                fn_: int = sl_at(a, ns, k)
+                nm: str = fs_(a, fn_, 0)
+                local: str = nm
+                if has_opt(a, fn_, 2):
+                    local = fs_(a, fn_, 2)
+                if local == name:
+                    return Imp(True, strs_(a, p, 0), nm, local)
+        elif tag == 15:
+            segs: list[str] = strs_(a, p, 0)
+            ilocal: str = ""
+            if has_opt(a, p, 2):
+                ilocal = fs_(a, p, 2)
+            elif len(segs) > 0:
+                ilocal = segs[0]
+            else:
+                continue
+            if ilocal == name:
+                return Imp(True, segs, "", ilocal)
+    return imp_none()
+
+
+# `chainAt`: imlecin üstündeki noktalı ad (boş liste: yok).
+def chain_at(nv: Nav, line1: int, col1: int) -> list[str]:
+    at: int = token_index_at(nv, line1, col1)
+    if at < 0:
+        return []
+    if tk_kind(nv, at) != K_IDENT:
+        return []
+    i: int = at
+    rev: list[str] = []
+    while tk_kind(nv, i) == K_IDENT:
+        rev.append(tk_lexeme(nv, i))
+        if i == 0 or tk_kind(nv, i - 1) != K_DOT or i < 2:
+            break
+        i = i - 2
+    return reversed_strs(rev)
+
+
+# `usesOfSpan`: tanımı `def` olan her tanımlayıcı kullanımının span'i.
+def uses_of_span(nv: Nav, d: Sp) -> list[Sp]:
+    out: list[Sp] = []
+    rc: Rc = Rc(nv)
+    for i in range(tk_count(nv)):
+        if tk_kind(nv, i) != K_IDENT:
+            continue
+        if sp_match(rc_span(rc, tk_line(nv, i), tk_lexeme(nv, i)), d):
+            out.append(tk_span(nv, i))
+    return out
+
+
+# `outline` (`DocSymbol`: LSP SymbolKind Class=5, Method=6, Function=12).
+class DocSym:
+    name: str
+    kind: int
+    sp: Sp
+    kids: list[DocSym]
+
+    def __init__(self, name: str, kind: int, sp: Sp) -> None:
+        self.name = name
+        self.kind = kind
+        self.sp = sp
+        self.kids = []
+
+
+def outline(nv: Nav) -> list[DocSym]:
+    a: Ast = nv.a
+    out: list[DocSym] = []
+    for i in range(sl_len(nv.body)):
+        st: int = sl_at(a, nv.body, i)
+        tag: int = st_tag(a, st)
+        s: Sp = st_span(a, st)
+        if tag == 7:
+            if sp_is_none(s):
+                continue
+            out.append(DocSym(fd_name(a, st_pay(a, st)), 12, s))
+        elif tag == 8:
+            if sp_is_none(s):
+                continue
+            cd: int = st_pay(a, st)
+            ds: DocSym = DocSym(fs_(a, cd, 0), 5, s)
+            ms: int = sl_(a, cd, 16)
+            for k in range(sl_len(ms)):
+                m: int = sl_at(a, ms, k)
+                msp: Sp = span_of_body(a, sl_(a, m, 8))
+                if sp_is_none(msp):
+                    continue
+                ds.kids.append(DocSym(fd_name(a, m), 6, msp))
+            out.append(ds)
+    return out
+
+
+# `semanticTokens`: göreli kodlama (deltaLine, deltaStart, length, tokenType, modifiers); türler 0 işlev, 1 sınıf, 2 parametre, 3 değişken.
+def semantic_tokens(nv: Nav) -> list[int]:
+    data: list[int] = []
+    prev_line: int = 0
+    prev_char: int = 0
+    first: bool = True
+    rc: Rc = Rc(nv)
+    for i in range(tk_count(nv)):
+        if tk_kind(nv, i) != K_IDENT:
+            continue
+        sk: int = rc_kind(rc, tk_line(nv, i), tk_lexeme(nv, i))
+        if sk < 0 or sk == SK_KEYWORD:
+            continue
+        kind: int = 3
+        if sk == SK_FUNCTION or sk == SK_BUILTIN:
+            kind = 0
+        elif sk == SK_CLASS:
+            kind = 1
+        elif sk == SK_PARAMETER:
+            kind = 2
+        line0: int = tk_line(nv, i) - 1
+        char0: int = tk_col(nv, i) - 1
+        ec: int = tk_end_col(nv, i)
+        length: int = 1
+        if ec >= tk_col(nv, i):
+            length = ec - tk_col(nv, i) + 1
+        dline: int = line0
+        if not first:
+            dline = line0 - prev_line
+        dchar: int = char0
+        if (not first) and dline == 0:
+            dchar = char0 - prev_char
+        first = False
+        prev_line = line0
+        prev_char = char0
+        data.append(dline)
+        data.append(dchar)
+        data.append(length)
+        data.append(kind)
+        data.append(0)
+    return data
+
+
+# `InlayHint` listesi (paralel diziler: satır0, karakter0, etiket).
+class Hints:
+    lines: list[int]
+    chars: list[int]
+    labels: list[str]
+
+    def __init__(self) -> None:
+        self.lines = []
+        self.chars = []
+        self.labels = []
+
+
+# `parameterInlays`
+def parameter_inlays(nv: Nav) -> Hints:
+    out: Hints = Hints()
+    n: int = tk_count(nv)
+    for paren in range(n):
+        if tk_kind(nv, paren) != K_LPAREN:
+            continue
+        sig: Sig = signature_for(nv.a, nv.body, callee_chain(nv, paren), 0)
+        if not sig.found:
+            continue
+        depth: int = 0
+        arg_i: int = 0
+        expect_arg: bool = True
+        i: int = paren + 1
+        while i < n:
+            k: int = tk_kind(nv, i)
+            if is_layout(k):
+                i = i + 1
+                continue
+            if k == K_LPAREN:
+                depth = depth + 1
+                expect_arg = False
+                i = i + 1
+                continue
+            if k == K_RPAREN:
+                if depth == 0:
+                    break
+                depth = depth - 1
+                i = i + 1
+                continue
+            if depth != 0:
+                i = i + 1
+                continue
+            if k == K_COMMA:
+                arg_i = arg_i + 1
+                expect_arg = True
+                i = i + 1
+                continue
+            if not expect_arg:
+                i = i + 1
+                continue
+            expect_arg = False
+            if arg_i >= len(sig.params):
+                i = i + 1
+                continue
+            if k == K_IDENT and i + 1 < n and tk_kind(nv, i + 1) == K_ASSIGN:
+                i = i + 1
+                continue
+            out.lines.append(tk_line(nv, i) - 1)
+            out.chars.append(tk_col(nv, i) - 1)
+            out.labels.append(sig.params[arg_i] + ":")
+            i = i + 1
+    return out
+
+
+# ---------------------------------------------------------------- JSON çıktısı (Zig `std.json.Stringify`, sıkı biçim)
+
+HEX: str = "0123456789abcdef"
+
+
+# Zig `encodeJsonString` (`escape_unicode = false`): yalnız 0x00-0x1F, `"` ve `\` kaçışlanır; diğer baytlar aynen.
+def jstr(s: str) -> str:
+    n: int = nox.strings.byte_len(s)
+    need: bool = False
+    for i in range(n):
+        c: int = nox.strings.byte_at(s, i)
+        if c < 32 or c == 34 or c == 92:
+            need = True
+            break
+    if not need:
+        return "\"" + s + "\""
+    out: list[u8] = [u8(34)]
+    for j in range(n):
+        b: int = nox.strings.byte_at(s, j)
+        if b == 34:
+            out.append(u8(92))
+            out.append(u8(34))
+        elif b == 92:
+            out.append(u8(92))
+            out.append(u8(92))
+        elif b == 8:
+            out.append(u8(92))
+            out.append(u8(98))
+        elif b == 12:
+            out.append(u8(92))
+            out.append(u8(102))
+        elif b == 10:
+            out.append(u8(92))
+            out.append(u8(110))
+        elif b == 13:
+            out.append(u8(92))
+            out.append(u8(114))
+        elif b == 9:
+            out.append(u8(92))
+            out.append(u8(116))
+        elif b < 32:
+            nox_u8list_extend_from_str(out, "\\u00")
+            out.append(u8(nox.strings.byte_at(HEX, b >> 4)))
+            out.append(u8(nox.strings.byte_at(HEX, b & 15)))
+        else:
+            out.append(u8(b))
+    out.append(u8(34))
+    return nox_u8list_to_str(out)
+
+
+def jbool(b: bool) -> str:
+    return "true" if b else "false"
+
+
+def jpos(line: int, ch: int) -> str:
+    return "{\"line\":" + str(line) + ",\"character\":" + str(ch) + "}"
+
+
+def jrange(sl: int, sc: int, el: int, ec: int) -> str:
+    return "{\"start\":" + jpos(sl, sc) + ",\"end\":" + jpos(el, ec) + "}"
+
+
+# `spanRange`: konumsuz span (ya da 0 satır/sütun) 0:0-0:0 olur.
+def span_range(s: Sp) -> str:
+    if sp_is_none(s) or s.sl == 0 or s.sc == 0:
+        return jrange(0, 0, 0, 0)
+    return jrange(s.sl - 1, s.sc - 1, s.el - 1, s.ec - 1)
+
+
+def jloc(uri: str, s: Sp) -> str:
+    return "{\"uri\":" + jstr(uri) + ",\"range\":" + span_range(s) + "}"
+
+
+# İstek `id`'sinin aynen yankısı (Zig `std.json.Value` yazımı: tamsayı, dize, null, bool; diğerleri `nox.json` dökümüyle).
+def jid(v: JsonValue) -> str:
+    if nox.json.is_string(v):
+        return jstr(nox.json.as_string(v))
+    if nox.json.is_number(v):
+        return nox.json.number_text(v)
+    return nox.json.dump(v)
+
+
+# ---------------------------------------------------------------- JSON girdisi (Zig `getObjField`/`getStrField`/...)
+
+def obj_index(v: JsonValue, key: str) -> int:
+    if not nox.json.is_object(v):
+        return -1
+    for i in range(nox.json.object_len(v)):
+        if nox.json.object_key(v, i) == key:
+            return i
+    return -1
+
+
+def has_field(v: JsonValue, key: str) -> bool:
+    return obj_index(v, key) >= 0
+
+
+def field(v: JsonValue, key: str) -> JsonValue:
+    return nox.json.object_value(v, obj_index(v, key))
+
+
+def has_str(v: JsonValue, key: str) -> bool:
+    i: int = obj_index(v, key)
+    return i >= 0 and nox.json.is_string(nox.json.object_value(v, i))
+
+
+def str_field(v: JsonValue, key: str) -> str:
+    return nox.json.as_string(field(v, key))
+
+
+def str_or(v: JsonValue, key: str, d: str) -> str:
+    if has_str(v, key):
+        return str_field(v, key)
+    return d
+
+
+# `getIntField` (`.integer` değeri — `i64`e sığan, nokta/üs içermeyen sayı); yoksa -1 (çağıranlar negatifi de reddeder).
+def int_field(v: JsonValue, key: str) -> int:
+    i: int = obj_index(v, key)
+    if i < 0:
+        return -1
+    x: JsonValue = nox.json.object_value(v, i)
+    if not nox.json.is_number(x):
+        return -1
+    t: str = nox.json.number_text(x)
+    if t == "-0" or "." in t or "e" in t or "E" in t:
+        return -1
+    try:
+        return nox.json.as_int(x)
+    except JsonError as e:
+        return -1
+    return -1
+
+
+def has_arr(v: JsonValue, key: str) -> bool:
+    i: int = obj_index(v, key)
+    return i >= 0 and nox.json.is_array(nox.json.object_value(v, i))
+
+
+def has_obj(v: JsonValue, key: str) -> bool:
+    i: int = obj_index(v, key)
+    return i >= 0 and nox.json.is_object(nox.json.object_value(v, i))
+
+
+# ---------------------------------------------------------------- sunucu durumu
+
+class NavC:
+    text: str
+    nv: Nav
+
+    def __init__(self, text: str, nv: Nav) -> None:
+        self.text = text
+        self.nv = nv
+
+
+class Srv:
+    docs: dict[str, str]
+    order: list[str]
+    cache: dict[str, NavC]
+    stdlib: str
+    nox_home: str
+    root_uri: str
+    has_root: bool
+    shutdown: bool
+
+    def __init__(self, stdlib: str, nox_home: str) -> None:
+        self.docs = {}
+        self.order = []
+        self.cache = {}
+        self.stdlib = stdlib
+        self.nox_home = nox_home
+        self.root_uri = ""
+        self.has_root = False
+        self.shutdown = False
+
+
+def store_doc(s: Srv, uri: str, text: str) -> None:
+    if not (uri in s.docs):
+        s.order.append(uri)
+    s.docs[uri] = text
+    cached_nav(s, uri, text)
+
+
+def remove_doc(s: Srv, uri: str) -> None:
+    if uri in s.docs:
+        del s.docs[uri]
+        keep: list[str] = []
+        for u in s.order:
+            if u != uri:
+                keep.append(u)
+        s.order = keep
+    if uri in s.cache:
+        del s.cache[uri]
+
+
+# `Server.cachedNav`: metin değişmediyse önbellekteki ayrıştırma.
+def cached_nav(s: Srv, uri: str, text: str) -> Nav:
+    if uri in s.cache:
+        c: NavC = s.cache[uri]
+        if c.text == text:
+            return c.nv
+    nv: Nav = parse_nav(text)
+    s.cache[uri] = NavC(text, nv)
+    return nv
+
+
+# ---------------------------------------------------------------- URI / yol
+
+def is_alnum(c: int) -> bool:
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+
+def is_alpha(c: int) -> bool:
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+
+def hex_val(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    if c >= 65 and c <= 70:
+        return c - 55
+    return -1
+
+
+def bytes_str(bs: list[u8]) -> str:
+    return nox_u8list_to_str(bs)
+
+
+# `pathToUri`
+def path_to_uri(path: str) -> str:
+    out: list[u8] = []
+    nox_u8list_extend_from_str(out, "file://")
+    n: int = nox.strings.byte_len(path)
+    if project.host_is_windows() and n >= 2 and nox.strings.byte_at(path, 1) == 58:
+        out.append(u8(47))
+    for i in range(n):
+        c: int = nox.strings.byte_at(path, i)
+        if c == 92:
+            c = 47
+        if is_alnum(c) or c == 47 or c == 46 or c == 95 or c == 45 or c == 58:
+            out.append(u8(c))
+        else:
+            out.append(u8(37))
+            out.append(u8(nox.strings.byte_at("0123456789ABCDEF", c >> 4)))
+            out.append(u8(nox.strings.byte_at("0123456789ABCDEF", c & 15)))
+    return bytes_str(out)
+
+
+# Zig `std.fmt.parseInt(u8, iki_bayt, 16)` (yüzde kaçışı); geçersizse -1.
+def pct_byte(c1: int, c2: int) -> int:
+    if c1 == 43:
+        return hex_val(c2)
+    h1: int = hex_val(c1)
+    h2: int = hex_val(c2)
+    if h1 < 0 or h2 < 0:
+        return -1
+    return h1 * 16 + h2
+
+
+# `uriToPath` (yalnız `file://`; değilse "" — hata).
+def uri_to_path(uri: str) -> str:
+    if not uri.startswith("file://"):
+        return ""
+    n: int = nox.strings.byte_len(uri)
+    dec: list[u8] = []
+    i: int = 7
+    while i < n:
+        c: int = nox.strings.byte_at(uri, i)
+        if c == 37 and i + 2 < n:
+            b: int = pct_byte(nox.strings.byte_at(uri, i + 1), nox.strings.byte_at(uri, i + 2))
+            if b < 0:
+                dec.append(u8(c))
+                i = i + 1
+                continue
+            dec.append(u8(b))
+            i = i + 3
+        else:
+            dec.append(u8(c))
+            i = i + 1
+    if not project.host_is_windows():
+        return bytes_str(dec)
+    start: int = 0
+    m: int = len(dec)
+    if m >= 4 and ((int(dec[0]) == 47 and int(dec[1]) == 47 and int(dec[2]) == 63 and int(dec[3]) == 47) or (int(dec[0]) == 92 and int(dec[1]) == 92 and int(dec[2]) == 63 and int(dec[3]) == 92)):
+        start = 4
+    if m >= start + 3 and int(dec[start]) == 47 and is_alpha(int(dec[start + 1])) and int(dec[start + 2]) == 58:
+        start = start + 1
+    out: list[u8] = []
+    for j in range(start, m):
+        d: int = int(dec[j])
+        if d == 47:
+            d = 92
+        out.append(u8(d))
+    return bytes_str(out)
+
+
+# `uriToDir`: dosyanın dizini ("" = yok).
+def uri_to_dir(uri: str) -> str:
+    p: str = uri_to_path(uri)
+    if p == "":
+        return ""
+    return project.dirname(p)
+
+
+def read_text(path: str) -> str:
+    try:
+        return bytes_str(loader.read_source(path))
+    except LoadError as e:
+        return "\u0000"
+    return "\u0000"
+
+
+# `textOfPath`: açık belge ya da diskteki dosya (1 MiB sınırı); okunamazsa "\0".
+def text_of_path(s: Srv, uri: str, path: str) -> str:
+    if uri in s.docs:
+        return s.docs[uri]
+    return read_text(path)
+
+
+# `fillAliasRoots`: proje kökü ("" = yok); `roots`a önbellekte bulunan `requires[]` takma adları yazılır.
+def fill_alias_roots(s: Srv, file_uri: str, roots: dict[str, str]) -> str:
+    d: str = uri_to_dir(file_uri)
+    found: str = ""
+    if d != "":
+        found = project.find_project_root(d)
+    root: str = found
+    if root == "":
+        if s.has_root:
+            root = uri_to_path(s.root_uri)
+        else:
+            root = d
+    if root == "":
+        return ""
+    man: Manifest = Manifest()
+    try:
+        man = project.load_manifest(root)
+    except ManifestError as e:
+        return root
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(root)
+    except ManifestError as e2:
+        lock = Lockfile()
+    for req in man.requires:
+        li: int = project.find_locked(lock, req.alias)
+        if li < 0:
+            continue
+        cache_dir: str = ""
+        try:
+            cache_dir = project.cached_dir_for(s.nox_home, lock.packages[li].repo, lock.packages[li].resolved)
+        except ManifestError as e3:
+            continue
+        if nox.fs.exists(cache_dir):
+            roots[req.alias] = cache_dir
+    return root
+
+
+# `module_loader.resolveImportFilePath` (takma ad kökleri her zaman verilir); bulunamazsa "".
+def import_file_path(segments: list[str], roots: dict[str, str], stdlib: str, proot: str) -> str:
+    if len(segments) == 0:
+        return ""
+    if segments[0] != "nox":
+        if segments[0] in roots:
+            rest: list[str] = []
+            for i in range(1, len(segments)):
+                rest.append(segments[i])
+            return project.native_path(roots[segments[0]] + "/" + "/".join(rest) + ".nox")
+        if proot != "":
+            cand: str = project.native_path(proot + "/" + "/".join(segments) + ".nox")
+            if nox.fs.exists(cand):
+                return cand
+        return ""
+    path: str = project.native_path(stdlib + "/" + "/".join(segments) + ".nox")
+    if not nox.fs.exists(path):
+        return ""
+    return path
+
+
+# `resolveImport`
+def resolve_import(s: Srv, from_uri: str, segments: list[str]) -> str:
+    if s.stdlib == "":
+        return ""
+    roots: dict[str, str] = {}
+    proot: str = fill_alias_roots(s, from_uri, roots)
+    return import_file_path(segments, roots, s.stdlib, proot)
+
+
+# ---------------------------------------------------------------- tanılama (`computeDiagnostics`)
+
+class Diags:
+    ranges: list[str]
+    msgs: list[str]
+    codes: list[str]
+
+    def __init__(self) -> None:
+        self.ranges = []
+        self.msgs = []
+        self.codes = []
+
+
+# `diagnosticFromSpan` (+ `wholeLineDiagnostic` geri düşüşü: 10000 sütun).
+def diag_add(d: Diags, sl: int, sc: int, el: int, ec: int, line0: int, msg: str, code: str) -> None:
+    if sl == 0 and el == 0:
+        d.ranges.append(jrange(line0, 0, line0, 10000))
+    else:
+        d.ranges.append(jrange(sl - 1, sc - 1, el - 1, ec - 1))
+    d.msgs.append(msg)
+    d.codes.append(code)
+
+
+LEX_MSGS: list[str] = ["syntax error: unexpected character", "syntax error: unterminated string literal", "syntax error: inconsistent indentation", "syntax error: TAB indentation is not supported (use spaces only)"]
+
+
+# Kullanıcı modülü (kaynak baytları AST ömrü boyunca tutulur).
+class Um:
+    src: list[u8]
+    a: Ast
+    body: int
+
+    def __init__(self, src: list[u8], a: Ast, body: int) -> None:
+        self.src = src
+        self.a = a
+        self.body = body
+
+
+def parse_um(text: str) -> Um:
+    src: list[u8] = text_bytes(text)
+    parser.nox_parse_run(buf_addr(src), len(src))
+    return Um(src, parser.parse_ast(), parser.parse_body())
+
+
+def resolve_stdlib_only(s: Srv, text: str, um: Um) -> Resolved:
+    if s.stdlib != "":
+        L: Ld = Ld(um.a, s.stdlib)
+        try:
+            return loader.resolve(L, pkx(um.body), pky(um.body))
+        except LoadError as e:
+            um2: Um = parse_um(text)
+            um.a = um2.a
+            um.src = um2.src
+            um.body = um2.body
+    return Resolved(pkx(um.body), pky(um.body), 0, 0)
+
+
+# `resolveModuleForLsp`: salt-okunur (getirme yok, `nox.lock` yazılmaz); her başarısızlıkta önceki davranışa düşer.
+def resolve_for_lsp(s: Srv, text: str, um: Um, file_dir: str) -> Resolved:
+    if file_dir == "":
+        return resolve_stdlib_only(s, text, um)
+    root: str = project.find_project_root(file_dir)
+    if root == "":
+        return resolve_stdlib_only(s, text, um)
+    if s.stdlib == "":
+        return Resolved(pkx(um.body), pky(um.body), 0, 0)
+    man: Manifest = Manifest()
+    try:
+        man = project.load_manifest(root)
+    except ManifestError as e:
+        return resolve_stdlib_only(s, text, um)
+    lock: Lockfile = Lockfile()
+    try:
+        lock = project.load_lockfile(root)
+    except ManifestError as e2:
+        lock = Lockfile()
+    roots: dict[str, str] = {}
+    for req in man.requires:
+        li: int = project.find_locked(lock, req.alias)
+        if li < 0:
+            continue
+        cache_dir: str = ""
+        try:
+            cache_dir = project.cached_dir_for(s.nox_home, lock.packages[li].repo, lock.packages[li].resolved)
+        except ManifestError as e3:
+            continue
+        if nox.fs.exists(cache_dir):
+            roots[req.alias] = cache_dir
+    L: Ld = Ld(um.a, s.stdlib)
+    L.has_roots = True
+    L.roots = roots
+    L.project_root = root
+    try:
+        return loader.resolve(L, pkx(um.body), pky(um.body))
+    except LoadError as e4:
+        um2: Um = parse_um(text)
+        um.a = um2.a
+        um.src = um2.src
+        um.body = um2.body
+    return Resolved(pkx(um.body), pky(um.body), 0, 0)
+
+
+def ints_str(xs: list[int]) -> str:
+    bs: list[u8] = []
+    for x in xs:
+        bs.append(u8(x))
+    return nox_u8list_to_str(bs)
+
+
+def compute_diagnostics(s: Srv, text: str, file_dir: str) -> Diags:
+    d: Diags = Diags()
+    src: list[u8] = text_bytes(text)
+    lx: Lx = Lx(buf_addr(src), len(src), False)
+    lc: int = lex(lx)
+    if lc != 0:
+        diag_add(d, lx.err_line, lx.err_col, lx.err_line, lx.err_col + 1, 0, LEX_MSGS[lc - 1], "tabs" if lc == 4 else "")
+        return d
+    pc: int = parser.nox_parse_run(buf_addr(src), len(src))
+    if pc != 0:
+        msg: str = "syntax error: unexpected token"
+        if pc == 11:
+            msg = "syntax error: invalid number literal"
+        elif pc == 12:
+            msg = "syntax error: expression nested too deeply (safety limit exceeded)"
+        if parser.nox_parse_dg(0) != 0:
+            diag_add(d, parser.nox_parse_dg(5), parser.nox_parse_dg(6), parser.nox_parse_dg(7), parser.nox_parse_dg(8), 0, msg, "")
+        else:
+            diag_add(d, 0, 0, 0, 0, 0, msg, "")
+        return d
+    um: Um = Um(src, parser.parse_ast(), parser.parse_body())
+    rs: Resolved = resolve_for_lsp(s, text, um, file_dir)
+    types.nox_ty_reset()
+    typecheck.nox_ck_set_config(0, 0, 0, 0, 0, 0)
+    typecheck.ck_set_strict_spawn_shared(False)
+    st: int = typecheck.ck_run_ast(um.a, rs.body_start, rs.body_len, rs.exp_start, rs.exp_len)
+    if st == 2:
+        diag_add(d, 0, 0, 0, 0, 0, "noxlsp: the Nox type checker does not cover this program yet (" + typecheck.ck_unsupported_why() + ")", "")
+        return d
+    if st < 0:
+        diag_add(d, 0, 0, 0, 0, 0, "noxlsp: internal error in the Nox type checker", "")
+        return d
+    if st == 0:
+        return d
+    if typecheck.ck_result_thrown():
+        m: str = ints_str(typecheck.ck_result_msg())
+        if m == "":
+            m = "unknown type error"
+        diag_add(d, typecheck.ck_result_span(um.a, 2), typecheck.ck_result_span(um.a, 3), typecheck.ck_result_span(um.a, 4), typecheck.ck_result_span(um.a, 5), 0, m, "")
+        return d
+    for i in range(typecheck.ck_diag_count()):
+        ln: int = typecheck.nox_ck_diag_int(i, 0)
+        line0: int = 0
+        if ln > 0:
+            line0 = ln - 1
+        diag_add(d, typecheck.nox_ck_diag_int(i, 3), typecheck.nox_ck_diag_int(i, 4), typecheck.nox_ck_diag_int(i, 5), typecheck.nox_ck_diag_int(i, 6), line0, ints_str(typecheck.ck_diag_msg(i)), "")
+    return d
+
+
+# ---------------------------------------------------------------- iletim
+
+def send(body: str) -> None:
+    nox.terminal.write_raw("Content-Length: " + str(nox.strings.byte_len(body)) + "\r\n\r\n" + body)
+
+
+def respond(idv: JsonValue, result: str) -> None:
+    send("{\"jsonrpc\":\"2.0\",\"id\":" + jid(idv) + ",\"result\":" + result + "}")
+
+
+def send_error(idv: JsonValue, code: int, message: str) -> None:
+    send("{\"jsonrpc\":\"2.0\",\"id\":" + jid(idv) + ",\"error\":{\"code\":" + str(code) + ",\"message\":" + jstr(message) + "}}")
+
+
+def send_publish(uri: str, d: Diags) -> None:
+    parts: list[str] = []
+    for i in range(len(d.msgs)):
+        if i > 0:
+            parts.append(",")
+        code: str = "null"
+        if d.codes[i] != "":
+            code = jstr(d.codes[i])
+        parts.append("{\"range\":" + d.ranges[i] + ",\"severity\":1,\"source\":\"noxc\",\"message\":" + jstr(d.msgs[i]) + ",\"code\":" + code + "}")
+    send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + jstr(uri) + ",\"diagnostics\":[" + "".join(parts) + "]}}")
+
+
+def publish_diagnostics(s: Srv, uri: str) -> None:
+    if not (uri in s.docs):
+        return
+    send_publish(uri, compute_diagnostics(s, s.docs[uri], uri_to_dir(uri)))
+
+
+INIT_RESULT: str = "{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{},\"definitionProvider\":true,\"hoverProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"inlayHintProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"function\",\"class\",\"parameter\",\"variable\"],\"tokenModifiers\":[]},\"full\":true}},\"serverInfo\":{\"name\":\"noxlsp\",\"version\":\"0.1.0\"}}"
+
+
+# ---------------------------------------------------------------- işleyiciler
+
+# Ortak `{textDocument: {uri}, position: {line, character}}` gövdesi (`parseNavQuery`; LSP 0-tabanlı → 1-tabanlı).
+class Q:
+    ok: bool
+    uri: str
+    line1: int
+    col1: int
+
+    def __init__(self, ok: bool, uri: str, line1: int, col1: int) -> None:
+        self.ok = ok
+        self.uri = uri
+        self.line1 = line1
+        self.col1 = col1
+
+
+def doc_uri(params: JsonValue) -> str:
+    if not has_obj(params, "textDocument"):
+        return "\u0000"
+    td: JsonValue = field(params, "textDocument")
+    if not has_str(td, "uri"):
+        return "\u0000"
+    return str_field(td, "uri")
+
+
+def nav_query(params: JsonValue) -> Q:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not has_obj(params, "position"):
+        return Q(False, "", 0, 0)
+    pos: JsonValue = field(params, "position")
+    l0: int = int_field(pos, "line")
+    c0: int = int_field(pos, "character")
+    if l0 < 0 or c0 < 0:
+        return Q(False, "", 0, 0)
+    return Q(True, uri, l0 + 1, c0 + 1)
+
+
+def handle_did_open(s: Srv, params: JsonValue) -> None:
+    if not has_obj(params, "textDocument"):
+        return
+    td: JsonValue = field(params, "textDocument")
+    if not has_str(td, "uri") or not has_str(td, "text"):
+        return
+    uri: str = str_field(td, "uri")
+    store_doc(s, uri, str_field(td, "text"))
+    publish_diagnostics(s, uri)
+
+
+def handle_did_change(s: Srv, params: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not has_arr(params, "contentChanges"):
+        return
+    ch: JsonValue = field(params, "contentChanges")
+    n: int = nox.json.array_len(ch)
+    if n == 0:
+        return
+    last: JsonValue = nox.json.array_get(ch, n - 1)
+    if not has_str(last, "text"):
+        return
+    store_doc(s, uri, str_field(last, "text"))
+    publish_diagnostics(s, uri)
+
+
+def handle_did_close(s: Srv, params: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000":
+        return
+    remove_doc(s, uri)
+    send_publish(uri, Diags())
+
+
+# `wholeDocumentRange`
+def whole_doc_range(text: str) -> str:
+    n: int = nox.strings.byte_len(text)
+    end_line: int = 0
+    last_nl: int = -1
+    for i in range(n):
+        if nox.strings.byte_at(text, i) == 10:
+            end_line = end_line + 1
+            last_nl = i
+    return jrange(0, 0, end_line, n - (last_nl + 1))
+
+
+def jedit(rng: str, text: str) -> str:
+    return "{\"range\":" + rng + ",\"newText\":" + jstr(text) + "}"
+
+
+def handle_formatting(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri != "\u0000" and uri in s.docs:
+        text: str = s.docs[uri]
+        src: list[u8] = text_bytes(text)
+        if formatter.nox_fmt_run(buf_addr(src), len(src)) == 0:
+            respond(idv, "[" + jedit(whole_doc_range(text), nox_u8list_to_str(formatter.fmt_out())) + "]")
+            return
+    respond(idv, "[]")
+
+
+def lsp_kind(k: int) -> int:
+    if k == SK_FUNCTION or k == SK_BUILTIN:
+        return 3
+    if k == SK_CLASS:
+        return 7
+    if k == SK_KEYWORD:
+        return 14
+    return 6
+
+
+def handle_completion(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    parts: list[str] = []
+    q: Q = nav_query(params)
+    if q.ok and q.uri in s.docs:
+        nv: Nav = parse_nav(s.docs[q.uri])
+        if nv.ok:
+            t: SymTab = completion_items(nv, q.line1)
+            for i in range(len(t.names)):
+                if i > 0:
+                    parts.append(",")
+                parts.append("{\"label\":" + jstr(t.names[i]) + ",\"kind\":" + str(lsp_kind(t.kinds[i])) + ",\"detail\":" + jstr(t.details[i]) + "}")
+    respond(idv, "[" + "".join(parts) + "]")
+
+
+def handle_hover(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    q: Q = nav_query(params)
+    if q.ok and q.uri in s.docs:
+        nv: Nav = parse_nav(s.docs[q.uri])
+        if nv.ok:
+            ti: int = identifier_at(nv, q.line1, q.col1)
+            if ti >= 0:
+                r: Res = resolve_at(nv, q.line1, tk_lexeme(nv, ti))
+                if r.found:
+                    respond(idv, "{\"contents\":{\"kind\":\"plaintext\",\"value\":" + jstr(r.detail) + "}}")
+                    return
+    respond(idv, "null")
+
+
+# `definitionOfImport` ("" = yok).
+def definition_of_import(s: Srv, from_uri: str, segments: list[str], symbol: str) -> str:
+    path: str = resolve_import(s, from_uri, segments)
+    if path == "":
+        return ""
+    uri: str = path_to_uri(path)
+    text: str = text_of_path(s, uri, path)
+    if text == "\u0000":
+        return ""
+    if symbol == "":
+        return "{\"uri\":" + jstr(uri) + ",\"range\":" + jrange(0, 0, 0, 0) + "}"
+    nv: Nav = parse_nav(text)
+    if not nv.ok:
+        return ""
+    for i in range(sl_len(nv.body)):
+        st: int = sl_at(nv.a, nv.body, i)
+        tag: int = st_tag(nv.a, st)
+        sp: Sp = st_span(nv.a, st)
+        if tag == 7:
+            if fd_name(nv.a, st_pay(nv.a, st)) == symbol and not sp_is_none(sp):
+                return jloc(uri, sp)
+        elif tag == 8:
+            if fs_(nv.a, st_pay(nv.a, st), 0) == symbol and not sp_is_none(sp):
+                return jloc(uri, sp)
+    return ""
+
+
+# `ImportRef`ün modül önekinin uzunluğu (`import a.b` → 2, takma adlı `import a.b as x` → 1).
+def import_prefix(h: Imp) -> int:
+    if len(h.segments) > 0 and h.local == h.segments[0]:
+        return len(h.segments)
+    return 1
+
+
+# `locateDefinition` ("" = yok).
+def locate_definition(s: Srv, q: Q) -> str:
+    if not (q.uri in s.docs):
+        return ""
+    nv: Nav = parse_nav(s.docs[q.uri])
+    if not nv.ok:
+        return ""
+    chain: list[str] = chain_at(nv, q.line1, q.col1)
+    if len(chain) == 0:
+        return ""
+    if len(chain) == 1:
+        r: Res = resolve_at(nv, q.line1, chain[0])
+        if r.found and not sp_is_none(r.sp):
+            return jloc(q.uri, r.sp)
+        imp: Imp = import_binding(nv.a, nv.body, chain[0])
+        if imp.found:
+            return definition_of_import(s, q.uri, imp.segments, imp.symbol)
+        return ""
+    head: Imp = import_binding(nv.a, nv.body, chain[0])
+    if not head.found:
+        return ""
+    if head.symbol != "":
+        return definition_of_import(s, q.uri, head.segments, head.symbol)
+    if len(chain) <= import_prefix(head):
+        return definition_of_import(s, q.uri, head.segments, "")
+    return definition_of_import(s, q.uri, head.segments, chain[len(chain) - 1])
+
+
+def handle_definition(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    q: Q = nav_query(params)
+    loc: str = ""
+    if q.ok:
+        loc = locate_definition(s, q)
+    respond(idv, loc if loc != "" else "null")
+
+
+def handle_document_symbol(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not (uri in s.docs):
+        respond(idv, "[]")
+        return
+    nv: Nav = parse_nav(s.docs[uri])
+    if not nv.ok:
+        respond(idv, "[]")
+        return
+    parts: list[str] = []
+    syms: list[DocSym] = outline(nv)
+    for i in range(len(syms)):
+        it: DocSym = syms[i]
+        if i > 0:
+            parts.append(",")
+        kids: list[str] = []
+        for k in range(len(it.kids)):
+            c: DocSym = it.kids[k]
+            kids.append("{\"name\":" + jstr(c.name) + ",\"kind\":" + str(c.kind) + ",\"range\":" + span_range(c.sp) + ",\"selectionRange\":" + span_range(c.sp) + ",\"children\":[]}")
+        parts.append("{\"name\":" + jstr(it.name) + ",\"kind\":" + str(it.kind) + ",\"range\":" + span_range(it.sp) + ",\"selectionRange\":" + span_range(it.sp) + ",\"children\":[" + ",".join(kids) + "]}")
+    respond(idv, "[" + "".join(parts) + "]")
+
+
+# `signatureLookup`
+def signature_lookup(s: Srv, params: JsonValue) -> Sig:
+    q: Q = nav_query(params)
+    if not q.ok or not (q.uri in s.docs):
+        return sig_none()
+    nv: Nav = parse_nav(s.docs[q.uri])
+    if not nv.ok:
+        return sig_none()
+    site: Site = call_site_at(nv, q.line1, q.col1)
+    if not site.ok:
+        return sig_none()
+    sig: Sig = signature_for(nv.a, nv.body, site.chain, site.active)
+    if sig.found:
+        return sig
+    if len(site.chain) == 0:
+        return sig_none()
+    head: Imp = import_binding(nv.a, nv.body, site.chain[0])
+    if not head.found:
+        return sig_none()
+    path: str = resolve_import(s, q.uri, head.segments)
+    if path == "":
+        return sig_none()
+    uri: str = path_to_uri(path)
+    text: str = text_of_path(s, uri, path)
+    if text == "\u0000":
+        return sig_none()
+    foreign: Nav = parse_nav(text)
+    if not foreign.ok:
+        return sig_none()
+    lookup: list[str] = []
+    if head.symbol != "":
+        lookup.append(head.symbol)
+    elif len(site.chain) > 1:
+        lookup.append(site.chain[len(site.chain) - 1])
+    else:
+        return sig_none()
+    return signature_for(foreign.a, foreign.body, lookup, site.active)
+
+
+def handle_signature_help(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    sig: Sig = signature_lookup(s, params)
+    if not sig.found:
+        respond(idv, "null")
+        return
+    ps: list[str] = []
+    for p in sig.params:
+        ps.append("{\"label\":" + jstr(p) + "}")
+    respond(idv, "{\"signatures\":[{\"label\":" + jstr(sig.label) + ",\"parameters\":[" + ",".join(ps) + "],\"activeParameter\":" + str(sig.active) + "}],\"activeSignature\":0}")
+
+
+def handle_semantic_tokens(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not (uri in s.docs):
+        respond(idv, "{\"data\":[]}")
+        return
+    nv: Nav = parse_nav(s.docs[uri])
+    if not nv.ok:
+        respond(idv, "{\"data\":[]}")
+        return
+    data: list[int] = semantic_tokens(nv)
+    parts: list[str] = []
+    for x in data:
+        parts.append(str(x))
+    respond(idv, "{\"data\":[" + ",".join(parts) + "]}")
+
+
+def handle_inlay_hint(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not (uri in s.docs):
+        respond(idv, "[]")
+        return
+    nv: Nav = parse_nav(s.docs[uri])
+    if not nv.ok:
+        respond(idv, "[]")
+        return
+    h: Hints = parameter_inlays(nv)
+    parts: list[str] = []
+    for i in range(len(h.labels)):
+        parts.append("{\"position\":" + jpos(h.lines[i], h.chars[i]) + ",\"label\":" + jstr(h.labels[i]) + ",\"paddingLeft\":false,\"paddingRight\":true}")
+    respond(idv, "[" + ",".join(parts) + "]")
+
+
+# ---- referanslar / yeniden adlandırma ----
+
+class Hits:
+    uris: list[str]
+    spans: list[Sp]
+
+    def __init__(self) -> None:
+        self.uris = []
+        self.spans = []
+
+
+def hit(h: Hits, uri: str, sp: Sp) -> None:
+    h.uris.append(uri)
+    h.spans.append(sp)
+
+
+def segments_eql(x: list[str], y: list[str]) -> bool:
+    if len(x) != len(y):
+        return False
+    for i in range(len(x)):
+        if x[i] != y[i]:
+            return False
+    return True
+
+
+# `importedModuleLocal` ("" = yok; `import a.b` → `b`, takma adlıda takma ad).
+def imported_module_local(a: Ast, body: int, segments: list[str]) -> str:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        if st_tag(a, st) != 15:
+            continue
+        p: int = st_pay(a, st)
+        segs: list[str] = strs_(a, p, 0)
+        if not segments_eql(segs, segments):
+            continue
+        if has_opt(a, p, 2):
+            return fs_(a, p, 2)
+        if len(segs) == 0:
+            return ""
+        return segs[len(segs) - 1]
+    return ""
+
+
+# `fromImportOf`: 0 = yok, 1 = takma adsız, 2 = takma adlı.
+def from_import_of(a: Ast, body: int, segments: list[str], symbol: str) -> int:
+    for i in range(sl_len(body)):
+        st: int = sl_at(a, body, i)
+        if st_tag(a, st) != 16:
+            continue
+        p: int = st_pay(a, st)
+        if not segments_eql(strs_(a, p, 0), segments):
+            continue
+        ns: int = sl_(a, p, 2)
+        for k in range(sl_len(ns)):
+            fn_: int = sl_at(a, ns, k)
+            if fs_(a, fn_, 0) == symbol:
+                return 2 if has_opt(a, fn_, 2) else 1
+    return 0
+
+
+# `originalNameSpan` (none = yok).
+def original_name_span(nv: Nav, segments: list[str], symbol: str) -> Sp:
+    n: int = tk_count(nv)
+    i: int = 0
+    while i < n:
+        if tk_kind(nv, i) != K_FROM:
+            i = i + 1
+            continue
+        j: int = i + 1
+        ok: bool = True
+        for si in range(len(segments)):
+            if j >= n or not tk_is(nv, j, segments[si]):
+                ok = False
+                break
+            j = j + 1
+            if si + 1 < len(segments):
+                if j >= n or tk_kind(nv, j) != K_DOT:
+                    ok = False
+                    break
+                j = j + 1
+        if (not ok) or j >= n or tk_kind(nv, j) != K_IMPORT:
+            i = i + 1
+            continue
+        j = j + 1
+        while j < n and tk_kind(nv, j) != K_NEWLINE:
+            if tk_kind(nv, j) == K_IDENT and not (j > 0 and tk_kind(nv, j - 1) == K_AS) and tk_lexeme(nv, j) == symbol:
+                return tk_span(nv, j)
+            j = j + 1
+        i = i + 1
+    return sp_none()
+
+
+# `isAliasToken`
+def is_alias_token(nv: Nav, line1: int, col1: int) -> bool:
+    idx: int = identifier_at(nv, line1, col1)
+    if idx < 0 or idx == 0 or tk_kind(nv, idx - 1) != K_AS:
+        return False
+    name: str = tk_lexeme(nv, idx)
+    a: Ast = nv.a
+    for i in range(sl_len(nv.body)):
+        st: int = sl_at(a, nv.body, i)
+        if st_tag(a, st) != 16:
+            continue
+        ns: int = sl_(a, st_pay(a, st), 2)
+        for k in range(sl_len(ns)):
+            fn_: int = sl_at(a, ns, k)
+            if has_opt(a, fn_, 2) and fs_(a, fn_, 2) == name:
+                return True
+    return False
+
+
+# `originalImportAt`
+def original_import_at(nv: Nav, line1: int, col1: int) -> Imp:
+    idx: int = identifier_at(nv, line1, col1)
+    if idx < 0 or idx + 1 >= tk_count(nv) or tk_kind(nv, idx + 1) != K_AS:
+        return imp_none()
+    name: str = tk_lexeme(nv, idx)
+    a: Ast = nv.a
+    for i in range(sl_len(nv.body)):
+        st: int = sl_at(a, nv.body, i)
+        if st_tag(a, st) != 16:
+            continue
+        p: int = st_pay(a, st)
+        ns: int = sl_(a, p, 2)
+        for k in range(sl_len(ns)):
+            fn_: int = sl_at(a, ns, k)
+            if not has_opt(a, fn_, 2):
+                continue
+            if fs_(a, fn_, 0) != name:
+                continue
+            return Imp(True, strs_(a, p, 0), name, fs_(a, fn_, 2))
+    return imp_none()
+
+
+# `isPublishedDef`
+def is_published_def(nv: Nav, sp: Sp) -> bool:
+    if sp_is_none(sp):
+        return False
+    for i in range(sl_len(nv.body)):
+        st: int = sl_at(nv.a, nv.body, i)
+        tag: int = st_tag(nv.a, st)
+        if (tag == 7 or tag == 8) and sp_eq(st_span(nv.a, st), sp):
+            return True
+    return False
+
+
+def append_local_uses(uri: str, nv: Nav, sp: Sp, h: Hits) -> None:
+    for u in uses_of_span(nv, sp):
+        hit(h, uri, u)
+
+
+# `collectAliasRefs`
+def collect_alias_refs(s: Srv, uri: str, local: str, h: Hits) -> None:
+    if not (uri in s.docs):
+        return
+    nv: Nav = cached_nav(s, uri, s.docs[uri])
+    if not nv.ok:
+        return
+    rc: Rc = Rc(nv)
+    for i in range(tk_count(nv)):
+        if not tk_is(nv, i, local):
+            continue
+        binding: bool = i > 0 and tk_kind(nv, i - 1) == K_AS
+        if not binding:
+            if not sp_is_none(rc_span(rc, tk_line(nv, i), local)):
+                continue
+        hit(h, uri, tk_span(nv, i))
+
+
+# `moduleSegments`: belgenin proje köküne göre modül yolu (boş: yok).
+def module_segments(s: Srv, uri: str) -> list[str]:
+    path: str = uri_to_path(uri)
+    if path == "":
+        return []
+    roots: dict[str, str] = {}
+    proot: str = fill_alias_roots(s, uri, roots)
+    if proot == "":
+        return []
+    rel: str = path
+    if path.startswith(proot):
+        rel = path[len(proot):len(path)]
+        if len(rel) > 0 and (rel[0] == "/" or rel[0] == "\\"):
+            rel = rel[1:len(rel)]
+    if rel.endswith(".nox"):
+        rel = rel[0:len(rel) - 4]
+    if rel == "":
+        return []
+    parts: list[str] = []
+    start: int = 0
+    k: int = 0
+    while k <= len(rel):
+        if k == len(rel) or rel[k] == "/" or rel[k] == "\\":
+            part: str = rel[start:k]
+            if part != "":
+                parts.append(part)
+            start = k + 1
+        k = k + 1
+    return parts
+
+
+# `walkNox`: proje altındaki `.nox` dosyaları (gizli/`zig-out`/`zig-cache` bileşenleri atlanır, en çok 6 dizin derinliği, ~400 dosya).
+class Walk:
+    files: list[str]
+    count: int
+    stop: bool
+
+    def __init__(self) -> None:
+        self.files = []
+        self.count = 0
+        self.stop = False
+
+
+def walk_dir(w: Walk, root: str, rel: str, depth: int, skip: bool) -> None:
+    full: str = root if rel == "" else root + "/" + rel
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(full)
+    except nox.fs.FsError as e:
+        return
+    for nm in names:
+        if w.stop:
+            return
+        r: str = nm if rel == "" else rel + "/" + nm
+        p: str = full + "/" + nm
+        if nox.fs.is_dir(p):
+            # Daha derin dosyalar alınmaz (derinlik > 6): yürüyüş de orada durur.
+            if depth < 6:
+                walk_dir(w, root, r, depth + 1, skip or nm.startswith(".") or nm == "zig-out" or nm == "zig-cache")
+            continue
+        if not nm.endswith(".nox") or not nox.fs.is_file(p):
+            continue
+        if w.count > 400:
+            w.stop = True
+            return
+        if skip:
+            continue
+        w.files.append(root + "/" + r)
+        w.count = w.count + 1
+
+
+# `refsInText`
+def refs_in_text(s: Srv, text: str, uri: str, segments: list[str], symbol: str, h: Hits) -> None:
+    nv: Nav = cached_nav(s, uri, text)
+    if not nv.ok:
+        return
+    fi: int = from_import_of(nv.a, nv.body, segments, symbol)
+    if fi != 0:
+        orig: Sp = original_name_span(nv, segments, symbol)
+        if not sp_is_none(orig):
+            hit(h, uri, orig)
+        if fi == 1:
+            rc: Rc = Rc(nv)
+            for i in range(tk_count(nv)):
+                if not tk_is(nv, i, symbol):
+                    continue
+                if not sp_is_none(rc_span(rc, tk_line(nv, i), symbol)):
+                    continue
+                sp: Sp = tk_span(nv, i)
+                if sp_eq(sp, orig):
+                    continue
+                hit(h, uri, sp)
+    local: str = imported_module_local(nv.a, nv.body, segments)
+    if local != "":
+        n: int = tk_count(nv)
+        j: int = 0
+        while j + 2 < n:
+            if tk_is(nv, j, local) and tk_kind(nv, j + 1) == K_DOT and tk_is(nv, j + 2, symbol):
+                hit(h, uri, tk_span(nv, j + 2))
+            j = j + 1
+
+
+# `refsOfSymbol`
+def refs_of_symbol(s: Srv, from_uri: str, segments: list[str], symbol: str, h: Hits) -> None:
+    path: str = resolve_import(s, from_uri, segments)
+    if path == "":
+        return
+    def_uri: str = path_to_uri(path)
+    text: str = text_of_path(s, def_uri, path)
+    if text != "\u0000":
+        nv: Nav = cached_nav(s, def_uri, text)
+        if nv.ok:
+            dsp: Sp = sp_none()
+            for i in range(sl_len(nv.body)):
+                st: int = sl_at(nv.a, nv.body, i)
+                tag: int = st_tag(nv.a, st)
+                if tag == 7:
+                    if fd_name(nv.a, st_pay(nv.a, st)) == symbol:
+                        dsp = st_span(nv.a, st)
+                elif tag == 8:
+                    if fs_(nv.a, st_pay(nv.a, st), 0) == symbol:
+                        dsp = st_span(nv.a, st)
+            if not sp_is_none(dsp):
+                for u in uses_of_span(nv, dsp):
+                    hit(h, def_uri, u)
+    seen: dict[str, bool] = {}
+    seen[def_uri] = True
+    for du in s.order:
+        seen[du] = True
+        refs_in_text(s, s.docs[du], du, segments, symbol, h)
+    unused: dict[str, str] = {}
+    root: str = fill_alias_roots(s, from_uri, unused)
+    if root == "":
+        return
+    w: Walk = Walk()
+    walk_dir(w, root, "", 0, False)
+    for fp in w.files:
+        furi: str = path_to_uri(fp)
+        if furi in seen:
+            continue
+        ft: str = read_text(fp)
+        if ft == "\u0000":
+            continue
+        refs_in_text(s, ft, furi, segments, symbol, h)
+
+
+# `collectRefs`: konumlar (`jloc` metinleri).
+def collect_refs(s: Srv, q: Q) -> Hits:
+    h: Hits = Hits()
+    if not (q.uri in s.docs):
+        return h
+    nv: Nav = cached_nav(s, q.uri, s.docs[q.uri])
+    if not nv.ok:
+        return h
+    chain: list[str] = chain_at(nv, q.line1, q.col1)
+    if len(chain) == 0:
+        return h
+    if len(chain) == 1:
+        imp: Imp = import_binding(nv.a, nv.body, chain[0])
+        if is_alias_token(nv, q.line1, q.col1):
+            collect_alias_refs(s, q.uri, chain[0], h)
+        else:
+            r: Res = resolve_at(nv, q.line1, chain[0])
+            if r.found:
+                if sp_is_none(r.sp):
+                    return Hits()
+                if is_published_def(nv, r.sp):
+                    segs: list[str] = module_segments(s, q.uri)
+                    before: int = len(h.uris)
+                    if len(segs) != 0:
+                        refs_of_symbol(s, q.uri, segs, chain[0], h)
+                    if len(h.uris) == before:
+                        append_local_uses(q.uri, nv, r.sp, h)
+                else:
+                    append_local_uses(q.uri, nv, r.sp, h)
+            elif imp.found:
+                if imp.symbol == "":
+                    return Hits()
+                if imp.symbol != imp.local:
+                    collect_alias_refs(s, q.uri, chain[0], h)
+                else:
+                    refs_of_symbol(s, q.uri, imp.segments, imp.symbol, h)
+            else:
+                orig: Imp = original_import_at(nv, q.line1, q.col1)
+                if orig.found:
+                    refs_of_symbol(s, q.uri, orig.segments, orig.symbol, h)
+    else:
+        head: Imp = import_binding(nv.a, nv.body, chain[0])
+        if head.found:
+            if head.symbol != "":
+                refs_of_symbol(s, q.uri, head.segments, head.symbol, h)
+            elif len(chain) > import_prefix(head):
+                refs_of_symbol(s, q.uri, head.segments, chain[len(chain) - 1], h)
+    out: Hits = Hits()
+    for i in range(len(h.uris)):
+        if not sp_is_none(h.spans[i]):
+            hit(out, h.uris[i], h.spans[i])
+    return out
+
+
+def handle_references(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    q: Q = nav_query(params)
+    parts: list[str] = []
+    if q.ok:
+        h: Hits = collect_refs(s, q)
+        for i in range(len(h.uris)):
+            parts.append(jloc(h.uris[i], h.spans[i]))
+    respond(idv, "[" + ",".join(parts) + "]")
+
+
+# `isIdent` (ASCII harf/`_` ile başlar, devamı harf/rakam/`_`).
+def is_ident(name: str) -> bool:
+    n: int = nox.strings.byte_len(name)
+    if n == 0:
+        return False
+    c0: int = nox.strings.byte_at(name, 0)
+    if not (is_alpha(c0) or c0 == 95):
+        return False
+    for i in range(1, n):
+        c: int = nox.strings.byte_at(name, i)
+        if not (is_alnum(c) or c == 95):
+            return False
+    return True
+
+
+# `renameRejected`
+def rename_rejected(s: Srv, q: Q) -> bool:
+    if not (q.uri in s.docs):
+        return True
+    nv: Nav = cached_nav(s, q.uri, s.docs[q.uri])
+    if not nv.ok:
+        return True
+    chain: list[str] = chain_at(nv, q.line1, q.col1)
+    if len(chain) == 0:
+        return True
+    if len(chain) != 1:
+        return False
+    if is_alias_token(nv, q.line1, q.col1):
+        return False
+    if original_import_at(nv, q.line1, q.col1).found:
+        return False
+    if import_binding(nv.a, nv.body, chain[0]).found:
+        return False
+    r: Res = resolve_at(nv, q.line1, chain[0])
+    if r.found:
+        return sp_is_none(r.sp)
+    return True
+
+
+def handle_rename(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    q: Q = nav_query(params)
+    if not q.ok:
+        respond(idv, "null")
+        return
+    new_name: str = str_or(params, "newName", "")
+    if not is_ident(new_name):
+        send_error(idv, -32602, "new name is not an identifier")
+        return
+    if rename_rejected(s, q):
+        send_error(idv, -32602, "cannot rename this symbol")
+        return
+    h: Hits = collect_refs(s, q)
+    if len(h.uris) == 0:
+        respond(idv, "null")
+        return
+    keys: list[str] = []
+    edits: dict[str, list[str]] = {}
+    for i in range(len(h.uris)):
+        u: str = h.uris[i]
+        if not (u in edits):
+            keys.append(u)
+            edits[u] = []
+        edits[u].append(jedit(span_range(h.spans[i]), new_name))
+    parts: list[str] = []
+    for k in keys:
+        parts.append(jstr(k) + ":[" + ",".join(edits[k]) + "]")
+    respond(idv, "{\"changes\":{" + ",".join(parts) + "}}")
+
+
+def handle_code_action(s: Srv, params: JsonValue, idv: JsonValue) -> None:
+    uri: str = doc_uri(params)
+    if uri == "\u0000" or not (uri in s.docs):
+        respond(idv, "[]")
+        return
+    text: str = s.docs[uri]
+    wants: bool = False
+    if has_obj(params, "context"):
+        ctx: JsonValue = field(params, "context")
+        if has_arr(ctx, "diagnostics"):
+            ds: JsonValue = field(ctx, "diagnostics")
+            for i in range(nox.json.array_len(ds)):
+                d: JsonValue = nox.json.array_get(ds, i)
+                msg: str = str_or(d, "message", "")
+                code: str = str_or(d, "code", "")
+                if code == "tabs" or "TAB indentation" in msg:
+                    wants = True
+    if (not wants) or not ("\t" in text):
+        respond(idv, "[]")
+        return
+    edit: str = "{\"changes\":{" + jstr(uri) + ":[" + jedit(whole_doc_range(text), text.replace("\t", "    ")) + "]}}"
+    respond(idv, "[{\"title\":\"Replace tab indentation with spaces\",\"kind\":\"quickfix\",\"edit\":" + edit + "}]")
+
+
+# ---------------------------------------------------------------- ileti döngüsü
+
+def eprint(s: str) -> None:
+    nox.os.write_stderr(s)
+
+
+def handle_message(s: Srv, body: str) -> None:
+    se: str = bindgen.json_scan_error(body, True)
+    if se != "":
+        eprint("noxlsp: JSON parse error: " + se + "\n")
+        return
+    v: JsonValue = nox.json.parse("null")
+    try:
+        v = nox.json.parse(body)
+    except JsonError as e:
+        # Sözdizimi geçerli ama `nox.json` sınırı (iç içelik derinliği > 32) aşılmış.
+        eprint("noxlsp: JSON parse error: NestingTooDeep\n")
+        return
+    if not nox.json.is_object(v) or not has_str(v, "method"):
+        return
+    method: str = str_field(v, "method")
+    has_id: bool = has_field(v, "id")
+    idv: JsonValue = nox.json.parse("null")
+    if has_id:
+        idv = field(v, "id")
+    params: JsonValue = nox.json.parse("null")
+    if has_field(v, "params"):
+        params = field(v, "params")
+    if method == "initialize":
+        if has_str(params, "rootUri"):
+            s.root_uri = str_field(params, "rootUri")
+            s.has_root = True
+        if has_id:
+            respond(idv, INIT_RESULT)
+    elif method == "shutdown":
+        if has_id:
+            respond(idv, "null")
+    elif method == "exit":
+        s.shutdown = True
+    elif method == "textDocument/didOpen":
+        handle_did_open(s, params)
+    elif method == "textDocument/didChange":
+        handle_did_change(s, params)
+    elif method == "textDocument/didClose":
+        handle_did_close(s, params)
+    elif not has_id:
+        return
+    elif method == "textDocument/completion":
+        handle_completion(s, params, idv)
+    elif method == "textDocument/definition":
+        handle_definition(s, params, idv)
+    elif method == "textDocument/hover":
+        handle_hover(s, params, idv)
+    elif method == "textDocument/formatting":
+        handle_formatting(s, params, idv)
+    elif method == "textDocument/documentSymbol":
+        handle_document_symbol(s, params, idv)
+    elif method == "textDocument/signatureHelp":
+        handle_signature_help(s, params, idv)
+    elif method == "textDocument/semanticTokens/full":
+        handle_semantic_tokens(s, params, idv)
+    elif method == "textDocument/inlayHint":
+        handle_inlay_hint(s, params, idv)
+    elif method == "textDocument/references":
+        handle_references(s, params, idv)
+    elif method == "textDocument/rename":
+        handle_rename(s, params, idv)
+    elif method == "textDocument/codeAction":
+        handle_code_action(s, params, idv)
+    else:
+        send("{\"jsonrpc\":\"2.0\",\"id\":" + jid(idv) + ",\"error\":{\"code\":-32601,\"message\":\"method not found (noxlsp supports diagnostics only)\"}}")
+
+
+# stdin okuyucu (`Content-Length` çerçevesi; Zig `readMessage`).
+class Rd:
+    b: list[u8]
+    p: int
+
+    def __init__(self) -> None:
+        self.b = []
+        self.p = 0
+
+
+def rd_fill(r: Rd) -> bool:
+    chunk: str = nox.terminal.read_raw(4096)
+    if nox.strings.byte_len(chunk) == 0:
+        return False
+    if r.p > 65536 and r.p * 2 > len(r.b):
+        nb: list[u8] = []
+        for i in range(r.p, len(r.b)):
+            nb.append(r.b[i])
+        r.b = nb
+        r.p = 0
+    nox_u8list_extend_from_str(r.b, chunk)
+    return True
+
+
+# Bir başlık satırı (sondaki `\r\n` kırpılmış); 0 tamam, 1 akış sonu, 2 satır tampondan uzun (`StreamTooLong`).
+class Line:
+    status: int
+    text: str
+
+    def __init__(self, status: int, text: str) -> None:
+        self.status = status
+        self.text = text
+
+
+def rd_line(r: Rd) -> Line:
+    scan: int = r.p
+    while True:
+        while scan < len(r.b):
+            if int(r.b[scan]) == 10:
+                if scan - r.p + 1 > MAX_LINE:
+                    return Line(2, "")
+                end: int = scan
+                while end > r.p and (int(r.b[end - 1]) == 13 or int(r.b[end - 1]) == 10):
+                    end = end - 1
+                bs: list[u8] = []
+                for i in range(r.p, end):
+                    bs.append(r.b[i])
+                r.p = scan + 1
+                return Line(0, nox_u8list_to_str(bs))
+            scan = scan + 1
+        if scan - r.p >= MAX_LINE:
+            return Line(2, "")
+        base: int = r.p
+        if not rd_fill(r):
+            return Line(1, "")
+        scan = scan - base + r.p
+    return Line(1, "")
+
+
+def trim_ws(s: str) -> str:
+    n: int = nox.strings.byte_len(s)
+    a: int = 0
+    while a < n and (nox.strings.byte_at(s, a) == 32 or nox.strings.byte_at(s, a) == 9):
+        a = a + 1
+    b: int = n
+    while b > a and (nox.strings.byte_at(s, b - 1) == 32 or nox.strings.byte_at(s, b - 1) == 9):
+        b = b - 1
+    return s[a:b]
+
+
+# Zig `std.fmt.parseInt(usize, v, 10)`: sonuç ya da hata adı (`err != ""`).
+class PInt:
+    v: int
+    err: str
+
+    def __init__(self, v: int, err: str) -> None:
+        self.v = v
+        self.err = err
+
+
+def parse_usize(s: str) -> PInt:
+    n: int = nox.strings.byte_len(s)
+    i: int = 0
+    neg: bool = False
+    if n > 0 and (nox.strings.byte_at(s, 0) == 43 or nox.strings.byte_at(s, 0) == 45):
+        neg = nox.strings.byte_at(s, 0) == 45
+        i = 1
+    if i >= n:
+        return PInt(0, "InvalidCharacter")
+    v: int = 0
+    first: int = i
+    while i < n:
+        c: int = nox.strings.byte_at(s, i)
+        if c == 95:
+            if i == first or i == n - 1 or nox.strings.byte_at(s, i - 1) == 95:
+                return PInt(0, "InvalidCharacter")
+            i = i + 1
+            continue
+        if c < 48 or c > 57:
+            return PInt(0, "InvalidCharacter")
+        if v > (9223372036854775807 - (c - 48)) // 10:
+            return PInt(0, "Overflow")
+        v = v * 10 + (c - 48)
+        i = i + 1
+    if neg and v != 0:
+        return PInt(0, "Overflow")
+    return PInt(v, "")
+
+
+def fatal(name: str) -> None:
+    eprint("error: " + name + "\n")
+    nox.os.exit(1)
+
+
+def serve() -> None:
+    try:
+        nox.terminal.set_binary_stdio()
+    except TerminalError as te:
+        pass
+    nox_home: str = ""
+    try:
+        nox_home = nox.os.getenv("NOX_HOME")
+    except OsError as e:
+        home: str = ""
+        try:
+            home = nox.os.getenv("HOME")
+        except OsError as e2:
+            home = ""
+        nox_home = home + "/.nox"
+    rd_over: str = ""
+    has_over: bool = True
+    try:
+        rd_over = nox.os.getenv("NOX_RESOURCE_DIR")
+    except OsError as e3:
+        has_over = False
+    stdlib: str = project.stdlib_dir(project.resolve_install_root(rd_over, has_over, nox.os.executable_path()))
+    if not nox.fs.is_dir(stdlib):
+        stdlib = ""
+    s: Srv = Srv(stdlib, nox_home)
+    r: Rd = Rd()
+    while not s.shutdown:
+        has_len: bool = False
+        clen: int = 0
+        while True:
+            ln: Line = rd_line(r)
+            if ln.status == 1:
+                nox.os.exit(0)
+            if ln.status == 2:
+                fatal("StreamTooLong")
+            if ln.text == "":
+                break
+            if ln.text.startswith("Content-Length:"):
+                pv: PInt = parse_usize(trim_ws(ln.text[15:len(ln.text)]))
+                if pv.err != "":
+                    fatal(pv.err)
+                clen = pv.v
+                has_len = True
+        if not has_len:
+            fatal("MissingContentLength")
+        while len(r.b) - r.p < clen:
+            if not rd_fill(r):
+                nox.os.exit(0)
+        bs: list[u8] = []
+        for i in range(r.p, r.p + clen):
+            bs.append(r.b[i])
+        r.p = r.p + clen
+        try:
+            handle_message(s, nox_u8list_to_str(bs))
+        except TerminalError as we:
+            eprint("noxlsp: message handling error: WriteFailed\n")
+    nox.os.exit(0)
+
+
+serve()

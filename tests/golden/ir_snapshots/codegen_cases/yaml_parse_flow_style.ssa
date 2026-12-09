@@ -6010,11 +6010,20 @@ export function w $nox_strings_eq_ignore_case(l %rt, l %p_a, l %p_b) {
     storel %p_b, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
-    %t5 =w cnel %t4, 0
-    ret %t5
-@after_return0
-@fn_end1
+    %t4 =w call $nox_strings_eq_ignore_case_raw(l %t2, l %t3)
+    %t5 =l extsw %t4
+    %t6 =w csltl %t5, -9223372036854775808
+    %t7 =w csgtl %t5, 9223372036854775807
+    %t8 =w or %t6, %t7
+    jnz %t8, @ovf_trap0, @ovf_ok1
+@ovf_trap0
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit0)
+    ret 0
+@ovf_ok1
+    %t9 =w cnel %t5, 0
+    ret %t9
+@after_return2
+@fn_end3
     ret 0
 }
 export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
@@ -82764,7 +82773,7 @@ export function w $main(w %argc, l %argv) {
     %t160 =w ceql %t159, 0
     jnz %t160, @print_none59, @print_some60
 @print_none59
-    call $printf(l $fmt_lit0)
+    call $printf(l $fmt_lit1)
     call $printf(l $fmt_newline)
     jmp @print_opt_done61
 @print_some60
@@ -82823,7 +82832,7 @@ export function w $main(w %argc, l %argv) {
     %t189 =w ceql %t188, 0
     jnz %t189, @print_none72, @print_some73
 @print_none72
-    call $printf(l $fmt_lit1)
+    call $printf(l $fmt_lit2)
     call $printf(l $fmt_newline)
     jmp @print_opt_done74
 @print_some73
@@ -82848,7 +82857,7 @@ export function w $main(w %argc, l %argv) {
     %t202 =w ceql %t201, 0
     jnz %t202, @print_none77, @print_some78
 @print_none77
-    call $printf(l $fmt_lit2)
+    call $printf(l $fmt_lit3)
     call $printf(l $fmt_newline)
     jmp @print_opt_done79
 @print_some78
@@ -83163,7 +83172,7 @@ export function w $main(w %argc, l %argv) {
     %t367 =w ceql %t366, 0
     jnz %t367, @print_none142, @print_some143
 @print_none142
-    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_lit4)
     call $printf(l $fmt_newline)
     jmp @print_opt_done144
 @print_some143
@@ -83188,7 +83197,7 @@ export function w $main(w %argc, l %argv) {
     %t380 =w ceql %t379, 0
     jnz %t380, @print_none147, @print_some148
 @print_none147
-    call $printf(l $fmt_lit4)
+    call $printf(l $fmt_lit5)
     call $printf(l $fmt_newline)
     jmp @print_opt_done149
 @print_some148
@@ -84997,8 +85006,9 @@ data $str465 = { l 1073741824, l 2305843009213693981, b "cannot pop from an empt
 data $str466 = { l 1073741824, l 2305843009213693982, b "float(): invalid number format", b 0 }
 data $str467 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
 data $str468 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
-data $fmt_lit0 = { b "None", b 0 }
+data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }
 data $fmt_lit3 = { b "None", b 0 }
 data $fmt_lit4 = { b "None", b 0 }
+data $fmt_lit5 = { b "None", b 0 }
