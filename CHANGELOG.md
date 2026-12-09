@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.225] - 2026-12-09
+
+### Düzeltildi
+- `setup-nox` / `runtime.yml`: `PYTHONUTF8=1` — Windows konsolu (cp1252) `runtime_artifacts.py`nin Türkçe çıktısında `UnicodeEncodeError` veriyordu.
+- `tests/cli/tools/ios_sim_run.sh`: önce zaten açık iPhone simülatörünü kullanır (soğuk açılış CI'da 5 dk adım sınırını aşıyordu).
+- `binary_size.clitest`: Linux'ta Debug çalışma zamanıyla ölü kod ayıklama senaryosu atlanır (Debug `noxrt.o` işlev başına bölüm üretmez; Zig testindeki `SkipZigTest` koşulu 7.4 taşımasında kaybolmuştu); senaryo `ci.yml` ReleaseFast işinde ayrıca koşar.
+- Nox test koşucusu: alt süreç beklenemezse (`ProcessError`) tüm koşu düşmez, vaka FAIL olarak raporlanır (macOS Debug CI'da koşucu hangi vakada çöktüğünü göstermeden kapanıyordu).
+
 ## [2.2.224] - 2026-12-09
 
 ### Düzeltildi

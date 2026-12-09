@@ -28,8 +28,10 @@ runs:
       shell: bash
       env:
         OPT: ${{ inputs.optimize }}
+        PYTHONUTF8: "1"   # Windows konsolu cp1252: betik çıktısı Türkçe karakter içerir
       run: |
         set -euo pipefail
+        echo "PYTHONUTF8=1" >>"$GITHUB_ENV"
         PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
         echo "PY=$PY" >>"$GITHUB_ENV"
         out=$("$PY" scripts/runtime_artifacts.py key --optimize "$OPT")  # Windows Git-bash'te /dev/stderr yok: tee kullanılmaz

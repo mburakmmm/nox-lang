@@ -464,6 +464,10 @@ jobs:
         env:
           NOX_REQUIRE_PATCHED_QBE: "1"
         run: NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite compat,targets -j 4
+      # Ölü kod ayıklama (dead-stripping) ReleaseFast çalışma zamanı ister: Linux'ta Debug `noxrt.o` işlev başına bölüm üretmez (senaryo orada atlanır).
+      - name: İkili boyutu / ölü kod ayıklama (ReleaseFast)
+        if: matrix.optimize == 'ReleaseFast'
+        run: NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite cli --filter binary_size
 
   # Faz LL.1 (bkz. nox-teknik-spesifikasyon.md §3.71): GERÇEK Windows
   # desteği YOK — `runtime/async_rt/io_reactor.zig` şu an yalnızca macOS

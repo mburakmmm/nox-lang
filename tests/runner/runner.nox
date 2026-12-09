@@ -35,7 +35,7 @@ import nox.os
 import nox.fs
 import nox.process
 import nox.time
-from nox.process import Command, Child, Output
+from nox.process import Command, Child, Output, ProcessError
 import clitest
 
 
@@ -622,7 +622,14 @@ class Running:
 
 
 def finish(rn: Running, o: Opts, fails: list[str], skips: list[str]) -> None:
-    r: Output = rn.child.wait()
+    r: Output = Output(0, "", "")
+    try:
+        r = rn.child.wait()
+    except ProcessError as e:
+        # Alt süreç beklenemedi (başlatılamadı / sistem hatası): tüm koşuyu düşürmek yerine vakayı kırmızı say (hangi vaka olduğu görünsün).
+        fails.append("FAIL " + rn.case.label() + ": " + e.message)
+        nox.os.write_stdout("FAIL " + rn.case.label() + "\n  " + e.message + "\n")
+        return
     if rn.case.mode == "cli" and r.status == 77:
         # `require`/`skip-exit` adımı: ortam koşulu yok (çıkış 77) → atlandı sayılır.
         skips.append(rn.case.label())

@@ -3,6 +3,10 @@
 require posix
 
 === basit bir program dead-stripping ile küçük kalır (smtp/postgres sembolleri yok, < 4 MiB)
+# Zig testindeki `if (builtin.mode == .Debug) return error.SkipZigTest` karşılığı: Linux'ta Debug `noxrt.o` (Zig'in kendi x86-64
+# backend'i) işlev başına bölüm üretmez, `--gc-sections` eleyemez; senaryo ReleaseFast çalışma zamanında (ci.yml ReleaseFast işi) doğrulanır.
+run sh -c "[ \"$(uname)\" = Linux ] && $NOXC version --build-info | grep -q 'optimize: Debug' && exit 77; exit 0"
+skip-exit 77
 text prog.nox print("hi")\n
 run noxc build $T/prog.nox -o $T/prog_out
 exit 0
