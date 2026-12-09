@@ -1,0 +1,67 @@
+# v2.3.0 (spec §3.648): tanılanabilir yığın taşması + büyüyebilen fiber yığınları.
+# Ana iş parçacığında ve fiber'da sonsuz özyineleme sessiz SIGSEGV/0xC00000FD yerine iletiyle 134 çıkışı verir;
+# 192 KiB'ı aşan (eski sabit sınır) derin özyineleme fiber içinde yığın 1 MiB'a büyüyerek başarıyla tamamlanır.
+=== ana iş parçacığı: sonsuz özyineleme tanılanır
+file m.nox
+<<<
+def r(n: int) -> int:
+    xs: list[int] = [n, n + 1]
+    v: int = r(n + 1)
+    return v + xs[0] - xs[1]
+print(r(0))
+>>>
+run noxc build $T/m.nox
+exit 0
+run $T/m
+exit 134
+stderr-has nox: stack overflow (recursion too deep)
+
+=== fiber: 192 KiB'ı aşan derin özyineleme yığını büyüterek tamamlanır
+file f.nox
+<<<
+def r(n: int) -> int:
+    if n == 0:
+        return 0
+    pad: list[int] = [n, n, n]
+    return r(n - 1) + pad[0] - n + 1
+
+async def work(n: int) -> int:
+    return r(n)
+
+async def entry() -> None:
+    t: Task[int] = spawn work(12000)
+    v: int = await t
+    print(v)
+
+e: Task[None] = spawn entry()
+await e
+>>>
+run noxc build $T/f.nox
+exit 0
+run $T/f
+exit 0
+stdout-eq
+<<<
+12000
+>>>
+
+=== fiber: sonsuz özyineleme tanılanır
+file g.nox
+<<<
+def r(n: int) -> int:
+    xs: list[int] = [n, n + 1]
+    v: int = r(n + 1)
+    return v + xs[0] - xs[1]
+
+async def work(n: int) -> int:
+    return r(n)
+
+e: Task[int] = spawn work(0)
+v: int = await e
+print(v)
+>>>
+run noxc build $T/g.nox
+exit 0
+run $T/g
+exit 134
+stderr-has nox: stack overflow (recursion too deep)

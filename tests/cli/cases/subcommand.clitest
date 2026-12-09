@@ -309,3 +309,18 @@ run noxc check $T/bad.nox
 exit 1
 stderr-has type error
 stderr-not \e
+
+=== test: `.` ile başlayan dosyalar (ör. macOS AppleDouble `._x_test.nox`) test sayılmaz (Zig `pathHasSkippedDir` ile aynı; v2.3.0)
+file dot/._hidden_test.nox
+<<<
+bu bir nox dosyasi degil
+>>>
+file dot/visible_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(1 + 1, 2, "toplama")
+>>>
+run noxc test $T/dot
+exit 0
+stderr-has 1 passed, 0 failed (1 total)
+stderr-not ._hidden_test.nox

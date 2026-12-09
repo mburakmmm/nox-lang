@@ -36,7 +36,12 @@ var g_argv: ?[*]const ?[*:0]const u8 = null;
 export fn nox_os_init(argc: i32, argv: ?[*]const ?[*:0]const u8) callconv(.c) void {
     g_argc = argc;
     g_argv = argv;
+    // v2.3.0 (spec §3.648): yalnız Nox yürütülebilirinin `$main`i buraya gelir (kütüphane/gömme/host-ABI gelmez) —
+    // tanılanabilir yığın taşması + büyüyebilen fiber yığınları burada kurulur (masaüstü dışı hedeflerde no-op).
+    stack_guard.installProcess();
 }
+
+const stack_guard = @import("../async_rt/stack_guard.zig");
 
 // NOT: dört fonksiyondan ÜÇÜ (`arg_count`/`arg`/`exit`) `_raw` SONEKİYLE
 // biter — `stdlib/nox/os.nox`nin AYNI KISA adlı bir sarmalayıcıya SAHİP

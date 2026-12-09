@@ -5897,7 +5897,9 @@ fn computeLinkerVisibilityArgs() []const []const u8 {
     if (builtin.os.tag == .windows) {
         // 2.2 aşama 9: `--export-all-symbols` ölü kod atmayı fiilen kapatıyordu (Linux/macOS'ta aynı sebeple çoktan kaldırılmıştı); Windows PC'de golden korpusu eski/yeni bağlamayla aynı çıktıyı verdi.
         // Aşama 6.4: `--no-insert-timestamp` — lld PE başlığına (ve debug dizinine) bağlama anını yazmaz: aynı girdi bayt-bayt aynı `.exe`.
-        return &.{ "-Wl,--gc-sections", "-Wl,--no-insert-timestamp" };
+        // v2.2.226: `--stack,8388608` — PE ana iş parçacığı yığını varsayılan 1 MiB'tır (Linux/macOS 8 MiB); derin özyinelemeli
+        // programlar (ör. selfhost `noxc-nox`) Windows'ta STATUS_STACK_OVERFLOW (0xC00000FD) ile düşüyordu. Yalnızca ayrılan adres alanı; işlenen bellek değişmez.
+        return &.{ "-Wl,--gc-sections", "-Wl,--no-insert-timestamp", "-Wl,--stack,8388608" };
     }
     if (builtin.os.tag == .macos) {
         return &.{"-Wl,-dead_strip"};
@@ -6718,6 +6720,7 @@ fn buildOne(gpa: std.mem.Allocator, io: std.Io, a: std.mem.Allocator, path_arg: 
         // Bağlayıcı görünürlük bayrağı HEDEFİN biçimine göre seçilir (ana makineninki değil): PE/ELF `--gc-sections`, Mach-O `-dead_strip`.
         if (cross) |ht| {
             try clang_argv.append(a, if (ht.is_windows) "-Wl,--gc-sections" else if (std.mem.endsWith(u8, ht.zig_triple, "macos")) "-Wl,-dead_strip" else "-Wl,--gc-sections");
+            if (ht.is_windows) try clang_argv.append(a, "-Wl,--stack,8388608"); // v2.2.226: Linux/macOS ile aynı 8 MiB ana yığın (bkz. computeLinkerVisibilityArgs)
         } else try clang_argv.appendSlice(a, linker_visibility_args);
         // 2.2 aşama 9: LLVM yolu yalnızca `-g` OLMADAN çalışır (`resolveRelease`); çalışma zamanı nesnesinin Zig DWARF'ı (ELF'te ~14 MB) ve PE hata ayıklama bilgisi çıktıya girmesin.
         // macOS bağlayıcısı DWARF'ı zaten kopyalamaz.

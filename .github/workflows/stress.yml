@@ -202,6 +202,30 @@ jobs:
       - name: M:N paylaşılan durum stresi
         run: BACKENDS=llvm scripts/mn_shared_stress.sh 20
 
+  # v2.3.0: RSS büyüme (soak) denetimi ÜRETİM (ReleaseFast) çalışma zamanıyla ayrı işte. Debug çalışma zamanında DebugAllocator her tahsiste yığın izi
+  # yakalar; macOS'ta (DWARF çözücü) ve zaman zaman Linux'ta bu iz yakalamanın kendi belleği tahsis SAYISIYLA büyüyor, RSS oranını sızıntıdan bağımsız
+  # 1.1–17x arasında oynatıyordu (yerel ölçüm: aynı döngü trace-frames=6 ile 215 MB, 0 ile 2.2 MB). Gerçek sızıntı/çift bırakma yukarıdaki Debug işinde
+  # DebugAllocator çıkış denetimiyle yakalanmaya devam eder; burada ölçülen kullanıcıların çalıştırdığı ayırıcının tepe RSS'idir.
+  mn-shared-soak:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macOS (aarch64)
+          - os: ubuntu-latest
+            name: Linux (x86-64)
+    name: M:N paylaşılan durum RSS soak (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
+        uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
+
       - name: Paylaşılan durum RSS büyüme denetimi (soak)
         run: python3 scripts/shared_state_soak.py --rounds 40000
 

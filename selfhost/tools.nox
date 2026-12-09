@@ -376,7 +376,9 @@ def discover_tests(root: str, rel: str, out: list[str]) -> None:
         if nox.fs.is_dir(full):
             if not buildcmd.should_skip_dir(n):
                 discover_tests(root, sub, out)
-        elif n.endswith("_test.nox"):
+        elif n.endswith("_test.nox") and not buildcmd.should_skip_dir(n):
+            # v2.3.0: Zig `pathHasSkippedDir(entry.path)` dosya adının kendisini de denetler: `.` ile başlayan dosyalar (ör. macOS AppleDouble
+            # `._x_test.nox`) test sayılmaz.
             out.append(full)
 
 

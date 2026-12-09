@@ -512,7 +512,7 @@ pub const Scheduler = struct {
         // ayırıcıya GERİ VERİLMEDEN HEMEN ÖNCE (BU kullanımın yüksek-su-
         // işaretinin HÂLÂ okunabilir OLDUĞU SON an).
         fiber_mod.measureStackHwmForResearch(stack);
-        if (stack.len != fiber_mod.STACK_SIZE) {
+        if (!fiber_mod.isStandardStack(stack)) {
             // Büyük yığınlar: sınırlı havuz (bellek sayfaları dokunuldukça fiziksel olarak tutulur; çok sayıda büyük yığını bekletmeyiz).
             if (self.big_stack_pool.items.len >= MAX_POOLED_BIG_STACKS) {
                 fiber_mod.freeGuardedStack(stack);

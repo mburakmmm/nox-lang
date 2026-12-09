@@ -336,5 +336,8 @@ Bütçe aşılırsa: önce `NOX_RC_STATS`/`sample` ile bellek yönetimi payına 
 | 3 Tip denetleyici | 17 | 17 | **bitti (v2.2.66–v2.2.113)** |
 | 4 Sahiplik + codegen | 13 | 13 | **bitti (v2.2.119–v2.2.184; ayrıntı `project/selfhost-asama4-plani-2026-11-29.md`)** — 4.13 ile `noxc-nightly` varsayılanı Nox denetleyici + kod üreteci; sıradaki Aşama 5 (sürücü) |
 | 5 Sürücü | 9 | 9 | **bitti (v2.2.185–v2.2.204; ayrıntı `project/selfhost-asama5-plani-2026-12-04.md`)** — sıradaki: runtime darboğazları + selfhost hız/RSS fazı, sonra Aşama 6 |
-| 7 Zig bağımsızlığı | 8 | 4 | 7.0–7.3 bitti (v2.2.211–216) |
-| 6 Sabit nokta | 6 | 6 | 6.1–6.6 bitti (v2.2.214–217) |
+| 6 Sabit nokta | 6 | 6 | **bitti** — 6.1–6.6 (v2.2.214–217) |
+| 7 Zig bağımsızlığı | 8 | 7 | **bitti** — 7.0–7.6 (v2.2.211–223); 7.7 kullanıcı kararıyla iptal (Zig `noxc` donmuş yedek tohum olarak kalır) |
+| 8 Gömülü araç zinciri | — | — | selfhost SONRASI ayrı faz (§9.6), bu planın kapsamı dışında |
+
+**Kapanış (v2.3.0, 2026-12-09):** selfhost/bootstrap tamamlandı. Yayımlanan `noxc`, `noxlsp` ve `noxc bindgen` Nox programlarıdır; `noxc` kendi `build.nox`uyla sabit noktada derlenir (stage2 = stage3), derleyici/stdlib CI'ı Zig'siz koşar, Windows'taki son kırmızı (1 MiB PE ana yığını) 8 MiB bağlayıcı yığınıyla kapandı. Zig `noxc` yalnızca donmuş yedek tohumdur; yeni dil/derleyici düzeltmeleri yalnız Nox derleyicisine (`selfhost/*.nox.in`) girer (ör. v2.3.0 blok derinliği sınırı, §3.648). Bu plan kapanmıştır; selfhost sonrası iş Aşama 8 ve normal yol haritası listeleriyle yürür.

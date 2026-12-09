@@ -154,7 +154,8 @@ def stem_of(path: str) -> str:
 def linker_visibility_args() -> list[str]:
     if host_os() == "windows":
         # Zig: `--no-insert-timestamp` — lld PE başlığına bağlama anını yazmaz (tekrarlanabilir `.exe`).
-        return ["-Wl,--gc-sections", "-Wl,--no-insert-timestamp"]
+        # v2.2.226: `--stack,8388608` — PE ana yığını varsayılan 1 MiB (Linux/macOS 8 MiB); `noxc-nox` Windows'ta 0xC00000FD ile düşüyordu.
+        return ["-Wl,--gc-sections", "-Wl,--no-insert-timestamp", "-Wl,--stack,8388608"]
     if host_os() == "macos":
         return ["-Wl,-dead_strip"]
     return ["-Wl,--gc-sections"]
@@ -933,6 +934,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if cross:
             if lk.info.is_windows:
                 argv.append("-Wl,--gc-sections")
+                argv.append("-Wl,--stack,8388608")
             elif lk.info.zig_triple.endswith("macos"):
                 argv.append("-Wl,-dead_strip")
             else:

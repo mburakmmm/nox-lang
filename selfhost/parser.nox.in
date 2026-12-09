@@ -26,6 +26,8 @@ class P:
     pos: int
     ntk: int
     depth: int
+    # v2.3.0: iç içe blok (girinti) derinliği; `MAX_BLOCK_DEPTH`i aşınca deterministik RecursionLimitExceeded (yığın taşması yerine).
+    blk_depth: int
     dg_on: int
     dg_exp: int
     dg_found: int
@@ -71,6 +73,7 @@ class P:
         self.pos = 0
         self.ntk = len(tk) // 5
         self.depth = 0
+        self.blk_depth = 0
         self.dg_on = 0
         self.dg_exp = -1
         self.dg_found = 0
@@ -1745,9 +1748,20 @@ def inject_class_attr_storage(p: P, body: list[int]) -> int:
         out.append(st2)
     return sl_of(a, out)
 
+MAX_BLOCK_DEPTH: int = 100
+
+# v2.3.0: her girinti açan gövde (blok, sınıf, protokol, `match`) bunu çağırır; karşılığı `dedent` sonrası `p.blk_depth - 1`.
+# Sınır Python'un girinti sınırıyla aynı (100); aşılırsa derleyici yığın taşması yerine konumlu, deterministik bir hata verir.
+def enter_blk(p: P) -> None:
+    p.blk_depth = p.blk_depth + 1
+    if p.blk_depth > MAX_BLOCK_DEPTH:
+        set_diag(p, -1, kd(p), p.pos, "blocks nested too deeply (maximum allowed depth: 100)")
+        raise ErrRecursion("")
+
 def parse_block(p: P) -> int:
     expect(p, {{K:newline}})
     expect(p, {{K:indent}})
+    enter_blk(p)
     stmts: list[int] = []
     while not chk(p, {{K:dedent}}):
         if try_nonlocal(p):
@@ -1757,6 +1771,7 @@ def parse_block(p: P) -> int:
         stmts.append(parse_stmt(p))
         drain_extra(p, stmts)
     expect(p, {{K:dedent}})
+    p.blk_depth = p.blk_depth - 1
     return sl_of(p.a, stmts)
 
 def try_nonlocal(p: P) -> bool:
@@ -2345,6 +2360,7 @@ def parse_enum_def(p: P) -> int:
     expect(p, {{K:colon}})
     expect(p, {{K:newline}})
     expect(p, {{K:indent}})
+    enter_blk(p)
     variants: list[int] = []
     user_methods: list[int] = []
     doc: int = -1
@@ -2392,6 +2408,7 @@ def parse_enum_def(p: P) -> int:
         else:
             fail_cur(p, "an enum body contains variants (`Name` or `Name(field: Type)`) and methods")
     expect(p, {{K:dedent}})
+    p.blk_depth = p.blk_depth - 1
     if len(variants) == 0:
         set_diag(p, -1, kd(p), enum_tok, "an enum needs at least one variant")
         raise ErrUnexpected("")
@@ -2757,6 +2774,7 @@ def parse_match(p: P, start_tok: int) -> int:
     expect(p, {{K:colon}})
     expect(p, {{K:newline}})
     expect(p, {{K:indent}})
+    enter_blk(p)
     cases: list[int] = []
     bodies: list[int] = []
     while chk(p, {{K:identifier}}) and tok_is(p, p.pos, "case"):
@@ -2767,6 +2785,7 @@ def parse_match(p: P, start_tok: int) -> int:
         cases.append(pat)
         bodies.append(body)
     expect(p, {{K:dedent}})
+    p.blk_depth = p.blk_depth - 1
     if len(cases) == 0:
         set_diag(p, -1, kd(p), start_tok, "a match needs at least one case")
         raise ErrUnexpected("")
@@ -3164,6 +3183,7 @@ def parse_class_def(p: P) -> int:
     expect(p, {{K:colon}})
     expect(p, {{K:newline}})
     expect(p, {{K:indent}})
+    enter_blk(p)
     methods: list[int] = []
     fields: list[int] = []
     consts: list[int] = []
@@ -3199,6 +3219,7 @@ def parse_class_def(p: P) -> int:
         else:
             methods.append(parse_func_def(p, name))
     expect(p, {{K:dedent}})
+    p.blk_depth = p.blk_depth - 1
     e: int = sl_empty(a)
     cd: int = new_class(a, name, sl_of(a, consts), class_doc, base, sl2_of(a, extra_bases), sl_of(a, base_args), e, sl2_of(a, type_params), sl_of(a, methods), sl_of(a, fields), e, e)
     return mk_StmtKind_class_def(a, cd)
@@ -3211,10 +3232,12 @@ def parse_protocol_def(p: P) -> int:
     expect(p, {{K:colon}})
     expect(p, {{K:newline}})
     expect(p, {{K:indent}})
+    enter_blk(p)
     methods: list[int] = []
     while not chk(p, {{K:dedent}}):
         methods.append(parse_func_def(p, name))
     expect(p, {{K:dedent}})
+    p.blk_depth = p.blk_depth - 1
     ms: int = sl_of(a, methods)
     return mk_StmtKind_protocol_def(a, mk_ProtocolDef(a, pkx(name), pky(name), pkx(ms), pky(ms)))
 

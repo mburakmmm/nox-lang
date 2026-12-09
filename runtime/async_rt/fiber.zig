@@ -55,6 +55,33 @@ const is_freestanding = (builtin.os.tag == .freestanding or builtin.os.tag == .o
 const is_wasm = builtin.cpu.arch.isWasm();
 /// wasm32'de fiber değiştirme Binaryen Asyncify ile yapılır (bkz. `asyncify.zig`, ADR-014).
 const task_local_entry = @import("task_local_entry.zig");
+/// v2.3.0: büyüyebilen fiber yığınları + tanılanabilir taşma (yalnız masaüstü yürütülebilirleri; bkz. modül notu).
+pub const stack_guard = @import("stack_guard.zig");
+comptime {
+    if (stack_guard.INITIAL != STACK_SIZE) @compileError("stack_guard.INITIAL, fiber.STACK_SIZE ile aynı olmalı");
+}
+
+/// Koruma kuruluysa yeni standart fiber yığınları büyüyebilen türdendir.
+fn growableActive() bool {
+    if (comptime !stack_guard.enabled_target or is_wasm or is_freestanding) return false;
+    if (g_stack_provider.load(.monotonic) != null) return false;
+    return stack_guard.isInstalled();
+}
+
+/// Standart (havuzlanan) fiber yığını mı: eski sabit `STACK_SIZE` ya da büyüyebilen `GROW_LEN`.
+pub fn isStandardStack(stack: []align(STACK_ALIGN) u8) bool {
+    if (stack.len == STACK_SIZE) return true;
+    if (comptime !stack_guard.enabled_target) return false;
+    return stack.len == stack_guard.GROW_LEN;
+}
+
+/// Yığının fiber'ın başlangıçta kullandığı (açık) tepe kısmı: büyüyebilende yalnız son `STACK_SIZE` bayt erişilebilir.
+fn openTop(stack: []align(STACK_ALIGN) u8) []align(STACK_ALIGN) u8 {
+    if (comptime stack_guard.enabled_target) {
+        if (stack.len == stack_guard.GROW_LEN) return @alignCast(stack[stack.len - STACK_SIZE ..]);
+    }
+    return stack;
+}
 const asyncify = if (is_wasm) @import("asyncify.zig") else struct {};
 
 pub const Context = switch (builtin.cpu.arch) {
@@ -317,6 +344,10 @@ pub fn allocGuardedStack() ![]align(STACK_ALIGN) u8 {
     if (g_stack_provider.load(.monotonic)) |p| {
         return p.vtable.alloc(p.ctx) orelse error.StackAllocFailed;
     }
+    // v2.3.0: büyüyebilen yığın; ayrılamazsa (adres alanı/commit sınırı) eski sabit 192 KiB yığına düşülür.
+    if (growableActive()) {
+        if (stack_guard.allocGrowable(STACK_ALIGN)) |s| return s else |_| {}
+    }
     if (comptime is_wasm) {
         // wasm32: mmap/koruma sayfası yok; gölge yığın bellekten ayrılır (taşma koruması Asyncify arabelleği boyutundan bağımsızdır).
         return std.heap.page_allocator.alignedAlloc(u8, .fromByteUnits(STACK_ALIGN), STACK_SIZE) catch error.StackAllocFailed;
@@ -338,6 +369,9 @@ pub fn allocGuardedStack() ![]align(STACK_ALIGN) u8 {
 /// kalan bölge geri verilir ve o ana kadar kurulanlar döner.
 pub fn allocGuardedStackBatch(out: [][]align(STACK_ALIGN) u8) !usize {
     std.debug.assert(out.len >= 1);
+    if (growableActive()) {
+        if (stack_guard.allocGrowableBatch(STACK_ALIGN, out)) |n| return n else |_| {}
+    }
     if (comptime (is_wasm or is_freestanding or builtin.os.tag == .windows)) {
         out[0] = try allocGuardedStack();
         return 1;
@@ -373,6 +407,12 @@ pub fn freeGuardedStack(stack: []align(STACK_ALIGN) u8) void {
     if (g_stack_provider.load(.monotonic)) |p| {
         p.vtable.free(p.ctx, stack);
         return;
+    }
+    if (comptime stack_guard.enabled_target) {
+        if (stack.len == stack_guard.GROW_LEN) {
+            stack_guard.freeGrowable(@intFromPtr(stack.ptr));
+            return;
+        }
     }
     if (comptime is_wasm) {
         std.heap.page_allocator.free(stack);
@@ -439,8 +479,9 @@ fn stackPaintEnabled() bool {
 /// `stack`in KULLANILABİLİR TÜM bölgesini imzalı desenle boyar —
 /// `Scheduler.acquireStack`nin HER dönüşünde (havuzdan geri kazanılan VE
 /// taze tahsis edilen, İKİSİ de) çağrılır.
-pub fn paintStackForResearch(stack: []align(STACK_ALIGN) u8) void {
+pub fn paintStackForResearch(full: []align(STACK_ALIGN) u8) void {
     if (!stackPaintEnabled()) return;
+    const stack = openTop(full); // büyüyebilen yığının PROT_NONE alanına dokunma
     const n_words = stack.len / @sizeOf(u64);
     const words: [*]u64 = @ptrCast(@alignCast(stack.ptr));
     var i: usize = 0;
@@ -452,8 +493,9 @@ pub fn paintStackForResearch(stack: []align(STACK_ALIGN) u8) void {
 /// yüksek-su-işaretidir. Süreç-çapında atomik MAX'a katkıda bulunur.
 /// `Scheduler.releaseStack`nin HER çağrısında (yığın havuza/genel
 /// ayırıcıya GERİ VERİLMEDEN HEMEN ÖNCE) çağrılır.
-pub fn measureStackHwmForResearch(stack: []align(STACK_ALIGN) u8) void {
+pub fn measureStackHwmForResearch(full: []align(STACK_ALIGN) u8) void {
     if (!stackPaintEnabled()) return;
+    const stack = openTop(full);
     const n_words = stack.len / @sizeOf(u64);
     const words: [*]const u64 = @ptrCast(@alignCast(stack.ptr));
     var i: usize = 0;
@@ -504,6 +546,10 @@ pub const Fiber = struct {
     /// zamanlayıcı).
     return_ctx: ?*Context = null,
     stack: []align(STACK_ALIGN) u8,
+    /// v2.3.0: büyüyebilen yığının durumu (yalnız `stack.len == stack_guard.GROW_LEN`) ve fiber'a girerken kaydedilen
+    /// iş parçacığı durumu (`resume_` yazar, fiber'ın kendi `yield`i geri yükler — takas sonrası çağıran `self`e dokunmaz).
+    sg_region: ?stack_guard.Region = null,
+    sg_saved: stack_guard.Saved = .{},
     entry: FiberFn,
     arg: *anyopaque,
     finished: bool = false,
@@ -619,6 +665,9 @@ pub const Fiber = struct {
             .allocator = allocator,
         };
         if (comptime builtin.sanitize_thread) self.tsan_fiber = tsan.__tsan_create_fiber(0);
+        if (comptime stack_guard.enabled_target) {
+            if (stack.len == stack_guard.GROW_LEN) self.sg_region = stack_guard.Region.fromStack(@intFromPtr(stack.ptr), stack.len);
+        }
         // İlk yığın işaretçisi: yığının TEPESİ (aşağı doğru büyür), 16
         // baytlık hizalamaya (AAPCS64/SysV ABI'nin gerektirdiği) yuvarlanmış.
         const stack_top = @intFromPtr(self.stack.ptr) + self.stack.len;
@@ -726,6 +775,10 @@ pub const Fiber = struct {
         if (comptime is_wasm) asyncify.discard(&self.ctx);
         self.task_locals.deinit(self.allocator);
         self.stdin_leftover.deinit(self.allocator);
+        // v2.3.0: büyümüş yığının fazla sayfaları havuza girmeden geri verilir (büyümemişse sistem çağrısı yok).
+        if (comptime stack_guard.enabled_target) {
+            if (self.sg_region) |*r| stack_guard.shrinkIfGrown(r);
+        }
         const stack = self.stack;
         self.allocator.destroy(self);
         return stack;
@@ -742,6 +795,9 @@ pub const Fiber = struct {
             self.tsan_ret = tsan.__tsan_get_current_fiber();
             tsan.__tsan_switch_to_fiber(self.tsan_fiber, 0);
         }
+        if (comptime stack_guard.enabled_target) {
+            if (self.sg_region) |*r| self.sg_saved = stack_guard.enterFiber(r);
+        }
         nox_swap_context(caller_ctx, &self.ctx);
     }
 
@@ -750,6 +806,9 @@ pub const Fiber = struct {
     /// bir fonksiyon çağrısından dönmüş gibi devam eder.
     pub fn yield(self: *Fiber) void {
         if (comptime builtin.sanitize_thread) tsan.__tsan_switch_to_fiber(self.tsan_ret, 0);
+        if (comptime stack_guard.enabled_target) {
+            if (self.sg_region) |*r| stack_guard.leaveFiber(r, self.sg_saved);
+        }
         nox_swap_context(&self.ctx, self.return_ctx.?);
     }
 

@@ -205,8 +205,54 @@ def normalize_artifact(data):
                 break
             off += size
         return bytes(b)
+    if data[:4] == b"\x7fELF" and len(data) >= 64 and data[4] == 2 and data[5] == 1 and int.from_bytes(data[16:18], "little") in (2, 3):
+        return normalize_elf_exec(data)
+    if data.startswith(b'.file "'):
+        # v2.3.0: Nox sürücüsü QBE `.s` dosyasının başına sabit `.file "<ad>"` yazar (v2.2.219, ELF yeniden üretilebilirliği); donmuş Zig sürücüsü yazmaz.
+        nl = data.find(b"\n")
+        if nl > 0:
+            return data[nl + 1:]
     # `installed.json`daki kurulum zamanı (saniye) koşuya bağlıdır.
     return INSTALLED_AT_RE.sub(b'"installed_at": "0"', data)
+
+
+def normalize_elf_exec(data):
+    """v2.3.0: ELF64 yürütülebilir/paylaşımlı nesne → yüklenen içerik: ELF başlığı (bölüm tablosu alanları sıfırlanmış) + program başlıkları + her
+    `PT_LOAD` bölütünün dosya baytları. Yüklenmeyen `.symtab`/`.strtab` dışarıda kalır: Zig sürücüsünün QBE yolunda `cc x.s` geçici nesneyi rastgele
+    `/tmp/ccXXXXXX.o` adıyla derler ve bu ad STT_FILE sembolü olarak ikiliye girer (her koşuda farklı); Nox sürücüsü sabit `.file` yazar. Çalışan kod ve
+    veri (bütün yüklenen baytlar) birebir karşılaştırılmaya devam eder."""
+    data = bytearray(data)
+    data[0x28:0x30] = bytes(8)  # e_shoff (ilk PT_LOAD dosya başını da kapsar: başlık kopyası orada da sıfırlanır)
+    data[0x3A:0x40] = bytes(6)  # e_shentsize, e_shnum, e_shstrndx
+    hdr = bytes(data[:64])
+    phoff = int.from_bytes(data[0x20:0x28], "little")
+    phentsize = int.from_bytes(data[0x36:0x38], "little")
+    phnum = int.from_bytes(data[0x38:0x3A], "little")
+    # `NT_GNU_BUILD_ID` özeti bağlayıcının tüm dosya (sembol tablosu dahil) üzerinden hesapladığı bir karmadır: tanımlayıcısı sıfırlanır.
+    for i in range(phnum):
+        ph = data[phoff + i * phentsize:phoff + (i + 1) * phentsize]
+        if len(ph) >= 56 and int.from_bytes(ph[0:4], "little") == 4:  # PT_NOTE
+            p = int.from_bytes(ph[8:16], "little")
+            end = p + int.from_bytes(ph[32:40], "little")
+            while p + 12 <= end:
+                namesz = int.from_bytes(data[p:p + 4], "little")
+                descsz = int.from_bytes(data[p + 4:p + 8], "little")
+                ntype = int.from_bytes(data[p + 8:p + 12], "little")
+                desc = p + 12 + ((namesz + 3) & ~3)
+                if ntype == 3 and data[p + 12:p + 12 + namesz].rstrip(b"\0") == b"GNU":
+                    data[desc:desc + descsz] = bytes(descsz)
+                p = desc + ((descsz + 3) & ~3)
+    out = [hdr]
+    for i in range(phnum):
+        ph = bytes(data[phoff + i * phentsize:phoff + (i + 1) * phentsize])
+        if len(ph) < 56:
+            return bytes(data)
+        out.append(ph)
+        if int.from_bytes(ph[0:4], "little") == 1:  # PT_LOAD
+            off = int.from_bytes(ph[8:16], "little")
+            filesz = int.from_bytes(ph[32:40], "little")
+            out.append(bytes(data[off:off + filesz]))
+    return b"".join(out)
 
 
 def cache_rel(path):

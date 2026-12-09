@@ -46,6 +46,10 @@ jobs:
           tar -xJf /tmp/zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       # Nightly yalnızca yerel LLVM backend'ini kullanır (`--selfhost-obj`): clang gerekir (ubuntu-latest ve macos-latest'te hazır).
+      # v2.3.0: CLI paritesinin `@nox-only` build.nox vakaları (`-Doptimize=debug` → `-g`, `set_backend qbe`) QBE ile derler; `qbe` PATH'te yoksa
+      # `noxc-nox` "FileNotFound" ile düşüyordu (L744/L790/L791, v2.2.217'den beri kırmızı). İki ikilide de aynı başarısız olan vakalar farkı gizliyordu.
+      - name: QBE (yamalı, önbellekli)
+        uses: ./.github/actions/setup-qbe
       - name: Kararlı noxc + çalışma zamanı (ReleaseFast)
         run: zig build -Doptimize=ReleaseFast
       - name: noxc-nightly

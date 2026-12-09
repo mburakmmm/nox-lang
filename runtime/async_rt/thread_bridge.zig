@@ -62,6 +62,7 @@ const builtin = @import("builtin");
 const posix = std.posix;
 const asap = @import("../alloc/asap.zig");
 const bridge = @import("bridge.zig");
+const stack_guard = @import("stack_guard.zig");
 const io_mod = @import("io.zig");
 const completion_pipe = @import("completion_pipe.zig");
 const str_mod = @import("../str.zig");
@@ -150,6 +151,9 @@ fn strPtrToPayload(ptr: [*:0]const u8) i64 {
 
 fn childThreadMain(ctx: *ChildCtx) void {
     defer std.heap.page_allocator.destroy(ctx);
+    // v2.3.0: koruma kuruluysa (yürütülebilir) bu iş parçacığının kendi yığınındaki taşma da tanılanır.
+    stack_guard.attachThread();
+    defer stack_guard.detachThread();
 
     const child_rt = asap.nox_runtime_init() orelse @panic("nox.thread: RuntimeState could not be started");
     asap.adoptEmbedPolicy(child_rt, &ctx.policy);

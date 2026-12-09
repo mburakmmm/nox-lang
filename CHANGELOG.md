@@ -11,6 +11,23 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.3.0] - 2026-12-09
+
+Selfhost/bootstrap kapanışı ve yığın paketi (spec §3.648).
+
+### Eklendi
+- **Büyüyebilen fiber yığınları:** her `spawn` görevi 1 MiB sanal yığın ayrımıyla başlar, yalnız ilk 192 KiB kullanılır; derin özyineleme 192 KiB'ı aşınca yığın kendiliğinden büyür (eskiden çökerdi). Büyüyen yığının fazlası görev bitince işletim sistemine geri verilir. Bellek ve hız ölçümleri değişmedi (macOS: `async_task_churn` ve 50 000 eşzamanlı görev aynı RSS/süre).
+- **Tanılanabilir yığın taşması:** sonsuz/çok derin özyineleme artık sessiz çökme yerine `nox: stack overflow (recursion too deep)` yazar ve 134 ile çıkar (ana iş parçacığı, `nox.thread` iş parçacıkları ve görevler; Linux, macOS, Windows). `NOX_STACK_GUARD=0` kapatır.
+- **Blok derinliği sınırı:** 100'den fazla iç içe girintili gövde konumlu `syntax error: blocks nested too deeply (maximum allowed depth: 100)` verir (derleyici çökmesi yerine).
+
+### Düzeltildi
+- Windows: yürütülebilirlerin ana yığını 8 MiB (PE varsayılanı 1 MiB'tı); `noxc` Windows'ta `STATUS_STACK_OVERFLOW` ile düşüyordu (CI kırmızısı).
+- `noxc test`: `.` ile başlayan dosyalar (ör. macOS AppleDouble `._x_test.nox`) artık test sayılmaz (Zig sürücüsüyle aynı kural).
+- Gece CI: `noxc-nightly` işi QBE'yi kurar (`build.nox` QBE vakaları `qbe` bulunamadığı için düşüyordu); `cli_diff` ELF yürütülebilirlerini yüklenen içerikle karşılaştırır (Zig sürücüsünün QBE yolundaki rastgele `/tmp/ccXXXXXX.o` sembol adı ve build-id hariç). Paylaşılan durum RSS soak denetimi üretim çalışma zamanıyla ayrı işte koşar (Debug ayırıcısının yığın izi belleği RSS oranını sızıntıdan bağımsız oynatıyordu).
+
+### Değişti
+- Selfhost planı kapandı: yayımlanan `noxc`/`noxlsp`/`bindgen` Nox'tadır, Zig `noxc` donmuş yedek tohumdur.
+
 ## [2.2.225] - 2026-12-09
 
 ### Düzeltildi

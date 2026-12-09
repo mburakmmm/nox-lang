@@ -230,7 +230,14 @@ def format_parse_error(src: list[u8], label: str, code: int) -> list[int]:
     if code == 11:
         report(out, src, label, 0, 0, str_bytes("invalid number literal"))
     elif code == 12:
-        report(out, src, label, 0, 0, str_bytes("expression nested too deeply"))
+        # v2.3.0: blok derinliği sınırı notla gelir (konumlu); ifade sınırı Zig ile aynı (konumsuz) ileti.
+        if parser.nox_parse_dg_note_len() > 0:
+            nb: list[int] = []
+            for nbi in range(parser.nox_parse_dg_note_len()):
+                nb.append(parser.nox_parse_dg_note_byte(nbi))
+            report(out, src, label, parser.nox_parse_dg(5), parser.nox_parse_dg(6), nb)
+        else:
+            report(out, src, label, 0, 0, str_bytes("expression nested too deeply"))
     else:
         report(out, src, label, 0, 0, str_bytes("parse error (UnexpectedToken)"))
     return out
