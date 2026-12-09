@@ -15,7 +15,7 @@ RUN python3 scripts/build_framework_sites.py --out /public
 
 FROM debian:bookworm-slim AS tool
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl xz-utils build-essential ca-certificates git \
+      curl xz-utils build-essential ca-certificates git python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -sSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-aarch64-linux-0.16.0.tar.xz \
     && tar xf /tmp/zig.tar.xz -C /opt && mv /opt/zig-aarch64-linux-0.16.0 /opt/zig && rm /tmp/zig.tar.xz

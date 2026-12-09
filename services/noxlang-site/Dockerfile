@@ -8,7 +8,7 @@
 
 FROM debian:bookworm-slim AS tool
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl xz-utils build-essential ca-certificates git \
+      curl xz-utils build-essential ca-certificates git python3 \
     && rm -rf /var/lib/apt/lists/*
 # Zig, imajı derleyen makinenin mimarisine göre (aarch64: M4 / GitHub arm64 runner; x86_64: ordinary CI) indirilir.
 RUN arch="$(uname -m)" \

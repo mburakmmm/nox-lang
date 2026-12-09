@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.222] - 2026-12-09
+
+### Düzeltildi
+- Yayın işinin `noxlang.com` imajı (GHCR) v2.2.220'den beri düşüyordu: `zig build` (7.2c) bağlama tarifleri için `scripts/gen_sysroots.py` çalıştırır, ama imajların derleme aşamasında `python3` yoktu. `services/{noxlang-site,frameworks-site,noxpkg}/Dockerfile` derleme aşamalarına `python3` eklendi.
+
 ## [2.2.221] - 2026-12-09
 
 ### Eklendi

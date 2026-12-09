@@ -14,7 +14,7 @@
 
 FROM debian:bookworm-slim AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl xz-utils build-essential ca-certificates \
+      curl xz-utils build-essential ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -sSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-aarch64-linux-0.16.0.tar.xz \
