@@ -142,6 +142,8 @@ jobs:
       # Aşama 7.5: Zig'siz — çalışma zamanı paketi (runtime-<abi_hash> release'i) + Nox noxc (zig-out/bin/noxc).
       - name: Derleyiciyi kur (Zig'siz)
         uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast  # v2.4.0: sızıntı denetimi bu işin işi değil (Debug matrisinde/stres'te); 315 belge bloğu hızlı derlenir
       - name: Dokümanları denetle
         run: python3 scripts/check_docs.py
       # AGENTS §2.6: runtime/ altına onaysız yeni global/threadlocal durum eklenemez (bkz. project/global-state-allowlist.tsv).
@@ -860,6 +862,8 @@ jobs:
           apt_retry install -y -qq lld  # 7.2b: çapraz bağlama `ld.lld` (paketteki tarif)
       - name: Nox araç zinciri (Zig'siz; riscv64 runtime pakette)
         uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast  # v2.4.0: duman testi; sızıntı denetimi Debug matrisinde
       - name: class_list_spawn, fibonacci, sozluk ve hata sirasi
         run: |
           set -euo pipefail
@@ -927,6 +931,8 @@ jobs:
           apt_retry install -y -qq lld
       - name: Nox araç zinciri (Zig'siz; Windows/macOS runtime pakette)
         uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast  # v2.4.0: çapraz derleme; sızıntı denetimi Debug matrisinde
       - name: Programları iki backend ile çapraz derle
         run: |
           set -euo pipefail

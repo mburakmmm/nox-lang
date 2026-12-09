@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.3.1] - 2026-12-10
+
+### Düzeltildi
+- `nox.fs.create_dir_all`: başka bir süreç aynı dizini aynı anda oluşturursa artık hata vermez (Zig `makePath` davranışı). Temiz bir `NOX_HOME` ile paralel `noxc run` çağrıları önbellek dizinini birlikte oluştururken ara sıra `error: AccessDenied` ile düşüyordu (v2.3.0 doküman CI'ı). Yol bir dosyaysa hata hâlâ `FsError`dır.
+- CI: çalışma zamanı paket anahtarı yalnız çalışma zamanını üreten girdilerden hesaplanır (`compiler/`, `tools/` ve `build.zig.zon`un `.version` satırı çıkarıldı). Önceden her sürüm artışı yeni bir anahtar üretip CI işlerini paketi bulamayıp Zig ile yerelde derlemeye (~15 dk) düşürüyordu.
+- CI: doküman, riscv64 duman ve çapraz derleme işleri ReleaseFast çalışma zamanı kurar (sızıntı denetimi Debug matrisinde ve stres işlerinde sürer).
+
 ## [2.3.0] - 2026-12-09
 
 Selfhost/bootstrap kapanışı ve yığın paketi (spec §3.648).

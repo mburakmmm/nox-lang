@@ -51,8 +51,17 @@ def _zig_version():
 ZIG_VERSION = _zig_version()
 REPO = os.environ.get("GITHUB_REPOSITORY", "mburakmmm/nox-lang")
 # Çalışma zamanı paketini üreten girdiler (build.zig'in `b.path` kökleri; stdlib/tests/benchmarks yalnız kurulum/test girdisidir).
-RUNTIME_INPUTS = ("runtime/", "shared/", "compiler/", "third_party/", "tools/", "build.zig", "build.zig.zon",
+# v2.4.0: `compiler/` ve `tools/` çıkarıldı — çalışma zamanı nesneleri onları içe aktarmaz (yalnız pakete girmeyen tarayıcı ön yüzü,
+# EXCLUDE); `build.zig.zon` ise `.version` satırı olmadan özetlenir (sürüm yalnız derleyiciye gömülür). Böylece her sürüm artışı yeni bir
+# anahtar üretip CI'ı "paket yok → Zig ile yerelde derle" yoluna (~15 dk) düşürmez.
+RUNTIME_INPUTS = ("runtime/", "shared/", "third_party/", "build.zig",
                   "scripts/gen_sysroots.py", "scripts/runtime_artifacts.py")
+ZON = "build.zig.zon"
+
+
+def _zon_without_version():
+    with open(os.path.join(ROOT, ZON), encoding="utf-8") as fh:
+        return re.sub(r'(?m)^\s*\.version\s*=\s*"[^"]*",\s*\n', "", fh.read())
 # Pakete girmeyenler: stdlib ağaçtan kurulur; tarayıcı ön yüzü (Zig derleyicisi, stdlib gömülü) Zig arşividir.
 EXCLUDE = ("lib/nox", "lib/noxc-frontend.wasm", "wasm-rt-fast/lib/nox")
 # release.yml ile aynı CPU tabanları: paket, onu derleyen koşucunun yerel CPU'suna (ör. AVX-512) bağlanmaz.
@@ -86,6 +95,8 @@ def runtime_key(optimize, asset):
         h.update(f"{path} {blob}\n".encode())
     if dirty.strip():
         h.update(b"dirty\n" + subprocess.run(["git", "diff", "HEAD", "--", *RUNTIME_INPUTS], cwd=ROOT, capture_output=True, check=True).stdout)
+    # Çalışma ağacındaki içerik (işlenmemiş değişiklik dahil), sürüm satırı hariç.
+    h.update(f"{ZON}\n".encode() + _zon_without_version().encode())
     return h.hexdigest()[:20]
 
 

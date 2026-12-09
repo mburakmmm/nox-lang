@@ -19,6 +19,20 @@ print(nox.fs.exists(base + "/a.txt"), nox.fs.read_to_string(base + "/b.txt"))
 nox.fs.remove_file(base + "/b.txt")
 print(len(nox.fs.read_dir(base)))
 
+# create_dir_all: var olan dizinde ve iç içe yolda başarılı; yol bir DOSYA ise hata hâlâ FsError'dır
+# (v2.4.0: create_dir yarışında dizin oluşmuşsa başarı sayılır, ama dizin olmayan bir yol yutulmaz).
+nox.fs.create_dir_all(base + "/n1/n2")
+nox.fs.create_dir_all(base + "/n1/n2")
+print(nox.fs.is_dir(base + "/n1/n2"))
+nox.fs.write_string(base + "/f.txt", "F")
+try:
+    nox.fs.create_dir_all(base + "/f.txt")
+    print("unreachable")
+except FsError:
+    print("file in the way")
+nox.fs.remove_file(base + "/f.txt")
+nox.fs.remove_dir_all(base + "/n1")
+
 # Ebeveyn dizin yoksa yazma FsError verir.
 try:
     nox.fs.write_string("/tmp/nox_golden_no_such_dir_zz/x.txt", "x")

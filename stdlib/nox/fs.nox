@@ -148,7 +148,13 @@ def create_dir_all(path: str) -> None:
     cut: int = path.rfind("/")
     if cut > 0:
         create_dir_all(path[0:cut])
-    create_dir(path)
+    # v2.4.0: `is_dir` ile `create_dir` arasında başka bir süreç aynı dizini oluşturabilir (paralel `noxc run`, boş NOX_HOME):
+    # o zaman `create_dir` başarısız olur ama dizin vardır — Zig `makePath` gibi başarı sayılır.
+    try:
+        create_dir(path)
+    except FsError as e:
+        if not is_dir(path):
+            raise e
 
 # v2.0.150: `rm -r` — dizini ve altındaki her şeyi siler (sembolik bağlar izlenmez, `nox.fs` onları ayırt etmez). Yol bir dosyaysa `FsError`.
 # `path` için bu dosyanın başındaki güvenlik uyarısı geçerlidir: güvenilmeyen girdiyle ÇAĞIRMAYIN.
