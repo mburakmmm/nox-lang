@@ -32,7 +32,9 @@ runs:
         set -euo pipefail
         PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
         echo "PY=$PY" >>"$GITHUB_ENV"
-        "$PY" scripts/runtime_artifacts.py key --optimize "$OPT" | tee /dev/stderr | sed 's/ /=/' >>"$GITHUB_OUTPUT"
+        out=$("$PY" scripts/runtime_artifacts.py key --optimize "$OPT")  # Windows Git-bash'te /dev/stderr yok: tee kullanılmaz
+        echo "$out" >&2
+        echo "$out" | sed 's/ /=/' >>"$GITHUB_OUTPUT"
 
     # Tohum (scripts/seed.lock) ve doğrulanmış çalışma zamanı paketi önbelleklenir: aynı anahtarla release'e yeniden çıkılmaz.
     - uses: actions/cache@v4
@@ -86,7 +88,7 @@ runs:
         OPT: ${{ inputs.optimize }}
       run: |
         set -euo pipefail
-        zig build -Doptimize="$OPT" wasm-rt-fast
+        zig build -Doptimize="$OPT" wasm-rt wasm-rt-fast
         zig build noxc-nox -Doptimize="$OPT"
         exe=""; [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
         cp "zig-out/bin/noxc-nox$exe" "zig-out/bin/noxc$exe"

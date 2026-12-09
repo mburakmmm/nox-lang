@@ -33,6 +33,7 @@ Kaynak: `~/Desktop/nox-1.md` (Aşama 1/2: sağlamlaştırma, ref. v2.2.44) ve `~
 
 ### P2
 - [x] **R1-P2.1** (v2.2.52: yoğun düğüm→span dizini; bayt-eşdeğer; 759 KB 0,09→0,04 s)  `put_span_suffix` O(n²) → üretici (`scripts/gen_selfhost_ast.py`) düzeltilir; bayt eşdeğerliği; benchmark.
+- [ ] **R1-P2.3** (AÇIK, v2.2.224) `noxc-nox` nadir "Invalid free" paniği: test-fast'te (2026-12-09, Debug runtime, `-Dtrace-frames=0`) `class_eq_with_closure_list_field [llvm]` `noxc run` 120 sn'de zaman aşımı; çıktıda `DebugAllocator.free` ← `nox_str_free_now` ← `buildcmd_prune_run_cache_report` (sembolsüz iz; atıf yanıltıcı olabilir — panik sonrası süreç askıda kaldı). Yeniden ÜRETİLEMEDİ: tek vaka 5×, fixtures+llvm+cli `-j 10` 4 tur (6440 vaka), budama işlevinin birebir kopyası (Nox ve Zig derleyicisiyle, QBE+LLVM) eşzamanlı silme/yazma altında 2×96 koşu, `try/except: continue` / ödünç ad tutan nesne / boş önbellek dosyası hipotezleri. Yakalama: CI Debug çalışma zamanı paketi `trace-frames=6` ile derlenir (tahsis/serbest bırakma izleri görünür); yerelde yeniden görülürse `zig build noxc-nox` (varsayılan 6) ile tekrarla ve `noxc-nox`'u `-g` ile derle.
 - [x] **R1-P2.2** (v2.2.52: project/nightly-dagitim-sozlesmesi-2026-11-24.md; Windows açık hata; selfhost-info platform durumu)  Nightly platform/dağıtım: Windows kapsamı, runtime/stdlib/backend dağıtım sözleşmesi belgesi, desteklenmeyeni "doğrulandı" raporlama.
 
 ### Regresyon denetimi (H) ve ekosistem (I) ve matris (J)

@@ -682,6 +682,16 @@ def main_runner() -> None:
             if not nox.fs.exists(cli_tmp):
                 nox.fs.create_dir_all(cli_tmp)
             c.out = cli_tmp + "/c" + str(idx)
+        # Aynı fixture'ın backend kopyaları (QBE/LLVM) aynı anda koşmaz: fixture'lar sabit yollara (ör. `/tmp/nox_golden_*`) yazar,
+        # paralel kopyalar birbirinin dosyasını ezer (v2.2.224).
+        if c.mode == "run" and c.backend != "":
+            keep: list[Running] = []
+            for rn0 in running:
+                if rn0.case.path == c.path and rn0.case.mode == c.mode:
+                    finish(rn0, o, fails, skips)
+                else:
+                    keep.append(rn0)
+            running = keep
         if len(running) >= o.jobs:
             finish(running[0], o, fails, skips)
             running = running[1:]

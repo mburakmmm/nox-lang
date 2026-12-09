@@ -124,11 +124,17 @@ def cmd_key(a):
     print(f"asset {asset}\nabi_hash {abi}\nkey {key}\ntag runtime-{abi}\nname {base}")
 
 
+REQUIRED_FILES = ("lib/noxrt.o", "lib/noxrt-wasm32-wasi.o", "lib/noxrt-wasm32-freestanding.o", "lib/compiler-rt-wasm32.a",
+                  "wasm-rt-fast/lib/noxrt-wasm32-freestanding-asyncify.o")
+
+
 def cmd_pack(a):
     asset, key, abi, base = names(a.optimize)
     zo = os.path.join(ROOT, "zig-out")
-    if not os.path.isfile(os.path.join(zo, "lib", "noxrt.o")):
-        die("zig-out/lib/noxrt.o yok; önce: zig build -Doptimize=" + a.optimize)
+    # Paketin eksiksizliği: `wasm-rt` varsayılan `install`a bağlı değildir; unutulursa wasm hedef testleri CI'da çalışma zamanı bulamaz.
+    for rel in REQUIRED_FILES:
+        if not os.path.isfile(os.path.join(zo, rel)):
+            die(f"zig-out/{rel} yok; önce: zig build -Doptimize={a.optimize} wasm-rt wasm-rt-fast install")
     os.makedirs(a.out, exist_ok=True)
     files = collect_files()
     manifest = {"format": 1, "asset": asset, "optimize": a.optimize, "cpu": CPU[asset], "zig": ZIG_VERSION, "abi_hash": abi,

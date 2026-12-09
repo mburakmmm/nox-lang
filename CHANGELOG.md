@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.2.224] - 2026-12-09
+
+### Düzeltildi
+- Zig'siz CI (7.5): çalışma zamanı paketi ve `setup-nox`'un Zig yedeği `zig build wasm-rt`'yi de derler (varsayılan `install`a bağlı değil; `noxrt-wasm32-wasi.o` eksikliği wasm hedef testlerini kırıyordu). `runtime_artifacts.py pack` zorunlu dosyalar (`noxrt.o`, wasm/freestanding nesneleri, `compiler-rt-wasm32.a`) yoksa paketlemez; betik anahtara girdiğinden eksik paket yeniden kullanılmaz.
+- `setup-nox` Windows'ta: `tee /dev/stderr` Git-bash'te yok; anahtar çıktısı değişkenden basılır.
+- "WASM farksal vektörleri (Node/V8)" denetimi `zig cc` gerektirdiği için `ci.yml`'den `runtime.yml`'nin Linux Zig test işine taşındı (vektör dosyaları tetik yollarına eklendi).
+- `mobile.yml`: 7.4'te taşınan `tests/cli/mobile_target_test.zig` / `embed_abi_corpus_test.zig` yerine `mobile_target.clitest` / `embed_abi_corpus.clitest` Nox test koşucusuyla (iOS ve Android işleri v2.2.221'den beri kırmızıydı).
+- Nox test koşucusu aynı fixture'ın QBE/LLVM kopyalarını artık aynı anda başlatmaz: sabit `/tmp/nox_golden_*` yollarına yazan fixture'lar (`fs_streaming`, `fs_write_atomic`, `path_safe_join` …) paralel koşuda birbirinin dosyasını eziyordu (aralıklı kırmızı).
+
+### Bilinen sorun
+- `noxc-nox`'ta nadir bir "Invalid free" paniği (test-fast'te bir kez, `noxc run` sonrası); yeniden üretilemedi, `project/selfhost-sertlestirme-listesi-2026-11-23.md` R1-P2.3'te izleniyor.
+
 ## [2.2.223] - 2026-12-09
 
 ### Eklendi

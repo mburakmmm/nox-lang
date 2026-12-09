@@ -12,8 +12,8 @@ on:
       - "build.zig.zon"
       - "scripts/mobile_*"
       - "scripts/check_mobile_stable.py"
-      - "tests/cli/mobile_*"
-      - "tests/cli/embed_abi_corpus_test.zig"
+      - "tests/cli/cases/mobile_*"
+      - "tests/cli/cases/embed_abi_corpus.clitest"
       - ".github/workflows/mobile.yml"
   push:
     branches: [main]
@@ -76,13 +76,9 @@ jobs:
           python3 scripts/mobile_db_probe.py ios "$udid" tls
       - name: iOS library checks
         run: |
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "qbe is rejected"
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "simulator triple"
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "mobile mask"
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "answers 42"
-          zig test tests/cli/embed_abi_corpus_test.zig -ODebug
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "void program"
-          zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "compiles async"
+          # 7.4b-2: Zig testleri tests/cli/cases/{mobile_target,embed_abi_corpus}.clitest'e taşındı (Nox test koşucusu; macOS/Android dışı senaryolar `require` ile atlanır).
+          NOXC=zig-out/bin/noxc sh scripts/nox_test.sh --suite cli --filter mobile_target
+          NOXC=zig-out/bin/noxc sh scripts/nox_test.sh --suite cli --filter embed_abi_corpus
       - name: Stable gate
         run: |
           python3 scripts/check_mobile_stable.py --self-test
@@ -114,7 +110,7 @@ jobs:
       - name: Android runtime
         run: zig build mobile-rt-android -Doptimize=Debug
       - name: Android shared library and 16 KiB alignment
-        run: zig test tests/cli/mobile_target_test.zig -ODebug --test-filter "android shared"
+        run: NOXC=zig-out/bin/noxc sh scripts/nox_test.sh --suite cli --filter mobile_target
       - name: Stable gate
         run: python3 scripts/check_mobile_stable.py
 

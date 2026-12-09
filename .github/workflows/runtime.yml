@@ -18,6 +18,9 @@ on:
       - "build.zig.zon"
       - "scripts/gen_sysroots.py"
       - "scripts/runtime_artifacts.py"
+      - "scripts/wasm_gen_*.py"
+      - "tests/compat/wasm_programs/**"
+      - "tests/compat/wasm_ops/**"
       - ".github/workflows/runtime.yml"
   pull_request:
     paths:
@@ -30,6 +33,9 @@ on:
       - "build.zig.zon"
       - "scripts/gen_sysroots.py"
       - "scripts/runtime_artifacts.py"
+      - "scripts/wasm_gen_*.py"
+      - "tests/compat/wasm_programs/**"
+      - "tests/compat/wasm_ops/**"
       - ".github/workflows/runtime.yml"
   workflow_dispatch:
 
@@ -72,7 +78,7 @@ jobs:
       - uses: ./.github/actions/setup-zig
       - name: zig build (${{ matrix.optimize }}, -Dcpu=${{ matrix.cpu }})
         shell: bash
-        run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=${{ matrix.cpu }} wasm-rt-fast install
+        run: zig build -Doptimize=${{ matrix.optimize }} -Dcpu=${{ matrix.cpu }} wasm-rt wasm-rt-fast install
       - name: Paketle (manifest + SHA256)
         id: pack
         shell: bash
@@ -140,6 +146,16 @@ jobs:
       - name: zig build test
         shell: bash
         run: zig build test --summary all
+      # v2.1.65 (ci.yml'den, `zig cc` gerektirir): WASM yorumlayıcısının farksal test vektörleri Node/V8'e karşı güncel mi.
+      - name: WASM farksal vektörleri (Node/V8) güncel mi
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if command -v node >/dev/null 2>&1; then
+            python3 scripts/wasm_gen_vectors.py --check
+            python3 scripts/wasm_gen_programs.py --check
+          else
+            echo "node yok: farksal vektör denetimi atlandı"
+          fi
 
   # Eski ci.yml `windows-frontend` işinin Zig kısmı (frontend-test, async-rt-test, tam `zig build test`); Nox duman testleri ci.yml'de kaldı.
   zig-tests-windows:
