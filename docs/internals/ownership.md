@@ -6,7 +6,7 @@ Nox's memory model has no user syntax; the compiler decides, per value, the chea
 
 | Layer | Mechanism | Where |
 |---|---|---|
-| 1 | Stack allocation and ASAP destructors | `compiler/ownership/analysis.zig`, `compiler/codegen_qbe/local_escape.zig`, `inlining.zig` |
+| 1 | Stack allocation and ASAP destructors | `selfhost/codegen.nox` (escape analysis and inlining in the code generator) |
 | 2 | ARC fallback | `runtime/alloc/arc.zig` |
 | 3 | Cycle collector | `runtime/alloc/cycle_detector.zig` |
 | 4 | `lowlevel` arenas | `runtime/alloc/lowlevel.zig` |

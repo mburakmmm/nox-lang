@@ -48,7 +48,7 @@ PKG_URL = "https://noxpkg.noxlang.com"
 
 
 # --------------------------------------------------------------------------------------
-# Nox sözdizimi renklendirici (compiler/lexer/token.zig anahtar kelimeleri)
+# Nox sözdizimi renklendirici (selfhost/schema/token.zig anahtar kelimeleri)
 # --------------------------------------------------------------------------------------
 class NoxLexer(RegexLexer):
     name = "Nox"
@@ -290,7 +290,7 @@ HEADER = """<header class="topbar">
       </div>
     </div>
     <a href="{pkg}" rel="noopener">Packages</a>
-    <a class="nav-beta" href="/playground/">Playground <span class="pill">Beta</span></a>
+    <a class="nav-beta" href="/playground/">Playground <span class="pill">Soon</span></a>
   </nav>
   <div class="topright">
     <button class="search-open" type="button" aria-label="Search the docs" data-search-open><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Search</span><kbd>/</kbd></button>
@@ -554,6 +554,9 @@ def build_static_page(template, title, description, path, css_v, extra_head=""):
             .replace("{{VERSION}}", version).replace("{{MODULE_COUNT}}", str(modules)).replace("{{CSSV}}", css_v))
 
 
+PLAY_SOON_TITLE = "Nox Playground · coming soon"
+PLAY_SOON_DESC = "The in-browser Nox playground is coming soon; install Nox to run programs locally."
+
 EXTRA_PAGES = [
     # (şablon, url yolu, başlık, açıklama, arama bölümü)
     ("download.html", "/download/", "Download Nox · macOS, Windows, Linux, WebAssembly",
@@ -629,7 +632,8 @@ def main():
         if not os.path.exists(os.path.join(SITE_SRC, tpl_name)):
             continue
         if tpl_name == "playground.html" and not have_play:
-            continue
+            # v2.4.0: tarayıcı ön yüzü (Zig) kaldırıldı; Nox derleyicisinin WASM yapısı gelene kadar "coming soon" sayfası.
+            tpl_name, title, desc = "playground-soon.html", PLAY_SOON_TITLE, PLAY_SOON_DESC
         write(os.path.join(out, url_path.strip("/"), "index.html"), build_static_page(tpl_name, title, desc, url_path, css_v))
         extra_urls.append(url_path)
         search.append({"t": title.split(" · ")[0], "u": url_path, "s": section, "d": desc, "h": [], "x": ""})

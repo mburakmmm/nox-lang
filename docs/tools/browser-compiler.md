@@ -1,5 +1,7 @@
 # The Nox compiler in the browser
 
+> **Temporarily unavailable (v2.4.0).** The compiler is now written in Nox and the browser build below was the old Zig front end, which has been removed. The in-browser compiler and the [Playground](/playground/) are being rebuilt on the Nox compiler; this page describes the previous design and will be updated when it returns. Compiling Nox programs *to* WebAssembly (`noxc build --target wasm32-*`) is unaffected.
+
 The whole Nox compiler runs as WebAssembly: source code is compiled to `.wasm` **in the browser** (or in Node) and run there. No server, no `noxc` binary, no `zig` or `clang` installation is needed, and the code is sent nowhere. It powers the [Playground](playground.md) and is meant for embedded code sandboxes and offline tools.
 
 There are two parts:

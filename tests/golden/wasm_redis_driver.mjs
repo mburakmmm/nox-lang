@@ -2,7 +2,7 @@
 // (komutlar, ikili yük, Streams/tüketici grupları, betik önbelleği + NOSCRIPT, AUTH/ACL, kopan bağlantı + reconnect). Çıktı `redis_program.expected` ile ortaktır; sürücü sonuna "exit N" ekler.
 // İki geçici sunucu: parolasız (@PORT@) ve requirepass=secret (@AUTHPORT@). `redis-server` yoksa 77 ile çıkar (test atlanır).
 // Ardından `redis_tls_program.nox.in` (özel CA ile TLS + güvenilmeyen sertifikanın reddi; TLS host'ta sonlanır) üçüncü, TLS'li bir sunucuya karşı çalışır.
-// `bridge` kipi (v2.1.45): ham TCP, `compiler/wasm_tcp_bridge.mjs` WebSocket→TCP köprüsünden (`--tcp-bridge`, tarayıcı yolunun aynısı) geçer; çıktı AYNIDIR, sonuna köprünün
+// `bridge` kipi (v2.1.45): ham TCP, `runtime/wasm_host/wasm_tcp_bridge.mjs` WebSocket→TCP köprüsünden (`--tcp-bridge`, tarayıcı yolunun aynısı) geçer; çıktı AYNIDIR, sonuna köprünün
 // izin listesi/token/origin reddi satırları eklenir.
 // Kullanım: node wasm_redis_driver.mjs <noxc> <sablon.nox> <tls_sablon.nox> <wasm_host.mjs> [bridge]
 import net from 'node:net';
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { startTcpBridge } from '../../compiler/wasm_tcp_bridge.mjs';
+import { startTcpBridge } from '../../runtime/wasm_host/wasm_tcp_bridge.mjs';
 
 const [, , noxc, template, tlsTemplate, host, mode = 'direct'] = process.argv;
 const bridgeMode = mode === 'bridge';

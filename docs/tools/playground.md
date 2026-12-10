@@ -1,5 +1,7 @@
 # The Playground (beta)
 
+> **Temporarily unavailable (v2.4.0).** The compiler is now written in Nox and the browser build below was the old Zig front end, which has been removed. The in-browser compiler and the [Playground](/playground/) are being rebuilt on the Nox compiler; this page describes the previous design and will be updated when it returns. Compiling Nox programs *to* WebAssembly (`noxc build --target wasm32-*`) is unaffected.
+
 The [Playground](/playground/) lets you write, compile and run Nox in a browser tab. It is **beta**: the compiler it uses is the real one, but the page is new and
 the environment around your program is deliberately small.
 

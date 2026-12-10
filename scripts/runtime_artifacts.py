@@ -13,6 +13,8 @@ Alt komutlar:
                                   stage1'e, stage1 (bu ağacın kod üreteci) zig-out/bin/noxc-nox'a, o da selfhost/noxlsp.nox'u
                                   zig-out/bin/noxlsp-nox'a derler
                                   (`zig build noxc-nox` karşılığı). --as-noxc: noxc-nox ayrıca zig-out/bin/noxc olarak kopyalanır.
+  compiler [--optimize M]         (v2.4.0, `zig build noxc-nox`) zig-out'taki kurulu çalışma zamanıyla tohum -> stage1 -> noxc-nox (+ noxlsp-nox);
+                                  ikisi zig-out/bin/noxc ve noxlsp olarak da kopyalanır. Tohum: NOX_SEED_NOXC=<yol> ya da scripts/seed.lock.
   build-info [--optimize M]       yalnız selfhost/build_info.nox'u üretir.
 
 Paket: `runtime-<abi_hash>` etiketli release'te `noxrt-<asset>-<mod>-<anahtar>.tar.gz` + `.manifest.json`. ABI özeti
@@ -199,7 +201,7 @@ def write_build_info(optimize, abi):
     if not m:
         die("build.zig.zon: .version yok")
     text = (
-        "# ÜRETİLMİŞ DOSYA (build.zig, `zig build nightly`): elle düzenlemeyin, git'e eklenmez.\n"
+        "# ÜRETİLMİŞ DOSYA (scripts/runtime_artifacts.py): elle düzenlemeyin, git'e eklenmez.\n"
         f'def version() -> str:\n    return "{m.group(1)}"\n\n'
         f'def commit() -> str:\n    return "{bootstrap.source_commit()}"\n\n'
         f'def zig() -> str:\n    return "{bootstrap.zig_version()}"\n\n'
@@ -298,7 +300,24 @@ def cmd_setup(a):
     rc = cmd_fetch(a)
     if rc != 0:
         return rc
-    seed, ver = bootstrap.fetch_release_seed()
+    return build_compiler(a.optimize, a.as_noxc, "1" if a.optimize == "Debug" else "2")
+
+
+# v2.4.0: Zig derleyicisi kaldırıldı; yerel `zig build noxc-nox` da bu yolu kullanır (çalışma zamanı + stdlib zig-out'ta kurulu, paket indirilmez).
+# Her zaman iki aşama: test edilen derleyici bu ağacın kod üreteciyle bu ağacın çalışma zamanına derlenir. Tohum: NOX_SEED_NOXC (yerel bir `noxc`,
+# ör. ağsız makinede ya da yayımlanmış tohumu olmayan bir ana makinede) yoksa scripts/seed.lock'taki yayımlanmış sürüm.
+def cmd_compiler(a):
+    return build_compiler(a.optimize, True, "2")
+
+
+def build_compiler(optimize, as_noxc, default_stages):
+    local_seed = os.environ.get("NOX_SEED_NOXC")
+    if local_seed:
+        if not os.path.isfile(local_seed):
+            die(f"NOX_SEED_NOXC bulunamadı: {local_seed}", 1)
+        seed, ver = os.path.abspath(local_seed), "yerel"
+    else:
+        seed, ver = bootstrap.fetch_release_seed()
     env = dict(os.environ, NOX_RESOURCE_DIR=os.path.join(ROOT, "zig-out"))
     bindir = os.path.join(ROOT, "zig-out", "bin")
     os.makedirs(bindir, exist_ok=True)
@@ -308,7 +327,7 @@ def cmd_setup(a):
     # çalışma zamanıyla derler. Böylece CI'daki derleyici ikilisi de "eski kod üreteci + yeni çalışma zamanı" karışımı olmaz. Yalnız ReleaseFast:
     # Debug çalışma zamanıyla bağlanan stage1, driver.nox'u ~25 dk'da derler; Debug kurulumu tek aşamadır (kod üreteci ↔ çalışma zamanı imza
     # uyumunu orada scripts/check_runtime_call_abi.py statik olarak denetler). NOX_SETUP_STAGES=1|2 ile zorlanabilir.
-    stages = os.environ.get("NOX_SETUP_STAGES") or ("1" if a.optimize == "Debug" else "2")
+    stages = os.environ.get("NOX_SETUP_STAGES") or default_stages
     if stages == "2":
         print(f"Nox derleyicisi: tohum noxc {ver} -> stage1 -> noxc-nox", flush=True)
         run([seed, "build", "-o", stage1, "selfhost/driver.nox"], env=env)
@@ -318,15 +337,16 @@ def cmd_setup(a):
         print(f"Nox derleyicisi: tohum noxc {ver} -> noxc-nox", flush=True)
         run([seed, "build", "-o", noxc_nox, "selfhost/driver.nox"], env=env)
     run([noxc_nox + EXE, "build", "-o", os.path.join(bindir, "noxlsp-nox"), "selfhost/noxlsp.nox"], env=env)
-    if a.as_noxc:
+    if as_noxc:
         shutil.copy2(noxc_nox + EXE, os.path.join(bindir, "noxc" + EXE))
+        shutil.copy2(os.path.join(bindir, "noxlsp-nox" + EXE), os.path.join(bindir, "noxlsp" + EXE))
     return 0
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("key", "pack", "fetch", "setup", "build-info"))
-    ap.add_argument("--optimize", default="Debug")
+    ap.add_argument("cmd", choices=("key", "pack", "fetch", "setup", "compiler", "build-info"))
+    ap.add_argument("--optimize", default="ReleaseFast")
     ap.add_argument("--out", default=os.path.join(ROOT, "zig-out", "runtime-pack"))
     ap.add_argument("--as-noxc", action="store_true")
     ap.add_argument("--require-attestation", action="store_true",
@@ -342,6 +362,8 @@ def main():
     if a.cmd == "build-info":
         write_build_info(a.optimize, abi_hash())
         return 0
+    if a.cmd == "compiler":
+        return cmd_compiler(a)
     return cmd_setup(a)
 
 

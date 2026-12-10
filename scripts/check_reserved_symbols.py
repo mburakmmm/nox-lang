@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Çalışma zamanı nesnelerinin libc'den çözdüğü TÜM sembollerin `compiler/codegen_qbe/reserved_symbols.zig` listesinde olduğunu doğrular (v2.0.86 sembol politikası).
+"""Çalışma zamanı nesnelerinin libc'den çözdüğü TÜM sembollerin `selfhost/schema/reserved_symbols.zig` listesinde olduğunu doğrular (v2.0.86 sembol politikası).
 
 Çalışma zamanı yarın yeni bir libc işlevine bağlanırsa (ör. `getrandom`) ve o ad listede yoksa, aynı adı taşıyan bir kullanıcı fonksiyonu onu ele geçirebilir. `nm -u` ile
 `zig-out/lib/noxrt*.o`nun tanımsız sembolleri okunur (Mach-O/ELF; wasm nesneleri atlanır). `nox_*`, derleyici/bağlayıcı iç adları (`__`/`_tlv`/`dyld`) ve Darwin `$`
@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-text = open(os.path.join(ROOT, "compiler/codegen_qbe/reserved_symbols.zig"), encoding="utf-8").read()
+text = open(os.path.join(ROOT, "selfhost/schema/reserved_symbols.zig"), encoding="utf-8").read()
 body = text[text.index("pub const names = [_][]const u8{"):]
 reserved = set(re.findall(r'"([^"]+)"', body[: body.index("};")]))
 

@@ -143,7 +143,7 @@ jobs:
       - name: Derleyiciyi kur (Zig'siz)
         uses: ./.github/actions/setup-nox
         with:
-          optimize: ReleaseFast  # v2.4.0: sızıntı denetimi bu işin işi değil (Debug matrisinde/stres'te); 315 belge bloğu hızlı derlenir
+          optimize: ReleaseFast  # v2.4.0: sızıntı denetimi runtime.yml'deki Debug Zig birim testlerinde; 315 belge bloğu hızlı derlenir
       - name: Dokümanları denetle
         run: python3 scripts/check_docs.py
       # AGENTS §2.6: runtime/ altına onaysız yeni global/threadlocal durum eklenemez (bkz. project/global-state-allowlist.tsv).
@@ -201,9 +201,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # CI.2: her platform × optimize kombinasyonu AYRI paralel iş (Debug ile ReleaseFast artık aynı koşucuda sıralı değil).
+        # v2.4.0: Nox paketleri yalnız ReleaseFast çalışma zamanıyla (Debug çalışma zamanına bağlı derleyici macOS işini 120 dk sınırına
+        # taşıyordu). Sızıntı / çift serbest bırakma denetimi (DebugAllocator) runtime.yml'deki Debug `zig build test` Zig birim testlerinde.
         platform: [macos, linux-x64, linux-arm64]
-        optimize: [Debug, ReleaseFast]
+        optimize: [ReleaseFast]
         include:
           - platform: macos
             os: macos-15
@@ -324,9 +325,8 @@ jobs:
       # HER `run:` adımı AYRI bir shell olduğundan ulimit sonraki adıma
       # TAŞINMAZ, bu YÜZDEN "zig build test (Debug)" adımının KENDİ İçİNDE
       # ayarlanır.
-      # CI.2: core-dump/gdb tanılaması YALNIZCA Debug işinde (ulimit -c unlimited zaten yalnızca Debug test adımında ayarlıydı).
       - name: Çekirdek dökümü (core dump) yapılandırması (Linux)
-        if: runner.os == 'Linux' && matrix.optimize == 'Debug'
+        if: runner.os == 'Linux'
         run: |
           apt_retry() { for i in 1 2 3 4; do if sudo apt-get "$@"; then return 0; fi; echo "apt-get $* başarısız (deneme $i), 15 sn sonra yeniden"; sleep 15; done; return 1; }
           apt_retry install -y -qq gdb
@@ -343,7 +343,7 @@ jobs:
 
       # v2.1.72: `nox.zip` çıktısının Python `zipfile` ile okunabildiği (yönteme göre) doğrulanır; python3 yoksa atlanır.
       - name: nox.zip Python zipfile birlikte-çalışma denetimi
-        if: runner.os != 'Windows' && matrix.optimize == 'Debug'
+        if: runner.os != 'Windows'
         run: |
           if command -v python3 >/dev/null 2>&1; then
             python3 scripts/verify_zip_interop.py
@@ -375,9 +375,8 @@ jobs:
       # ayarlanır — kernel.core_pattern'in KENDİSİ (yukarıdaki adım) HER
       # zaten süreç İçİn geçerli sistem-genelinde bir ayar, AMA HER sürecin
       # KENDİ core-dump İZNİ (RLIMIT_CORE) AYRI/miras alınan bir şeydir.
-      # Aşama 7.5: Debug çalışma zamanıyla (sızıntı/çift serbest bırakma denetimi açık) TÜM Nox paketleri (eski `zig build test` yerine).
-      - name: Nox test paketleri (Debug, tümü)
-        if: matrix.optimize == 'Debug'
+      # Aşama 7.5: TÜM Nox paketleri (eski `zig build test` yerine). v2.4.0: ReleaseFast çalışma zamanıyla.
+      - name: Nox test paketleri (tümü)
         env:
           NOX_REQUIRE_PATCHED_QBE: "1"
         run: |
@@ -423,7 +422,7 @@ jobs:
       # VE glob genişlemeleri HER YERDE bash DİZİLERİ (nullglob'un GÜVENLE
       # çalıştığı TEK yol) İLE yapılır, ASLA `ls`e PIPE EDİLMEZ.
       - name: Çekirdek dökümü analizi (varsa, Linux)
-        if: always() && runner.os == 'Linux' && matrix.optimize == 'Debug'
+        if: always() && runner.os == 'Linux'
         run: |
           set +e
           shopt -s nullglob
@@ -447,7 +446,7 @@ jobs:
           done
 
       - name: Çekirdek dökümü + ikili artefaktları (varsa, Linux)
-        if: always() && runner.os == 'Linux' && matrix.optimize == 'Debug'
+        if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v6
         with:
           name: nox-core-dumps-${{ matrix.name }}
@@ -461,26 +460,20 @@ jobs:
       # çekirdek önyüklemesi, wasm hedefleri + tarayıcı ön yüzü paritesi) eski Zig test adımları yerine Nox koşucusunda; girdileri (wasm çalışma
       # zamanları, ön yüz, ReleaseFast wasm kökü) ayrı kurulur. Yamalı QBE CI'da zorunludur (windows-x64 tam bağlama atlanmaz).
       # Aşama 7.5: tarayıcı ön yüzü (`noxc-frontend.wasm`, Zig arşiv derleyicisi) pakete girmez; o testler burada atlanır, runtime.yml'de koşar.
-      - name: Nox uyumluluk + hedef paketleri (ReleaseFast)
-        if: matrix.optimize == 'ReleaseFast'
+      - name: Nox uyumluluk + hedef paketleri
         env:
           NOX_REQUIRE_PATCHED_QBE: "1"
         run: NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite compat,targets -j 4
       # Ölü kod ayıklama (dead-stripping) ReleaseFast çalışma zamanı ister: Linux'ta Debug `noxrt.o` işlev başına bölüm üretmez (senaryo orada atlanır).
-      - name: İkili boyutu / ölü kod ayıklama (ReleaseFast)
-        if: matrix.optimize == 'ReleaseFast'
+      - name: İkili boyutu / ölü kod ayıklama
         run: NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --suite cli --filter binary_size
+      # Aşama 7.1: runtime NOXRT-ABI damgası uçtan uca (v2.4.0: `zig build test`ten ayrıldı; kurulu derleyici + çalışma zamanıyla).
+      - name: Runtime ABI damgası uçtan uca
+        if: runner.os != 'Windows'
+        run: sh scripts/rt_stamp_e2e.sh
 
-  # Faz LL.1 (bkz. nox-teknik-spesifikasyon.md §3.71): GERÇEK Windows
-  # desteği YOK — `runtime/async_rt/io_reactor.zig` şu an yalnızca macOS
-  # (kqueue) VE Linux (epoll) uyguluyor (dosya-seviyesi bir `comptime`
-  # `@compileError`, bkz. LL.2+). AMA `noxc`/`noxlsp` (derleyicinin
-  # KENDİSİ) HİÇBİR POSIX-özgü çağrı (`std.posix.*`/`std.c.*`)
-  # İÇERMEDİĞİNDEN, `build.zig`nin `noxc` adımı (runtime'a/`noxrt`e HİÇ
-  # BAĞIMLI DEĞİL — bkz. o adımın belge notu) VE `compiler/lib.zig`nin
-  # (lexer/parser/checker/module_loader) testleri (`frontend-test` adımı)
-  # native Windows'ta İLKE OLARAK çalışabilir olmalı. Bu iş ana matrisin
-  # YANINDA durur ve `zig build test` ile aynı korpusu Windows'ta çalıştırır.
+  # Windows: Zig'siz araç zinciri (çalışma zamanı paketi + tohumdan derlenen Nox noxc.exe) ve duman testleri. Windows çalışma zamanı
+  # Zig birim testleri runtime.yml'de.
   windows-frontend:
     name: Windows (Nox araç zinciri + duman testleri)
     runs-on: windows-latest
@@ -560,7 +553,6 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
 
       # Aşama 7.5: Zig'siz — Windows çalışma zamanı paketi + yayımlanmış tohum `noxc.exe` ile Nox noxc (zig-out\bin\noxc.exe = Nox sürücüsü).
-      # Zig birim testleri (eski `zig build frontend-test`/`async-rt-test`/`zig build test`) .github/workflows/runtime.yml'de.
       - name: Nox araç zinciri (Zig'siz)
         uses: ./.github/actions/setup-nox
 
@@ -863,7 +855,7 @@ jobs:
       - name: Nox araç zinciri (Zig'siz; riscv64 runtime pakette)
         uses: ./.github/actions/setup-nox
         with:
-          optimize: ReleaseFast  # v2.4.0: duman testi; sızıntı denetimi Debug matrisinde
+          optimize: ReleaseFast  # v2.4.0: duman testi; sızıntı denetimi runtime.yml'deki Debug Zig birim testlerinde
       - name: class_list_spawn, fibonacci, sozluk ve hata sirasi
         run: |
           set -euo pipefail
@@ -932,7 +924,7 @@ jobs:
       - name: Nox araç zinciri (Zig'siz; Windows/macOS runtime pakette)
         uses: ./.github/actions/setup-nox
         with:
-          optimize: ReleaseFast  # v2.4.0: çapraz derleme; sızıntı denetimi Debug matrisinde
+          optimize: ReleaseFast  # v2.4.0: çapraz derleme; sızıntı denetimi runtime.yml'deki Debug Zig birim testlerinde
       - name: Programları iki backend ile çapraz derle
         run: |
           set -euo pipefail

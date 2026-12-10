@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Aşama 6.1 / 7.3 / 6.6 — selfhost sabit noktası: stage0 (tohum) → stage1 → stage2 → stage3; stage2 ≡ stage3 bayt-bayt (ikili + IR).
 
-Kullanım: python3 scripts/bootstrap.py [--backend llvm|qbe] [--seed release|zig|<yol>] [--budget X] [--keep]
+Kullanım: python3 scripts/bootstrap.py [--backend llvm|qbe] [--seed release|<yol>] [--keep]
   Önce `zig build` (zig-out/lib: çalışma zamanı + stdlib; `selfhost/build_info.nox`). Çıktılar zig-out/bootstrap/<backend>/stage{1,2,3}/bin/noxc[.exe].
   --seed release (varsayılan, 7.3): önceki sürümün yayımlanmış `noxc` ikilisi; sürüm ve arşiv SHA256'ları `scripts/seed.lock`ta sabitlidir,
          arşiv indirilir, özeti doğrulanır, zig-out/seed/<sürüm>/ altına açılır (önbellek). Ayna: NOX_SEED_URL_BASE.
-  --seed zig: yedek tohum, bu ağacın Zig `noxc`si (zig-out/bin/noxc). Dil/çalışma zamanı değişikliği önceki sürümle derlenemiyorsa kullanılır
-         (bkz. docs/internals/bootstrap.md).
-  --seed <yol>: verilen `noxc` ikilisi.
-  --budget X: yalnız --seed zig ile: stage2 (Nox noxc) driver.nox derleme süresi / stage1'inki (Zig noxc) > X ise başarısız (plan 6.2, varsayılan 2).
+  --seed <yol>: verilen `noxc` ikilisi (ör. yayımlanmış tohumla derlenemeyen bir dil değişikliğinde, ara bir derleme; bkz. docs/internals/bootstrap.md).
+  (v2.4.0: Zig derleyicisi kaldırıldı; `--seed zig` ve Zig'e göre `--budget` yok.)
 
 stage1 tohumla doğrudan derlenir (`noxc build selfhost/driver.nox`; tohumun build.nox çalıştırıcısı olmayabilir, `build_info` zig build'in
 `selfhost/build_info.nox`ından gelir). stage2 ve stage3 noxc'nin kendi derleme betiğiyle (6.6): `cd selfhost && <önceki> build -Dbackend=…
@@ -49,7 +47,7 @@ def host_asset():
     osn = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform)
     asset = f"{osn}-{arch}" if osn and arch else None
     if asset not in ("macos-arm64", "linux-x64", "linux-arm64", "windows-x64"):
-        die(f"bu ana makine için yayımlanmış tohum yok ({sys.platform}/{m}); --seed zig kullanın")
+        die(f"bu ana makine için yayımlanmış tohum yok ({sys.platform}/{m}); --seed <yol> ile yerel bir noxc verin")
     return asset
 
 
@@ -177,7 +175,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--backend", choices=("llvm", "qbe"), default="llvm")
     ap.add_argument("--seed", default="release")
-    ap.add_argument("--budget", type=float, default=2.0)
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
@@ -189,14 +186,11 @@ def main():
     if args.seed == "release":
         stage0, ver = fetch_release_seed()
         seed_desc = f"yayımlanmış noxc {ver}"
-    elif args.seed == "zig":
-        stage0 = os.path.join(ROOT, "zig-out", "bin", "noxc" + EXE)
-        seed_desc = "Zig noxc"
     else:
         stage0 = os.path.abspath(args.seed)
         seed_desc = stage0
     if not os.path.isfile(stage0):
-        die(f"{stage0} yok" + ("; önce: zig build" if args.seed == "zig" else ""))
+        die(f"{stage0} yok")
 
     out = os.path.join(ROOT, "zig-out", "bootstrap", args.backend)
     shutil.rmtree(out, ignore_errors=True)
@@ -230,7 +224,7 @@ def main():
             if fn.startswith("noxc"):
                 shutil.copy2(os.path.join(src, fn), os.path.join(sbin, fn))
         if not IS_WINDOWS:
-            # Aşama ikilisi doğrudan da çalışsın (ör. selfhost_corpus.sh): <kök>/lib çözümlemesi.
+            # Aşama ikilisi doğrudan da çalışsın: <kök>/lib çözümlemesi.
             os.symlink(lib, os.path.join(out, st, "lib"))
         return os.path.join(sbin, "noxc" + EXE), dt
 
@@ -253,13 +247,7 @@ def main():
             fail = True
     print(f"ikili boyutu: {os.path.getsize(s3)} bayt")
     ratio = t2 / t1 if t1 > 0 else 0.0
-    if args.seed == "zig":
-        print(f"derleme süresi oranı (Nox noxc / Zig noxc, driver.nox): {ratio:.2f}× (bütçe ≤ {args.budget}×)")
-        if ratio > args.budget:
-            print("BÜTÇE AŞILDI", file=sys.stderr)
-            fail = True
-    else:
-        print(f"derleme süresi oranı (stage2 / tohum): {ratio:.2f}× (bütçe yalnız --seed zig ile denetlenir)")
+    print(f"derleme süresi oranı (stage2 / tohum): {ratio:.2f}×")
     if not args.keep:
         shutil.rmtree(os.path.join(out, "w"), ignore_errors=True)
         shutil.rmtree(os.path.join(sh, ".nox-build"), ignore_errors=True)

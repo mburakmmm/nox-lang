@@ -1,7 +1,7 @@
 # WASM maliyet ölçümü (Faz 10.10)
 
 `benchmarks/wasm_bench.py` ile üretilir (`--runs 3`). Her iş yükü beş kipte derlenir ve çalıştırılır; çıktı native ile birebir aynı olmak zorundadır. wasm kipleri
-`compiler/wasm_host.mjs` (Node/V8) ile koşar, yani süre modül derleme + örnekleme + çalıştırmadır (`empty` satırı sabit başlangıç maliyetini gösterir: ~0,1 sn).
+`runtime/wasm_host/wasm_host.mjs` (Node/V8) ile koşar, yani süre modül derleme + örnekleme + çalıştırmadır (`empty` satırı sabit başlangıç maliyetini gösterir: ~0,1 sn).
 Çalışma zamanı ve `noxc` `zig build -Doptimize=ReleaseFast` ile derlenmiştir (Debug çalışma zamanı ~100x yavaştır, ölçüm için geçersizdir).
 
 ## Süre

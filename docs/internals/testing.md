@@ -30,18 +30,17 @@ The compiler is written in Nox and the Zig compiler is frozen as a backup seed, 
 The compiler (`selfhost/`) and the standard library are tested without installing Zig. The runtime is still Zig, so its build outputs (`noxrt*.o`, `noxclibs*.a`, the wasm, freestanding and cross runtimes, `lib/sysroot`) are published as a release asset and downloaded:
 
 ```sh
-python3 scripts/runtime_artifacts.py key   --optimize Debug     # content key and asset name for this tree
-python3 scripts/runtime_artifacts.py setup --optimize Debug     # download + verify the runtime, build noxc-nox and noxlsp-nox
+python3 scripts/runtime_artifacts.py key   --optimize ReleaseFast   # content key and asset name for this tree
+python3 scripts/runtime_artifacts.py setup --optimize ReleaseFast   # download + verify the runtime, build noxc-nox and noxlsp-nox
 ```
 
-- `.github/workflows/runtime.yml` runs only when a runtime input changes (`runtime/`, `shared/`, `compiler/`, `third_party/`, `tools/`, `build.zig`, `build.zig.zon`, `scripts/gen_sysroots.py`). It runs the Zig unit tests and, on `main`, builds one archive per platform and mode with the release CPU baselines and uploads it to the `runtime-<abi_hash>` pre-release (`<abi_hash>` is the FNV-1a hash of `shared/abi_layout.zig`, the same value the runtime stamps into its objects).
+- `.github/workflows/runtime.yml` runs only when a runtime input changes (`runtime/`, `shared/`, `third_party/`, `build.zig`, `build.zig.zon`, `scripts/gen_sysroots.py`). It runs the Zig unit tests (in Debug, with `DebugAllocator` leak, double-free and use-after-free checks) and, on `main`, builds one ReleaseFast archive per platform with the release CPU baselines and uploads it to the `runtime-<abi_hash>` pre-release (`<abi_hash>` is the FNV-1a hash of `shared/abi_layout.zig`, the same value the runtime stamps into its objects).
 - An archive is named `noxrt-<platform>-<mode>-<key>.tar.gz`. The key hashes the Zig version, the mode, the CPU baseline and the git blob of every runtime input, so a change under `selfhost/`, `stdlib/` or `tests/` never needs a new runtime. Next to it, `<name>.manifest.json` lists the SHA-256 of the archive and of every file in it; `fetch` checks all of them and the key and ABI hash before anything is used.
 - `.github/actions/setup-nox` restores or downloads the archive, installs `stdlib/` from the tree, writes `selfhost/build_info.nox`, and builds `zig-out/bin/noxc-nox` from the released seed compiler (`scripts/seed.lock`). Only when no archive exists for the key (a runtime change, or one not yet published) does it install Zig and build the runtime locally.
 - `ci.yml`, `fast-ci.yml`, `stress.yml` and `external-fixtures.yml` use it. Zig remains only in `runtime.yml`, `release.yml` (which builds the shipped runtime), the `stress` and `tsan` jobs of `stress.yml` (runtime tests), and `mobile.yml`, which runs on pull requests only when runtime or mobile inputs change.
 - Trust: SHA-256 only proves an archive arrived intact. Each archive is also signed with build provenance (`actions/attest-build-provenance`) in `runtime.yml`, and `setup-nox` runs `fetch --require-attestation` (`gh attestation verify --signer-workflow <repo>/.github/workflows/runtime.yml`): an archive uploaded by hand or by another workflow is rejected even if its manifest matches.
-- Compiler and runtime from the same tree: in ReleaseFast, `setup` builds in two stages (seed → stage1 → `noxc-nox`), so the tested compiler binary is produced by this tree's code generator and linked against this tree's runtime. Debug setups stay single-stage (a Debug-linked stage1 is too slow); `NOX_SETUP_STAGES=1|2` overrides.
+- Compiler and runtime from the same tree: in ReleaseFast, `setup` builds in two stages (seed → stage1 → `noxc-nox`), so the tested compiler binary is produced by this tree's code generator and linked against this tree's runtime. `NOX_SETUP_STAGES=1|2` overrides. Since v2.4.0 CI uses only ReleaseFast runtimes: a compiler linked against the Debug runtime made the test jobs several times slower, so leak checking is left to the runtime's own Zig unit tests.
 - `scripts/check_runtime_call_abi.py` (precheck and `ci.yml`) compares every runtime call in the IR snapshot corpus with the runtime's `export fn` signature: argument count, argument classes (`l`/`w`/`d`/`s`) and return class. The ABI stamp only covers memory layout; this catches a code generator or `extern def` that calls the runtime with the wrong signature. A 32-bit runtime result must be declared `-> i32` (or `u8`/`u16`/`u32`) and widened with `int(...)`, never read as `-> int`.
-- The browser compiler front end (`noxc-frontend.wasm`) is built by the archived Zig compiler and embeds the standard library, so it is not part of the archive; its parity tests run in `runtime.yml`.
 
 ## Suites
 
@@ -100,26 +99,8 @@ benchmarks/gate.py --update           # rewrite benchmarks/baseline.json (review
 
 The baseline is machine independent where it can be: a job that has a C reference (`stdlib_perf*.c`, compiled with `clang -O2`) is stored as the Nox/C ratio, the others as milliseconds, which only mean something on the same machine. The gate also fails any job that is more than 40 times slower than its C reference. Jobs under 1 ms are treated as noise.
 
-## Front-end diagnostics and the differential runner (noxc-nightly)
+## Front-end diagnostics
 
-Two hidden developer commands print the front end's output in a stable form: `noxc tokens [--json] <file>` (one line per token: `line:col kind start-end "lexeme"`, or `ERROR <name> line:col` with exit code 1 on a lexical error) and `noxc ast <file>` (parse only, then the AST dump that `build --dump` prints). They are not in the help screen.
+Two hidden developer commands print the front end's output in a stable form: `noxc tokens [--json] <file>` (one line per token: `line:col kind start-end "lexeme"`, or `ERROR <name> line:col` with exit code 1 on a lexical error) and `noxc ast <file>` (parse only, then the AST dump that `build --dump` prints). They are not in the help screen. `noxc tokens --trivia` also prints the comment and blank-line channel the formatter uses. `tests/cli/cases/tokens_ast.clitest` pins their output.
 
-`scripts/frontend_diff.py` runs a Zig and a Nox front-end component over every `.nox` file in the repository and compares exit code and output (`--component lexer|ast`; `--zig-only` checks the runner itself; `--selftest` proves it catches a difference and shrinks it to a minimal example). `zig build frontend-diff-test` runs the self-check plus a Zig-against-Zig pass. The global `--frontend zig|nox` flag selects the component; the ordinary `noxc` accepts only `zig`.
-
-`noxc tokens` also takes `--trivia` (print the comment and blank-line channel the formatter uses). In the nightly binary `--frontend nox tokens` runs the lexer written in Nox (`selfhost/lexer.nox`, generated from `selfhost/lexer.nox.in` by `scripts/gen_selfhost_lexer.py`), and `noxc-nightly lex-bench <file>` compares its speed with the Zig lexer. `frontend_diff.py --fuzz N --seed S` adds N randomly damaged inputs (broken quotes, tabs, truncated UTF-8) so error paths are compared too; `--sub-args=--trivia` passes extra flags to the sub-command.
-
-`frontend_diff.py --component check` compares the whole front half of the pipeline (module loading, parsing, type checking) between the stable `noxc` and `noxc-nightly`, whose default front end is the Nox lexer. `noxc-nightly lex-bench <file> [N] --max-ratio=3.0` fails when the Nox lexer is more than three times slower than the Zig one.
-
-## The standalone Nox driver (noxc-nox)
-
-`noxc-nox` (see [Architecture](architecture.md)) is checked against the stable `noxc` with ReleaseFast builds of both:
-
-```sh
-zig build -Doptimize=ReleaseFast -Dtrace-frames=0 && zig build nightly -Doptimize=ReleaseFast -Dtrace-frames=0
-python3 scripts/cli_diff.py            # every line of tests/cli/cli_corpus.txt: stdout, stderr, exit code and written files must match
-python3 scripts/cli_mutants.py -j 2    # each mutant of the driver sources must make cli_diff fail
-python3 scripts/cli_perf.py            # build time and peak memory within 2x of noxc; NOX_RC_STATS alloc == free
-NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test
-```
-
-Corpus lines marked `@nox-only` describe intended differences and check only the `noxc-nox` result. `cli_perf.py` measures twice: once with the real toolchain (clang/qbe included) and once with stub tools on `PATH`, so the driver's own work is visible on its own.
+Until v2.4.0 the Nox compiler was checked against the Zig compiler byte for byte (front end, type checker, code generator, CLI). The Zig compiler is gone, so the behaviour of `selfhost/` is now defined by the test suites themselves: golden output, IR snapshots (`--suite ir`), typecheck goldens and the CLI cases.

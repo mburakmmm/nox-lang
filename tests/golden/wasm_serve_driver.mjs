@@ -2,7 +2,7 @@
 // gerçek HTTP istekleri yollar (sıralı, paralel, handler'ın `nox.http.get` ile süreç içi sahte upstream'e gitmesi, 404, çoklu Set-Cookie), sonra zarifçe kapatır.
 // Kullanım: node wasm_serve_driver.mjs prog.wasm
 import fs from 'node:fs';
-import { runNox, nodeHttpServer } from '../../compiler/wasm_host.mjs';
+import { runNox, nodeHttpServer } from '../../runtime/wasm_host/wasm_host.mjs';
 
 const ctrl = new AbortController();
 const base = await nodeHttpServer();

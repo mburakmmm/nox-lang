@@ -4,7 +4,7 @@
  *
  * Nox: Python'a sözdizimsel olarak yakın, zorunlu statik tipli, QBE ile AOT
  * derlenen bir sistem dili (bkz. AGENTS.md/nox-teknik-spesifikasyon.md).
- * Bu gramer, `compiler/lexer/token.zig` + `compiler/lexer/lexer.zig` +
+ * Bu gramer, `selfhost/schema/token.zig` + `compiler/lexer/lexer.zig` +
  * `compiler/parser/parser.zig`daki GERÇEK derleyici gramerini KAYNAK olarak
  * alır — kapsam dışı bırakılan bilinçli sadeleştirmeler HER kuralın
  * yanındaki yorumlarda belirtilmiştir. Girinti-duyarlı NEWLINE/INDENT/DEDENT

@@ -716,113 +716,17 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const nox_mod = b.addModule("nox", .{
-        .root_source_file = b.path("compiler/lib.zig"),
-        .target = target,
-        .optimize = optimize,
-        // Derleyici testi libc sembollerini bağlar.
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "abi_layout", .module = abi_layout_mod },
-        },
-    });
-
-    const noxc_mod = b.createModule(.{
-        .root_source_file = b.path("compiler/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        // Faz F.4: `buildOne`nin `NOX_FREESTANDING_KERNEL_ARCH` dâhilî
-        // kancası `std.c.getenv` KULLANIR — macOS'ta libSystem HER ZAMAN
-        // ÖRTÜK olarak linklendiğinden BU sessizce çalışıyordu, AMA Linux'ta
-        // (`zig build-exe`nin VARSAYILANI libc-SİZ) "dependency on libc must
-        // be explicitly specified" İLE DERLEME hatasına yol AÇTI — GERÇEK
-        // CI çalışmasıyla BULUNDU. `noxc` SIRADAN bir HOST CLI aracı
-        // OLDUĞUNDAN (freestanding runtime İLE KARIŞTIRILMAMALI) libc'yi
-        // AÇIKÇA istemek GÜVENLİ/standart bir çözümdür.
-        .link_libc = true,
-        // Faz P1.2: `noxc_mod`, `nox_mod`dan BAĞIMSIZ bir modül grafiğidir
-        // (relative import'larla `compiler/`i KENDİ İÇİNDE yeniden derler,
-        // bkz. bu dosyanın modül üstü notu) — bu yüzden `codegen_qbe/
-        // types.zig`nin `@import("abi_layout")`sinin BURADA da AYRICA
-        // sağlanması gerekir (`nox_mod`a eklemek YETERLİ DEĞİLDİR).
-        .imports = &.{
-            .{ .name = "abi_layout", .module = abi_layout_mod },
-        },
-    });
-
-    // `noxc --version`/`noxc version` (bkz. `compiler/main.zig`nin `cmdVersion`ı)
-    // İÇİN — `build.zig.zon`nin `version` alanı TEK doğruluk kaynağıdır,
-    // BURADA yinelenmez (Zig'in build.zig'in KENDİ `build.zig.zon`sunu
-    // comptime struct olarak `@import` edebilme desteği kullanılır).
+    // ---- noxc-nox: Nox derleyicisi (v2.4.0: Zig derleyicisi kaldırıldı; tohum + iki aşama) ----
+    // `scripts/runtime_artifacts.py compiler`: tohum `noxc` (NOX_SEED_NOXC=<yol> ya da scripts/seed.lock'taki yayımlanmış sürüm) `selfhost/driver.nox`u
+    // stage1'e, stage1 (bu ağacın kod üreteci) yine `driver.nox`u bu ağacın kurulu çalışma zamanıyla zig-out/bin/noxc-nox'a derler; noxc-nox
+    // `selfhost/noxlsp.nox`u derler. İkisi zig-out/bin/noxc ve noxlsp olarak da kopyalanır (betiklerin/editörlerin varsayılan yolu).
     const build_zig_zon = @import("build.zig.zon");
-    const version_options = b.addOptions();
-    version_options.addOption([]const u8, "version", build_zig_zon.version);
-    // Pulse PROVENANCE-001: `noxc version --build-info` derlemenin KAYNAK commit'ini gösterir. Önce
-    // `NOX_BUILD_COMMIT` (sürüm CI'ı etiketli commit'i verir), yoksa `git rev-parse HEAD`; ikisi de
-    // yoksa (git'siz kaynak arşivi) "unknown" — asla uydurulmaz.
-    version_options.addOption([]const u8, "commit", sourceCommit(b));
-    version_options.addOption(bool, "nightly", false); // `zig build nightly` ayrı bir seçenek kümesiyle true yapar (compiler/main.zig `build_options.nightly`)
-    noxc_mod.addOptions("build_options", version_options);
-    // `compiler/pkg/upgrade.zig` (bkz. `noxc upgrade`nin belge notu) `nox_mod`
-    // (lib_test'in kökü, bkz. `compiler/lib.zig`) ÜZERİNDEN de erişildiği
-    // İçin (birim testlerinin `currentVersionTag`/`isAlreadyUpToDate`yi
-    // ÇAĞIRABİLMESİ İçin) AYNI `version_options` BURAYA da eklenir.
-    nox_mod.addOptions("build_options", version_options);
-
-    const noxc = b.addExecutable(.{
-        .name = "noxc",
-        .root_module = noxc_mod,
-    });
-    const install_noxc = b.addInstallArtifact(noxc, .{});
-    b.getInstallStep().dependOn(&install_noxc.step);
-
-    // ---- noxc-nightly (project/noxc-nightly-selfhost-plani-2026-11.md, Aşama 0.3) ----
-    // `zig build nightly`: kurulu `noxc` (stage0) `selfhost/selfhost.nox`u (lexer + AST şeması) `--selfhost-obj` ile `main`siz nesneye derler; nesne + `noxrt.o` + `compiler/main.zig` (nightly seçeneği açık) tek ikilide
-    // birleşir: `zig-out/bin/noxc-nightly`. İsteğe bağlı adım — `zig build`/`zig build test` bunu çalıştırmaz.
-    const nightly_options = b.addOptions();
-    nightly_options.addOption([]const u8, "version", build_zig_zon.version);
-    nightly_options.addOption([]const u8, "commit", sourceCommit(b));
-    nightly_options.addOption(bool, "nightly", true);
-    nightly_options.addOption([]const u8, "optimize", @tagName(optimize)); // R1-P1.14: bench kapısı (Debug ile perf reddi) çalışma zamanı kipini buradan okur
-    // v2.2.123: `-Dnightly-nonce=<x>` (kullanılmayan değer) önbellek ıskalamasını zorlar: mutasyon turu (`scripts/cg_mutate.py`) tabanı bir kez GERÇEKTEN
-    // bağlatıp `--verbose-link` satırından `noxc-nightly_zcu.o`/`noxrt-nightly.o` yollarını okur, mutantları bunlarla `zig cc` ile bağlar.
-    nightly_options.addOption([]const u8, "nightly_nonce", b.option([]const u8, "nightly-nonce", "noxc-nightly: önbellek ıskalaması için kullanılmayan değer (mutasyon turu)") orelse "");
-    const noxc_nightly_mod = b.createModule(.{
-        .root_source_file = b.path("compiler/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "abi_layout", .module = abi_layout_mod },
-        },
-    });
-    noxc_nightly_mod.addOptions("build_options", nightly_options);
-    const nightly_obj_rel = "nightly/selfhost.o";
-    const nightly_obj_path = b.pathJoin(&.{ b.install_prefix, nightly_obj_rel });
-    const nightly_mkdir = b.addSystemCommand(&.{ "mkdir", "-p", b.pathJoin(&.{ b.install_prefix, "nightly" }) });
-    const nightly_stage0 = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", "noxc" }), "build", "--selfhost-obj", "-o", nightly_obj_path, "selfhost/selfhost.nox" });
-    nightly_stage0.step.dependOn(&nightly_mkdir.step);
-    nightly_stage0.step.dependOn(b.getInstallStep()); // stage0 noxc + stdlib + noxrt.o kurulu olmalı
-    // v2.2.120: `-Dnightly-obj=<yol>` hazır bir `--selfhost-obj` nesnesini bağlar; stage0 ve tam kurulum adımı atlanır (yalnız bağlama). Mutasyon turu
-    // (`scripts/cg_mutate.py`) mutant nesnelerini paralel derleyip her birini ayrı `--prefix`e bağlar. Çalıştırırken stdlib için `NOX_RESOURCE_DIR=<depo>/zig-out`.
-    const nightly_prebuilt_obj = b.option([]const u8, "nightly-obj", "noxc-nightly: stage0 yerine bu hazır selfhost nesnesini bağla (mutasyon turu)");
-    noxc_nightly_mod.addObjectFile(.{ .cwd_relative = nightly_prebuilt_obj orelse nightly_obj_path });
-    // v2.2.115: çalışma zamanı nesnesi aşağıda (`noxrt_nightly`, `noxrt_mod` tanımından sonra) bağlanır.
-    const noxc_nightly = b.addExecutable(.{ .name = "noxc-nightly", .root_module = noxc_nightly_mod });
-    if (nightly_prebuilt_obj == null) noxc_nightly.step.dependOn(&nightly_stage0.step);
-    const install_nightly = b.addInstallArtifact(noxc_nightly, .{});
-    const nightly_step = b.step("nightly", "noxc-nightly: noxc + Nox ile yazılmış bileşenler (selfhost/) -> zig-out/bin/noxc-nightly");
-    // R1-P2.2 (v2.2.52): Windows'ta nightly DESTEKLENMEZ (build adımı `mkdir -p`/stage0 kabuk komutlarına ve POSIX yollarına dayanır; CI matrisi yalnızca ubuntu+macos). Belirsiz bir
-    // bağlama hatası yerine açık hata verilir; "doğrulandı" raporlanmaz.
-    // ---- noxc-nox (selfhost Aşama 5, K1: bağımsız ikili) ----
-    // `main`i Nox'ta (`selfhost/driver.nox`) olan derleyici. Stage0 `noxc` onu NORMAL `noxc build` ile derler (`--selfhost-obj` yok) ve `noxrt.o` ile bağlar.
-    // Aşama 6.4 hazırlığı: `zig build noxc-nox` Windows dahil her ana makinede çalışır (yalnız `noxc build`e dayanır; POSIX kabuk komutu yok).
-    const noxc_nox_step = b.step("noxc-nox", "noxc-nox: main'i Nox'ta olan sürücü (selfhost/driver.nox) -> zig-out/bin/noxc-nox");
+    const noxc_nox_step = b.step("noxc-nox", "Nox derleyicisi: tohum noxc -> stage1 -> zig-out/bin/noxc-nox (= noxc) + noxlsp-nox (= noxlsp)");
     {
-        // `selfhost/build_info.nox` (git'te değil) `noxc version --build-info` alanlarını taşır; Zig `cmdVersion` ile aynı değerler.
+        // `selfhost/build_info.nox` (git'te değil) `noxc version --build-info` alanlarını taşır.
         const usf_build_info = b.addUpdateSourceFiles();
         usf_build_info.addBytesToSource(b.fmt(
-            \\# ÜRETİLMİŞ DOSYA (build.zig, `zig build nightly`): elle düzenlemeyin, git'e eklenmez.
+            \\# ÜRETİLMİŞ DOSYA (build.zig): elle düzenlemeyin, git'e eklenmez.
             \\def version() -> str:
             \\    return "{s}"
             \\
@@ -838,140 +742,17 @@ pub fn build(b: *std.Build) void {
             \\def optimize() -> str:
             \\    return "{s}"
             \\
-            \\# Aşama 7.1: runtime yapıt sözleşmesi — beklenen `shared/abi_layout.zig` ABI özeti (Zig `verifyRuntimeStamp` ile aynı).
+            \\# Aşama 7.1: runtime yapıt sözleşmesi — beklenen `shared/abi_layout.zig` ABI özeti.
             \\def abi_hash() -> str:
             \\    return "{s}"
             \\
         , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize), &@import("shared/abi_layout.zig").ABI_HASH_HEX }), "selfhost/build_info.nox");
-        // Windows'ta stage0 `noxc.exe`dir; `-o .../noxc-nox` çıktısına `noxc` `.exe`yi kendisi ekler.
-        const stage0_noxc = b.pathJoin(&.{ b.install_prefix, "bin", b.fmt("noxc{s}", .{target.result.exeFileExt()}) });
-        const noxc_nox_build = b.addSystemCommand(&.{ stage0_noxc, "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxc-nox" }), "selfhost/driver.nox" });
-        noxc_nox_build.has_side_effects = true; // girdisi tüm selfhost/ + stdlib; önbellek yerine stage0'ın kendi çalışma önbelleği kullanılır
-        noxc_nox_build.step.dependOn(&usf_build_info.step);
-        // Aşama 6.4/7.3: `scripts/bootstrap.py` (CI, release) yalnız `zig build` sonrasında `selfhost/driver.nox`u derler; dosya varsayılan kurulumda da üretilir.
         b.getInstallStep().dependOn(&usf_build_info.step);
-        noxc_nox_build.step.dependOn(b.getInstallStep());
-        noxc_nox_step.dependOn(&noxc_nox_build.step);
-        // Aşama 7.6: Nox ile yazılmış dil sunucusu (`selfhost/noxlsp.nox`), Nox sürücüsüyle derlenir -> zig-out/bin/noxlsp-nox
-        // (yayında `noxlsp` adıyla paketlenir; Zig `noxlsp` arşiv/başvuru olarak kalır, parite: scripts/lsp_diff.py).
-        const noxlsp_nox_build = b.addSystemCommand(&.{ b.pathJoin(&.{ b.install_prefix, "bin", b.fmt("noxc-nox{s}", .{target.result.exeFileExt()}) }), "build", "-o", b.pathJoin(&.{ b.install_prefix, "bin", "noxlsp-nox" }), "selfhost/noxlsp.nox" });
-        noxlsp_nox_build.has_side_effects = true;
-        noxlsp_nox_build.step.dependOn(&noxc_nox_build.step);
-        noxc_nox_step.dependOn(&noxlsp_nox_build.step);
+        const compile_nox = b.addSystemCommand(&.{ if (builtin.os.tag == .windows) "python" else "python3", "scripts/runtime_artifacts.py", "compiler", "--optimize", @tagName(optimize) });
+        compile_nox.has_side_effects = true; // girdisi tüm selfhost/ + stdlib + kurulu çalışma zamanı
+        compile_nox.step.dependOn(b.getInstallStep());
+        noxc_nox_step.dependOn(&compile_nox.step);
     }
-    // noxc-nightly (`--selfhost-obj` + `mkdir -p` kabuk adımı) Windows'ta DESTEKLENMEZ; `noxc-nox` destekli.
-    if (target.result.os.tag == .windows) {
-        nightly_step.dependOn(&b.addFail("noxc-nightly Windows'ta desteklenmiyor (bkz. project/nightly-dagitim-sozlesmesi-2026-11-24.md); noxc-nox için: zig build noxc-nox").step);
-    } else {
-        nightly_step.dependOn(&install_nightly.step);
-        nightly_step.dependOn(noxc_nox_step);
-    }
-
-    // noxc-nightly Aşama 0.6: farksal test koşucusu. `frontend-diff-test` koşucunun kendi sağlamlık denetimini (fark yakalama + küçültme) ve Zig↔Zig özdeşlik koşusunu çalıştırır; Nox bileşenleri
-    // (Aşama 1+) geldikçe `--component lexer` Zig'i `noxc-nightly --frontend nox` ile karşılaştırır (`scripts/frontend_diff.py`). Opt-in: `zig build test`in parçası değildir.
-    const frontend_diff_selftest = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--selftest" });
-    frontend_diff_selftest.step.dependOn(b.getInstallStep());
-    const frontend_diff_zig = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "lexer", "--zig-only" });
-    frontend_diff_zig.step.dependOn(&frontend_diff_selftest.step);
-    // Aşama 1: gerçek Zig↔Nox lexer farkı (depo + 1 500 mutasyonlu girdi; düz, `--trivia` ve JSON+trivia biçimleri). `noxc-nightly` gerekir.
-    const frontend_diff_nox = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "lexer", "--fuzz", "1500" });
-    frontend_diff_nox.step.dependOn(&frontend_diff_zig.step);
-    frontend_diff_nox.step.dependOn(&install_nightly.step);
-    const frontend_diff_nox_trivia = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "lexer", "--sub-args=--trivia", "--fuzz", "1500", "--seed", "2" });
-    frontend_diff_nox_trivia.step.dependOn(&frontend_diff_nox.step);
-    const frontend_diff_nox_json = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "lexer", "--sub-args=--json --trivia", "--fuzz", "800", "--seed", "3" });
-    frontend_diff_nox_json.step.dependOn(&frontend_diff_nox_trivia.step);
-    // Tüm hat: kararlı `noxc check` ↔ `noxc-nightly check` (Nox lexer varsayılan; modül yükleme + ayrıştırma + tip denetimi çıktıları aynı olmalı).
-    // Aşama 2.B: Zig `ast --full` ↔ (Zig AST → düz diziler → Nox yazıcısı) bayt-bayt aynı (depo + mutasyonlu girdiler).
-    const frontend_diff_astdump = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "astdump", "--fuzz", "800", "--seed", "4" });
-    frontend_diff_astdump.step.dependOn(&frontend_diff_nox_json.step);
-    // Aşama 2.C: Zig `ast --full` ↔ Nox parser'ı (`noxc-nightly parse-nox`): depo + mutasyonlu girdiler; çıkış kodu, döküm VE sözdizimi hata iletisi (stderr) bayt-bayt aynı.
-    const frontend_diff_parser = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "parser", "--stderr", "--fuzz", "1500", "--seed", "5" });
-    frontend_diff_parser.step.dependOn(&frontend_diff_astdump.step);
-    frontend_diff_parser.step.dependOn(&install_nightly.step);
-    // Aşama 2.13: kararlı `noxc fmt --stdout` ↔ `noxc-nightly fmt --stdout` (Nox lexer + Nox parser + Nox biçimlendirici) bayt-bayt aynı çıktı (depo + mutasyonlu girdiler).
-    const frontend_diff_fmt = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "fmt", "--stderr", "--fuzz", "1500", "--seed", "6" });
-    frontend_diff_fmt.step.dependOn(&frontend_diff_parser.step);
-    frontend_diff_fmt.step.dependOn(&install_nightly.step);
-    // R1-P1.7/P1.8: Zig↔Nox sınırı sözleşmesi (ardışık çağrılar, hata sonrası temizlik/fini, yeniden init, iki bağımsız çalışma zamanı).
-    const selfhost_contract_cmd = b.addSystemCommand(&.{ "zig-out/bin/noxc-nightly", "selfhost-contract" });
-    selfhost_contract_cmd.step.dependOn(&install_nightly.step);
-    // Aşama 3.1: Zig types.zig ↔ Nox types.nox farksal denetimi (tohumlu rastgele tip ağaçları; bkz. compiler/selfhost_types_diff.zig).
-    const types_diff_cmd = b.addSystemCommand(&.{ "zig-out/bin/noxc-nightly", "types-diff", "4000", "1" });
-    types_diff_cmd.step.dependOn(&install_nightly.step);
-    // Aşama 3.2: Zig Scope/stmtsAssignName ↔ Nox typecheck.nox farksal denetimi (rastgele işlem dizisi + depo korpusu).
-    const ck_diff_scope_cmd = b.addSystemCommand(&.{ "zig-out/bin/noxc-nightly", "ck-diff", "scope", "30000", "1" });
-    ck_diff_scope_cmd.step.dependOn(&install_nightly.step);
-    const ck_diff_assign_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly ck-diff assign $(git ls-files 'stdlib/*.nox' 'tests/*.nox' 'selfhost/*.nox' | head -600)" });
-    ck_diff_assign_cmd.step.dependOn(&install_nightly.step);
-    // Aşama 3.3: Nox denetleyicisi (kapsam-içi altküme) ↔ Zig `check()`: tanı kodu/ileti/satır/span eşitliği. Gerçek korpus + tohumlu program üreteci (kasıtlı hatalı programlar dahil).
-    const ck_diff_check_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly ck-diff check $(git ls-files 'tests/golden/typecheck_cases/*.nox')" });
-    ck_diff_check_cmd.step.dependOn(&install_nightly.step);
-    // Birleşik (import çözülmüş) modül köprüsü: Zig yükleyicisi → düz-dizi AST → Nox denetleyicisi ↔ Zig check(). Import işleme (3.12) gelene dek hepsi kapsam dışı (`toplevel#10`) çıkar; köprünün çökmediğini/eşit durum verdiğini doğrular.
-    const ck_diff_checkm_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly ck-diff checkm $(git ls-files 'tests/golden/typecheck_cases/*.nox')" });
-    ck_diff_checkm_cmd.step.dependOn(&install_nightly.step);
-    const ck_diff_gen_cmd = b.addSystemCommand(&.{ "sh", "-c", "d=$(mktemp -d) && python3 scripts/ck_gen.py --out $d --count 1500 --seed 11 && zig-out/bin/noxc-nightly ck-diff check $d/*.nox && python3 scripts/ck_gen.py --out $d/a --count 1000 --seed 12 --async && zig-out/bin/noxc-nightly ck-diff check $d/a/*.nox && python3 scripts/ck_gen.py --out $d/m --count 1000 --seed 13 --methods && zig-out/bin/noxc-nightly ck-diff check $d/m/*.nox; rc=$?; rm -rf $d; exit $rc" });
-    ck_diff_gen_cmd.step.dependOn(&install_nightly.step);
-    // R1-P1.10/P1.12: fixture oracle (pozitif gerçekten ayrışır, negatif hata türü+konum sabit) ve biçimlendirici özellik denetimi (idempotence + semantik koruma + CRLF; bilinen ihlaller tabanda).
-    const fixture_oracle_cmd = b.addSystemCommand(&.{ "python3", "scripts/fixture_oracle.py" });
-    const fmt_properties_cmd = b.addSystemCommand(&.{ "python3", "scripts/fmt_properties.py", "--baseline", "scripts/fmt_properties_baseline.txt" });
-    fmt_properties_cmd.step.dependOn(&fixture_oracle_cmd.step);
-    const frontend_diff_check = b.addSystemCommand(&.{ "python3", "scripts/frontend_diff.py", "--component", "check" });
-    frontend_diff_check.step.dependOn(&fmt_properties_cmd.step);
-    frontend_diff_check.step.dependOn(&selfhost_contract_cmd.step);
-    frontend_diff_check.step.dependOn(&types_diff_cmd.step);
-    frontend_diff_check.step.dependOn(&ck_diff_scope_cmd.step);
-    frontend_diff_check.step.dependOn(&ck_diff_assign_cmd.step);
-    frontend_diff_check.step.dependOn(&ck_diff_check_cmd.step);
-    frontend_diff_check.step.dependOn(&ck_diff_checkm_cmd.step);
-    frontend_diff_check.step.dependOn(&ck_diff_gen_cmd.step);
-    // Aşama 4.0: Nox kod üreteci farksalı — `cg-diff` sözleşme selftest'i + 4.0 kapısı (`tests/fixtures/cg_main/m_*` her dosyada `$main` iki backend'de Zig ile birebir).
-    // Tam regresyon (depo, snapshot, üretilmiş programlar, uçtan uca): `sh scripts/cg_regress.sh`.
-    const cg_diff_cmd = b.addSystemCommand(&.{ "sh", "-c", "zig-out/bin/noxc-nightly cg-diff selftest && zig-out/bin/noxc-nightly cg-diff seam 20000 1 && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary tests/fixtures/cg_main/m_*.nox && zig-out/bin/noxc-nightly cg-diff ir --per-fn --summary --backend llvm tests/fixtures/cg_main/m_*.nox" });
-    cg_diff_cmd.step.dependOn(&install_nightly.step);
-    frontend_diff_check.step.dependOn(&cg_diff_cmd.step);
-    frontend_diff_check.step.dependOn(&frontend_diff_fmt.step);
-    frontend_diff_check.step.dependOn(&frontend_diff_parser.step);
-    frontend_diff_check.step.dependOn(&frontend_diff_astdump.step);
-    frontend_diff_check.step.dependOn(&frontend_diff_nox_json.step);
-    const frontend_diff_step = b.step("frontend-diff-test", "noxc-nightly farksal test koşucusu: kendi sağlamlık denetimi + Zig↔Zig özdeşliği + Zig↔Nox lexer farkı (opt-in; `zig build nightly` gerekir)");
-    frontend_diff_step.dependOn(&frontend_diff_check.step);
-
-    // Faz W.2: `noxlsp` — minimal LSP sunucusu (bkz. compiler/lsp_main.zig'in
-    // modül üstü notu). `noxc_mod` İLE AYNI desen (kendi kök dosyası, relative
-    // import'lar — `nox_mod`a İHTİYAÇ YOK, `main.zig` GİBİ `compiler/`
-    // İÇİNDEN doğrudan lexer/parser/checker/module_loader/project'i import eder).
-    const noxlsp_mod = b.createModule(.{
-        .root_source_file = b.path("compiler/lsp_main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "abi_layout", .module = abi_layout_mod },
-        },
-    });
-    const noxlsp = b.addExecutable(.{
-        .name = "noxlsp",
-        .root_module = noxlsp_mod,
-    });
-    const install_noxlsp = b.addInstallArtifact(noxlsp, .{});
-    b.getInstallStep().dependOn(&install_noxlsp.step);
-
-    // Faz LL.1 (bkz. nox-teknik-spesifikasyon.md §3.71): `noxc`/`noxlsp`
-    // HİÇBİR POSIX-özgü çağrı (`std.posix.*`/`std.c.*`) İÇERMEZ — runtime'ın
-    // (`noxrt_mod`/`compile_swap_asm`, aşağıda) AKSİNE, Windows'ta İLKE
-    // OLARAK derlenip çalışabilirler. Bu adım `noxrt`e (VE onun İÇİNDEN
-    // `io_reactor.zig`nin şu anki macOS/Linux-only `@compileError`ına) HİÇ
-    // DOKUNMADAN yalnızca derleyici ÖN-UCUNU (+ ÇALIŞMASI İÇİN gereken
-    // `stdlib/`i — `noxc check`in KENDİSİ `core.nox`u module_loader
-    // üzerinden ÇÖZER, bu YÜZDEN `install_stdlib`e de bağımlı; DAHA AŞAĞIDA
-    // tanımlandığından burada YALNIZCA referans TUTULUR, bağımlılık asıl
-    // `install_stdlib` tanımlandıktan SONRA eklenir) kurar — `.github/
-    // workflows/ci.yml`nin `windows-frontend` işinin `zig build noxc` İLE
-    // çağırdığı TAM OLARAK budur.
-    const noxc_only_step = b.step("noxc", "Yalnızca noxc + noxlsp'yi (+ stdlib'i) derler (runtime'a bağımlı DEĞİL)");
-    noxc_only_step.dependOn(&install_noxc.step);
-    noxc_only_step.dependOn(&install_noxlsp.step);
 
     // Faz 12/13'ün köprüleri (Faz 14'ten beri `noxrt_mod`ün BİR PARÇASI —
     // bkz. runtime/wasm_call.zig, `nox_wasm_call`); bu
@@ -1090,43 +871,6 @@ pub fn build(b: *std.Build) void {
     const install_noxrt = b.addInstallFile(noxrt.getEmittedBin(), "lib/noxrt.o");
     if (target.result.os.tag == .windows and !is_freestanding) addWindowsSelfContainedLib(b, target, optimize, noxrt, "lib/noxrt.lib");
 
-    // v2.2.115: noxc-nightly'nin gömülü çalışma zamanı ayrı derlenir: aynı kaynak, yalnızca `DebugAllocator` yığın izi derinliği varsayılan 0
-    // (`-Dnightly-trace-frames=N`). Debug'da her tahsis/serbest bırakmada yakalanan iz, Zig 0.16'nın DWARF unwind önbelleğinde (global arena) hiç
-    // bırakılmadan birikiyordu: `ck-diff checkm` 200 dosyada 3,2 GB / 126 sn (0 ile 33 MB / 3,9 sn). `.safety = true` (sızıntı/UAF/çift serbest
-    // bırakma denetimi) aynen açıktır; yalnız raporlarda tahsis yığın izi yoktur. Kurulu `lib/noxrt.o` (kullanıcı programları) etkilenmez.
-    const nightly_tuning = b.addOptions();
-    nightly_tuning.addOption(u8, "trace_frames", b.option(u8, "nightly-trace-frames", "noxc-nightly çalışma zamanının DebugAllocator yığın izi derinliği (varsayılan 0)") orelse 0);
-    const diag_sink_nightly_mod = b.createModule(.{
-        .root_source_file = b.path("runtime/errors/diag_sink.zig"),
-        .imports = &.{.{ .name = "test_tuning", .module = nightly_tuning.createModule() }},
-        .target = target,
-        .optimize = optimize,
-    });
-    const noxrt_nightly_mod = b.createModule(.{
-        .strip = if (optimize == .Debug or keep_symbols or target.result.os.tag == .windows) null else true,
-        .root_source_file = b.path("runtime/lib.zig"),
-        .target = target,
-        .optimize = optimize,
-        .pic = if (target.result.os.tag == .windows) null else true,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "wasm_bridge", .module = wasm_bridge_mod },
-            .{ .name = "abi_layout", .module = abi_layout_mod },
-            .{ .name = "diag_sink", .module = diag_sink_nightly_mod },
-        },
-    });
-    if (is_freestanding) {
-        noxc_nightly_mod.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ b.install_prefix, "lib", "noxrt.o" }) });
-    } else {
-        addLibdeflate(b, noxrt_nightly_mod, target.result.cpu.arch, target.result.os.tag);
-        addHostGuard(b, noxrt_nightly_mod, target.result.os.tag);
-        if (target.result.os.tag != .windows) noxrt_nightly_mod.addObjectFile(b.path(swap_asm_o_path));
-        const noxrt_nightly = b.addObject(.{ .name = "noxrt-nightly", .root_module = noxrt_nightly_mod });
-        noxrt_nightly.link_function_sections = split_sections;
-        noxrt_nightly.link_data_sections = split_sections;
-        noxrt_nightly.step.dependOn(&compile_swap_asm.step);
-        noxc_nightly_mod.addObject(noxrt_nightly);
-    }
     // v2.1.172: yerel hedefin C kütüphane arşivi (`zig-out/lib/noxclibs.a`); `noxrt.o`ya gömülmez, programın IR'ı `nxc_` sembollerine başvurursa bağlanır.
     switch (target.result.os.tag) {
         .macos, .linux, .windows => if (!is_freestanding and !target.result.abi.isAndroid()) addClibsArchive(b, target.result.cpu.arch, target.result.os.tag, target.result.abi, "noxclibs"),
@@ -1405,51 +1149,6 @@ pub fn build(b: *std.Build) void {
     wasm_rt_step.dependOn(addWasmRuntimeChain(b, wasm_optimize, "runtime/lib_wasm_freestanding.zig", "noxrt-wasm32-freestanding-threads", true, true, true));
     wasm_rt_step.dependOn(addWasmCompilerRt(b, "compiler-rt-wasm32", false));
     wasm_rt_step.dependOn(addWasmCompilerRt(b, "compiler-rt-wasm32-threads", true));
-    // v2.0.151 (spec §3.353): tarayıcıda çalışan Nox derleyicisinin ön yüzü (`compiler/wasm_compiler.zig`), stdlib gömülü, wasm32-freestanding.
-    var fc_install_step: *std.Build.Step = undefined;
-    {
-        const bundler = b.addExecutable(.{
-            .name = "bundle_stdlib",
-            .root_module = b.createModule(.{ .root_source_file = b.path("tools/bundle_stdlib.zig"), .target = b.graph.host, .optimize = .Debug }),
-        });
-        const bundle_run = b.addRunArtifact(bundler);
-        // Her stdlib `.nox` dosyası İZLENEN bir girdidir (içeriği önbellek anahtarına girer): düz `addArg("stdlib")` ile stdlib değiştiğinde gömülü paket
-        // bayat kalıyordu, tarayıcı derleyicisi yerel `noxc`den farklı IR üretiyordu (bkz. wasm_frontend_test). `addDirectoryArg` dizin içeriğini
-        // hash'lemez; bu yüzden dosyalar tek tek eklenir.
-        bundle_run.addArg("stdlib");
-        {
-            const bio = b.graph.io;
-            const root_handle = if (comptime @hasField(std.Build, "build_root")) b.build_root.handle else b.root.root_dir.handle;
-            var sdir = root_handle.openDir(bio, "stdlib", .{ .iterate = true }) catch @panic("stdlib/ acilamadi");
-            defer sdir.close(bio);
-            var walker = sdir.walk(b.allocator) catch @panic("stdlib/ gezilemedi");
-            defer walker.deinit();
-            while (walker.next(bio) catch @panic("stdlib/ gezilemedi")) |entry| {
-                if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".nox")) continue;
-                bundle_run.addFileInput(b.path(b.fmt("stdlib/{s}", .{entry.path})));
-            }
-        }
-        bundle_run.has_side_effects = false;
-        const stdlib_bundle_file = bundle_run.captureStdOut(.{});
-        const fc_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding, .abi = .none });
-        const abi_layout_wasm = b.createModule(.{ .root_source_file = b.path("shared/abi_layout.zig"), .target = fc_target, .optimize = .ReleaseSmall });
-        const fc_mod = b.createModule(.{
-            .root_source_file = b.path("compiler/wasm_compiler.zig"),
-            .target = fc_target,
-            .optimize = .ReleaseSmall,
-            .single_threaded = true,
-            .imports = &.{.{ .name = "abi_layout", .module = abi_layout_wasm }},
-        });
-        fc_mod.addAnonymousImport("stdlib_bundle", .{ .root_source_file = stdlib_bundle_file });
-        const fc_exe = b.addExecutable(.{ .name = "noxc-frontend", .root_module = fc_mod });
-        fc_exe.entry = .disabled;
-        fc_exe.rdynamic = true;
-        const fc_install = b.addInstallFile(fc_exe.getEmittedBin(), "lib/noxc-frontend.wasm");
-        fc_install.step.dependOn(&fc_exe.step);
-        const fc_step = b.step("wasm-compiler", "Tarayıcıda çalışan Nox derleyicisinin ön yüzünü (noxc-frontend.wasm) derler");
-        fc_step.dependOn(&fc_install.step);
-        fc_install_step = &fc_install.step;
-    }
     const mobile_rt_simulator = b.step("mobile-rt-simulator", "Build the iOS simulator noxrt object");
     mobile_rt_simulator.dependOn(simulator_rt);
     const mobile_rt_android = b.step("mobile-rt-android", "Build the Android noxrt objects");
@@ -1494,8 +1193,6 @@ pub fn build(b: *std.Build) void {
         .install_subdir = "nox/stdlib",
     });
     b.getInstallStep().dependOn(&install_stdlib.step);
-    // Faz LL.1: bkz. `noxc_only_step`in yukarıdaki belge notu.
-    noxc_only_step.dependOn(&install_stdlib.step);
 
     // Faz HH.4 (bkz. plan dosyası "build artifact izolasyonu"): PAYLAŞILAN
     // `zig-out/bin/noxc`/`zig-out/lib/noxrt.o`/`zig-out/lib/nox/stdlib`
@@ -1510,31 +1207,19 @@ pub fn build(b: *std.Build) void {
     // (bir ReleaseFast ölçümünün SONRADAN, İLGİSİZ bir `zig build test`
     // [Debug] çağrısıyla SESSİZCE bozulması) kalıcı olarak çözer.
     const mode_slug = optimizeModeSlug(optimize);
-    const install_noxc_tagged = b.addInstallFile(noxc.getEmittedBin(), b.fmt("{s}/bin/noxc", .{mode_slug}));
     const install_noxrt_tagged = b.addInstallFile(noxrt.getEmittedBin(), b.fmt("{s}/lib/noxrt.o", .{mode_slug}));
     const install_stdlib_tagged = b.addInstallDirectory(.{
         .source_dir = b.path("stdlib"),
         .install_dir = .prefix,
         .install_subdir = b.fmt("{s}/lib/nox/stdlib", .{mode_slug}),
     });
-    b.getInstallStep().dependOn(&install_noxc_tagged.step);
     b.getInstallStep().dependOn(&install_noxrt_tagged.step);
     b.getInstallStep().dependOn(&install_stdlib_tagged.step);
-    noxc_only_step.dependOn(&install_noxc_tagged.step);
-    noxc_only_step.dependOn(&install_stdlib_tagged.step);
     if (target.result.os.tag == .windows) {
         const install_swap_asm_tagged = b.addInstallFile(b.path(swap_asm_o_path), b.fmt("{s}/lib/swap_asm.o", .{mode_slug}));
         install_swap_asm_tagged.step.dependOn(&compile_swap_asm.step);
         b.getInstallStep().dependOn(&install_swap_asm_tagged.step);
     }
-
-    const run_noxc = b.addRunArtifact(noxc);
-    run_noxc.step.dependOn(b.getInstallStep());
-    if (comptime @hasField(std.Build, "args")) {
-        if (@field(b, "args")) |args| run_noxc.addArgs(args);
-    }
-    const run_step = b.step("run", "noxc'yi çalıştır");
-    run_step.dependOn(&run_noxc.step);
 
     // ---- Benchmark suite (bkz. benchmarks/run.zig) ----
     //
@@ -1584,11 +1269,13 @@ pub fn build(b: *std.Build) void {
     // `install_noxrt_freestanding`nin belge notu — F.0.7'nin manuel
     // doğrulamasını KALICI bir regresyon KORUMASINA çevirir).
     test_step.dependOn(&install_noxrt_freestanding.step);
-    // Aşama 7.1 (v2.2.211): runtime `NOXRT-ABI` damgası uçtan uca (doğru damga bağlanır; bozuk/eksik damga açık hata).
+    // Aşama 7.1 (v2.2.211): runtime `NOXRT-ABI` damgası uçtan uca (doğru damga bağlanır; bozuk/eksik damga açık hata). v2.4.0: derleyici
+    // gerektirdiğinden `zig build test`ten (yalnız çalışma zamanı + Zig birim testleri, Debug) ayrıldı; `zig build rt-stamp-e2e` ile ya da
+    // `scripts/test-fast.sh` / CI'da kurulu Nox derleyicisinden sonra `sh scripts/rt_stamp_e2e.sh` ile koşar.
     const rt_stamp_e2e = b.addSystemCommand(&.{ "sh", "scripts/rt_stamp_e2e.sh" });
     rt_stamp_e2e.has_side_effects = true;
-    rt_stamp_e2e.step.dependOn(b.getInstallStep());
-    test_step.dependOn(&rt_stamp_e2e.step);
+    rt_stamp_e2e.step.dependOn(noxc_nox_step);
+    b.step("rt-stamp-e2e", "Runtime NOXRT-ABI damgası uçtan uca (Nox derleyicisini de derler)").dependOn(&rt_stamp_e2e.step);
     // Faz HH.4: `zig build test`nin KENDİSİ de PAYLAŞILAN yolları YENİDEN
     // KURDUĞUNDAN (test_step, `b.getInstallStep()`DEN BAĞIMSIZ KENDİ
     // bağımlılıklarını taşır) — kontaminasyon senaryosunun İKİNCİ YARISINI
@@ -1607,32 +1294,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&install_stdlib.step);
     // Faz HH.4: bkz. yukarıdaki `install_noxrt_tagged`in belge notu.
     test_step.dependOn(&install_stdlib_tagged.step);
-    // Faz O §P.2: `tests/cli/subcommand_test.zig`, kurulu `zig-out/bin/noxc`yi
-    // BİR ALT SÜREÇ olarak çalıştırıyor — `test_step`in bu adıma da bağımlı
-    // olması GEREKİR, aksi halde `zig build test` `noxc`yi YENİDEN KURMADAN
-    // (mevcut/eski bir ikiliye karşı) çalışabilir, bu da CLI'deki GERÇEK bir
-    // regresyonu SESSİZCE KAÇIRABİLİR (bu eksiklik, tam da bu senaryoyu
-    // sınayan bir kasıtlı-boz-restore ile keşfedildi).
-    test_step.dependOn(&install_noxc.step);
-    // Faz HH.4: bkz. yukarıdaki `install_noxrt_tagged`in belge notu.
-    test_step.dependOn(&install_noxc_tagged.step);
-    // Faz W.2: `noxlsp`nin KENDİSİ İÇİN AYRI bir golden/entegrasyon test
-    // hedefi YOK (bkz. `tests/cli/lsp_test.zig`nin belge notu — protokol
-    // seviyesinde stdio üzerinden ALT SÜREÇ olarak çalıştırılıp doğrulanır),
-    // ama BU adım en azından `noxlsp`nin HER `zig build test`te GERÇEKTEN
-    // DERLENDİĞİNİ garanti eder (`install_noxc`in YUKARIDAKİ AYNI gerekçesi).
-    test_step.dependOn(&install_noxlsp.step);
-
-    // "nox" modülünün kendi içindeki (lexer/parser dosyalarına gömülü) testler.
-    const lib_test = b.addTest(.{ .root_module = nox_mod });
-    test_step.dependOn(&addTimedTestRun(b, lib_test, win_test_timeout_s).step);
-
-    // Faz LL.1: `lib_test` (yukarıda) `compiler/lib.zig`nin (lexer/parser/
-    // checker/module_loader) testleridir — bunlar da (noxc/noxlsp gibi)
-    // runtime'a bağımlı DEĞİL, Windows'ta İLKE OLARAK çalışabilir. `ci.yml`nin
-    // `windows-frontend` işinin `zig build frontend-test` İLE çağırdığı budur.
-    const frontend_test_step = b.step("frontend-test", "Yalnızca derleyici ön-ucu (lexer/parser/checker) testlerini çalıştırır — runtime'a bağımlı DEĞİL");
-    frontend_test_step.dependOn(&addTimedTestRun(b, lib_test, win_test_timeout_s).step);
 
     // Zig runtime'ının kendi içindeki testler (bkz. runtime/alloc/asap.zig).
     // Windows'ta `noxrt_mod`a `addObjectFile` EKLENMEZ: COFF `build-obj`
@@ -1748,55 +1409,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addTimedTestRun(b, alloc_abi_test, win_test_timeout_s).step);
     const alloc_abi_test_step = b.step("alloc-abi-test", "Yalnızca freestanding allocator ABI'sinin (nox_allocator_install) host-natif testini çalıştırır (hızlı yineleme İçİn)");
     alloc_abi_test_step.dependOn(&addTimedTestRun(b, alloc_abi_test, win_test_timeout_s).step);
-
-    // "nox" modülünü dışarıdan tüketen ayrı test dosyaları (tests/unit, tests/golden).
-    const external_test_files = [_][]const u8{
-        "tests/unit/lexer_test.zig",
-        "tests/unit/parser_test.zig",
-        "tests/unit/project_test.zig",
-        "tests/unit/test_runner_test.zig",
-        "tests/unit/fetch_test.zig",
-        "tests/unit/module_loader_test.zig",
-        "tests/cli/selfhost_obj_test.zig",
-        "tests/cli/selfhost_contract_test.zig",
-        "tests/fuzz/lexer_parser_checker_fuzz.zig",
-        // Aşama 7.4b (v2.2.219): codegen_ir_diff / llvm_golden / backend_conformance → Nox koşucusu (`tests/suites/{ir,llvm,conformance}.suite`).
-    };
-
-    const sys_compat_mod = b.createModule(.{
-        .root_source_file = b.path("tests/sys_compat.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    // Aşama 5.5 kapısı: yalnız `tests/cli/*` (ör. `NOXC_BIN=zig-out/bin/noxc-nox zig build cli-test`).
-    const cli_test_step = b.step("cli-test", "Yalnızca tests/cli/* CLI testlerini çalıştırır (NOXC_BIN ile ikili seçilir)");
-    for (external_test_files) |path| {
-        const mod = b.createModule(.{
-            .root_source_file = b.path(path),
-            .target = target,
-            .optimize = optimize,
-            // NOT: `tests/cli/shared_mem_test.zig`nin KENDİSİ `std.c.getpid()`
-            // ÇAĞIRIYOR (paylaşımlı bellek testinin İKİ ayrı process'i AYNI
-            // PID uzayında OLMADIĞINI doğrulamak İçİn) — `wasm_bridge_mod`
-            // İLE AYNI, GERÇEK bir Linux CI çalıştırmasında
-            // BULUNAN sınıf hatası: `std.c.*` KULLANIMI Linux'ta `link_libc`
-            // OLMADAN "dependency on libc must be explicitly specified"
-            // derleme hatası verir. Bu döngüdeki DİĞER dosyaların HİÇBİRİ
-            // `std.c.*` KULLANMASA da `link_libc` EKLEMEK ZARARSIZDIR — bu
-            // YÜZDEN dosya-başına özel durum AYIRT ETMEK yerine TÜMÜNE
-            // uygulanır.
-            .link_libc = true,
-            .imports = &.{
-                .{ .name = "nox", .module = nox_mod },
-                .{ .name = "sys_compat", .module = sys_compat_mod },
-            },
-        });
-        const t = b.addTest(.{ .root_module = mod });
-        const run_t = addTimedTestRun(b, t, win_test_timeout_s);
-        test_step.dependOn(&run_t.step);
-        if (std.mem.startsWith(u8, path, "tests/cli/")) cli_test_step.dependOn(&run_t.step);
-    }
 
     // Aşama 7.4 (v2.2.218–221): codegen golden testleri Nox koşucusunda (`tests/suites/*.suite`); `hostLinkArgv` birim testi bindgen testine taşındı.
 

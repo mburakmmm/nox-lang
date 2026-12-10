@@ -13,7 +13,7 @@ def getenv(x: int) -> int:     # nox_user_getenv in the object file
 print(getenv(41))              # 42; the runtime's own getenv is unaffected
 ```
 
-- The list covers the whole standard C/POSIX/libm namespace, not only the symbols linked today (`compiler/codegen_qbe/reserved_symbols.zig`); the runtime may link a new libc function tomorrow.
+- The list covers the whole standard C/POSIX/libm namespace, not only the symbols linked today (`selfhost/schema/reserved_symbols.zig`); the runtime may link a new libc function tomorrow.
 - `extern def` declarations are NOT affected: `extern def sqrt(x: float) -> float from "m"` is meant to bind the real `sqrt`.
 - Nox built-ins (`abs`, `round`, `min`, ...) and keywords cannot be defined as user functions in the first place.
 - Embedding code (`nox_embed`) that calls a Nox function from C by name must use the `nox_user_` prefixed name for a function with a reserved name. Names that are not reserved are called by their plain name as before.

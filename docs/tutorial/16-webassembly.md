@@ -86,7 +86,7 @@ give you the real thing:
 
 ## Running in a browser page
 
-A page needs a `wasm32-freestanding` module (`noxc build --target wasm32-freestanding collatz.nox -o collatz.wasm`), a few lines of JavaScript, and `wasm_host.mjs` (it is in the `compiler/` directory of the repository and in the `nox-web-compiler` bundle attached to each release):
+A page needs a `wasm32-freestanding` module (`noxc build --target wasm32-freestanding collatz.nox -o collatz.wasm`), a few lines of JavaScript, and `wasm_host.mjs` (it is in the `runtime/wasm_host/` directory of the repository):
 
 ```js
 import { runNox } from './wasm_host.mjs';

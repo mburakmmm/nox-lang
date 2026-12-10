@@ -1,7 +1,7 @@
 // `wasm32-freestanding --asyncify` + `nox.http` testi için sürücü (spec §3.351). Gerçek ağ yok: `opts.fetch` ile süreç içi sahte bir `fetch` verilir, böylece protokol
 // (askıya alma, paralel istekler, zaman aşımı, hata eşlemesi, yetenek reddi) deterministik sınanır. Kullanım: node wasm_fetch_driver.mjs prog.wasm allow|deny
 import fs from 'node:fs';
-import { runNox } from '../../compiler/wasm_host.mjs';
+import { runNox } from '../../runtime/wasm_host/wasm_host.mjs';
 
 const mode = process.argv[3] ?? 'allow';
 const calls = [];

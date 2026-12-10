@@ -167,10 +167,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Nox araç zinciri (Debug, Zig'siz; Aşama 7.5)
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
         uses: ./.github/actions/setup-nox
         with:
-          optimize: Debug
+          optimize: ReleaseFast
       - name: Fuzz (1500 mutasyon)
         run: python3 scripts/http_server_fuzz.py --iterations 1500 --case-timeout 4
       # v2.0.127: HTTP/2 (h2c) çerçeve/HPACK/akış kontrolü ihlalleri, sel ve rapid-reset: sunucu ölmemeli, askıda kalmamalı, yeni bağlantılar sağlıklı kalmalı.
@@ -178,7 +178,7 @@ jobs:
         run: python3 scripts/http2_server_fuzz.py --iterations 1000
 
   # v2.1.127 (Faz 9.8): paylaşılan modül durumu (M:N tek ortak globals bloğu) yarış stresi — `mn_shared_*` fixture'ları LLVM ile, `NOX_POOL_WORKERS` 1/2/4/8 ve 20 turda
-  # çalıştırılır (Debug çalışma zamanı: sızıntı/çift bırakma DebugAllocator ile yakalanır; stderr boş olmalıdır). QBE yolu yerelde `scripts/mn_shared_stress.sh` ile koşulur.
+  # çalıştırılır (stderr boş olmalıdır; v2.4.0: ReleaseFast çalışma zamanı, DebugAllocator sızıntı denetimi yalnız runtime.yml Zig birim testlerinde). QBE yolu yerelde `scripts/mn_shared_stress.sh` ile koşulur.
   mn-shared-stress:
     strategy:
       fail-fast: false
@@ -194,18 +194,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Nox araç zinciri (Debug çalışma zamanı, sızıntı denetimi açık; Zig'siz; Aşama 7.5)
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)
         uses: ./.github/actions/setup-nox
         with:
-          optimize: Debug
+          optimize: ReleaseFast
 
       - name: M:N paylaşılan durum stresi
         run: BACKENDS=llvm scripts/mn_shared_stress.sh 20
 
   # v2.3.0: RSS büyüme (soak) denetimi ÜRETİM (ReleaseFast) çalışma zamanıyla ayrı işte. Debug çalışma zamanında DebugAllocator her tahsiste yığın izi
   # yakalar; macOS'ta (DWARF çözücü) ve zaman zaman Linux'ta bu iz yakalamanın kendi belleği tahsis SAYISIYLA büyüyor, RSS oranını sızıntıdan bağımsız
-  # 1.1–17x arasında oynatıyordu (yerel ölçüm: aynı döngü trace-frames=6 ile 215 MB, 0 ile 2.2 MB). Gerçek sızıntı/çift bırakma yukarıdaki Debug işinde
-  # DebugAllocator çıkış denetimiyle yakalanmaya devam eder; burada ölçülen kullanıcıların çalıştırdığı ayırıcının tepe RSS'idir.
+  # 1.1–17x arasında oynatıyordu (yerel ölçüm: aynı döngü trace-frames=6 ile 215 MB, 0 ile 2.2 MB). v2.4.0: CI'da Debug Nox işi kalmadı; DebugAllocator sızıntı/çift
+  # bırakma denetimi yalnız runtime.yml Zig birim testlerinde; burada ölçülen kullanıcıların çalıştırdığı ayırıcının tepe RSS'idir.
   mn-shared-soak:
     strategy:
       fail-fast: false

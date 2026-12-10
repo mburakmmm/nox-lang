@@ -2,9 +2,9 @@
 """noxc-nightly Aşama 1.1: `selfhost/lexer.nox.in` şablonundan `selfhost/lexer.nox` üretir.
 
 Tek kaynaktan türetilenler (elle çoğaltılmaz, sıra/anlam uyumu `--check` ile kilitlenir):
-  {{K:ad}}          `compiler/lexer/token.zig` `TokenKind` bildirim sırası (Zig `@enumFromInt` ile aynı sayı)
+  {{K:ad}}          `selfhost/schema/token.zig` `TokenKind` bildirim sırası (Zig `@enumFromInt` ile aynı sayı)
   {{KEYWORD_FN}}    `keyword_table`dan `kw_lookup(base, start, end)` (uzunluğa göre gruplanmış bayt karşılaştırmaları)
-  {{UNI_TABLES}}    `compiler/lexer/unicode_ident.zig` `start`/`cont` aralıkları (lo, hi çiftleri, düz `list[int]`)
+  {{UNI_TABLES}}    `selfhost/schema/unicode_ident.zig` `start`/`cont` aralıkları (lo, hi çiftleri, düz `list[int]`)
 
 Kullanım: scripts/gen_selfhost_lexer.py            (selfhost/lexer.nox'u yazar)
           scripts/gen_selfhost_lexer.py --check    (güncel değilse çıkış 1; precheck/CI)
@@ -12,12 +12,12 @@ Kullanım: scripts/gen_selfhost_lexer.py            (selfhost/lexer.nox'u yazar)
 import re, sys, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOKEN_ZIG = os.path.join(ROOT, "compiler/lexer/token.zig")
-UNI_ZIG = os.path.join(ROOT, "compiler/lexer/unicode_ident.zig")
+TOKEN_ZIG = os.path.join(ROOT, "selfhost/schema/token.zig")
+UNI_ZIG = os.path.join(ROOT, "selfhost/schema/unicode_ident.zig")
 TEMPLATE = os.path.join(ROOT, "selfhost/lexer.nox.in")
 OUTPUT = os.path.join(ROOT, "selfhost/lexer.nox")
 
-HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/lexer.nox.in (+ compiler/lexer/token.zig, compiler/lexer/unicode_ident.zig).
+HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/lexer.nox.in (+ selfhost/schema/token.zig, selfhost/schema/unicode_ident.zig).
 # Yeniden üretmek için: scripts/gen_selfhost_lexer.py   (güncel mi: --check)
 """
 

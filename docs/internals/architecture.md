@@ -7,12 +7,12 @@ This section explains how Nox is built, for contributors and the curious. It is 
 
 ```text
 .nox source
-  → lexer → parser → AST                       compiler/lexer, compiler/parser
-  → type checker (mandatory static types,      compiler/typecheck
+  → lexer → parser → AST                       selfhost/lexer.nox, selfhost/parser.nox, selfhost/loader.nox
+  → type checker (mandatory static types,      selfhost/typecheck.nox, selfhost/types.nox
     generics by monomorphisation, protocols,
     checker-driven AST rewrites)
-  → ownership analysis (ASAP vs ARC decision)  compiler/ownership
-  → typed IR → QBE IL  or  LLVM IR             compiler/codegen_qbe  (qbe_emit / llvm_emit seam)
+  → ownership (ASAP vs ARC decision)           selfhost/codegen.nox (escape analysis inside the code generator)
+  → typed IR → QBE IL  or  LLVM IR             selfhost/codegen.nox  (one `qbe*` emission seam, two back ends)
   → native code, linked statically with the Zig runtime     runtime/
 ```
 
@@ -22,11 +22,13 @@ runs on both. The Zig runtime provides allocation, reference counting, the cycle
 ## Repository layout
 
 ```text
-compiler/    lexer, parser, typecheck, ownership, codegen_qbe, fmt, pkg (fetch/index/install/upgrade), lsp, main
+selfhost/    the compiler, written in Nox: driver, lexer, parser, loader, typecheck, codegen, formatter, packages, noxlsp, bindgen
+             (`*.nox.in` templates + scripts/gen_selfhost_*.py generate the matching `*.nox`; selfhost/schema holds the token,
+             Unicode, reserved-symbol and WASM ABI tables they read)
 runtime/     alloc (ASAP/ARC/cycle/lowlevel), async_rt (fibers, scheduler, worker pool, reactor), errors, collections,
              stdlib_shims (Zig side of nox.*), wasm_bridge, freestanding
 stdlib/nox/  the standard library, written in Nox
-tests/       unit, golden (source → output and IR snapshots), compat (real C/WASM/NNI extensions), cli, fuzz
+tests/       golden (source → output and IR snapshots), compat (real C/WASM/NNI extensions), cli, fuzz; suites run by scripts/nox_test.sh
 docs/        this documentation
 editors/     tree-sitter grammar, VS Code extension
 services/    the noxpkg registry and the website (both written in Nox)
@@ -45,15 +47,16 @@ include/     nox_nni.h — the public native interface header
 
 Changes that would violate one of these are not accepted; they are raised with the maintainers instead.
 
-## noxc-nightly (experimental)
+## The compiler is written in Nox
 
-`zig build nightly` builds `zig-out/bin/noxc-nightly`: the normal compiler plus components written in Nox itself (`selfhost/`), linked into one binary. The installed `noxc` compiles the Nox sources with a hidden, unsupported flag (`noxc build --selfhost-obj`) into an object without `main` that exports `nox_lib_init(rt)`, `nox_lib_fini(rt)` and every top-level `def` as a C symbol; the Zig side (`compiler/selfhost_glue.zig`) calls them over the C ABI. The ordinary `noxc` never contains these components and `zig build test` does not need them. The plan and progress list are in `project/noxc-nightly-selfhost-plani-2026-11.md`.
+Since v2.4.0 the compiler, the language server (`noxlsp`) and `bindgen` exist only in Nox (`selfhost/`); the runtime stays in Zig. The compiler is
+built from a **seed**: the previous release's `noxc` (pinned with SHA256 sums in `scripts/seed.lock`) compiles `selfhost/driver.nox` into stage1,
+and stage1 — this tree's code generator — compiles it again against this tree's runtime. `zig build noxc-nox` does both steps
+(`scripts/runtime_artifacts.py compiler`; `NOX_SEED_NOXC=<path>` uses a local seed instead). Releases additionally check the bootstrap fixed point
+(stage2 ≡ stage3 byte for byte); see [Bootstrapping the compiler](bootstrap.md).
 
-## noxc-nox (experimental, standalone)
-
-`zig build nightly` also builds `zig-out/bin/noxc-nox`, a complete compiler driver whose `main` is written in Nox (`selfhost/driver.nox`). It uses no Zig bridge: the stable `noxc` compiles it like any other program, and it runs the Nox lexer, parser, module loader, type checker, ownership analysis and code generator in one process. It covers the same commands as `noxc` (`check`, `build`, `run`, `test`, `fmt`, `explain`, `expand`, `init`, the package and signing commands, `upgrade`) except the developer-only dump commands, and includes `bindgen`. The language server is a separate Nox program, `selfhost/noxlsp.nox` (`zig build noxc-nox` also builds it as `zig-out/bin/noxlsp-nox`; the released `noxlsp` is this program). It also runs a project's optional `build.nox` script (see [nox.build](../stdlib/build.md)).
-
-Its output must match `noxc`: help text, diagnostics, exit codes, written files and the generated `.ll`/`.ssa` are compared byte for byte (`scripts/cli_diff.py`). Its speed and memory are kept within 2× of `noxc` (`scripts/cli_perf.py`). Since v2.2.216 the released `noxc` is this Nox driver, built from a bootstrap fixed point whose seed is the previous release (see [Bootstrapping the compiler](bootstrap.md)); the Zig `noxc` remains as the backup seed and as the runtime build tool.
+A language change goes into `selfhost/` directly. If the previous release cannot compile the new compiler (it uses the new feature itself), the
+change is made in two releases, or built through an intermediate compiler passed with `--seed <path>`.
 
 ## Where to read next
 

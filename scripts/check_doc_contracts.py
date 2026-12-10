@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Belge sözleşmesi denetimi (TODO 9.5): koddan türetilebilen olgular belgelerle çapraz doğrulanır.
 
-1. `noxc --target` geçerli değerleri (compiler/main.zig'deki hata iletisi) -> her biri docs/reference/platforms.md veya
+1. `noxc --target` geçerli değerleri (selfhost/buildcmd.nox hata iletisi) -> her biri docs/reference/platforms.md veya
    docs/internals/mobile-matrix.md içinde adıyla geçmeli; mobil matris tablosundaki her hedef derleyicide tanımlı olmalı.
 2. `--backend <llvm|qbe>` varsayılanı: yardım metni ve platforms.md "LLVM ... (default)" ifadesi uyumlu olmalı.
 3. Sürüm: build.zig.zon, CHANGELOG'un en üst başlığı ve selfhost/nox.json aynı sürümü söylemeli.
@@ -22,10 +22,11 @@ def read(rel):
 errors = []
 
 # 1. hedefler
-main_zig = read("compiler/main.zig")
-m = re.search(r"unknown hosted target '\{s\}' \(valid values: ([^)]*)\)", main_zig)
+buildcmd_nox = read("selfhost/buildcmd.nox")
+main_zig = read("selfhost/driver.nox")
+m = re.search(r"unknown hosted target '\" \+ o\.target \+ \"' \(valid values: ([^)]*)\)", buildcmd_nox)
 if not m:
-    errors.append("compiler/main.zig: --target geçerli değer listesi bulunamadı (ileti biçimi değişti mi?)")
+    errors.append("selfhost/buildcmd.nox: --target geçerli değer listesi bulunamadı (ileti biçimi değişti mi?)")
     targets = []
 else:
     targets = [t.strip() for t in m.group(1).split(",")]
@@ -37,15 +38,15 @@ for t in targets:
         # masaüstü hedefler platforms.md'de "macOS arm64" gibi yazılır; adı ya da yazımı yeterli
         alias = {"macos-arm64": "macOS arm64", "macos-x64": "macOS x86-64", "linux-x64": "Linux x86-64", "linux-arm64": "Linux aarch64", "windows-x64": "Windows x86-64"}.get(t)
         if not alias or alias not in joined:
-            errors.append(f"hedef '{t}' compiler/main.zig'de var ama platforms.md/mobile-matrix.md'de geçmiyor")
+            errors.append(f"hedef '{t}' selfhost/buildcmd.nox'ta var ama platforms.md/mobile-matrix.md'de geçmiyor")
 for row in re.findall(r"^\| (ios-[a-z0-9-]+|android-[a-z0-9-]+) \|", matrix, re.M):
     if row not in targets:
-        errors.append(f"mobile-matrix.md hedefi '{row}' compiler/main.zig'de tanımlı değil")
+        errors.append(f"mobile-matrix.md hedefi '{row}' selfhost/buildcmd.nox'ta tanımlı değil")
 
 # 2. backend
 help_ok = "(default: llvm;" in main_zig
 if not help_ok:
-    errors.append("compiler/main.zig yardım metni artık 'default: llvm' demiyor")
+    errors.append("selfhost/driver.nox yardım metni artık 'default: llvm' demiyor")
 if "**LLVM**" not in platforms:
     errors.append("platforms.md varsayılan backend olarak LLVM'i vurgulamıyor")
 

@@ -54,12 +54,12 @@ On the freestanding asyncify target the host grants capabilities through a bit m
 
 ```bash
 noxc build --target wasm32-freestanding prog.nox -o prog.wasm
-noxc run   --target wasm32-freestanding prog.nox          # runs with node (compiler/wasm_host.mjs)
+noxc run   --target wasm32-freestanding prog.nox          # runs with node (runtime/wasm_host/wasm_host.mjs)
 ```
 
 This produces a module with no WASI and no libc, suitable for a browser or an embedded host. The module sees the outside world only through the `nox_host` imports: `write`, `read`, `clock_ms`, `random_fill`, `sleep_ms` and `exit` ([ADR-013](../internals/adr/013-wasm-host.md)). Language and standard library are the same as on `wasm32-wasi`; the differences: `nox.fs` writes to the runtime's in-memory virtual file system, not a real disk (see below), the environment starts empty (`set_var` is module-local), and `arg(0)` is `"nox"`.
 
-To run it in a browser or your own host, use `createHost`/`runNox` from `compiler/wasm_host.mjs`:
+To run it in a browser or your own host, use `createHost`/`runNox` from `runtime/wasm_host/wasm_host.mjs`:
 
 ```js
 import { runNox } from './wasm_host.mjs';
@@ -111,12 +111,12 @@ noxc build --target wasm32-wasi --threads prog.nox -o prog.wasm       # needs wa
 NOX_POOL_WORKERS=4 noxc run --target wasm32-wasi --threads prog.nox
 ```
 
-`--threads` brings the work-stealing M:N pool of the native `--release` runtime to WebAssembly: `spawn`/`await`, `Channel` and `nox.thread` really run in parallel on several threads (shared memory plus atomics). The module imports `env.memory` (shared) and `wasi::thread-spawn`; `compiler/wasm_host.mjs` provides them with Node Workers (wasmtime 50 removed `-Sthreads`, so `noxc run` uses only Node for this target). Another host can run the module by providing the same two imports. The worker count is set with `NOX_POOL_WORKERS`. Limits and rationale: [ADR-015](../internals/adr/015-wasm-threads.md). `--threads` also exists for `wasm32-freestanding`: the host provides `nox_host.thread_spawn(arg) -> tid` and calls `nox_host_thread_start(tid, arg)` on each new thread (with a shared `env.memory`).
+`--threads` brings the work-stealing M:N pool of the native `--release` runtime to WebAssembly: `spawn`/`await`, `Channel` and `nox.thread` really run in parallel on several threads (shared memory plus atomics). The module imports `env.memory` (shared) and `wasi::thread-spawn`; `runtime/wasm_host/wasm_host.mjs` provides them with Node Workers (wasmtime 50 removed `-Sthreads`, so `noxc run` uses only Node for this target). Another host can run the module by providing the same two imports. The worker count is set with `NOX_POOL_WORKERS`. Limits and rationale: [ADR-015](../internals/adr/015-wasm-threads.md). `--threads` also exists for `wasm32-freestanding`: the host provides `nox_host.thread_spawn(arg) -> tid` and calls `nox_host_thread_start(tid, arg)` on each new thread (with a shared `env.memory`).
 
 ### How `--threads` is verified
 
 - **Differential corpus.** `scripts/wasm_corpus.py --target wasm32-wasi-threads` (and `wasm32-freestanding-threads`) builds every `codegen_cases` fixture and compares its output with the native `.expected` in Node (`worker_threads` + `SharedArrayBuffer`): 590 of 590 comparable fixtures agree (the rest are compile-time rejections of modules WebAssembly does not have, and documented platform limits: no signals other than SIGINT/SIGTERM/SIGHUP, no child processes, `memset`/`memcmp` externs declared with 64-bit `int`).
-- **Real Windows.** `scripts/wasm_threads_remote.py --host user@pc` builds the threaded concurrency fixtures here and runs them on a remote Windows machine (Node 26, `compiler/wasm_host.mjs`): 109 of 109 modules match.
+- **Real Windows.** `scripts/wasm_threads_remote.py --host user@pc` builds the threaded concurrency fixtures here and runs them on a remote Windows machine (Node 26, `runtime/wasm_host/wasm_host.mjs`): 109 of 109 modules match.
 - **A real C program.** `tests/golden/wasm_c_pthreads.c` (4 `pthread_create` threads, an atomic counter, a mutex, `pthread_join`) is compiled by an independent toolchain (wasi-sdk 25, `wasm32-wasip1-threads`) and runs on the Nox host: the `wasm` test client (`tests/compat/clients/wasm.py c_pthreads_wasi_sdk`) builds and runs it five times when `WASI_SDK_PATH` points at a wasi-sdk (skipped otherwise). Link it with `-Wl,--import-memory`: the host provides the shared memory.
 - **ThreadSanitizer.** WebAssembly has no TSan, but the M:N runtime sources are shared with the native runtime: `scripts/tsan_check.sh` runs the shared-state fixtures under TSan (38 runs, 0 reports).
 
@@ -160,7 +160,7 @@ await runNox(bytes, io, { fetch: null });               // network off (the defa
 
 On the command line, for Node: `noxc run --target wasm32-freestanding-asyncify --allow-net prog.nox` (or `NOX_ALLOW_NET=1`). At compile time, `--deny-capability network` forbids a module from using the network at all (this is what the Playground does).
 
-- **How it works.** The fiber that makes the network call is parked and other fibers run (so with `spawn` requests go out in parallel). When no fiber is ready, the module returns to the host without reporting an exit; the host waits for the `fetch`es, delivers the results and resumes the program with `nox_host_resume()`. Nothing is imported by the module; the host only calls exports (`nox_host_caps_set`, `nox_host_fetch_pending`, `nox_host_fetch_complete`, `nox_host_status`, `nox_host_resume`, `nox_host_alloc/free`). Details: spec §3.351. If you write your own host, the `runNox` loop in `compiler/wasm_host.mjs` is the reference.
+- **How it works.** The fiber that makes the network call is parked and other fibers run (so with `spawn` requests go out in parallel). When no fiber is ready, the module returns to the host without reporting an exit; the host waits for the `fetch`es, delivers the results and resumes the program with `nox_host_resume()`. Nothing is imported by the module; the host only calls exports (`nox_host_caps_set`, `nox_host_fetch_pending`, `nox_host_fetch_complete`, `nox_host_status`, `nox_host_resume`, `nox_host_alloc/free`). Details: spec §3.351. If you write your own host, the `runNox` loop in `runtime/wasm_host/wasm_host.mjs` is the reference.
 - **Limits.** Only `--asyncify` freestanding (suspending needs fibers); plain freestanding, `--threads` (see below) and `wasm32-wasi` keep raising `HttpCapabilityError`. The streaming client (`stream`, `stream_upload`, `nox.transfer`) is supported: a download is read from the `fetch` response reader chunk by chunk (only as `read_chunk` is called, with back-pressure) and `timeout_ms` is an idle timeout; an upload is buffered in the runtime and sent as one request on `finish()` (not every browser supports streaming upload bodies in `fetch`). `get/post/request` buffer the whole response. Redirects are followed by `fetch`. Header names are lower case, as `fetch` gives them. In a browser, CORS and mixed-content rules belong to the page. Timeouts use `AbortSignal.timeout`.
 - **`--threads`.** Threaded freestanding modules can use the client too: the calling thread blocks in `nox_host.net_fetch`/`net_read` (a helper Worker plus `Atomics.wait` on Node, synchronous XHR in a browser Worker), with the capability off by default.
 
@@ -197,7 +197,7 @@ On `wasm32-freestanding-asyncify` a module that imports `nox.signal` exports `no
 Every TCP-based module (`nox.tls`, `nox.smtp`, `nox.postgres`, `nox.mysql`, `nox.redis`, `nox.grpc`) works in a browser through a small Node process that turns a WebSocket into a TCP connection:
 
 ```bash
-node compiler/wasm_tcp_bridge.mjs --listen 127.0.0.1:8765 --allow db.internal:5432,redis.internal:6379 --origin https://app.example.com --token SECRET
+node runtime/wasm_host/wasm_tcp_bridge.mjs --listen 127.0.0.1:8765 --allow db.internal:5432,redis.internal:6379 --origin https://app.example.com --token SECRET
 ```
 
 ```text

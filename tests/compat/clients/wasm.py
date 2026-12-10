@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """WASM hedef testleri (Aşama 7.4d): `tests/golden/wasm_target_test.zig` (+ `wasm_helpers.zig`) yerine (tüm korpus: `scripts/wasm_corpus.py`, paralel, Node/wasmtime).
-`noxc build --target wasm32-*` → `.wasm`, Node ile `compiler/wasm_host.mjs` (ya da bir sürücü `.mjs`) altında çalıştırılır; beklenen çıktı native
+`noxc build --target wasm32-*` → `.wasm`, Node ile `runtime/wasm_host/wasm_host.mjs` (ya da bir sürücü `.mjs`) altında çalıştırılır; beklenen çıktı native
 `.expected` ile aynıdır. `node`, çapraz derleme aracı ya da `wasm-opt` yoksa test atlanır (çıkış 77). Sürücüler (`tests/golden/wasm_*_driver.mjs`)
 gerçek sunucu gerektirenlerde (PostgreSQL/MySQL/redis/openssl) araç yoksa kendileri "SKIP" ya da 77 bildirir."""
 import os
@@ -16,7 +16,7 @@ os.chdir(ROOT)  # sürücüler, codegen_cases ve wasm çalışma zamanı kökü 
 WASI, FS, WASI_ASY, FS_ASY, WASI_THR, FS_THR = ("wasm32-wasi", "wasm32-freestanding", "wasm32-wasi-asyncify",
                                                 "wasm32-freestanding-asyncify", "wasm32-wasi-threads", "wasm32-freestanding-threads")
 ALL6 = (WASI, FS, WASI_ASY, FS_ASY, WASI_THR, FS_THR)
-HOST = "compiler/wasm_host.mjs"
+HOST = "runtime/wasm_host/wasm_host.mjs"
 CASES = "tests/golden/codegen_cases/"
 _N = [0]
 
@@ -715,80 +715,6 @@ def _():
 def _():
     eq(redis("bridge"), redis_expected() + "bridge disallowed host: 403\nbridge wrong token: 403\nbridge missing port: 400\nbridge allowed: 101\n",
        "redis bridge")
-
-
-# ---- tarayıcı derleyici ön yüzü (`noxc-frontend.wasm`, eski wasm_frontend_test.zig): yerel `noxc build` ile bayt-birebir aynı LLVM IR ----
-FE_WASM = "zig-out/lib/noxc-frontend.wasm"
-FE_DRIVER = "tests/golden/wasm_frontend_driver.mjs"
-FE_FIXTURES = ("async_spawn_await", "sqlite_memory_roundtrip", "fs_tree_semantics", "json_encode_roundtrip", "regex_engine", "async_channel")
-
-
-def fe(*args):
-    node()
-    if not os.path.exists(FE_WASM):
-        raise Skip(FE_WASM + " yok")
-    return subprocess.run([node(), "--no-warnings", FE_DRIVER, FE_WASM, *args], capture_output=True, text=True, timeout=300)
-
-
-def parity_env():
-    # Nox ile derlenmiş `noxc` IR'ı Zig ön yüzüyle yalnız parite kipinde bayt-birebir (cli_diff ile aynı sözleşme); Zig `noxc` bunu yok sayar.
-    e = dict(os.environ)
-    e["NOX_CG_PARITY"] = "1"
-    return e
-
-
-@test("frontend_ir_parity")
-def _():
-    d = fresh_dir()
-    srcs = [("hello", "print(\"hi\")\n")] + [(n, read(CASES + n + ".nox")) for n in FE_FIXTURES]
-    for t in ALL6:
-        for name, source in srcs:
-            src = os.path.join(d, name + ".nox")
-            with open(src, "w") as f:
-                f.write(source)
-            wasm = os.path.join(d, name + ".out.wasm")
-            r = subprocess.run([CTX["noxc"], "build", "--target", t, src, "-o", wasm], capture_output=True, text=True, env=parity_env())
-            # LLVM araçları/wasm-opt yoksa bağlama başarısız olur ama .ll yazılmıştır; başka hata gerçek hatadır.
-            if r.returncode != 0 and not any(m in r.stderr for m in ("wasm-ld failed", "not found: cross-compiling", "wasm-opt")):
-                raise AssertionError("%s [%s]: yerel derleme başarısız:\n%s" % (name, t, r.stderr))
-            native_ir = read(os.path.join(d, name + ".out.ll"))
-            f = fe(src, t)
-            assert f.returncode == 0, "%s [%s]: ön yüz başarısız:\n%s" % (name, t, f.stderr)
-            assert f.stdout == native_ir, "%s [%s]: IR farklı (yerel %d bayt, ön yüz %d bayt)" % (name, t, len(native_ir), len(f.stdout))
-
-
-@test("frontend_diagnostics")
-def _():
-    d = fresh_dir()
-    cases = [("print(1 2)\n", "", "syntax error: unexpected '2' (expected ')')"),
-             ('x: int = "a"\n', "", "type error (TypeMismatch)"),
-             ('import nox.fs\nnox.fs.write_string("/tmp/a", "x")\n', "fs", "the capability 'filesystem' is denied"),
-             ("import nox.sharedmem\nprint(1)\n", "", "cannot be used on the wasm32"),
-             ("import nox.nonexistent\nprint(1)\n", "", "import error")]
-    for i, (source, deny, needle) in enumerate(cases):
-        src = os.path.join(d, "err%d.nox" % i)
-        with open(src, "w") as f:
-            f.write(source)
-        r = fe(src, "wasm32-freestanding", deny)
-        eq(r.returncode, 1, "ön yüz çıkış kodu (%s)" % needle)
-        has(r.stderr, needle, "tanı")
-
-
-@test("frontend_option_injection")
-def _():
-    eq(fe("unused.nox", "wasm32-freestanding", "fs", "--bad-label").stdout, "rejected\n", "stdout")
-
-
-@test("frontend_link_plan")
-def _():
-    src = os.path.join(fresh_dir(), "plan.nox")
-    with open(src, "w") as f:
-        f.write(read(CASES + "sqlite_memory_roundtrip.nox"))
-    r = fe(src, "wasm32-freestanding-threads", "", "--plan")
-    eq(r.returncode, 0, "ön yüz çıkış kodu (%s)" % r.stderr)
-    for needle in ('"runtime":"noxrt-wasm32-freestanding-threads"', '"compilerRt":"compiler-rt-wasm32-threads.a"', '"sqlite":true',
-                   '"threadsFeatures":true', "-Wl,--shared-memory", "-Wl,--export=nox_vfs_host_snapshot", "-Wl,--export=nox_host_thread_start"):
-        has(r.stdout, needle, "bağlama planı")
 
 
 if __name__ == "__main__":

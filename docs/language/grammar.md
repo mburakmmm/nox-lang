@@ -1,6 +1,6 @@
 # Grammar
 
-A compact grammar of Nox. It is descriptive, not normative — the parser in `compiler/parser/` is the definition — and it omits the lexical
+A compact grammar of Nox. It is descriptive, not normative — the parser in `selfhost/parser.nox.in` is the definition — and it omits the lexical
 details in [Lexical structure](lexical.md). Notation: `A B` sequence, `A | B` choice, `[A]` optional, `{A}` zero or more, `(…)` grouping,
 quoted text is literal, `NEWLINE`, `INDENT`, `DEDENT` come from the lexer.
 

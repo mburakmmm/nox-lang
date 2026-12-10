@@ -2,7 +2,7 @@
 
 Bu belge, Nox'un `v1.0.0`dan itibaren izleyeceği sürüm numaralandırma
 politikasını ve kullanıcılara verilen somut stabilite garantilerini
-tanımlar (bkz. `project/uretim-hazirlik-analizi.md` Faz Z.2). **`v0.1
+tanımlar (üretim-hazırlığı yol haritası, Faz Z.2). **`v0.1
 (taslak)` sürümü bu politikanın KAPSAMI DIŞINDADIR** — taslak aşamasında
 HİÇBİR geriye dönük uyumluluk garantisi verilmemiştir/verilmeyecektir;
 bu belge yalnızca `v1.0.0` ETİKETİ atıldıktan SONRAKİ sürümler için
@@ -96,7 +96,7 @@ Bir pakette birden fazla kategori varsa en yükseği alınır; paket başına TE
 
 ## 5. `v0.1` → `v1.0.0` Geçişi
 
-`v1.0.0` etiketi, `project/uretim-hazirlik-analizi.md`nin Faz Q–Y
+`v1.0.0` etiketi, üretim-hazırlığı yol haritasının Faz Q–Y
 gruplarının TAMAMININ tamamlandığı somut kontrol listesini (bkz.
 `nox-teknik-spesifikasyon.md` §3.43, Faz Z.1) KARŞILADIKTAN SONRA
 atılır (bkz. Faz Z.3). `v1.0.0`dan ÖNCEKİ HİÇBİR etiket/commit BU

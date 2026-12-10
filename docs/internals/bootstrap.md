@@ -14,8 +14,7 @@ The released binary is `stage3` of the LLVM build. Stage2 and stage3 are produce
 | Seed | Use | Selected with |
 | --- | --- | --- |
 | Previous release | Default for CI and releases | `--seed release` |
-| Zig `noxc` from this tree | Backup seed; also checks the compile-time budget (Nox `noxc` ≤ 2× Zig `noxc`) | `--seed zig` |
-| Any `noxc` binary | Local experiments | `--seed <path>` |
+| Any `noxc` binary | Local experiments, or an intermediate compiler when the release seed cannot compile the sources | `--seed <path>` |
 
 The release seed is pinned in `scripts/seed.lock`: one release tag and the SHA256 of its archive for each platform (macOS arm64, Linux x64, Linux arm64, Windows x64). `scripts/bootstrap.py` downloads the archive for the host, checks the hash, unpacks it under `zig-out/seed/<tag>/` and reuses it on later runs. Set `NOX_SEED_URL_BASE` to use a mirror; the hash check still applies.
 
@@ -38,7 +37,9 @@ cd selfhost
 noxc build -Dbackend=llvm -Dcommit=<git commit> -Dzig=<zig version or none>   # -> selfhost/nox-out/bin/noxc
 ```
 
-`selfhost/build.nox` generates `build_info` with `b.module` (version from `selfhost/nox.json`, host and runtime ABI digest from the runner), so a compiler built this way needs neither Zig nor the generated `selfhost/build_info.nox`. The options are `-Dtarget`, `-Doptimize=release|debug`, `-Dbackend=llvm|qbe`, `-Dcommit` and `-Dzig`. `zig build nightly` (`zig-out/bin/noxc-nox`) remains as the Zig-driven path.
+`selfhost/build.nox` generates `build_info` with `b.module` (version from `selfhost/nox.json`, host and runtime ABI digest from the runner), so a compiler built this way needs neither Zig nor the generated `selfhost/build_info.nox`. The options are `-Dtarget`, `-Doptimize=release|debug`, `-Dbackend=llvm|qbe`, `-Dcommit` and `-Dzig`.
+
+For day-to-day work `zig build noxc-nox` is enough: it installs the runtime and builds seed → stage1 → `zig-out/bin/noxc-nox` (also copied to `zig-out/bin/noxc`), without the fixed-point check. `NOX_SEED_NOXC=<path>` replaces the release seed with a local `noxc`.
 
 ## Moving the seed forward
 
@@ -56,11 +57,11 @@ python3 scripts/bootstrap.py --backend qbe --seed release
 
 The rule is that `selfhost/` and the standard library must compile with the seed. A change that uses a new language feature or a new compiler built-in in those sources breaks this rule. Land it in two releases:
 
-1. Add the feature to the compiler (both drivers), release it.
+1. Add the feature to the compiler (`selfhost/`) without using it there, release it.
 2. Move the seed to that release (`update_seed.py`), then use the feature in `selfhost/` or the standard library.
 
-If a release must go out before that, build with the backup seed (`--seed zig`). The Zig compiler stays in the tree for this and for building the runtime.
+If a release must go out before that, build an intermediate compiler from step 1 and pass it with `--seed <path>` (or `NOX_SEED_NOXC=<path>` for `zig build noxc-nox`). Since v2.4.0 there is no Zig compiler to fall back on; Zig builds only the runtime.
 
 ## Seed archive
 
-Release archives on GitHub are the seed archive: they are not modified after publication, and `scripts/seed.lock` pins their hashes. Every release also has a build provenance attestation (`gh attestation verify <archive> --repo mburakmmm/nox-lang`). The Zig seed is the source tree itself.
+Release archives on GitHub are the seed archive: they are not modified after publication, and `scripts/seed.lock` pins their hashes. Every release also has a build provenance attestation (`gh attestation verify <archive> --repo mburakmmm/nox-lang`).

@@ -2,14 +2,14 @@
 """noxc-nightly Aşama 2.C/3/4: `selfhost/{parser,formatter,typecheck,codegen}.nox.in` şablonlarından `selfhost/{parser,formatter,typecheck,codegen}.nox` üretir.
 
 Tek kaynaktan türetilenler (elle çoğaltılmaz; ast.zig/token.zig değişince `--check` kırılır):
-  {{K:ad}}          `compiler/lexer/token.zig` `TokenKind` sayısı
+  {{K:ad}}          `selfhost/schema/token.zig` `TokenKind` sayısı
   {{T:Birlesim.v}}  birleşim (union) varyant etiketi (ör. `{{T:Expr.binary}}`, `{{T:StmtKind.if_stmt}}`)
   {{O:Yapi.alan}}   yapı düğümünde alanın sözcük ofseti (ör. `{{O:Binary.left}}`)
   {{E:Enum.v}}      enum sıra sayısı (ör. `{{E:BinaryOp.add}}`)
   {{SZ:Yapi}}       yapı düğümünün sözcük sayısı (kopyalama için)
   {{FROM_AST}}      şablonda kullanılan `mk_*`/`Ast`/yazıcı adlarının `from ast_schema import ...` satırı
   {{NONE}}          `opt(str)`/`opt(slice)` "yok" işareti
-  {{RESERVED_SYMBOLS}} `compiler/codegen_qbe/reserved_symbols.zig` ad listesi (`list[str]` değişmezi)
+  {{RESERVED_SYMBOLS}} `selfhost/schema/reserved_symbols.zig` ad listesi (`list[str]` değişmezi)
   {{WASM_ABI_NAMES}}/{{WASM_ABI_SIGS}} `wasm_abi_table.zig` + libc imzaları (ada göre sıralı `list[str]` değişmezleri)
 
 Kullanım: scripts/gen_selfhost_parser.py          (selfhost/parser.nox'u yazar)
@@ -40,7 +40,7 @@ TEMPLATES = [
     (os.path.join(ROOT, "selfhost/noxlsp.nox.in"), os.path.join(ROOT, "selfhost/noxlsp.nox")),
 ]
 
-HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ compiler/lexer/token.zig, compiler/parser/ast.zig şeması).
+HEADER = """# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ selfhost/schema/token.zig, compiler/parser/ast.zig şeması).
 # Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
 """
 
@@ -71,8 +71,8 @@ def build_tables(types):
 
 
 def reserved_symbols_literal():
-    """`{{RESERVED_SYMBOLS}}`: `compiler/codegen_qbe/reserved_symbols.zig` `names` dizisi (kullanıcı işlevi `nox_user_` öneki), Nox `list[str]` değişmezi olarak."""
-    src = open(os.path.join(ROOT, "compiler/codegen_qbe/reserved_symbols.zig"), encoding="utf-8").read()
+    """`{{RESERVED_SYMBOLS}}`: `selfhost/schema/reserved_symbols.zig` `names` dizisi (kullanıcı işlevi `nox_user_` öneki), Nox `list[str]` değişmezi olarak."""
+    src = open(os.path.join(ROOT, "selfhost/schema/reserved_symbols.zig"), encoding="utf-8").read()
     m = re.search(r"pub const names = \[_\]\[\]const u8\{(.*?)\n\};", src, re.S)
     if not m:
         raise SystemExit("gen_selfhost_parser: reserved_symbols.zig `names` bulunamadı")
@@ -82,9 +82,9 @@ def reserved_symbols_literal():
 
 
 def wasm_abi_literals():
-    """`{{WASM_ABI_NAMES}}` / `{{WASM_ABI_SIGS}}`: `compiler/codegen_qbe/wasm_abi_table.zig` (üretici `gen_wasm_abi.py`) + `llvm_emit.zig` `libc_abi`
+    """`{{WASM_ABI_NAMES}}` / `{{WASM_ABI_SIGS}}`: `selfhost/schema/wasm_abi_table.zig` (üretici `gen_wasm_abi.py`) + `llvm_emit.zig` `libc_abi`
     (printf/strcmp), ada göre sıralı iki `list[str]` değişmezi; imza = parametre sınıfları + ":" + dönüş sınıfı (Nox ikili arama)."""
-    src = open(os.path.join(ROOT, "compiler/codegen_qbe/wasm_abi_table.zig"), encoding="utf-8").read()
+    src = open(os.path.join(ROOT, "selfhost/schema/wasm_abi_table.zig"), encoding="utf-8").read()
     ents = re.findall(r'\.\{ "([A-Za-z0-9_]+)", Entry\{ \.params = "([A-Za-z]*)", \.ret = \'(.)\' \} \}', src)
     if len(ents) < 100:
         raise SystemExit("gen_selfhost_parser: wasm_abi_table.zig girdileri bulunamadı")
@@ -132,16 +132,6 @@ def generate(template):
     return HEADER + out
 
 
-def check_error_codes(text):
-    """`mk_fail(ck, "Ad")` hata kodu adları Zig `TypeError` kümesinde olmalı (yazım hatası farksal testte yalnız çalışan yolda yakalanırdı)."""
-    src = open(os.path.join(ROOT, "compiler/typecheck/checker.zig"), encoding="utf-8").read()
-    m = re.search(r"pub const TypeError = error\{(.*?)\};", src, re.S)
-    known = set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\b", re.sub(r"//[^\n]*", "", m.group(1)))) if m else set()
-    bad = sorted(set(re.findall(r'mk_fail\(ck, "([A-Za-z0-9]+)"\)', text)) - known)
-    if bad:
-        raise SystemExit("gen_selfhost_parser: bilinmeyen TypeError adları: " + ", ".join(bad))
-
-
 def nox_str_literal(s):
     out = []
     for ch in s:
@@ -162,9 +152,9 @@ def nox_str_literal(s):
 
 def generate_wasm_host_js():
     # Aşama 5.1c: Zig `@embedFile("wasm_host.mjs")` karşılığı (noxc-nox `run --target wasm32-*` Node sürücüsünü yazar).
-    src = open(os.path.join(ROOT, "compiler/wasm_host.mjs"), encoding="utf-8").read()
+    src = open(os.path.join(ROOT, "runtime/wasm_host/wasm_host.mjs"), encoding="utf-8").read()
     lines = [
-        "# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: compiler/wasm_host.mjs (scripts/gen_selfhost_parser.py).",
+        "# ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: runtime/wasm_host/wasm_host.mjs (scripts/gen_selfhost_parser.py).",
         "# noxc-nox `run --target wasm32-*`: Zig `WASM_HOST_JS` (`@embedFile`) karşılığı.",
         "",
         "",
@@ -186,8 +176,6 @@ def main():
     jobs = [((lambda t=t: generate(t)), t, o) for t, o in TEMPLATES] + [(f, "", o) for f, o in EXTRA_OUTPUTS]
     for gen, template, output in jobs:
         text = gen()
-        if template.endswith("typecheck.nox.in"):
-            check_error_codes(text)
         rel = os.path.relpath(output, ROOT)
         if "--check" in sys.argv:
             cur = open(output, encoding="utf-8").read() if os.path.exists(output) else ""

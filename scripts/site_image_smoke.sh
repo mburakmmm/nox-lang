@@ -54,20 +54,8 @@ root_csp="$(header "$base/" Content-Security-Policy)"
 case "$root_csp" in *"wasm-unsafe-eval"*|*cdn.jsdelivr.net*) check "ana sayfa CSP'si sıkı" no ;; *"default-src 'self'"*) check "ana sayfa CSP'si sıkı" ok ;; *) check "ana sayfa CSP'si sıkı" no ;; esac
 
 [ "$(status "$base/playground/")" = 200 ] && check "/playground/ 200" ok || check "/playground/ 200" no
-play_csp="$(header "$base/playground/" Content-Security-Policy)"
-case "$play_csp" in *"'wasm-unsafe-eval'"*) check "Playground CSP'si WebAssembly'ye izin verir" ok ;; *) check "Playground CSP'si WebAssembly'ye izin verir" no ;; esac
-
-for f in noxc-frontend.wasm noxrt-wasm32-freestanding.o noxrt-wasm32-freestanding-sqlite3.o compiler-rt-wasm32.a; do
-  [ "$(status "$base/playground/lib/$f")" = 200 ] && check "Playground varlığı $f" ok || check "Playground varlığı $f" no
-done
-for f in play.js compile-worker.js run-worker.js wasm_compiler.mjs wasm_host.mjs examples.json; do
-  [ "$(status "$base/playground/$f")" = 200 ] && check "Playground dosyası $f" ok || check "Playground dosyası $f" no
-done
-wasm_type="$(header "$base/playground/lib/noxc-frontend.wasm" Content-Type)"
-case "$wasm_type" in *application/wasm*) check "WASM içerik türü" ok ;; *) check "WASM içerik türü ($wasm_type)" no ;; esac
-# `|| true`: `head` borudan erken çıkınca curl SIGPIPE alır ve `pipefail` boru hattını başarısız sayar.
-magic="$(curl -s "$base/playground/lib/noxc-frontend.wasm" | head -c 4 | od -An -tx1 | tr -d ' \n' || true)"
-[ "$magic" = "0061736d" ] && check "WASM sihirli sayı" ok || check "WASM sihirli sayı ($magic)" no
+# v2.4.0: Playground geçici olarak kapalı (Zig tarayıcı ön yüzü kaldırıldı); sayfa "coming soon" der, WASM varlığı yayımlanmaz.
+curl -s "$base/playground/" | grep -q "coming soon" && check "/playground/ yakında sayfası" ok || check "/playground/ yakında sayfası" no
 
 api_status="$(status "$base/api/release")"
 case "$api_status" in 200|502) check "/api/release ($api_status)" ok ;; *) check "/api/release ($api_status)" no ;; esac

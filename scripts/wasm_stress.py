@@ -21,7 +21,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOXC = os.path.join(ROOT, "zig-out/bin/noxc")
 SRC = os.path.join(ROOT, "tests/stress/wasm_threads_stress.nox")
-HOST = os.path.join(ROOT, "compiler/wasm_host.mjs")
+HOST = os.path.join(ROOT, "runtime/wasm_host/wasm_host.mjs")
 DEFAULT_TARGETS = "wasm32-wasi-threads,wasm32-freestanding-threads,wasm32-wasi-asyncify,wasm32-freestanding-asyncify"
 
 

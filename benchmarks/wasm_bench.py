@@ -2,7 +2,7 @@
 """Native LLVM / wasm varsayılan / --asyncify / --threads maliyet karşılaştırması (Faz 10.10).
 
 Her iş yükü beş kipte derlenir ve çalıştırılır; her çalıştırmanın çıktısı native çıktıyla birebir aynı olmalıdır (aksi halde ölçüm geçersizdir ve hata verir).
-Süre: duvar saati, `--runs` çalıştırmanın en küçüğü. wasm kipleri `compiler/wasm_host.mjs` (Node/V8) ile çalışır; süre modül derleme + örnekleme + çalıştırmayı kapsar
+Süre: duvar saati, `--runs` çalıştırmanın en küçüğü. wasm kipleri `runtime/wasm_host/wasm_host.mjs` (Node/V8) ile çalışır; süre modül derleme + örnekleme + çalıştırmayı kapsar
 (yaklaşık sabit bir başlangıç maliyeti: boş programın süresi `empty` satırında ölçülür). Threads kipi iki işçi sayısıyla (`NOX_POOL_WORKERS` 1 ve 4) ölçülür.
 
 Kullanım:
@@ -18,7 +18,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOXC = os.path.join(ROOT, "zig-out/bin/noxc")
-HOST = os.path.join(ROOT, "compiler/wasm_host.mjs")
+HOST = os.path.join(ROOT, "runtime/wasm_host/wasm_host.mjs")
 B = os.path.join(ROOT, "benchmarks")
 
 CL = f"{B}/cross_lang/nox"

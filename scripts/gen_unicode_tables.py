@@ -4,7 +4,7 @@
 Kullanım:
   python3 scripts/gen_unicode_tables.py > runtime/unicode_data.zig
   python3 scripts/gen_unicode_tables.py norm | zig fmt --stdin > runtime/unicode_norm_data.zig   (NFC/NFD/NFKC/NFKD: ccc, ayrışım, birleştirme çiftleri, ccc+quick-check tablosu)
-  python3 scripts/gen_unicode_tables.py ident | zig fmt --stdin > compiler/lexer/unicode_ident.zig   (Unicode tanımlayıcı tabloları: XID_Start/XID_Continue)
+  python3 scripts/gen_unicode_tables.py ident | zig fmt --stdin > selfhost/schema/unicode_ident.zig   (Unicode tanımlayıcı tabloları: XID_Start/XID_Continue)
 
 Üretilen tablolar `str.upper/lower/casefold` (tam eşlemeler) ve `isalpha/isdigit/isdecimal/isnumeric/isspace/isupper/islower` için
 Python'un kendi tanımlarını (CPython `str` yöntemleri) birebir yansıtır; Unicode sürümü dosya başlığında yazılır.

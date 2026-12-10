@@ -8,15 +8,15 @@ Nox dil/derleyici geliştirme kuralları (değişmez ilkeler, test/DoD, sürüml
 
 ## 1. Keşif sırası (kod okumadan ÖNCE)
 
-1. Mimari / çapraz-dosya / "bu nerede, kim çağırıyor, Zig↔Nox karşılığı ne" soruları → **önce graphify** (graf `graphify-out/` altında, yoksa `sh scripts/graphify_refresh.sh --wait` üretir):
+1. Mimari / çapraz-dosya / "bu nerede, kim çağırıyor, Nox derleyicisi çalışma zamanının hangi `export fn`ini çağırıyor" soruları → **önce graphify** (graf `graphify-out/` altında, yoksa `sh scripts/graphify_refresh.sh --wait` üretir):
    - `graphify query "<soru>" --budget 1500` — kavramsal arama (`--seed <düğüm|dosya>` ile başlangıç sabitlenir)
    - `graphify explain "<Düğüm>"` — düğüm + komşular, **dosya:satır** döner
-   - `graphify path "A" "B" [--undirected]` — iki sembol arası bağ (Nox↔Zig bağı: `binds_ffi` kenarları)
+   - `graphify path "A" "B" [--undirected]` — iki sembol arası bağ (Nox ↔ Zig çalışma zamanı bağı: `binds_ffi` kenarları)
    - Genel görünüm için `graphify-out/GRAPH_REPORT.md` (yalnızca ilgili bölümü oku).
 2. Graf dosya:satır verdikten sonra **yalnızca o aralığı** oku (`Read` + `offset`/`limit`, ya da `rtk read <dosya> --tail-lines/--head-lines`).
 3. Graf yetersizse (kapsam dışı: yeni/değişmiş kod, metin kalıbı, tam ifade gerek) → `rtk grep` / yerel okuma. Tam içerik gerektiğinde (düzenleme, kesin metin, hata ayıklama) **ham/tam okuma serbesttir** — özetlenmiş çıktıya güvenerek düzenleme yapma.
 4. Kodu değiştirdikten sonra, grafı sorgulamadan önce ve **her commit'ten önce**: `sh scripts/graphify_refresh.sh --wait` (~15 sn).
-5. graphify'ın kendi `update`/`install` hook'unu KULLANMA (Nox ek çıkarımını siler; `AGENTS.md` §0). `selfhost/*.nox` üretilmiştir; düzenleme `.nox.in` + `scripts/gen_selfhost_*.py`'de, sonra grafı yenile.
+5. graphify'ın kendi `update`/`install` hook'unu KULLANMA (Nox ek çıkarımını siler; `AGENTS.md` §0). `selfhost/` altında `.nox.in` şablonu olan `*.nox` dosyaları üretilmiştir (liste: `selfhost/README.md`); düzenleme `.nox.in` + `scripts/gen_selfhost_*.py`'de, sonra grafı yenile. Elle yazılan `selfhost/*.nox` doğrudan düzenlenir.
 
 6. **İş bitirirken graf güncellemesi ZORUNLU:** her iş paketinin sonunda (commit'ten önce) `sh scripts/graphify_refresh.sh --wait`; sonra yeni/değişen sembolü `graphify explain "<ad>"` ile bir kez sorgulayıp grafın güncel olduğunu doğrula. Graf güncel değilse sonraki oturumda graphify işe yaramaz.
 7. **Arama sırası:** sembol/dosya yeri için `graphify explain`/`query` → dosya:satır → dar `Read`. `rtk grep` yalnızca (a) metin kalıbı/hata iletisi aramak, (b) graf kapsamı dışı (yeni kod, `.md`, betik) için. Aynı oturumda 3'ten fazla art arda grep gerekiyorsa dur ve `graphify query "<soru>" --seed <dosya>` dene.
@@ -44,9 +44,9 @@ Kurallar:
 ## 3. Test ve doğruluk (tasarruf ASLA bunların önüne geçmez)
 
 - Test sonucunu **çıkış kodundan ve VERDICT/Build Summary satırından** oku. `qrun … | tail` gibi borularla çıkış kodunu KAYBETME; çıktı özetine bakıp "yeşil" deme.
-- Tek iş = tek tam test koşusu: değiştir → `sh scripts/test-fast.sh` (1 kez) → VERDICT → `scripts/precheck.sh` → sürüm artır → yayın. Bump sonrası tekrar test yok. Yayın öncesi tam kanıt gerekirse `zig build test`.
+- Tek iş = tek tam test koşusu: değiştir → `sh scripts/test-fast.sh` (1 kez) → VERDICT → `scripts/precheck.sh` → sürüm artır → yayın. Bump sonrası tekrar test yok. Yayın öncesi tam kanıt gerekirse `zig build test` + `sh scripts/nox_test.sh` (hızlı kip olmadan).
 - Kırmızı testi/başarısız adımı süzgeçle gizleme; hata çıktısını eksiksiz oku, kök nedeni bul. Testi azaltma, atlama, baseline'ı gevşetme (açık gerekçe ve kullanıcı onayı olmadan).
-- Codegen değişikliği: golden test + İKİ backend (LLVM, QBE). Zig formatter/parser değişikliği: Nox karşılığı + `frontend_diff.py` paritesi aynı turda.
+- Nox-öncelikli: derleyici/araç değişikliği yalnız `selfhost/`te yapılır (Zig derleyicisi ve parite testi yok; çalışma zamanı Zig'de kalır, `AGENTS.md` §0). Codegen değişikliği: golden test + İKİ backend (LLVM, QBE) + gerekiyorsa IR anlık görüntüsü (`--suite ir --update`, farkı gözden geçir). Derleyicinin kendi kaynağında yeni dil özelliği kullanmak tohum kuralına tabidir.
 - Bellek/sızıntı, hata yönetimi, spesifikasyon güncellemesi: `AGENTS.md` §13–14.
 
 ## 4. Etkin zorlama mekanizmaları (bu dosya ne yapar / yapmaz)

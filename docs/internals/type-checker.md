@@ -1,6 +1,6 @@
 # The type checker
 
-`compiler/typecheck/checker.zig` enforces mandatory static typing and produces the information code generation needs. It is the largest single component; this page describes its structure and the techniques
+`selfhost/typecheck.nox` (from `selfhost/typecheck.nox.in`, with `selfhost/types.nox`) enforces mandatory static typing and produces the information code generation needs. It is the largest single component; this page describes its structure and the techniques
 that keep the rest of the compiler simple.
 
 ## What it checks

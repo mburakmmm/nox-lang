@@ -1,6 +1,6 @@
 # Code generation
 
-`compiler/codegen_qbe/` turns the checked, rewritten AST into IR. Despite its name it hosts **both** back ends.
+`selfhost/codegen.nox` (generated from `selfhost/codegen.nox.in`) turns the checked, rewritten AST into IR. It hosts **both** back ends.
 
 ## The emission seam
 
@@ -45,4 +45,4 @@ analysis (`exceptions.zig`) decides which functions need the check.
 ## Snapshots
 
 `tests/golden/ir_snapshots/` stores the generated IR of every fixture. Any intended IR change is reviewed as a snapshot diff: rewrite them with `sh scripts/nox_test.sh --suite ir --update` and review
-`git diff`. The snapshots record the released (Nox) code generator; `NOX_CG_PARITY=1` output (Zig-identical) is compared live by `scripts/cg_regress.sh`. Changing the prelude renumbers class ids and so touches every snapshot.
+`git diff`. The snapshots record the code generator's output. Changing the prelude renumbers class ids and so touches every snapshot.

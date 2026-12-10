@@ -1,9 +1,9 @@
-# noxlang.com — çok aşamalı build. Bağlam DEPO KÖKÜ olmalı (docs/, assets/, scripts/, compiler/ gerekir):
+# noxlang.com — çok aşamalı build. Bağlam DEPO KÖKÜ olmalı (docs/, assets/, scripts/, selfhost/ gerekir):
 #   docker build -f services/noxlang-site/Dockerfile -t noxlang-site:latest .
 #
-# 1) tool  : Zig + QBE + noxc, Nyx uygulamasını (main.nox) native derler (noxpkg imajıyla AYNI desen) ve Playground'un
-#            WebAssembly varlıklarını (noxc-frontend.wasm + çalışma zamanı nesneleri) üretir
-# 2) site  : docs/ + site/ + Playground varlıkları -> public/ (scripts/build_site.py; Python yalnızca BU aşamada, çalışma zamanında YOK)
+# 1) tool  : Zig (yalnız çalışma zamanı) + QBE + Nox noxc (yayımlanmış tohumdan iki aşama, `zig build noxc-nox`), Nyx uygulamasını
+#            (main.nox) native derler. v2.4.0: Playground geçici olarak kapalı (Zig tarayıcı ön yüzü kaldırıldı; sayfa "yakında" der).
+# 2) site  : docs/ + site/ -> public/ (scripts/build_site.py; Python yalnızca BU aşamada, çalışma zamanında YOK)
 # 3) run   : debian-slim + libsqlite3 (Nyx bellek-içi SQLite açar) + tek ikili + public/
 
 FROM debian:bookworm-slim AS tool
@@ -25,9 +25,7 @@ COPY . .
 # (Neoverse, SVE2 vb.) derlenen imaj Apple Silicon'da (Mac mini M4) ilk komutta SIGILL (çıkış 132) veriyordu; v2.0.171 imajı bu yüzden sağlıksız çıkıp geri alındı.
 # Çalışma zamanı nesnesi (noxrt.o) ve ondan türeyen site ikilisi de bu tabana göre derlenir. aarch64: baseline, x86-64: x86_64_v2.
 RUN case "$(uname -m)" in aarch64|arm64) cpu=baseline;; *) cpu=x86_64_v2;; esac \
-    && zig build -Doptimize=ReleaseFast -Dcpu="$cpu"
-# Playground: tarayıcıda çalışan derleyicinin ön yüzü ve WASM çalışma zamanı nesneleri (site aşaması bunları public/playground/'a koyar).
-RUN zig build wasm-compiler wasm-rt -Doptimize=ReleaseFast
+    && zig build noxc-nox -Doptimize=ReleaseFast -Dcpu="$cpu"
 WORKDIR /src/services/noxlang-site
 RUN /src/zig-out/bin/noxc fetch && mkdir -p /app && /src/zig-out/bin/noxc build -o /app/noxlang-site main.nox
 
@@ -38,11 +36,8 @@ COPY docs ./docs
 COPY assets ./assets
 COPY scripts/build_site.py ./scripts/build_site.py
 COPY install.sh install.ps1 build.zig.zon ./
-COPY compiler/wasm_compiler.mjs compiler/wasm_host.mjs ./compiler/
 COPY services/noxlang-site/site ./services/noxlang-site/site
-# Playground varlıkları `tool` aşamasında derlenir (zig build wasm-compiler wasm-rt).
-COPY --from=tool /src/zig-out/lib/noxc-frontend.wasm /src/zig-out/lib/noxrt-wasm32-freestanding.o /src/zig-out/lib/noxrt-wasm32-freestanding-sqlite3.o /src/zig-out/lib/compiler-rt-wasm32.a /wasm-lib/
-RUN python3 scripts/build_site.py --out /public --wasm-lib /wasm-lib
+RUN python3 scripts/build_site.py --out /public --wasm-lib /nonexistent
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 ca-certificates \

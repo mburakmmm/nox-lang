@@ -9,17 +9,12 @@ Bu dosya, Nox derleyicisi ve çalışma zamanı üzerinde çalışan tüm kodlam
 - Yeni bir göreve başlamadan önce: §2 (Değişmez İlkeler) ve görevle ilgili implementasyon kılavuzunu (§8-§12) oku.
 - Belirsiz bir tasarım kararıyla karşılaşırsan: önce spesifikasyon dosyasına bak, orada da yoksa §16'daki karar prosedürünü izle. **Tahmin yürütüp devam etme.**
 - Her PR/görev sonunda §14'teki checklist'i uygula.
-- **Çerçeve limitasyonları (bayat / tasarım gereği / yapılmamış) ajan rehberi: `project/limitasyon-ajan-rehberi.md`** (kayıt: `project/limitasyon-kaydi-2026-11.md`). Bir limitasyonu "düzeltmeden" önce oraya bak: tasarım gereği olanlara dokunulmaz, mimari kararlar sorulur.
-- **noxc-nightly / self-hosting (derleyiciyi Nox'ta yeniden yazma) planı + canlı takip: `project/noxc-nightly-selfhost-plani-2026-11.md`; Nox kaynakları `selfhost/` altında, `zig build nightly` → `zig-out/bin/noxc-nightly`.** Normal `noxc` bu dizinden habersizdir; Zig bileşeni her zaman yedekte kalır; yeni dil özellikleri ÖNCE Zig'de, farksal testle sonra Nox'ta. **Değişmez kural (kullanıcı, 2026-11-18): Nox'a geçen her bileşen Zig karşılığının TÜM dil yüzeyini/davranışını/çıktı alanlarını eksiksiz karşılar (kısmi geçiş yok), Nox dili kurallarına uygun, performans bütçesi içinde ve bellek-uyumlu (sızıntı testli) olmadan 'tamam' sayılmaz.**
-- **Selfhost sağlamlaştırma + mühendislik/performans listesi (GPT-6 raporları, 2026-11-23; ÖNCE bu, Aşama 3 öncesi zorunlu): `project/selfhost-sertlestirme-listesi-2026-11-23.md`.** Sıra: Rapor 1 P0 → P1 → P2, sonra Rapor 2 N.1–N.2; N.3/N.4 ölçümlere göre ayrı karar. Bitenler `[x]` + sürümle işaretlenir.
-- **Native runtime readiness (Nox'u runtime'ını Nox'ta yazmaya hazırlama; R0–R3 YAPILDI, R4+ port ayrı onay): `project/native-runtime-readiness-gorev-belgesi-2026-11.md` (görev) + çıktılar `project/native-runtime-{capability-audit,architecture,abi,migration-plan,performance,dependencies}.md`.** Kapı: `python3 scripts/runtime_leaf_audit.py suite` (precheck/CI'da). "Hazır" ilanı ile "runtime Nox'ta yazıldı" ilanı karıştırılmaz; açık kararlar M.4–M.9 migration-plan §6'da.
-- **CI hızlandırma (süre 100 dk → hedef 30–45 dk, kapsam azaltılmadan; fazlar CI.1–CI.8 + açık işler): `project/ci-hizlandirma-plani-2026-11.md`.** `ci.yml` adı/yapısı release `ci-gate` için korunur; Zig/QBE kurulumu `.github/actions/setup-*`, hızlı katman `fast-ci.yml`, golden sharding `zig build test-golden -Dtest-shard-count/-index`.
-- **Güncel yapılacaklar listesi (analizlerden çıkan tüm işler, işaretli takip): `project/yapilacaklar-2026-11.md`.** Bir iş bitince oradaki kutuyu `[x]` yap ve sürümünü yaz.
-- **Kullanıcının 2026-11-17 listesi (K/O/B maddeleri) ayrı takip: `project/v2-3-kullanici-listesi-2026-11-17.md`.** Açık iş seçmeden önce oraya da bak.
-- **2.3 yapılacaklar listesi (2.2.0-rc.1 ile açıldı): `project/v2-3-yapilacaklar-2026-11.md`.** Açık iş seçmeden önce oraya bak; bitenler `[x]` + sürümle işaretlenir.
-- **2.0 öncesi yapılacaklar KALICI listesi: `project/v2-hazirlik-yol-haritasi.md`.** Yeni bir göreve başlamadan önce oraya bak; bir madde bitince ya da yeni eksik bulununca o dosyayı güncelle.
+- **Nox-öncelikli geliştirme (v2.4.0, kullanıcı kararı 2026-12-10):** derleyici, dil sunucusu (`noxlsp`), `bindgen` ve tüm araçlar YALNIZCA Nox'ta yazılır: kaynaklar `selfhost/` (elle yazılan `*.nox` + şablon `*.nox.in` → `scripts/gen_selfhost_*.py` ile üretilen `*.nox`; üretilmiş dosya elle düzenlenmez, bkz. `selfhost/README.md`). Zig derleyicisi depodan kaldırıldı (yedeği depo dışında); yeni dil özelliği DOĞRUDAN `selfhost/`te yapılır, Zig karşılığı/parite testi YOKTUR — davranışın tanımı test paketleridir (golden, IR anlık görüntüleri, typecheck, CLI). **Çalışma zamanı (`runtime/`, `shared/`) KALICI OLARAK Zig'dir**; Nox'a taşınması hedef değildir. Derleme: `zig build noxc-nox` (tohum `noxc` → stage1 → `zig-out/bin/noxc-nox` = `noxc`; `scripts/seed.lock`, yerel tohum `NOX_SEED_NOXC=<yol>`), sabit nokta `scripts/bootstrap.py` (bkz. `docs/internals/bootstrap.md`). **Tohum kuralı:** `selfhost/` ve stdlib, `scripts/seed.lock`taki yayımlanmış sürümle derlenebilmelidir; yeni bir dil özelliğini derleyicinin KENDİSİNDE kullanmak için önce özellik yayımlanır, tohum ilerletilir (`scripts/update_seed.py`), sonra kullanılır.
+- **Açık iş / sıradaki faz:** `project/v3-yol-haritasi-2026-12.md` (3.0'a kadar fazlar, sürümleme kuralı: faz içi basamak = patch, faz sonu = minör).
+- **Limitasyon düzeltmeden önce** `project/limitasyon-ajan-rehberi.md` (kayıt: `project/limitasyon-kaydi-2026-11.md`): tasarım gereği olanlara dokunulmaz, mimari kararlar sorulur.
+- **CI:** `ci.yml` adı/yapısı release `ci-gate` için korunur. CI'daki Nox derleyicisi ve test paketleri ReleaseFast çalışma zamanıyla koşar; `DebugAllocator` sızıntı/çift serbest/kullanım-sonrası denetimi yalnız `runtime.yml`deki Debug Zig birim testlerindedir (v2.4.0).
 
-- **Kod grafı (graphify) — KURAL:** kod analizinde önce `graphify-out/GRAPH_REPORT.md` ve `graphify query "<soru>" --budget 1500` / `graphify path "A" "B" [--undirected]` / `graphify explain "X"` (dosya:satır döner); düz `grep` yalnızca graf yetmezse. **Kodu değiştirdikten sonra, grafı sorgulamadan önce ve her commit'ten önce grafı yenile:** `sh scripts/graphify_refresh.sh --wait` (~15 sn; `scripts/precheck.sh` bunu zaten başlatır). Graf `graphify-out/` altındadır, git'te değildir; yoksa aynı komut üretir. Nox↔Zig bağı: `binds_ffi` kenarları (`extern def` ↔ `export fn`, selfhost Zig köprüsü ↔ `def nox_*`). `selfhost/{lexer,parser,formatter,ast_schema}.nox` üretilmiştir ama grafa dahildir (düzenleme `.nox.in` + `scripts/gen_selfhost_*.py`'de). graphify'ın kendi `update`/hook'unu KULLANMA (Nox ek çıkarımını siler). Ayrıntı: `project/graphify-rtk-kurulumu-2026-11.md`. **Uzun/gürültülü komutlar (rtk'nin tanımadığı `zig build`, `scripts/test-fast.sh`, python betikleri) için KURAL: `sh scripts/qrun.sh <ad> <komut...>`** — tam çıktı log dosyasına gider, ekrana yalnızca sinyal satırları + son 6 satır + çıkış kodu basılır (çıkış kodu korunur); ayrıntı için komutu yeniden çalıştırma, log'dan `tail`/`grep` ile oku. Bekleme için `sleep` değil Monitor/`run_in_background`.
+- **Kod grafı (graphify) — KURAL:** kod analizinde önce `graphify query "<soru>" --budget 1500` / `graphify explain "X"` / `graphify path "A" "B"` (dosya:satır döner); düz `grep` yalnızca graf yetmezse. **Kodu değiştirdikten sonra ve her commit'ten önce grafı yenile:** `sh scripts/graphify_refresh.sh --wait` (graphify'ın kendi `update`/hook'unu KULLANMA — Nox ek çıkarımını siler). **Uzun/gürültülü komutlar** (`zig build`, `scripts/test-fast.sh`, python betikleri) **`sh scripts/qrun.sh <ad> <komut...>` ile** çalışır (çıkış kodu korunur; ayrıntı log'dan okunur, komut yeniden çalıştırılmaz). Bekleme için `sleep` değil Monitor/`run_in_background`.
 
 ---
 
@@ -63,7 +58,7 @@ Zig runtime'a statik bağlama (allocator, ARC, döngü çözücü, WASM köprüs
 ```
 
 **Backend notu (v1.143.0, kullanıcı kararı):** yukarıdaki "QBE IR üretimi" adımı AYNI tiplenmiş
-IR'dan iki backend'e dallanır — `qbe*` sarmalayıcı dikişi (`qbe_emit.zig`/`llvm_emit.zig`) üzerinden
+IR'dan iki backend'e dallanır — `selfhost/codegen.nox.in`deki `qbe*` sarmalayıcı dikişi üzerinden
 QBE (`.ssa` → `qbe` → `cc`) VEYA LLVM (`.ll` → `clang -O2`). **VARSAYILAN LLVM'dir** (hosted, macOS/Linux,
 `clang` varsa); QBE `--backend qbe` ile seçilir ve freestanding/`--emit-asm`/`-g`/Windows/clang-yok
 durumlarında otomatik kullanılır. Masaüstü `--target` çapraz derlemesi de `zig` varsa LLVM'dir
@@ -77,13 +72,10 @@ Detaylı gerekçeler için: `nox-teknik-spesifikasyon.md` (repo kökünde).
 ## 4. Repo Yapısı
 
 ```
-/compiler
-  /lexer
-  /parser
-  /typecheck        # zorunlu statik tip denetimi, generic monomorphization
-  /ownership         # Katman 1/2 analiz geçişi (bkz. §8)
-  /codegen_qbe       # AST/tiplenmiş IR → QBE IR
-/runtime             # Zig
+/selfhost            # DERLEYİCİ (Nox): driver, lexer, parser, loader, typecheck, codegen (sahiplik kararı +
+                     # QBE/LLVM IR), formatter, paketler, noxlsp, bindgen. *.nox.in şablon → scripts/gen_selfhost_*.py
+  /schema            # şablonların okuduğu veri tabloları (token, unicode, ayrılmış simgeler, WASM ABI)
+/runtime             # Zig (KALICI)
   /alloc             # ASAP, ARC, cycle detector (bkz. §8)
   /async_rt          # fiber zamanlayıcı, Task/Channel, nox.thread (M:N)
   /errors            # error-union temsili, exception handle (bkz. §9)
@@ -92,16 +84,17 @@ Detaylı gerekçeler için: `nox-teknik-spesifikasyon.md` (repo kökünde).
   /freestanding       # bare-metal boot zinciri (Faz F.0-F.5) — /x86_64: linker
                        # script + boot.S + kernel.zig + kernel_demo.nox
 /stdlib              # .nox ile yazılan standart kütüphane
+/shared              # derleyici ↔ çalışma zamanı ABI düzeni (abi_layout.zig)
 /tests
-  /unit
+  /suites            # scripts/nox_test.sh paket tanımları
   /golden            # .nox → beklenen QBE IR / çalışma zamanı çıktısı
   /compat            # gerçek C/WASM/NNI eklentileriyle entegrasyon testleri
   /fuzz
 /benchmarks          # Nox/Python/C karşılaştırmalı performans paketi
 /examples            # örnek Nox projeleri
 /editors             # tree-sitter grameri, VS Code eklentisi
-/docs
-  uretim-hazirlik-analizi.md   # üretim-hazırlığı yol haritası (Faz Q-Z)
+/docs                # kullanıcı + iç belgeler (docs/internals: mimari, bootstrap, test)
+/scripts             # nox_test.sh, test-fast.sh, precheck.sh, runtime_artifacts.py, bootstrap.py, gen_selfhost_*.py
 nox-teknik-spesifikasyon.md    # repo kökünde — dilin tam tasarım geçmişi
 AGENTS.md                      # repo kökünde — bu dosya
 ```
@@ -118,35 +111,35 @@ Bir ajan bu yapıdan saparsa, sapma gerekçesini PR açıklamasında belirtmelid
 
 ---
 
-## 6. Zig Kodlama Standartları (Runtime ve Derleyici)
+## 6. Zig Kodlama Standartları (Çalışma Zamanı)
 
 - `zig fmt` her commit öncesi zorunlu.
 - Fonksiyon imzalarında allocator her zaman açık parametre (`allocator: std.mem.Allocator`); global allocator kullanımı yasak.
 - Hata yönetimi Zig idiomlarına uyar: `!T` dönüş tipleri, `try`/`catch`, özel error set'ler modül başına tanımlanır (`const AllocError = error{OutOfMemory};` gibi).
 - Yorumlar İngilizce ya da Türkçe olabilir; kod tabanında tutarlılık için mevcut dosyadaki dili takip et.
 - Her public fonksiyon en az bir unit test ile gelir (Zig'in `test "..." { ... }` bloğu).
-- Bellek güvenliği: `GeneralPurposeAllocator`'ın `.safety = true` modunda testlerin çalıştırılması zorunlu (use-after-free/double-free tespiti).
+- Bellek güvenliği: çalışma zamanı Zig birim testleri (`zig build test`) Debug'da, `DebugAllocator` güvenlik modunda koşar (sızıntı/use-after-free/double-free tespiti) — zorunlu. Nox test paketleri (v2.4.0'dan beri) ReleaseFast çalışma zamanıyla koşar.
 
 ---
 
 ## 7. Derleyici Geliştirme Kuralları
 
-Yeni bir AST düğümü / dil özelliği eklerken sırasıyla:
+Derleyici `selfhost/`te Nox ile yazılır (bkz. §0); bu bölümdeki dosya adları oradadır. Yeni bir AST düğümü / dil özelliği eklerken sırasıyla:
 
-1. Gramer güncellemesi (parser + AST tipi)
+1. Gramer güncellemesi (`parser.nox.in` + `ast_schema.txt`; ardından `scripts/gen_selfhost_*.py`)
 2. Tip denetleyici kuralı (§5'teki zorunlu tipleme ilkesiyle uyumlu)
 3. Sahiplik analizi etkisi değerlendirmesi (§8) — yeni düğüm bir kapsam/yaşam ömrü sınırı oluşturuyor mu?
-4. QBE IR lowering
+4. IR lowering (`codegen.nox.in`, İKİ backend: QBE ve LLVM)
 5. En az bir golden test (`tests/golden`)
 6. Spesifikasyon dosyasında ilgili bölümün güncellenmesi (eğer davranış spesifikasyondan sapıyorsa)
 
-Bu sıra atlanamaz; özellikle **golden test olmadan codegen değişikliği merge edilmez.**
+Bu sıra atlanamaz; özellikle **golden test olmadan codegen değişikliği merge edilmez.** Derleyicinin kendi kaynağında yeni özellik kullanmak tohum kuralına tabidir (§0).
 
 ---
 
 ## 8. Bellek Yönetimi İmplementasyon Kılavuzu (Sahiplik Piramidi)
 
-### Katman 1 — ASAP (`/compiler/ownership`, `/runtime/alloc/asap.zig`)
+### Katman 1 — ASAP (`selfhost/codegen.nox.in` kaçış analizi, `/runtime/alloc/asap.zig`)
 - Statik analiz **muhafazakâr** olmalı: sahiplik/yaşam ömrü kanıtlanamıyorsa Katman 2'ye düş, asla yanlış pozitif "güvenli" kararı verme.
 - Analiz kapsamı: değişken bazlı escape analysis, fonksiyon sınırı geçen değerler, closure yakalamaları, container içine konan değerler.
 - Test gereksinimi: her ASAP kararı için hem "doğru tahsis noktası" hem "doğru serbest bırakma noktası" golden testi.
@@ -181,7 +174,7 @@ Bu sıra atlanamaz; özellikle **golden test olmadan codegen değişikliği merg
 
 ## 9.5 Güven Sınırı (Trust Boundary) — `extern def` / `lowlevel`
 
-**Faz Q.6 (bkz. `project/uretim-hazirlik-analizi.md`, P0 bulgusu #10):** Bu
+**Faz Q.6 (üretim-hazırlık incelemesi, P0 bulgusu #10):** Bu
 bölüm ÖNCEDEN hiçbir yerde açıkça belgelenmemişti — §5/§6/§8/§9 yalnızca
 tip disiplinini ve bellek yönetimi/hata çevirisi MEKANİZMALARINI tartışır,
 ama **`extern def`in KULLANICIYA ne kadar geniş bir yetki verdiğini
@@ -241,7 +234,7 @@ AÇIKÇA UYARMAZ.**
 
 - Gömülü WASM runtime seçimi (wasmtime/wasmer C API veya native Zig yorumlayıcı) `/runtime/wasm_bridge` altında izole edilir; derleyici bu seçimden habersizdir.
 - WASM modül export'ları `wasm_call`/`nox.wasm` (opak `ptr` tutamacı) üzerinden Nox'a sunulur; C FFI (`extern def`/NNI) ayrı ve bağımsızdır.
-- QBE'ye WASM backend eklemeye çalışan hiçbir görev kabul edilmez (bkz. İlke #5). Nox kodunu WASM'a derleme LLVM backend'iyle yapılır (`project/nox-ana-todo.md` Faz 10).
+- QBE'ye WASM backend eklemeye çalışan hiçbir görev kabul edilmez (bkz. İlke #5). Nox kodunu WASM'a derleme LLVM backend'iyle yapılır.
 
 ---
 
@@ -261,9 +254,9 @@ AÇIKÇA UYARMAZ.**
 
 Bir görev şu şartları sağlamadan tamamlanmış sayılmaz:
 
-- [ ] `zig build test` yeşil
+- [ ] `sh scripts/test-fast.sh` yeşil (çalışma zamanı Zig birim testleri + tohumdan derlenen Nox derleyicisiyle Nox test paketleri); yayın öncesi `scripts/precheck.sh`
 - [ ] Yeni/değişen dil davranışı için en az bir golden test (`tests/golden`)
-- [ ] Bellek yönetimiyle ilgili değişikliklerde: leak testi + double-free testi + `GeneralPurposeAllocator` safety modu yeşil
+- [ ] Bellek yönetimiyle ilgili değişikliklerde: leak testi + double-free testi; çalışma zamanı değiştiyse Zig birim testleri `DebugAllocator` modunda yeşil, codegen/ARC değiştiyse ilgili fikstürler yerelde Debug çalışma zamanıyla da koşulur (`zig build noxc-nox` varsayılanı Debug'dır; `NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh --filter <ad>`)
 - [ ] Hata yönetimiyle ilgili değişikliklerde: başarı yolu + hata yolu + (varsa) `finally`/`with` etkileşim testi
 - [ ] Hiçbir Değişmez İlke (§2) ihlal edilmemiş
 - [ ] Spesifikasyon dosyası, davranış değişmişse güncellenmiş

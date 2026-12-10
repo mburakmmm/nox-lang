@@ -1,6 +1,5 @@
 # Aşama 7.5: Zig yalnız çalışma zamanı için. Bu iş akışı YALNIZ Zig girdileri değiştiğinde koşar (yollar
-# scripts/runtime_artifacts.py RUNTIME_INPUTS'un üst kümesi: arşiv Zig derleyicisinin `compiler/`/`tools/` testleri de burada koşar, ama
-# paket anahtarına girmez): Zig birim testleri (runtime, wasm köprüsü, arşiv Zig derleyicisi) ve
+# scripts/runtime_artifacts.py RUNTIME_INPUTS'un üst kümesi; v2.4.0: Zig derleyicisi kaldırıldı): Zig birim testleri (runtime, wasm köprüsü) ve
 # çalışma zamanı paketleri. main'e push'ta (ve elle tetiklemede) paketler `runtime-<abi_hash>` release'ine (ön-sürüm, "latest" değil)
 # yüklenir; ci.yml / fast-ci.yml / stress.yml işleri `.github/actions/setup-nox` ile bunları indirir ve Zig kurmaz.
 # Paket CPU tabanları release.yml ile aynıdır (derleyen koşucunun yerel CPU'suna bağlanmaz).
@@ -12,9 +11,7 @@ on:
     paths:
       - "runtime/**"
       - "shared/**"
-      - "compiler/**"
       - "third_party/**"
-      - "tools/**"
       - "build.zig"
       - "build.zig.zon"
       - "scripts/gen_sysroots.py"
@@ -27,9 +24,7 @@ on:
     paths:
       - "runtime/**"
       - "shared/**"
-      - "compiler/**"
       - "third_party/**"
-      - "tools/**"
       - "build.zig"
       - "build.zig.zon"
       - "scripts/gen_sysroots.py"
@@ -56,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         asset: [macos-arm64, linux-x64, linux-arm64, windows-x64]
-        optimize: [Debug, ReleaseFast]
+        optimize: [ReleaseFast]  # v2.4.0: Debug çalışma zamanı paketi yayımlanmaz (CI'da hiçbir iş kullanmıyor)
         include:
           - asset: macos-arm64
             os: macos-15
@@ -271,19 +266,3 @@ jobs:
             Write-Host "zig build test ilk denemede başarısız; bir kez yeniden deneniyor (Windows dosya-yarışı dalgalanması olabilir)"
             zig build test -Dwin-test-timeout=3600 --summary all
           }
-
-  # Tarayıcı ön yüzü (`noxc-frontend.wasm`: Zig arşiv derleyicisi, stdlib gömülü) çalışma zamanı paketine girmez; Nox `noxc` ile IR paritesi burada.
-  frontend-parity:
-    name: Tarayıcı ön yüzü paritesi (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-zig
-      - uses: ./.github/actions/setup-qbe
-      - name: wasm-ld kur
-        run: sudo apt-get install -y -qq lld binaryen || true
-      - name: zig build noxc-nox wasm-rt wasm-compiler
-        run: zig build noxc-nox wasm-rt wasm-compiler
-      - name: Ön yüz paritesi (compat/wasm frontend_*)
-        run: sh scripts/nox_test.sh --suite compat --filter frontend -j 2

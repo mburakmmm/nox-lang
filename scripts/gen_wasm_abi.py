@@ -2,7 +2,7 @@
 """wasm32 ABI tablosu üretici (Faz 10).
 
 Nox'un derlenmiş kodu HER yerde 64-bit tamsayı kullanır (işaretçiler dahil). wasm32'de runtime'ın `export fn` imzalarındaki işaretçiler `i32`dir; derleyici
-çağrı noktasında argümanları daraltır / sonucu genişletir. Bu betik runtime kaynaklarındaki `export fn` imzalarını tarar ve `compiler/codegen_qbe/wasm_abi_table.zig`
+çağrı noktasında argümanları daraltır / sonucu genişletir. Bu betik runtime kaynaklarındaki `export fn` imzalarını tarar ve `selfhost/schema/wasm_abi_table.zig`
 dosyasını yazar (sürüm kontrolünde tutulur; `--check` ile CI'da güncelliği doğrulanır).
 
 Tür sınıfları: P = işaretçi (i32), U = usize/isize/c_long (i32), L = 64-bit tamsayı, W = 32-bit ve daha küçük tamsayı/bool (i32), D = f64, F = f32.
@@ -11,7 +11,7 @@ import re, sys, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC_DIRS = ["runtime"]
-OUT = ROOT / "compiler/codegen_qbe/wasm_abi_table.zig"
+OUT = ROOT / "selfhost/schema/wasm_abi_table.zig"
 # libc yerine geçen `wasm_libc.zig` (printf/strcmp/_start) ve lib_*.zig kökleri tabloya girmez: libc imzaları `llvm_emit.zig`nin `libc_abi` tablosundadır.
 SKIP_FILES = {"wasm_libc.zig", "wasm_threads_libc.zig", "lib_wasm.zig", "lib_wasm_freestanding.zig", "lib_freestanding.zig", "lib_freestanding_kernel.zig"}
 SKIP_DIRS = {"vendor", "freestanding", "mobile", "wasm_bridge"}

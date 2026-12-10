@@ -11,6 +11,26 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.4.0] - 2026-12-10
+
+Nox-öncelikli geliştirme: derleyici yalnız Nox'ta (spec §3.649).
+
+### Kaldırıldı
+- **Zig derleyicisi** (`compiler/`, ~270 dosya): yayımlanan `noxc`/`noxlsp`/`bindgen` v2.2.216'dan beri Nox'taydı; Zig sürümü yalnız yedek tohum ve parite referansıydı. Kaynak `git archive v2.3.0` ile arşivlendi. Çalışma zamanı (`runtime/`) Zig'de kalır.
+- Zig derleyicisine bağlı testler ve araçlar: `tests/unit/`, Zig CLI/fuzz testleri, `noxc-nightly` ve tüm Zig ↔ Nox parite/mutasyon araçları (`cli_diff`, `frontend_diff`, `check_diff`, `loader_diff`, `lsp_diff`, `bindgen_diff`, `cg_*`, `ck_*`, `selfhost_*` betikleri ve fikstürleri), `bootstrap.py --seed zig`.
+- **Tarayıcı derleyicisi geçici olarak kapalı:** `noxc-frontend.wasm` Zig ön yüzüydü. `nox-web-compiler` paketi yayımlanmaz; noxlang.com/playground "coming soon" der. Nox programlarını WebAssembly'ye derlemek (`--target wasm32-*`) etkilenmez.
+- `project/` altındaki eski plan/görev belgeleri (ABI tabloları, global durum izin listesi ve limitasyon rehberi kaldı).
+
+### Değişti
+- `zig build noxc-nox`: tohum `noxc` (`scripts/seed.lock` ya da `NOX_SEED_NOXC=<yol>`) → stage1 → `zig-out/bin/noxc-nox` (`noxc` ve `noxlsp` olarak da kopyalanır); yeni `scripts/runtime_artifacts.py compiler`. `zig build` artık yalnız çalışma zamanını + stdlib'i kurar.
+- `zig build test` yalnız çalışma zamanı Zig birim testleridir; çalışma zamanı ABI damgası uçtan uca testi `zig build rt-stamp-e2e` (CI'da kurulu derleyiciyle).
+- **CI Debug çalışma zamanı kullanmaz:** Debug çalışma zamanına bağlı derleyici macOS test işini 120 dk sınırına taşıyordu. Test matrisi platform başına tek ReleaseFast işi; Debug çalışma zamanı paketi yayımlanmaz. `DebugAllocator` sızıntı/çift serbest/kullanım-sonrası denetimi `runtime.yml`deki Debug Zig birim testlerinde sürer. `scripts/test-fast.sh` de Nox paketlerini ReleaseFast ile koşar.
+- Şablon tabloları `selfhost/schema/` altına (token, Unicode, ayrılmış simgeler, WASM ABI), JS host dosyaları `runtime/wasm_host/` altına taşındı.
+- `AGENTS.md`/`CLAUDE.md`: Nox-öncelikli kurallar (yeni özellik doğrudan `selfhost/`te, tohum kuralı, çalışma zamanı kalıcı olarak Zig).
+
+### Bilinen
+- `scripts/gen_wasm_abi.py --check` "bayat" der: `v2.3.0`dan önce de vardı (elle hariç tutulan `nox_host_*` girdileri), CI/precheck'te koşmaz; 3.0'da ele alınacak.
+
 ## [2.3.1] - 2026-12-10
 
 ### Düzeltildi

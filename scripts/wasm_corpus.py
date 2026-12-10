@@ -2,11 +2,11 @@
 """WASM fixture korpusunu PARALEL ve motor seçilebilir çalıştırır (Faz 10.8).
 
 Aşama 7.4d'den beri tek korpus koşucusu budur (eski `zig build wasm-corpus-test` kaldırıldı). Bu betik her fixture'ı `noxc build --target <hedef>` ile derler,
-seçilen motorda çalıştırır ve çıktıyı `tests/golden/codegen_cases/<ad>.expected` ile karşılaştırır. Amaç, `compiler/wasm_host.mjs` (Node) dışındaki
+seçilen motorda çalıştırır ve çıktıyı `tests/golden/codegen_cases/<ad>.expected` ile karşılaştırır. Amaç, `runtime/wasm_host/wasm_host.mjs` (Node) dışındaki
 motorlarda da aynı davranışı kanıtlamaktır.
 
 Motorlar:
-  node      compiler/wasm_host.mjs (tüm hedefler)
+  node      runtime/wasm_host/wasm_host.mjs (tüm hedefler)
   wasmtime  yalnızca wasm32-wasi ve wasm32-wasi-asyncify (wasmtime 50 wasi-threads'i kaldırdı; freestanding'in nox_host import'larını sağlamaz)
 
 Kullanım:
@@ -53,7 +53,7 @@ def run_engine(engine, wasm, cwd, timeout):
     if engine == "wasmtime":
         argv = ["wasmtime", "run", "--dir", ".", "--dir", "/tmp", wasm, "--"]
     else:
-        argv = ["node", "--no-warnings", os.path.join(ROOT, "compiler/wasm_host.mjs"), wasm]
+        argv = ["node", "--no-warnings", os.path.join(ROOT, "runtime/wasm_host/wasm_host.mjs"), wasm]
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, input="")
 
 

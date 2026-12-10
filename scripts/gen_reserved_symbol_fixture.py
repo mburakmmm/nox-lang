@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`tests/golden/codegen_cases/reserved_symbol_names.{nox,expected}` üretici (v2.0.86 sembol politikası).
 
-`compiler/codegen_qbe/reserved_symbols.zig`deki HER ayrılmış libc/libm/POSIX adı için bir kullanıcı fonksiyonu tanımlar ve çağırır; birkaç ad ayrıca işlev değeri, `spawn` ve
+`selfhost/schema/reserved_symbols.zig`deki HER ayrılmış libc/libm/POSIX adı için bir kullanıcı fonksiyonu tanımlar ve çağırır; birkaç ad ayrıca işlev değeri, `spawn` ve
 `nox.thread.start` yollarını dener. Nox'un kendi yerleşikleri (`abs`, `round`) ve anahtar sözcükler (`raise`) kullanıcı fonksiyonu olamaz ve atlanır. Liste değişince bu betik yeniden çalıştırılır
 (`reserved_symbols.zig`deki birim testi fixture'ın her adı kapsadığını doğrular).
 """
@@ -10,7 +10,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "compiler/codegen_qbe/reserved_symbols.zig")
+SRC = os.path.join(ROOT, "selfhost/schema/reserved_symbols.zig")
 OUT = os.path.join(ROOT, "tests/golden/codegen_cases/reserved_symbol_names")
 
 NOT_USER_DEFINABLE = {"abs", "round", "raise"}  # Nox yerleşikleri / anahtar sözcükler

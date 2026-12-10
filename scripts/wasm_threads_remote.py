@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mac/Linux'ta derlenmiş İŞ PARÇACIKLI WASM modüllerini UZAK bir Windows makinesinde (Node + `compiler/wasm_host.mjs`) koşturup `.expected` ile karşılaştırır (2.3 madde 5.5, Windows doğrulaması).
+"""Mac/Linux'ta derlenmiş İŞ PARÇACIKLI WASM modüllerini UZAK bir Windows makinesinde (Node + `runtime/wasm_host/wasm_host.mjs`) koşturup `.expected` ile karşılaştırır (2.3 madde 5.5, Windows doğrulaması).
 
 Kullanım: scripts/wasm_threads_remote.py --host noxdev@100.97.244.106 [--key ~/.ssh/nox_win] [--workdir C:/nox-dev/wt] [--targets wasm32-wasi-threads,wasm32-freestanding-threads] [filtre-regex]
 Önkoşul: uzakta Node ve `tar`, yerelde `noxc` (zig-out/bin/noxc) ve scp/ssh anahtarı. Uzak kabuk PowerShell 5.1 varsayılır. Çıkış kodu: fark/zaman aşımı varsa 1.
@@ -37,7 +37,7 @@ for tgt in a.targets.split(","):
             built.append((n, tgt))
         # derlenemeyenler (modül wasm'da yok vb.) atlanır: Mac tarafı korpus testi zaten bunları sınıflar
 print(f"{len(built)} modül derlendi")
-shutil.copy(os.path.join(ROOT, "compiler/wasm_host.mjs"), stage)
+shutil.copy(os.path.join(ROOT, "runtime/wasm_host/wasm_host.mjs"), stage)
 ps = f'''$ErrorActionPreference = "Continue"
 Set-Location "{a.workdir}\\\\run"
 New-Item -ItemType Directory -Force out | Out-Null

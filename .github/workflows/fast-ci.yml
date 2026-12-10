@@ -1,7 +1,7 @@
 name: Fast CI
 
 # Tier 1 (bkz. project/ci-hizlandirma-plani-2026-11.md): her push ve PR'da, TEK Linux koşucusunda, dakikalar içinde geri bildirim.
-# Bu workflow `ci.yml`in YERİNE GEÇMEZ: tam kapsam (3 platform × Debug/ReleaseFast, golden korpus, WASM, FFI, Windows...) `ci.yml`de kalır
+# Bu workflow `ci.yml`in YERİNE GEÇMEZ: tam kapsam (3 platform, ReleaseFast, golden korpus, WASM, FFI, Windows...) `ci.yml`de kalır
 # ve release.yml `ci-gate` YALNIZCA `ci.yml`in sonucuna bakar. Fast CI kırmızıysa hata ~dakikalar içinde görünür; yeşilse tam CI'ın
 # yeşil olacağı ANLAMINA GELMEZ.
 #
@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   fast:
-    name: Hızlı kontrol (Linux x86-64, Debug)
+    name: Hızlı kontrol (Linux x86-64)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -50,8 +50,10 @@ jobs:
 
       # Aşama 7.5: Zig'siz — doğrulanmış çalışma zamanı paketi + Nox noxc (`.github/actions/setup-nox`). Ön-uç testleri Nox paketlerindedir
       # (ast/fmt/typecheck: Nox ayrıştırıcı/biçimlendirici/denetleyici); arşiv Zig ön-ucunun `frontend-test`i runtime.yml'de.
-      - name: Nox araç zinciri (Debug, Zig'siz)
+      - name: Nox araç zinciri (ReleaseFast, Zig'siz)
         uses: ./.github/actions/setup-nox
+        with:
+          optimize: ReleaseFast
       - name: Ön-uç paketleri (ast, fmt, typecheck)
         run: sh scripts/nox_test.sh --suite ast,fmt,typecheck -j 4
       # Aşama 7.4b (v2.2.219): IR anlık görüntüleri Nox koşucusunda (`tests/suites/ir.suite`, yayımlanan Nox kod üreteci; `--emit-asm`, bağlama yok).
