@@ -1,0 +1,166 @@
+# v2.6.0 (3.0 yol haritası faz B): yükleyici içe aktarılan modülü yeniden kurarken ayrıştırıcı alanlarını korur (B2) ve yeniden dışa aktarımı çözer (B3).
+=== B2: aynı modülde jenerik sınıf + somut jenerik taban (base_args korunur)
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file gb.nox
+<<<
+class Stack[T]:
+    items: list[T]
+
+    def __init__(self) -> None:
+        self.items = []
+
+    def push(self, v: T) -> None:
+        self.items.append(v)
+
+    def size(self) -> int:
+        return len(self.items)
+
+
+class IntStack(Stack[int]):
+    total: int
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.total = 0
+
+    def push(self, v: int) -> None:
+        super().push(v)
+        self.total = self.total + v
+>>>
+file main.nox
+<<<
+from gb import IntStack, Stack
+s: IntStack = IntStack()
+s.push(3)
+s.push(4)
+print(s.size(), s.total)
+b: Stack[int] = s
+print(b.size())
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+2 7
+2
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+2 7
+2
+>>>
+
+=== B2: içe aktarılan modülde global bildirimi ve assert
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+COUNT: int = 0
+
+def bump():
+    global COUNT
+    COUNT = COUNT + 1
+
+def chk(v: int) -> int:
+    assert v > 0, "pozitif olmalı"
+    return v
+>>>
+file main.nox
+<<<
+import m
+m.bump()
+m.bump()
+print(m.COUNT)
+try:
+    m.chk(-1)
+except AssertionError as e:
+    print("assert:", e)
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+2
+assert: pozitif olmalı
+>>>
+
+=== B3: facade.helper() / facade.SABIT yeniden dışa aktarımı (takma adla da)
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+LIMIT: int = 42
+
+def helper() -> int:
+    return 7
+
+def other() -> int:
+    return 9
+>>>
+file facade.nox
+<<<
+from m import helper, LIMIT
+from m import other as diger
+
+def own() -> int:
+    return helper() + 1
+>>>
+file main.nox
+<<<
+import facade
+import facade as f
+print(facade.helper())
+print(facade.LIMIT)
+print(f.diger())
+print(facade.own())
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+7
+42
+9
+8
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+7
+42
+9
+8
+>>>
+
+=== B3: dışa aktarılmayan ad hâlâ hata
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+def helper() -> int:
+    return 7
+>>>
+file facade.nox
+<<<
+from m import helper
+>>>
+file main.nox
+<<<
+import facade
+print(facade.nope())
+>>>
+run noxc run main.nox
+exit 1
+stderr-has type error

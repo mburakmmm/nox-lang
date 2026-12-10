@@ -1,8 +1,9 @@
 # noxc-nox (selfhost Aşama 5.1a): `compiler/module_loader.zig`nin Nox karşılığı. Köprüsüz hat (K2): her içe aktarılan dosya Nox parser'ıyla ayrı bir `Ast`e
 # ayrıştırılır, Zig'deki `rename*` işlevlerinin alan alan karşılığıyla kullanıcı `Ast`ine (`d`) kopyalanarak yeniden adlandırılır. Zig'in yeni yapı kurarken
-# KOPYALAMADIĞI alanlar (ör. `FuncDef.line/ret_omitted/link_name/globals/allow_await`, `Call`/`Binary` bayrakları, `ListComp.is_genexpr`) burada da
-# varsayılan değere düşer: çıktı `noxc ast --full --resolved` ile bayt-birebirdir (`scripts/loader_diff.py`). Yeniden adlandırılan deyimin span'i sıfırdır;
-# olduğu gibi dönen deyimler (extern/import/from-import/pass/break/continue, core.nox) span'lerini korur; ifade span tablosu yalnız kullanıcı modülündedir.
+# KOPYALAMADIĞI alanlar varsayılana düşüyordu (IR bayt-uyumu için); v2.6.0 (3.0 yol haritası faz B) bu kısıt kalktı: ayrıştırıcının koyduğu tüm
+# alanlar (bayraklar, `FuncDef.line/ret_omitted/link_name/globals/allow_await`, `ClassDef.base_args/mixins`, deyim span'i) taşınır. Yalnız sonraki
+# geçişlerin doldurduğu alanlar (`eval_order`, `result_type`, `hoist`, `uid`, `*_origin`, `resolved_class_name`) varsayılanla kurulur — yükleme anında
+# kaynakta da varsayılandırlar. `VarDecl.unpack_origin`i yalnız tek-dosya biçimlendirici okur. İfade span tablosu yalnız kullanıcı modülündedir.
 {{FROM_AST}}
 import nox.fs
 import nox.strings
@@ -157,12 +158,12 @@ def rn_exprs(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
     return sl_put(d, xs)
 
 
-# Zig `renameExpr(.call)`: yalnız `callee` ve `args` taşınır; diğer `Call` alanları varsayılana düşer.
+# Zig `renameExpr(.call)`: `callee`/`args` yeniden adlandırılır, ayrıştırıcı bayrakları taşınır (`eval_order` denetleyicinindir).
 def rn_call(d: Ast, s: Ast, c: int, m: dict[str, str]) -> int:
     callee: int = rn_expr(d, s, s.n[c + {{O:Call.callee}}], m)
     an: int = s.n[c + {{O:Call.args}} + 1]
     ast_: int = rn_exprs(d, s, s.n[c + {{O:Call.args}}], an, m)
-    return mk_Call(d, callee, ast_, an, 0, 0, {{NONE}}, 0, 0, 0)
+    return mk_Call(d, callee, ast_, an, s.n[c + {{O:Call.fstring}}], s.n[c + {{O:Call.set_lit}}], {{NONE}}, 0, s.n[c + {{O:Call.raise_from}}], s.n[c + {{O:Call.spread_lit}}])
 
 
 # Comprehension yan tümceleri: `for` değişkeni haritadaysa sonraki yan tümceler ve öğe için haritadan çıkarılır (Zig `renameCompClause`).
@@ -216,7 +217,7 @@ def rn_expr(d: Ast, s: Ast, e: int, m: dict[str, str]) -> int:
         b: int = s.n[e + 1]
         bl: int = rn_expr(d, s, s.n[b + {{O:Binary.left}}], m)
         br: int = rn_expr(d, s, s.n[b + {{O:Binary.right}}], m)
-        return mk_Expr_binary(d, mk_Binary(d, s.n[b + {{O:Binary.op}}], bl, br, 0, 0, 0, 0))
+        return mk_Expr_binary(d, mk_Binary(d, s.n[b + {{O:Binary.op}}], bl, br, s.n[b + {{O:Binary.is_form}}], s.n[b + {{O:Binary.fstring}}], s.n[b + {{O:Binary.opt_eq}}], s.n[b + {{O:Binary.spread}}]))
     if tag == {{T:Expr.kwarg}}:
         k: int = s.n[e + 1]
         kr: int = snew(d, fstr(s, k, {{O:Kwarg.name}}))
@@ -238,7 +239,7 @@ def rn_expr(d: Ast, s: Ast, e: int, m: dict[str, str]) -> int:
         lc: int = s.n[e + 1]
         co: CompOut = rn_clauses(d, s, s.n[lc + {{O:ListComp.clauses}}], s.n[lc + {{O:ListComp.clauses}} + 1], m)
         el: int = rn_expr(d, s, s.n[lc + {{O:ListComp.elem}}], co.cur)
-        return mk_Expr_list_comp(d, mk_ListComp(d, el, co.st, co.n, -1, 0))
+        return mk_Expr_list_comp(d, mk_ListComp(d, el, co.st, co.n, -1, s.n[lc + {{O:ListComp.is_genexpr}}]))
     if tag == {{T:Expr.dict_comp}}:
         dc: int = s.n[e + 1]
         co2: CompOut = rn_clauses(d, s, s.n[dc + {{O:DictComp.clauses}}], s.n[dc + {{O:DictComp.clauses}} + 1], m)
@@ -431,7 +432,20 @@ def rn_funcdef(d: Ast, s: Ast, fd: int, m: dict[str, str], mode: int) -> int:
     dn: int = s.n[fd + {{O:FuncDef.decorators}} + 1]
     nls: int = cp_strs_field(d, s, fd, {{O:FuncDef.nonlocals}})
     nln: int = s.n[fd + {{O:FuncDef.nonlocals}} + 1]
-    return mk_FuncDef(d, pkx(nr), pky(nr), tps, tpn, psl, pn, ret, 0, body, bn, s.n[fd + {{O:FuncDef.is_async}}], decos, dn, {{NONE}}, 0, nls, nln, 0, 0, 0, 0)
+    lnx: int = {{NONE}}
+    lny: int = 0
+    if has_opt(s, fd, {{O:FuncDef.link_name}}):
+        lnr: int = snew(d, fstr(s, fd, {{O:FuncDef.link_name}}))
+        lnx = pkx(lnr)
+        lny = pky(lnr)
+    # `global X`: modül değişkeni `X` yeniden adlandırıldıysa (`m_X`) bildirim de aynı adı göstermeli (gövdedeki kullanımlar `m` ile çevrilir).
+    gls: list[str] = []
+    for gname in strs_at(s, fd, {{O:FuncDef.globals}}):
+        if gname in m:
+            gls.append(m[gname])
+        else:
+            gls.append(gname)
+    return mk_FuncDef(d, pkx(nr), pky(nr), tps, tpn, psl, pn, ret, s.n[fd + {{O:FuncDef.ret_omitted}}], body, bn, s.n[fd + {{O:FuncDef.is_async}}], decos, dn, lnx, lny, nls, nln, strs_put(d, gls), len(gls), s.n[fd + {{O:FuncDef.allow_await}}], s.n[fd + {{O:FuncDef.line}}])
 
 
 def rn_fields(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
@@ -439,7 +453,7 @@ def rn_fields(d: Ast, s: Ast, st: int, n: int, m: dict[str, str]) -> int:
     for i in range(n):
         f: int = s.l[st + i]
         fr: int = snew(d, fstr(s, f, {{O:FieldDecl.name}}))
-        xs.append(mk_FieldDecl(d, pkx(fr), pky(fr), rn_te(d, s, s.n[f + {{O:FieldDecl.type_expr}}], m), 0))
+        xs.append(mk_FieldDecl(d, pkx(fr), pky(fr), rn_te(d, s, s.n[f + {{O:FieldDecl.type_expr}}], m), s.n[f + {{O:FieldDecl.line}}]))
     return sl_put(d, xs)
 
 
@@ -466,6 +480,15 @@ def rn_class(d: Ast, s: Ast, cd: int, m: dict[str, str]) -> int:
     for eb in strs_at(s, cd, {{O:ClassDef.extra_bases}}):
         ebs.append(rn_dotted(eb, m))
     ebsl: int = strs_put(d, ebs)
+    # Jenerik taban argümanları (`class Sub(Base[int])`) ve karışım tabanları: taban adlarıyla aynı yeniden adlandırma.
+    bast: int = s.n[cd + {{O:ClassDef.base_args}}]
+    ban: int = s.n[cd + {{O:ClassDef.base_args}} + 1]
+    bas: list[int] = []
+    for i in range(ban):
+        bas.append(rn_te(d, s, s.l[bast + i], m))
+    mxs: list[str] = []
+    for mx in strs_at(s, cd, {{O:ClassDef.mixins}}):
+        mxs.append(rn_dotted(mx, m))
     cst: int = s.n[cd + {{O:ClassDef.consts}}]
     cn: int = s.n[cd + {{O:ClassDef.consts}} + 1]
     cs: list[int] = []
@@ -504,7 +527,7 @@ def rn_class(d: Ast, s: Ast, cd: int, m: dict[str, str]) -> int:
         efl: int = rn_fields(d, s, s.n[ev + {{O:EnumVariant.fields}}], s.n[ev + {{O:EnumVariant.fields}} + 1], m)
         evs.append(mk_EnumVariant(d, pkx(er), pky(er), s.n[ev + {{O:EnumVariant.tag}}], efl, s.n[ev + {{O:EnumVariant.fields}} + 1], s.n[ev + {{O:EnumVariant.has_parens}}], s.n[ev + {{O:EnumVariant.line}}]))
     evsl: int = sl_put(d, evs)
-    return mk_ClassDef(d, pkx(nr), pky(nr), csl, cn, docx, docy, bx, by, ebsl, len(ebs), 0, 0, 0, 0, tps, tpn, msl, mn, fsl, fn_, decos, dn, evsl, en)
+    return mk_ClassDef(d, pkx(nr), pky(nr), csl, cn, docx, docy, bx, by, ebsl, len(ebs), sl_put(d, bas), ban, strs_put(d, mxs), len(mxs), tps, tpn, msl, mn, fsl, fn_, decos, dn, evsl, en)
 
 
 def opt_slice_stmts(d: Ast, s: Ast, id: int, off: int, m: dict[str, str]) -> int:
@@ -533,7 +556,7 @@ def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
             vr: int = snew(d, "__nox_cls_" + cls + "_" + can)
             c1: int = snew(d, cls)
             c2: int = snew(d, can)
-            nk = mk_StmtKind_var_decl(d, mk_VarDecl(d, pkx(vr), pky(vr), vte, vv, mk_ClassAttrRef(d, pkx(c1), pky(c1), pkx(c2), pky(c2)), 0, -1, 0))
+            nk = mk_StmtKind_var_decl(d, mk_VarDecl(d, pkx(vr), pky(vr), vte, vv, mk_ClassAttrRef(d, pkx(c1), pky(c1), pkx(c2), pky(c2)), s.n[p + {{O:VarDecl.is_match_temp}}], -1, s.n[p + {{O:VarDecl.infer_assign}}]))
         else:
             vn: str = fstr(s, p, {{O:VarDecl.name}})
             if vn in m:
@@ -570,7 +593,7 @@ def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
         if has_opt(s, p, {{O:IfStmt.else_body}}):
             ex = opt_slice_stmts(d, s, p, {{O:IfStmt.else_body}}, m)
             ey = s.n[p + {{O:IfStmt.else_body}} + 1]
-        nk = mk_StmtKind_if_stmt(d, mk_IfStmt(d, ic, ith, s.n[p + {{O:IfStmt.then_body}} + 1], elsl, en, ex, ey, 0, -1, 0))
+        nk = mk_StmtKind_if_stmt(d, mk_IfStmt(d, ic, ith, s.n[p + {{O:IfStmt.then_body}} + 1], elsl, en, ex, ey, s.n[p + {{O:IfStmt.is_assert}}], -1, s.n[p + {{O:IfStmt.is_else_tail}}]))
     elif tag == {{T:StmtKind.while_stmt}}:
         wc: int = rn_expr(d, s, s.n[p + {{O:WhileStmt.cond}}], m)
         wb: int = opt_slice_stmts(d, s, p, {{O:WhileStmt.body}}, m)
@@ -621,7 +644,7 @@ def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
                 bnx = pkx(bnr)
                 bny = pky(bnr)
             xb: int = opt_slice_stmts(d, s, xc, {{O:ExceptClause.body}}, m)
-            xs.append(mk_ExceptClause(d, cnx, cny, bnx, bny, xb, s.n[xc + {{O:ExceptClause.body}} + 1], 0, 0))
+            xs.append(mk_ExceptClause(d, cnx, cny, bnx, bny, xb, s.n[xc + {{O:ExceptClause.body}} + 1], s.n[xc + {{O:ExceptClause.synth_bind}}], s.n[xc + {{O:ExceptClause.synth_class}}]))
         xsl: int = sl_put(d, xs)
         tb: int = opt_slice_stmts(d, s, p, {{O:TryStmt.try_body}}, m)
         fx: int = {{NONE}}
@@ -647,7 +670,10 @@ def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
         nk = mk_StmtKind_defer_stmt(d, mk_DeferStmt(d, rn_call(d, s, s.n[p + {{O:DeferStmt.call}}], m)))
     else:
         return cp_Stmt(d, s, stmt)
-    return mk_Stmt(d, nk, line, span0(d))
+    sp: int = s.n[stmt + {{O:Stmt.span}}]
+    if sp < 0:
+        return mk_Stmt(d, nk, line, span0(d))
+    return mk_Stmt(d, nk, line, cp_Span(d, s, sp))
 
 
 # --- yükleyici durumu (Zig `resolveImportsImpl` + `loadImportsRecursive` parametreleri) ---
@@ -1065,7 +1091,41 @@ def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, 
                     rp: int = d.n[d.n[renamed + {{O:Stmt.kind}}] + 1]
                     L.vars_reg[joined + "\x00" + ovn] = d.n[rp + {{O:VarDecl.type_expr}}]
             L.out.append(renamed)
+        emit_reexports(L, sm, pm.body_start, pm.body_len, segs, rename_map)
         emit_var_aliases(L, s, stmt, joined)
+
+
+# v2.6.0 (3.0 yol haritası B3): yeniden dışa aktarım. `facade`nin `from m import helper [as h]` deyimi için birleşik gövdeye sentetik
+# `from m import helper as facade_h` eklenir: birleşik AST `from` deyiminin hangi modüle ait olduğunu tutmadığından kaynak modül bu takma adla
+# taşınır. Denetleyici `facade.h(...)` / `facade.h` için mangled `facade_h` bir tanım değilse bu eşlemeye bakar (`reexport_target`). Yalnız hedefi
+# gerçekten tanımlanmış (yüklenmiş) adlar; modülün kendi tanımı aynı adı gölgeler.
+def emit_reexports(L: Ld, sm: Ast, body_start: int, body_len: int, segs: list[str], rename_map: dict[str, str]) -> None:
+    d: Ast = L.d
+    for bj in range(body_len):
+        st: int = sm.l[body_start + bj]
+        if stmt_tag(sm, st) != {{T:StmtKind.from_import_stmt}}:
+            continue
+        fi: int = sm.n[sm.n[st + {{O:Stmt.kind}}] + 1]
+        fsegs: list[str] = strs_at(sm, fi, {{O:FromImportStmt.segments}})
+        fnst: int = sm.n[fi + {{O:FromImportStmt.names}}]
+        names: list[int] = []
+        for q in range(sm.n[fi + {{O:FromImportStmt.names}} + 1]):
+            nm: int = sm.l[fnst + q]
+            nmn: str = fstr(sm, nm, {{O:FromImportName.name}})
+            local: str = nmn
+            if has_opt(sm, nm, {{O:FromImportName.alias}}):
+                local = fstr(sm, nm, {{O:FromImportName.alias}})
+            if local in rename_map and rename_map[local] == mangle_with(segs, local):
+                continue
+            if not (("\x02def\x00" + mangle_with(fsegs, nmn)) in L.loaded):
+                continue
+            nr: int = snew(d, nmn)
+            ar: int = snew(d, mangle_with(segs, local))
+            names.append(mk_FromImportName(d, pkx(nr), pky(nr), pkx(ar), pky(ar)))
+        if len(names) == 0:
+            continue
+        fis: int = mk_FromImportStmt(d, strs_put(d, fsegs), len(fsegs), sl_put(d, names), len(names))
+        L.out.append(mk_Stmt(d, mk_StmtKind_from_import_stmt(d, fis), sm.n[st + {{O:Stmt.line}}], cp_Span(d, sm, sm.n[st + {{O:Stmt.span}}])))
 
 
 # Zig `resolveImportsImpl`: core.nox (yeniden adlandırılmadan) + içe aktarılan modüller + kullanıcı gövdesi. `has_roots` = `alias_roots != null`.

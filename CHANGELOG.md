@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.6.0] - 2026-12-10
+
+Faz B (3.0 yol haritası) — yükleyicinin sessiz varsayılanları.
+
+### Eklendi
+- Dil (B3): yeniden dışa aktarım — `facade.nox` içindeki `from m import helper` / `from m import other as diger` adları `import facade; facade.helper()`, `facade.LIMIT`, `facade.diger()` olarak kullanılabilir (iki backend).
+
+### Düzeltildi
+- Yükleyici (B2): içe aktarılan modül yeniden kurulurken ayrıştırıcının koyduğu alanlar artık korunuyor (eskiden Zig yükleyicisiyle IR bayt-uyumu için varsayılana düşüyordu): `ClassDef.base_args/mixins`, `FuncDef.ret_omitted/link_name/globals/allow_await/line`, `FieldDecl.line`, `Binary`/`Call`/`ListComp`/`IfStmt`/`ExceptClause`/`VarDecl` bayrakları ve deyim span'i. Görünür hata: aynı içe aktarılan modülde jenerik sınıf ve ondan türeyen `class Sub(Base[int])` "unknown base class" veriyordu. İçe aktarılan işlevdeki `global X` bildirimi de modül değişkeninin yeni adını gösterir.
+- Tip denetleyicisi: tuple-açma yeniden yazımında `VarDecl` alanları kaymış kuruluyordu (`class_attr` ← `infer_assign`, `is_match_temp` ← `class_attr`).
+- Test: `tests/cli/cases/loader_fidelity.clitest`.
+
 ## [2.5.1] - 2026-12-10
 
 ### Düzeltildi

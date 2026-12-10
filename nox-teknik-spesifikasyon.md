@@ -30907,6 +30907,14 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.651 v2.6.0 — Faz B: yükleyici alan sadakati ve yeniden dışa aktarım (2026-12-10)
+
+- **Yükleyici:** içe aktarılan modülün AST'si birleşik gövdeye yeniden adlandırılarak kopyalanırken ayrıştırıcının koyduğu bütün alanlar taşınır
+  (Zig yükleyicisinin IR bayt-uyumu için düşürdüğü alanlar dahil). Yalnız sonraki geçişlerin doldurduğu alanlar varsayılanla kurulur.
+- **Yeniden dışa aktarım:** `facade` modülündeki `from m import h [as k]` adı `facade.k` olarak (çağrı ve değişken okuması) kullanılabilir. Uygulama:
+  yükleyici birleşik gövdeye `from m import h as facade_k` ekler; denetleyici `facade.k` için mangled `facade_k` bir tanım değilse bu takma ada bakar.
+  Modülün kendi tanımı aynı adı gölgeler; içe aktarılmayan ad tip hatasıdır.
+
 ### 3.650 v2.5.0 — Faz A: modül-nitelikli değişken okuması, `--help` yan etkisizliği, sqlite NUL (2026-12-10)
 
 - **`import m; m.SABIT`:** içe aktarılan modülün üst düzey değişkeni/sabiti nitelikli okunabilir (`import m as mm; mm.SABIT` de). Tip denetleyicisi

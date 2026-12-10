@@ -51,9 +51,9 @@ gelen gereksinimler (çerçeveler → performans), sonra büyük çalışma zama
 
 Zig yükleyicisi içe aktarılan modüllerin AST'sini yeniden kurarken bazı alanları sessizce varsayılana düşürüyordu (ör. yeniden adlandırılan
 deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşıdı (`selfhost/loader.nox.in` başlık notu). Zig artık yok:
-- [ ] B1 Düşürülen alanların envanteri (`loader.nox.in` yeniden kurma yolları; hangi alan, hangi tanıya/IR'a etkisi).
-- [ ] B2 Alanları koru (span, konum, öznitelikler); etkilenen tanıların doğru satırı göstermesi için golden + IR anlık görüntüsü güncellemesi.
-- [ ] B3 (A2'den) Birleşik AST'de `from` içe aktarımının kaynak modülü korunur; `facade.helper()` / `facade.SABIT` yeniden dışa aktarımı çözülür.
+- [x] B1 Envanter — **v2.6.0**: 18 yeniden kurma noktasında ~45 alan. Ayrıştırıcının koyduğu ve düşenler: `Binary`/`Call` bayrakları, `ListComp.is_genexpr`, `FuncDef.ret_omitted/link_name/globals/allow_await/line`, `FieldDecl.line`, `ClassDef.base_args/mixins`, `IfStmt.is_assert/is_else_tail`, `ExceptClause.synth_*`, `VarDecl.is_match_temp/infer_assign`, deyim span'i. Sonraki geçişlerin doldurdukları (`eval_order`, `result_type`, `hoist`, `uid`, `*_origin`, `resolved_class_name`) yükleme anında zaten varsayılan.
+- [x] B2 Alanları koru — **v2.6.0**. Gerçek hata: aynı içe aktarılan modülde jenerik sınıf + `class Sub(Base[int])` "unknown base class" veriyordu (`base_args` düşüyordu). `global X` bildirimi de yeniden adlandırılır. Ayrıca `typecheck.nox.in`te tuple-açma yeniden yazımında `mk_VarDecl` argüman sırası kaymıştı (`class_attr`←`infer_assign`, `is_match_temp`←`class_attr`); düzeltildi. Test: `tests/cli/cases/loader_fidelity.clitest`.
+- [x] B3 (A2'den) `facade.helper()` / `facade.SABIT` / takma adlı yeniden dışa aktarım — **v2.6.0**: yükleyici sentetik `from m import h as facade_h` üretir (`emit_reexports`), denetleyici `reexport_target` ile çözer.
 
 ## Faz C — Derleyici `build.nox` ile
 
