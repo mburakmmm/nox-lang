@@ -30907,6 +30907,17 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.650 v2.5.0 — Faz A: modül-nitelikli değişken okuması, `--help` yan etkisizliği, sqlite NUL (2026-12-10)
+
+- **`import m; m.SABIT`:** içe aktarılan modülün üst düzey değişkeni/sabiti nitelikli okunabilir (`import m as mm; mm.SABIT` de). Tip denetleyicisi
+  `m.SABIT` ifadesini, yükleyicinin birleştirdiği `m_SABIT` tanımlayıcısına yerinde yeniden yazar (`qualified_module_var`); codegen yeniden yazımı izler,
+  iki backend'de aynı. Yol bir yerel/global değişkenle başlıyorsa (gölgeleme) ya da `m_SABIT` modül değişkeni değilse normal öznitelik denetimi sürer
+  (olmayan üye tip hatasıdır). Nitelikli **atama** (`m.SABIT = …`) ve yeniden dışa aktarım (`facade.helper()`, `facade.SABIT`) bu sürümde yoktur
+  (yeniden dışa aktarım: yol haritası B3).
+- **CLI:** `--help`/`-h` (ad almayan komutlarda `help`) alt komutun argümanlarında nerede olursa olsun yalnız o komutun kullanımını basar ve 0 ile
+  çıkar; hiçbir yan etki (yayın, yükseltme, proje oluşturma, çıkış) yapılmaz. `run`da kaynak dosyadan sonrası ve `--` sonrası programın argv'sidir.
+- **`nox.sqlite`:** `bind_str` değeri str'in bayt uzunluğuyla bağlar (gömülü NUL kesmez).
+
 ### 3.649 v2.4.0 — Nox-öncelikli geliştirme: Zig derleyicisi kaldırıldı; CI Debug çalışma zamanı kullanmaz (2026-12-10)
 
 - **Dil değişmedi.** Derleyici, dil sunucusu ve `bindgen`in tek kaynağı `selfhost/`tir (kullanıcı kararı 2026-12-10); `compiler/` (Zig) silindi, kaynağı `git archive v2.3.0` ile depo dışında arşivlendi. Çalışma zamanı kalıcı olarak Zig'dir. Yeni dil özelliği doğrudan `selfhost/`te yapılır; Zig ↔ Nox parite kapıları (`cli_diff`, `frontend_diff`, `check_diff`, `loader_diff`, `cg_*`, `ck_*`) kaldırıldı, davranışın tanımı test paketleridir.

@@ -1,0 +1,91 @@
+# v2.5.0 (3.0 yol haritası A2): `import m; m.SABIT` — modül-nitelikli değişken/sabit okuması (takma ad, işlev içi, iki backend).
+=== m.SABIT okunur (LLVM)
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+LIMIT: int = 42
+NAME: str = "nox"
+>>>
+file main.nox
+<<<
+import m
+import m as mm
+
+def f() -> int:
+    return m.LIMIT + 1
+
+print(m.LIMIT)
+print(m.NAME)
+print(mm.LIMIT)
+print(f())
+>>>
+cd .
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+42
+nox
+42
+43
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+42
+nox
+42
+43
+>>>
+
+=== yerel değişken modül adını gölgeler
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+LIMIT: int = 42
+>>>
+file main.nox
+<<<
+import m
+
+def g() -> int:
+    m: int = 5
+    return m
+
+print(g())
+print(m.LIMIT)
+>>>
+cd .
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+5
+42
+>>>
+
+=== olmayan üye hâlâ tip hatası
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file m.nox
+<<<
+LIMIT: int = 42
+>>>
+file main.nox
+<<<
+import m
+print(m.NOPE)
+>>>
+cd .
+run noxc run main.nox
+exit 1
+stderr-has type error

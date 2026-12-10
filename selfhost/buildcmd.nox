@@ -848,9 +848,6 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     if o.host_abi:
         fl = fl | 12
         inp = inp + "H\t" + hmod + "\t" + str(um.body_len) + "\n"
-    # Kod üreteci darboğaz planı (karar b): `NOX_CG_PARITY=1` Nox'a özgü iyileştirmeleri kapatır (eski Zig derleyicisiyle bayt-birebir IR kipi).
-    if compile.env_has("NOX_CG_PARITY"):
-        fl = fl | 32
     st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, fl, inp)
     if st == 2 and codegen.cg_why().startswith("!"):
         w: str = codegen.cg_why()

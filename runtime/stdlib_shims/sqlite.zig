@@ -391,8 +391,11 @@ pub export fn nox_sqlite_bind_text_raw(stmt: ?*anyopaque, idx: i64, value: ?[*:0
     defer unlock();
     const active = stmt orelse return 1;
     if (!ensureLoaded()) return 1;
-    const v = value orelse "";
-    return g_funcs.bind_text(active, @intCast(idx), v, -1, SQLITE_TRANSIENT);
+    // v2.5.0 (3.0 yol haritası A3): `value` uzunluk önekli bir Nox `str`idir; bayt uzunluğuyla bağlanır (`-1` = strlen, gömülü NUL'da keserdi).
+    const v = value orelse return g_funcs.bind_text(active, @intCast(idx), "", 0, SQLITE_TRANSIENT);
+    const n = str_mod.strByteLen(v);
+    if (n > std.math.maxInt(c_int)) return 1;
+    return g_funcs.bind_text(active, @intCast(idx), v, @intCast(n), SQLITE_TRANSIENT);
 }
 
 pub export fn nox_sqlite_bind_null_raw(stmt: ?*anyopaque, idx: i64) callconv(.c) i64 {

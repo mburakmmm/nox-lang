@@ -6,6 +6,9 @@ Başlangıç: v2.4.0 (derleyici yalnız Nox'ta, çalışma zamanı Zig). Bitiş:
 
 1. **Sürümleme:** bir fazın içindeki her basamak (iş paketi) bitince **patch** artışı (2.5.1, 2.5.2 …); bir faz bitince **minör** artış
    (faz A → 2.5.0, faz B → 2.6.0 …). Tüm fazlar bitince **3.0.0**. Her artış = commit + tag + GitHub Release (`VERSIONING.md` §4).
+   **Toplu çalışma (kullanıcı, 2026-12-10):** basamaklar tek tek yayımlanmaz; bir fazın basamakları (ya da büyük fazda birkaç basamaklık
+   bir grup) birlikte yapılır, grup sonunda TEK test-fast + precheck + TEK yayın. Küçük fazlar doğrudan minörle kapanır. Riskli/uzun bir
+   basamak grubu bekletiyorsa gruptan çıkarılıp sonraki gruba bırakılır.
 2. **Nox-first:** derleyici/araç işi yalnız `selfhost/`te; çalışma zamanı Zig'de kalır (`AGENTS.md` §0). `CLAUDE.md` araç disiplini
    (graphify → dar `Read`, `rtk`, `qrun.sh`, iş başına tek tam test-fast, commit öncesi graf yenileme) her fazda uygulanır.
 3. **Belge bekleyen fazlar:** planlama aşamasında kullanıcıdan belge istenir; belge gelmeden o fazın planı yazılmaz.
@@ -34,14 +37,14 @@ gelen gereksinimler (çerçeveler → performans), sonra büyük çalışma zama
 
 ## Faz A — Açıklar ve acil düzeltmeler
 
-- [ ] A1 **`noxc publish --help` yayın yapıyor** (yardım yerine): güvenlik/veri hatası, ilk iş. Tüm alt komutlarda `--help`in yan etkisiz olduğu CLI testi.
-- [ ] A2 Limitasyon F7: `import m; m.SABIT` niteleyicili modül sabiti, `facade.helper()` yeniden-dışa-aktarım çağrısı.
-- [ ] A3 Limitasyon F7: `nox.sqlite` `bind_text` NUL'da kesiyor (bayt uzunluğuyla bağla).
-- [ ] A4 Limitasyon F7: `await ch.send` / `ThreadChannel` / `ThreadHandle.join` iptalle uyandırılmıyor.
-- [ ] A5 `ptr` / `ptr[T]` sınıf alanı codegen desteği (native-runtime denetimi C08/P03).
-- [ ] A6 TSan yanlış pozitifi (deadlock denetimi penceresi; önceki iki deneme süreyi patlattı — yeni yaklaşım).
-- [ ] A7 `scripts/gen_wasm_abi.py --check` sapması (elle hariç tutulan `nox_host_*`): üretici ile tabloyu uzlaştır, precheck'e ekle.
-- [ ] A8 Derleyici hijyeni: `typecheck.nox.in` / `types.nox`taki ölü "Zig ↔ Nox test köprüsü" (`nox_ck_*`, `nox_ty_*`), `NOX_CG_PARITY` kipi, eski "noxc-nightly Aşama" başlık yorumları.
+- [x] A1 **`noxc publish --help` yayın yapıyor** (yardım yerine): güvenlik/veri hatası, ilk iş. Tüm alt komutlarda `--help`in yan etkisiz olduğu CLI testi. — **v2.5.0:** `--help`/`-h` argümanların herhangi bir yerinde (ve ad almayan komutlarda `help`) yalnız o komutun yardımını basar; `upgrade --help`, `init --help`, `logout --help`, `build/check/fmt --help` de düzeldi (`tests/cli/cases/subcommand_help.clitest`).
+- [x] A2 Limitasyon F7: `import m; m.SABIT` niteleyicili modül değişkeni/sabiti — **v2.5.0** (denetleyicide `m_SABIT`e yerinde yeniden yazım; `tests/cli/cases/module_qualified_var.clitest`). `facade.helper()` / `facade.SABIT` (yeniden dışa aktarım) **B3'e taşındı**: birleşik AST `from` içe aktarımının hangi modüle ait olduğunu tutmuyor.
+- [x] A3 Limitasyon F7: `nox.sqlite` `bind_text` NUL'da kesiyor — **v2.5.0** (str başlığından bayt uzunluğu; ABI değişmedi; `sqlite_bind_text_embedded_nul`).
+- [→] A4 Limitasyon F7: `await ch.send` / `ThreadChannel` / `ThreadHandle.join` iptalle uyandırılmıyor — **G2'ye taşındı** (iptal edilen gönderimin değer sahipliği codegen'de yeni yol, wasm köprüsü, OS iş parçacığı beklemesi: toplu grubu bekletirdi).
+- [x] A5 `ptr` / `ptr[T]` sınıf alanı — zaten çalışıyordu (iki backend); **v2.5.0** golden ile kilitlendi (`ptr_class_field`).
+- [→] A6 TSan yanlış pozitifi (deadlock denetimi penceresi; önceki iki deneme süreyi patlattı) — **G3'e taşındı** (eşzamanlılık işiyle birlikte).
+- [x] A7 `gen_wasm_abi.py --check` sapması — **v2.5.0**: tablo bayattı (derlenmiş kodun kullandığı 94 host sembolü eksikti); üretici çıktısı benimsendi, `--check` precheck'te.
+- [x] A8 Derleyici hijyeni — **v2.5.0**: 89 çağrısız işlev (Zig↔Nox köprüsü + bağımlıları, ~1300 satır), `NOX_CG_PARITY` kipi ve eski başlık yorumları silindi.
 - Not: playground → faz L; mobil hedefler (silinen `NOX_MOBILE_ROADMAP.md`) 3.0 kapsamı dışında, 3.x'te ayrı karar.
 
 ## Faz B — Yükleyicinin sessiz varsayılanları
@@ -50,6 +53,7 @@ Zig yükleyicisi içe aktarılan modüllerin AST'sini yeniden kurarken bazı ala
 deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşıdı (`selfhost/loader.nox.in` başlık notu). Zig artık yok:
 - [ ] B1 Düşürülen alanların envanteri (`loader.nox.in` yeniden kurma yolları; hangi alan, hangi tanıya/IR'a etkisi).
 - [ ] B2 Alanları koru (span, konum, öznitelikler); etkilenen tanıların doğru satırı göstermesi için golden + IR anlık görüntüsü güncellemesi.
+- [ ] B3 (A2'den) Birleşik AST'de `from` içe aktarımının kaynak modülü korunur; `facade.helper()` / `facade.SABIT` yeniden dışa aktarımı çözülür.
 
 ## Faz C — Derleyici `build.nox` ile
 
@@ -67,6 +71,8 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 ## Faz E — Çerçeve limitasyonları (belge bekleniyor)
 ## Faz F — Performans turu (belge bekleniyor; `benchmarks/` perf suite tekrarlı ölçüm + darboğaz listesi)
 ## Faz G — Concurrent Bacon–Rajan döngü toplayıcı (belge bekleniyor)
+- [ ] G2 (A4'ten) `await ch.send` / `ThreadChannel` / `ThreadHandle.join` iptal uyandırması.
+- [ ] G3 (A6'dan) TSan yanlış pozitifi (deadlock denetimi penceresi).
 
 ## Faz H — Script modu + REPL
 

@@ -1,4 +1,4 @@
-# noxc-nightly Aşama 2: Nox parser'ı (compiler/parser/parser.zig'in birebir portu). Bu dosya ŞABLONDUR: `scripts/gen_selfhost_parser.py`
+# Nox parser'ı. Bu dosya ŞABLONDUR: `scripts/gen_selfhost_parser.py`
 # K/T/O/E/SZ yer tutucularını (token türü, birleşim etiketi, alan ofseti, enum sırası, yapı boyutu) doldurup
 # `selfhost/parser.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
@@ -199,9 +199,6 @@ def mtc(p: P, k: int) -> bool:
 def nxt_kind(p: P) -> int:
     return p.tk[(p.pos + 1) * 5]
 
-# `tokens[pos + 1]` var mı (`pos + 1 < len`).
-def has_nxt(p: P) -> bool:
-    return p.pos + 1 < p.ntk
 
 # Tanılama (Zig `last_diagnostic`): bulunan tür, `ti` belirtecinin span'i; beklenen tür (-1: yok) ve not isteğe bağlı.
 def set_diag(p: P, expected: int, found: int, ti: int, note: str) -> None:
@@ -238,11 +235,6 @@ def enter_rec(p: P) -> None:
 def exit_rec(p: P) -> None:
     p.depth = p.depth - 1
 
-# --- span (belirteç aralığı -> Span düğümü) ---
-def span_tok(p: P, i: int) -> int:
-    t: list[int] = p.tk
-    b: int = i * 5
-    return mk_Span(p.a, t[b + 3], t[b + 4], t[b + 1], t[b + 2], t[b + 1], t[b + 2] + (t[b + 4] - t[b + 3]))
 
 def span_toks(p: P, i: int, j: int) -> int:
     t: list[int] = p.tk
@@ -296,11 +288,6 @@ def ex_call1(a: Ast, callee_name: str, arg: int, fstring: int) -> int:
     args: list[int] = [arg]
     return ex_call(a, ex_ident_lit(a, callee_name), args, fstring, 0, 0)
 
-def e_tag(a: Ast, e: int) -> int:
-    return a.n[e]
-
-def e_pay(a: Ast, e: int) -> int:
-    return a.n[e + 1]
 
 def is_pure(a: Ast, e: int) -> bool:
     t: int = a.n[e]
@@ -1806,10 +1793,6 @@ def try_global(p: P) -> bool:
     expect(p, {{K:newline}})
     return True
 
-def expect_nl_kind(p: P, kind: int) -> int:
-    adv(p)
-    expect(p, {{K:newline}})
-    return kind
 
 def parse_stmt(p: P) -> int:
     a: Ast = p.a
@@ -3644,39 +3627,6 @@ def parse_ast() -> Ast:
 def parse_body() -> int:
     return pk(G_BODY_START, G_BODY_LEN)
 
-# R2-E.1 (v2.2.59): düz dizi AST invariant denetimi (hata ayıklama/farksal test kapısı; üretim yolunda ÇAĞRILMAZ). 0 = tamam; 1 = span tablosu kimliği/dizin sınır dışı; 2 = span kaydı `n` dışına taşıyor;
-# 3 = modül gövde dilimi `l` dışında; 4 = gövde deyim kimliği `n` dışında; 5 = span tablosu uzunlukları uyumsuz.
-def nox_parse_validate() -> int:
-    a: Ast = G_AST
-    nn: int = len(a.n)
-    nl: int = len(a.l)
-    if len(a.sp_ids) != len(a.sp_vals):
-        return 5
-    for i in range(len(a.sp_ids)):
-        sid: int = a.sp_ids[i]
-        if sid < 0 or sid >= nn:
-            return 1
-        sv: int = a.sp_vals[i]
-        if sv < 0 or sv + 6 > nn:
-            return 2
-    if G_BODY_LEN > 0 and (G_BODY_START < 0 or G_BODY_START + G_BODY_LEN > nl):
-        return 3
-    for j in range(G_BODY_LEN):
-        sid2: int = a.l[G_BODY_START + j]
-        if sid2 < 0 or sid2 >= nn:
-            return 4
-    return 0
-
-def nox_parse_dump() -> int:
-    dump_module(G_AST, G_BODY_START, G_BODY_LEN, 0, 0)
-    return len(G_AST.o)
-
-def nox_parse_out_buffer() -> int:
-    xs: list[int] = G_AST.o
-    q: int = 0
-    lowlevel:
-        q = ptr_to_int(ptr_of(xs))
-    return q
 
 # Tanılama (i = 0 on, 1 expected(-1 yok), 2 found, 3..8 span: start_byte, end_byte, start_line, start_col, end_line, end_col; 9..13 hata anındaki geçerli simge: tür, satır, sütun, başlangıç, bitiş).
 def nox_parse_dg(i: int) -> int:
@@ -3709,6 +3659,3 @@ def nox_parse_dg_note_len() -> int:
 def nox_parse_dg_note_byte(i: int) -> int:
     return utf8_bytes(G_DG_NOTE)[i]
 
-# Son ayrıştırmanın canlı veri boyutu (bayt): düğüm/liste/sb/span tabloları + token arabelleği (8 bayt/sözcük).
-def nox_parse_mem() -> int:
-    return (len(G_AST.n) + len(G_AST.l) + len(G_AST.sb) + len(G_AST.sp_ids) + len(G_AST.sp_vals) + G_NTOK * 5) * 8

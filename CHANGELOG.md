@@ -11,6 +11,22 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.5.0] - 2026-12-10
+
+Faz A (3.0 yol haritası, `project/v3-yol-haritasi-2026-12.md`) — açıklar ve acil düzeltmeler. A4 (kanal/iş parçacığı iptali) ve A6 (TSan) faz G'ye, A2'nin yeniden dışa aktarım kısmı faz B'ye taşındı.
+
+### Eklendi
+- Dil (A2): `import m; m.SABIT` — modül-nitelikli değişken/sabit okuması (takma adla da: `import m as mm; mm.SABIT`). Yerel değişken modül adını gölgeler. Test: `tests/cli/cases/module_qualified_var.clitest`.
+
+### Düzeltildi
+- `nox.sqlite` (A3): `bind_str` gömülü NUL baytında kesmiyor; değer str'in bayt uzunluğuyla bağlanır (`nox_sqlite_bind_text_raw` ABI'si aynı). Golden: `sqlite_bind_text_embedded_nul`.
+- WASM ABI tablosu (A7): `selfhost/schema/wasm_abi_table.zig` bayattı — derlenmiş kodun çağırdığı 94 host sembolü (`nox_host_*`, `nox_hv_*`, `nox_hx_*`) eksikti; üretici çıktısı benimsendi, `gen_wasm_abi.py --check` precheck'e eklendi.
+- CLI (3.0 yol haritası A1): `--help`/`-h` hiçbir alt komutta yan etki üretmez. Eskiden yalnız ilk argüman `--help` iken ve yalnız bazı komutlarda yardım basılıyordu: `noxc publish <repo> --help` yayın denemesine, `noxc publish help` giriş/yayın akışına, `noxc upgrade --help` "--help" sürümüne yükseltmeye, `noxc init --help` "--help" adlı proje oluşturmaya, `noxc logout --help` çıkış yapmaya gidiyordu; `build`/`check`/`fmt --help` "--help"i dosya adı sanıyordu. Artık alt komutun argümanlarında (`--`ten önce; `run`da kaynak dosyadan önce) `--help`/`-h` varsa ya da serbest ad almayan bir komutun ilk argümanı `help` ise yalnız o komutun kullanım satırı (derleme komutlarında ortak seçeneklerle) basılır, çıkış 0. Test: `tests/cli/cases/subcommand_help.clitest`.
+
+### Değişti
+- Derleyici hijyeni (A8): eski Zig↔Nox test köprüsü (`nox_ck_*`, `nox_ty_*`, `nox_lex_*`, `nox_parse_*`, `nox_cg_*`) ve yalnız onların kullandığı yardımcılar (89 işlev), `NOX_CG_PARITY` kipi ve "noxc-nightly Aşama" başlık yorumları silindi.
+- Test (A5): `ptr`/`ptr[T]` sınıf alanları golden ile kilitlendi (`ptr_class_field`).
+
 ## [2.4.1] - 2026-12-10
 
 ### Düzeltildi

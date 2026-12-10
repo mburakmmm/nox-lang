@@ -1,0 +1,15 @@
+# v2.5.0 (3.0 yol haritası A3): `bind_str` gömülü NUL baytında kesmez; değer str'in bayt uzunluğuyla bağlanır.
+import nox.sqlite
+from nox.db import Row, Statement
+from nox.sqlite import Connection
+
+db: Connection = nox.sqlite.open(":memory:")
+db.execute("CREATE TABLE t (v TEXT)")
+ins: Statement = db.prepare("INSERT INTO t (v) VALUES (?)")
+ins.bind_str(0, "a\x00b")
+print(ins.execute())
+rows: list[Row] = db.query("SELECT length(CAST(v AS BLOB)), hex(v) FROM t")
+print(rows[0].get_int(0), rows[0].get_str(1))
+s: str = db.query("SELECT v FROM t")[0].get_str(0)
+print(len(s))
+db.close()

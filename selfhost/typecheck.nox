@@ -1,6 +1,6 @@
 # ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/parser.nox.in (+ selfhost/schema/token.zig, compiler/parser/ast.zig şeması).
 # Yeniden üretmek için: scripts/gen_selfhost_parser.py   (güncel mi: --check)
-# noxc-nightly Aşama 3: Nox tip denetleyicisi (compiler/typecheck/checker.zig'in portu). Bu dosya ŞABLONDUR: `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup
+# Nox tip denetleyicisi. Bu dosya ŞABLONDUR: `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup
 # `selfhost/typecheck.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
 # Durum: 3.2 (kapsam/sembol tabloları). Tip temsili `types.nox` (TypeId/SymbolId, hash-consing). Ad = SymbolId, tip = TypeId; `dict[str, T]` yerine tamsayı anahtarlı düz tablolar
@@ -3004,12 +3004,6 @@ def fixed_kind_of(a: Ast, v: int) -> int:
         return 9
     return -1
 
-# argüman listesinde anahtarlı (`kwarg`) argüman yok mu (Zig `positional == c.args.len`).
-def all_positional(a: Ast, args: int) -> bool:
-    for i in range(pky(args)):
-        if a.n[stmt_at(a, args, i)] == 17:
-            return False
-    return True
 
 def argc_fail(ck: Ck, a: Ast, cv: int, want: str) -> None:
     mp(ck, "'")
@@ -8494,7 +8488,34 @@ def find_property(ck: Ck, ci: int, asym: int) -> int:
         cur = class_idx(ck, bsym) if bsym >= 0 else -1
     return -1
 
+# v2.5.0 (3.0 yol haritası A2): `import m; m.SABIT` — modül-nitelikli değişken/sabit okuması. Yükleyici içe aktarılan modülün üst düzey
+# bildirimlerini `m_SABIT` adıyla birleştirir; nitelikli okuma o tanımlayıcıya yerinde yeniden yazılır (codegen `rw_expr`i izler). Yol bir
+# değişkenle başlıyorsa ya da mangled ad modül değişkeni değilse -1 (normal öznitelik denetimi sürer).
+def qualified_module_var(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
+    if len(ck.imod.k1) == 0:
+        return -1
+    raw: list[int] = []
+    if not flatten_dotted(ck, a, a.n[at + 0], raw):
+        return -1
+    raw.append(sym_of(ck, a, pk(a.n[at + 1], a.n[at + 1 + 1])))
+    if is_variable_in_scope(ck, fx, raw[0]):
+        return -1
+    segs: list[int] = subst_alias(ck, raw)
+    n: int = len(segs)
+    if m2_get(ck.imod, 0, join_syms(ck, segs, n - 1, 46)) < 0:
+        return -1
+    ms: int = join_syms(ck, segs, n, 95)
+    if m2_get(ck.globs, 0, ms) < 0:
+        return -1
+    require_public(ck, join_syms(ck, segs, n - 1, 46), segs[n - 1])
+    idn: int = mk_ident_node(a, sym_to_str(ck, ms))
+    m2_put(ck.rw_expr, 0, at, idn)
+    return check_expr(ck, a, fx, idn)
+
 def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
+    qmv: int = qualified_module_var(ck, a, fx, at)
+    if qmv >= 0:
+        return qmv
     obj: int = a.n[at + 0]
     attr: int = pk(a.n[at + 1], a.n[at + 1 + 1])
     asym: int = sym_of(ck, a, attr)
@@ -8619,14 +8640,6 @@ def require_not_optional_sref(ck: Ck, t: int, a: Ast, what: int) -> None:
         mp(ck, "' — narrow it first with 'if ... != None:'")
         raise mk_fail(ck, "OptionalNotNarrowed")
 
-# kök tanımlayıcı (a.b.c → a) `nox` mu (stdlib niteliklı çağrı: kapsam dışı)
-def dotted_root_is(ck: Ck, a: Ast, e: int, name: str) -> bool:
-    cur: int = e
-    while a.n[cur] == 9:
-        cur = a.n[a.n[cur + 1] + 0]
-    if a.n[cur] != 5:
-        return False
-    return sref_eq(a, pk(a.n[cur + 1], a.n[cur + 2]), name)
 
 def validate_param_defaults(ck: Ck, a: Ast, fn_sr: int, ps: int, start_i: int, skip_types: bool) -> None:
     seen_default: bool = False
@@ -17701,15 +17714,6 @@ def bound_method_fixup_run(ck: Ck, a: Ast, body: int) -> None:
         return
     bmf_fix_stmts(ck, a, body, mnames, evnames)
 
-def cea_refs_key(a: Ast, r: int, key_id: int) -> bool:
-    rtg: int = a.n[r]
-    if rtg == 9:
-        return a.n[a.n[r + 1] + 0] == key_id
-    if rtg == 8:
-        cal: int = a.n[a.n[r + 1] + 0]
-        if a.n[cal] == 9:
-            return a.n[a.n[cal + 1] + 0] == key_id
-    return False
 
 def cea_expr_slice(ck: Ck, a: Ast, sl: int, pending: list[int], in_func: int) -> None:
     for i in range(pky(sl)):
@@ -18194,149 +18198,13 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
     apply_call_expansions_run(ck, a, body)
     return 0
 
-# ---- Zig <-> Nox test köprüsü (noxc-nightly `ck-diff`) ----
 CG: Ck = Ck(ty_global())
 
-def nox_ck_reset() -> int:
-    global CG
-    CG = Ck(ty_global())
-    return 0
 
 # Aşama 4 (K1): Nox kod üreteci (`selfhost/codegen.nox`) son denetimin durumunu süreç içinde doğrudan okur.
 def ck_current() -> Ck:
     return CG
 
-def nox_ck_scope_new(parent: int, has_caps: int) -> int:
-    return sc_new(CG, parent, has_caps != 0)
-
-def nox_ck_declare(scope: int, sym: int, ty: int) -> int:
-    sc_declare(CG, scope, sym, ty)
-    return 0
-
-def nox_ck_lookup_local(scope: int, sym: int) -> int:
-    return sc_lookup_local(CG, scope, sym)
-
-def nox_ck_lookup(scope: int, sym: int) -> int:
-    return sc_lookup(CG, scope, sym)
-
-def nox_ck_exists(scope: int, sym: int) -> int:
-    if sc_exists(CG, scope, sym):
-        return 1
-    return 0
-
-def nox_ck_declare_var(scope: int, sym: int, ty: int) -> int:
-    return declare_var(CG, scope, sym, ty)
-
-def nox_ck_set_nonarc(sym: int, flag: int) -> int:
-    cls_set_nonarc(CG.tt, sym, flag)
-    return 0
-
-# Kapsamın yakalama sayısı ve i. yakalama (0: sembol, 1: tip), ekleme sırasıyla.
-def nox_ck_caps_n(scope: int) -> int:
-    cs: int = CG.sc[scope]
-    if cs < 0:
-        return 0
-    n: int = 0
-    for e in range(len(CG.caps.k1)):
-        if CG.caps.k1[e] == cs and CG.caps.dead[e] == 0:
-            n = n + 1
-    return n
-
-def nox_ck_cap(scope: int, i: int, which: int) -> int:
-    cs: int = CG.sc[scope]
-    n: int = 0
-    for e in range(len(CG.caps.k1)):
-        if CG.caps.k1[e] == cs and CG.caps.dead[e] == 0:
-            if n == i:
-                if which == 0:
-                    return CG.caps.k2[e]
-                return CG.caps.vv[e]
-            n = n + 1
-    return -1
-
-# Modül düzeyi tablolar. which: 0 = module_globals, 1 = module_int_consts. Değerler: tip kimliği / tamsayı.
-def ck_tab(which: int) -> Map2:
-    if which == 0:
-        return CG.globs
-    return CG.iconsts
-
-def nox_ck_tab_put(which: int, sym: int, v: int) -> int:
-    m2_put(ck_tab(which), 0, sym, v)
-    return 0
-
-# Var mı: 1/0 (değer ayrı çağrıyla).
-def nox_ck_tab_has(which: int, sym: int) -> int:
-    if m2_get(ck_tab(which), 0, sym) >= 0:
-        return 1
-    return 0
-
-def nox_ck_tab_get(which: int, sym: int) -> int:
-    m: Map2 = ck_tab(which)
-    e: int = m2_get(m, 0, sym)
-    if e < 0:
-        return 0
-    return m.vv[e]
-
-def nox_ck_tab_remove(which: int, sym: int) -> int:
-    if m2_remove(ck_tab(which), 0, sym):
-        return 1
-    return 0
-
-def nox_ck_tab_live(which: int) -> int:
-    return ck_tab(which).live
-
-# `stmtsAssignName(son ayrıştırılan modülün gövdesi, ad)`; ad: `base[off:off+n]` baytları (`types.nox` `nox_ty_names` tamponu değil; çağıran `base` verir).
-def nox_ck_assigns_name(base: int, off: int, n: int) -> int:
-    if stmts_assign_name(parse_ast(), parse_body(), base, off, n):
-        return 1
-    return 0
-
-def nox_ck_mem() -> int:
-    c: Ck = CG
-    return (len(c.sp) * 2 + len(c.vars.k1) * 4 + len(c.vars.slots) + len(c.caps.k1) * 4 + len(c.caps.slots) + len(c.globs.k1) * 4 + len(c.globs.slots) + len(c.iconsts.k1) * 4 + len(c.iconsts.slots)) * 8
-
-# ---- ölçüm (ck-bench): Zig `selfhost_ck_diff.zig` `benchZig` ile AYNI iş yükü ve sağlama toplamı ----
-# ns kapsam zinciri (i. kapsamın üstü i-1; i % 4 == 3 olanlar yakalamalı), nn ad, m işlem (%70 lookup, %30 declare).
-def nox_ck_bench(seed: int, ns: int, nn: int, m: int) -> int:
-    ck: Ck = Ck(ty_global())
-    for i in range(ns):
-        par: int = i - 1
-        sc_new(ck, par, i % 4 == 3)
-    x: int = seed & 2147483647
-    acc: int = 0
-    for j in range(m):
-        x = lcg(x)
-        op: int = (x >> 6) % 10
-        x = lcg(x)
-        s: int = (x >> 4) % ns
-        x = lcg(x)
-        sym: int = (x >> 4) % nn
-        if op < 7:
-            acc = acc + sc_lookup(ck, s, sym) + 1
-        else:
-            x = lcg(x)
-            sc_declare(ck, s, sym, (x >> 4) % 5)
-    return acc + len(ck.caps.k1)
-
-# ---- 3.3: `check` farksal köprüsü ----
-# Zig'den düz-dizi olarak itilen (`ast_schema.G`) birleşik modülü denetler (`ck-diff checkm`).
-def nox_ck_check_loaded(body_start: int, body_len: int, exp_start: int, exp_len: int) -> int:
-    global CG
-    CG = ck_renew(CG)
-    CG.exp_sl = pk(exp_start, exp_len)
-    try:
-        return check_module(CG, loaded_ast(), pk(body_start, body_len))
-    except Exception:
-        return -1
-
-def nox_ck_check() -> int:
-    global CG
-    CG = ck_renew(CG)
-    # beklenmeyen (CkErr/CkUnsupported dışı) çalışma hatası sessizce 0 dönmesin: -1 = iç hata
-    try:
-        return check_module(CG, parse_ast(), parse_body())
-    except Exception:
-        return -1
 
 # ---- Aşama 5.1a-2 (noxc-nox `check`, köprüsüz K2): Nox modül yükleyicisinin birleştirdiği `Ast` doğrudan denetlenir ----
 # Dönüş: 0 kabul, 1 hata/tanılama, 2 kapsam dışı, -1 iç hata. Ön geçişte fırlatılan hata (Zig `checkModule` hatası) `dcode`'u boş bırakır; gövde tanıları `dcode`dadır.
@@ -18388,36 +18256,6 @@ def ck_result_span(a: Ast, k: int) -> int:
         return 0
     return a.n[CG.cur_span + k]
 
-# Metin alma: which 0 = sonuç kodu adı, 1 = sonuç iletisi, 2 = i. tanılamanın kodu, 3 = i. tanılamanın iletisi. Dönüş: bayt sayısı (veri `nox_ck_out_buffer`).
-def nox_ck_text(which: int, i: int) -> int:
-    ck: Ck = CG
-    ck.out = []
-    if which == 0:
-        for k in range(len(ck.o_code)):
-            ck.out.append(ord(ck.o_code[k]))
-    elif which == 1:
-        for k2 in range(len(ck.o_msg)):
-            ck.out.append(ck.o_msg[k2])
-    elif which == 4:
-        for k5 in range(len(ck.why)):
-            ck.out.append(ord(ck.why[k5]))
-    elif which == 2:
-        for k3 in range(len(ck.dcode[i])):
-            ck.out.append(ord(ck.dcode[i][k3]))
-    else:
-        for k4 in range(ck.dlen[i]):
-            ck.out.append(ck.dbytes[ck.doff[i] + k4])
-    return len(ck.out)
-
-def nox_ck_out_buffer() -> int:
-    xs: list[int] = CG.out
-    p: int = 0
-    lowlevel:
-        p = ptr_to_int(ptr_of(xs))
-    return p
-
-def nox_ck_diag_n() -> int:
-    return len(CG.dcode)
 
 # field 0 = satır, 1..6 = span (start_byte, end_byte, start_line, start_col, end_line, end_col)
 def nox_ck_diag_int(i: int, field: int) -> int:
@@ -18591,28 +18429,4 @@ def nox_ck_check_loaded_bridge(body_start: int, body_len: int, exp_start: int, e
     except Exception:
         return -1
 
-def ck_ast_vec(which: int) -> list[int]:
-    a: Ast = loaded_ast()
-    if which == 0:
-        return a.n
-    if which == 1:
-        return a.l
-    if which == 2:
-        return a.sb
-    if which == 3:
-        return a.sp_ids
-    if which == 4:
-        return a.sp_vals
-    return CG.meta
 
-def nox_ck_ast_len(which: int) -> int:
-    return len(ck_ast_vec(which))
-
-def nox_ck_ast_ptr(which: int) -> int:
-    xs: list[int] = ck_ast_vec(which)
-    if len(xs) == 0:
-        return 0
-    p: int = 0
-    lowlevel:
-        p = ptr_to_int(ptr_of(xs))
-    return p

@@ -1,0 +1,31 @@
+# v2.5.0 (3.0 yol haritası A5): `ptr` ve `ptr[T]` sınıf alanları (okuma/yazma, iki backend).
+import nox.ffi
+
+class Holder:
+    h: ptr
+    def __init__(self, h: ptr) -> None:
+        self.h = h
+
+class Buf:
+    p: ptr[int]
+    n: int
+    def __init__(self, p: ptr[int], n: int) -> None:
+        self.p = p
+        self.n = n
+
+def go() -> None:
+    lowlevel:
+        xs: list[int] = [0, 0, 0]
+        base: ptr = detach(xs)
+        b: Buf = Buf(ptr[int](ptr_to_int(base)), 3)
+        ptr_write(ptr_offset(b.p, 1), 7)
+        print(ptr_read(ptr_offset(b.p, 1)), b.n)
+
+
+def holder() -> None:
+    x: Holder = Holder(nox.ffi.alloc(16))
+    print(nox.ffi.is_null(x.h))
+    nox.ffi.release(x.h)
+
+go()
+holder()

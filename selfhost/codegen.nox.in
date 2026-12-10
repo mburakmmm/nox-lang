@@ -1,4 +1,4 @@
-# noxc-nightly Aşama 4: Nox kod üreteci (compiler/codegen_qbe/*'nin portu; QBE + LLVM aynı `qbe*` dikişi üzerinden, K2). Bu dosya ŞABLONDUR:
+# Nox kod üreteci (QBE + LLVM aynı `qbe*` dikişi üzerinden). Bu dosya ŞABLONDUR:
 # `scripts/gen_selfhost_parser.py` K/T/O/E/SZ yer tutucularını doldurup `selfhost/codegen.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
 # Durum: dilim 4.4b-2d-2 ($main liste indeks okuma — döngü içi sınır elemesi, negatif-olmayan kanıt, satır taşıma dahil — + `append`; GG.20 parametre kaçış analizi `cg-diff analysis` ile, yerel tahsis kararları `cg-diff explain` ile, `$main` yığın/arena terfisi; `$main` skaler/str/sınıf/liste yerelleri + kontrol akışı + str ifadeleri + kullanıcı işlevi/extern/kurucu/metod çağrıları + alan okuma + liste indeks/append + GG.2 satır içi açma; çağrı analizleri `cg-diff analysis` ile). Üretilen: sabit biçim başlığı (`$fmt_*`), tam `qbe*` dikişi (4.1a), `$main` (gevşek `print(<skaler ifade>)` deyimleri; 4.1b ifade alt kümesi),
@@ -386,9 +386,6 @@ class Cg:
     # 4.10a: `-g` (`debug_info`) ve `dbgfile` yolu.
     dbg: bool
     dbg_path: str
-    # Kod üreteci darboğaz planı (2026-12-08, karar b): bayrak biti 32 — Nox'a özgü iyileştirmeler kapalı, IR Zig ile bayt-birebir.
-    # `cg-diff` her zaman, `build`/`run` `NOX_CG_PARITY=1` ile kurar. Her iyileştirme `not cg.parity` altında uygulanır.
-    parity: bool
     # 4.10b: `--target` LLVM üçlüsü (boş = yerel).
     triple: str
     rn_end: int
@@ -753,7 +750,6 @@ class Cg:
         self.hx = []
         self.dbg = False
         self.dbg_path = ""
-        self.parity = False
         self.triple = ""
         self.rn_end = 0
         self.defer_dl = ""
@@ -2131,8 +2127,6 @@ def decl_index(cg: Cg, name: str) -> int:
         return -1
     return cg.decl_m.vv[e]
 
-def ll_declared(cg: Cg, name: str) -> bool:
-    return decl_index(cg, name) >= 0
 
 def decl_add(cg: Cg, name: str, line: str) -> None:
     cg.decl_names.append(name)
@@ -2583,11 +2577,6 @@ def emit_data_section(cg: Cg) -> None:
             w(cg, sv)
             w(cg, "_release to i64)]\n")
 
-def ll_is_defined(cg: Cg, name: str) -> bool:
-    for i in range(len(cg.defined)):
-        if cg.defined[i] == name:
-            return True
-    return False
 
 def emit_llvm_tail(cg: Cg) -> None:
     dp: list[int] = stable_perm(cg.decl_key)
@@ -2601,8 +2590,7 @@ def emit_llvm_tail(cg: Cg) -> None:
             w(cg, cg.decl_lines[i])
     w(cg, "!0 = !{!\"branch_weights\", i32 1, i32 4000}\n")
     w(cg, "!1 = !{!3, !3, i64 0}\n!2 = !{!4, !4, i64 0}\n!3 = !{!\"nox.list.len\", !5}\n!4 = !{!\"nox.list.elem\", !5}\n!5 = !{!\"nox.root\"}\n!6 = !{!7, !7, i64 0}\n!7 = !{!\"nox.list.data\", !5}\n")
-    if not cg.parity:
-        w(cg, "!8 = !{!9, !9, i64 0}\n!9 = !{!\"nox.rt.hot\", !5}\n")
+    w(cg, "!8 = !{!9, !9, i64 0}\n!9 = !{!\"nox.rt.hot\", !5}\n")
 
 # ---- denetleyici yeniden yazımları: Zig codegen'in gördüğü AST'yi değiştiren kayıtlar (köprü meta'sı). 4.0'da bunları taşıyan düğüm kapsam dışıdır. ----
 def has_rw(m: Map2, node: int) -> bool:
@@ -4624,7 +4612,7 @@ def collect_for_list_locals(cg: Cg, f: int) -> None:
 # işaretçiler). Dize sahipli gizli `$fstr_<düğüm>` yerelinde döngü boyunca canlı tutulur (gövde `s`yi yeniden atasa da); ASCII değilse
 # eski liste yolu. Dönüş: dize argümanı düğümü (-1 = uygun değil).
 def for_str_chars_arg(cg: Cg, f: int) -> int:
-    if cg.parity or cg.conc or cg.sg_locks:
+    if cg.conc or cg.sg_locks:
         return -1
     a: Ast = cg.a
     hs: int = a.n[f + {{O:ForStmt.hoist}}]
@@ -7003,7 +6991,7 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
         return gen_task_local_op(cg, oe, obj, ast_name(cg, att, {{O:Attribute.attr}}), args)
     if obj.heap != HK_CLASS and flat_cls == "":
         raise unsup(cg, "method:recv-kind")
-    if flat_cls == "" and not cg.parity:
+    if flat_cls == "":
         msi: int = site_find(cg, a.n[c + {{O:Call.callee}}])
         if msi >= 0 and cg.sites[msi].cls != "" and len(meo) == 0 and (not cg.sites[msi].raises or raise_inline_ok(cg)):
             return gen_inlined_call_r(cg, c, cg.sites[msi], oe, obj)
@@ -7348,16 +7336,6 @@ def emit_scaled_byte_offset(cg: Cg, dst: str, idx: str, esz: int) -> None:
 # `__nox_braise_<k>(rt, satır)` çağrılır. Aynı nesne, aynı satır, aynı `nox_raise`; çağıran ardından her iki yolda da yayar. Küçük işlevler
 # (ör. `Buffer.get`) böylece LLVM'in satır içi alma eşiğinin altında kalır.
 def emit_builtin_raise(cg: Cg, cls: str, msg: str, why: str) -> None:
-    if cg.parity:
-        mv: Val = Val(emit_string_literal_text(cg, msg), QT_L, HK_STR)
-        mv.pinned = True
-        ci: int = rc_cls(cg, cls)
-        if ci < 0:
-            raise unsup(cg, why)
-        eo: Val = construct_from_values(cg, cls, cg.cis[ci], -1, [mv], "", "")
-        exc_line_store(cg, eo.text, cls, cg.raise_line)
-        call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", eo.text, str(cg.raise_line)])
-        return
     if rc_cls(cg, cls) < 0:
         raise unsup(cg, why)
     k: int = -1
@@ -7701,7 +7679,7 @@ def dict_contains(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
     label(cg, pr[0])
     jmp(cg, dn)
     label(cg, pr[1])
-    if not cg.parity and ks == "0":
+    if ks == "0":
         sj: str = dict_contains_int_index(cg, obj, key)
         sjv: str = cg.cur_label
         jmp(cg, dn)
@@ -8573,8 +8551,7 @@ def emit_pending_query(cg: Cg) -> str:
     # C8b (parite dışı, LLVM): sıcak blok yüklemeleri kendi TBAA sınıfında (`nox.rt.hot`); üretilen kod bu bloğa hiç yazmaz (yalnız
     # runtime çağrıları), böylece liste eleman/uzunluk yazımları onu geçersiz kılmaz ve LLVM çağrı sonrası denetimi döngüden çıkarabilir.
     mt0: int = cg.mem_tag
-    if not cg.parity:
-        cg.mem_tag = 4
+    cg.mem_tag = 4
     load_narrow(cg, flag, fa, "ub", False)
     sa: str = new_temp(cg)
     op2imm(cg, sa, QT_L, "sub", "%rt", RT_HOT_PENDING_BACK)
@@ -8939,10 +8916,6 @@ def site_find(cg: Cg, key: int) -> int:
             return i
     return -1
 
-def hk_val(heap: int) -> int:
-    if heap == HK_STR:
-        return HEAP_STR
-    return HEAP_NONE
 
 # `prepareInlineSites`: site tablosu her gövde için sıfırlanır (iç içe açma yok: callee gövdesindeki çağrılar site değildir).
 # `collectInlineSitesExpr` çağrı dalı (çağrı yükü).
@@ -8976,7 +8949,7 @@ def inl_call(cg: Cg, p: int) -> None:
 # argümanları çıplak ad olmalı (geçici argüman yayılımda bırakılmadan kalmasın); değerlendirme sırası permütasyonu yok.
 def raise_inline_cand(cg: Cg, fd: int, j: int, call_p: int, off: int) -> bool:
     a: Ast = cg.a
-    if cg.parity or cg.dbg or not cg.in_fn:
+    if cg.dbg or not cg.in_fn:
         return False
     if a.n[call_p + {{O:Call.eval_order}}] != {{NONE}}:
         return False
@@ -9018,7 +8991,7 @@ def body_mentions_super(cg: Cg, body: int) -> bool:
 # C8b: `x.m(...)` metot sitesi — alıcı sınıf tipli yerel/parametre adı, sınıf vtable'sız, metot tüketen klonsuz, gövde uygun.
 def inl_method_site(cg: Cg, call_p: int, ce: int) -> None:
     a: Ast = cg.a
-    if cg.parity or cg.conc:
+    if cg.conc:
         return
     oe: int = a.n[a.n[ce + 1] + {{O:Attribute.obj}}]
     if a.n[oe] != {{T:Expr.identifier}}:
@@ -9849,9 +9822,8 @@ def gen_inlined_call_r(cg: Cg, c: int, s: IS, recv_e: int, recv: Val) -> Val:
     if cki >= 0:
         cg.pend_slot = cg.ccs_slot[cki]
     gen_stmts(cg, body)
-    if not cg.parity:
-        # Gövdenin deyim satırları çağıranın aynı deyimindeki sonraki hata satırını değiştirmesin.
-        cg.raise_line = sv_line
+    # Gövdenin deyim satırları çağıranın aynı deyimindeki sonraki hata satırını değiştirmesin.
+    cg.raise_line = sv_line
     cg.pend_slot = sv_pend
     while len(cg.apm) > apm_n:
         cg.apm.pop()
@@ -10598,7 +10570,7 @@ def gen_binary(cg: Cg, b: int) -> Val:
             call(cg, ip, QT_L, "$nox_int_pow", [QT_L, QT_L], [lc.text, rc.text])
             return val_s(ip, QT_L)
         lf: Val = convert(cg, lc, QT_D)
-        if not cg.parity and common == QT_D and rc.text == "d_0.5":
+        if common == QT_D and rc.text == "d_0.5":
             return gen_pow_half(cg, lf)
         rf: Val = convert(cg, rc, QT_D)
         pw: Val = call_libm(cg, "pow", [lf, rf])
@@ -11177,9 +11149,6 @@ def release_all_locals_except(cg: Cg, exc: str) -> None:
         elif is_non_arc_handle(cg.lv_heap[li]) and not cg.lv_param[li] and not cg.lv_stk[li] and cg.lv_ga[li] == "" and not cg.lv_bf[li]:
             destroy_non_arc_slot(cg, li)
 
-# `releaseSlotIfSet`: yuvadaki değer bırakılır, yuva sıfırlanır.
-def release_slot_if_set(cg: Cg, slot: str, heap: int) -> None:
-    release_slot_ti(cg, slot, TI(QT_L, heap))
 
 def release_slot_ti(cg: Cg, slot: str, t: TI) -> None:
     p: str = new_temp(cg)
@@ -11304,7 +11273,7 @@ def try_str_append(cg: Cg, li: int, pay: int) -> bool:
 # dalının aynısı, yalnız büyük (havuz dışı, başlıkta `cap_exp` != 0) ASCII bloklarda: tek sahip (rc == 1, acquire), kapasite yetiyorsa baytlar
 # + NUL yazılır, başlıktaki uzunluk artar (ASCII durumu değişmez). Diğer her durum (boş/paylaşılan/küçük/ASCII olmayan) runtime çağrısı.
 def str_append_inline_ok(cg: Cg, lb: list[int]) -> bool:
-    if cg.parity or is_wasm(cg) or cg.ck.cfg_profile != 0:
+    if is_wasm(cg) or cg.ck.cfg_profile != 0:
         return False
     if cg.backend == BK_QBE and cg.mn_qbe:
         return False
@@ -12545,7 +12514,7 @@ def vl_stmts_ok(cg: Cg, s: int, idx: str, out: list[str]) -> bool:
 def while_version_lists(cg: Cg, w: int) -> list[str]:
     a: Ast = cg.a
     out: list[str] = []
-    if cg.parity or cg.conc or cg.sg_locks or cg.dbg:
+    if cg.conc or cg.sg_locks or cg.dbg:
         return out
     idx: str = while_lt_index(cg, w)
     if idx == "" or not vl_scalar_local(cg, idx):
@@ -17400,30 +17369,6 @@ def cross_dyn(cg: Cg, t: TI, depth: int) -> bool:
         return cross_dyn(cg, et, depth + 1)
     return t.heap == HK_CLASS or t.heap == HK_LIST or t.heap == HK_DICT
 
-def async_fn_dyn(cg: Cg, fd: int) -> bool:
-    a: Ast = cg.a
-    if a.n[fd + {{O:FuncDef.is_async}}] == 0:
-        return False
-    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
-    for k in range(pky(ps)):
-        if cross_dyn(cg, resolve_type(cg, a.n[stmt_at(a, ps, k) + {{O:Param.type_expr}}]), 0):
-            return True
-    return cross_dyn(cg, resolve_type(cg, a.n[fd + {{O:FuncDef.return_type}}]), 0)
-
-def check_async_crossing(cg: Cg, body: int) -> None:
-    a: Ast = cg.a
-    for i in range(pky(body)):
-        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
-        if a.n[kn] == {{T:StmtKind.func_def}} and async_fn_dyn(cg, a.n[kn + 1]):
-            raise unsup(cg, "async:dyn-crossing")
-    for j in range(len(cg.ck.inst_fds)):
-        if async_fn_dyn(cg, cg.ck.inst_fds[j]):
-            raise unsup(cg, "async:dyn-crossing")
-    for k in range(len(cg.cis)):
-        for f in range(len(cg.cis[k].f_ti)):
-            ft: TI = cg.cis[k].f_ti[f]
-            if (ft.heap == HK_CHANNEL or ft.heap == HK_TASK) and cross_dyn(cg, ft, 0):
-                raise unsup(cg, "async:dyn-crossing")
 
 # ---- 4.7b: eşzamansız modülde globaller (`registration.sharedGlobalsKind` alt kümesi). Desteklenen: skaler (yeniden atanırsa paylaşılan tek blok),
 # yeniden atanmayan `str`, yeniden atanmayan görev/kanal tutamacı, `ptr[T]`. Yönlendirilmiş liste/str/sözlük, sınıf örneği, kapanış ve yuva bariyerli
@@ -18503,17 +18448,6 @@ def compute_spawn_bases(cg: Cg, body: int) -> None:
         cg.thb_main = cg.thb_main + cg.th_cnt
     cg.spb_main = n
 
-def spawn_before_main(cg: Cg, body: int) -> bool:
-    a: Ast = cg.a
-    for i in range(pky(body)):
-        st: int = stmt_at(a, body, i)
-        tag: int = a.n[a.n[st + {{O:Stmt.kind}}]]
-        if (tag == {{T:StmtKind.func_def}} or tag == {{T:StmtKind.class_def}}) and stmt_uses(cg, st, 4):
-            return True
-    for j in range(len(cg.ck.inst_fds)):
-        if func_uses(cg, cg.ck.inst_fds[j], 4):
-            return True
-    return False
 
 # `registration.genMainAsync` (kitaplık kipi dışı): `$main_body` (üst düzey deyimler fiber girişi), sonra `$main` sürücüsü.
 def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
@@ -19439,7 +19373,7 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
             sp.names.append(nm)
             sp.tis.append(cg.lv_ti[li])
     blk: str = new_temp(cg)
-    if not cg.parity and len(sp.names) == 0:
+    if len(sp.names) == 0:
         # C8 (parite dışı): yakalamasız kapanış (lambda/iç `def`/`defer`) her kurulumda yığından ayrılmaz; modül düzeyinde
         # sabitlenmiş statik blok (`<ad>__sclo`, `__fnval_static` ile aynı düzen) + dengeli retain (bırakma onu hiç sıfıra indirmez).
         if not str_in(cg.sclo, mangled):
@@ -19664,14 +19598,6 @@ def gen_closure_func(cg: Cg, sp: CS) -> None:
     cg.in_fn = False
     gen_closure_release(cg, sp.mangled, sp.tis)
 
-def str_contains(s: str, sub: str) -> bool:
-    n: int = len(sub)
-    i: int = 0
-    while i + n <= len(s):
-        if s[i:i + n] == sub:
-            return True
-        i = i + 1
-    return False
 
 # `genClosureRelease`
 def gen_closure_release(cg: Cg, mangled: str, tis: list[TI]) -> None:
@@ -22717,7 +22643,6 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
     cg.dbg = (flags & 1) != 0
-    cg.parity = (flags & 32) != 0
     parse_cg_input(cg, body)
     # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
     if (flags & 16) != 0 and cg.triple == "":
@@ -22737,7 +22662,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.conc = module_uses(cg, body, 0) or module_uses(cg, body, 1)
     # C6: QBE'nin atomik olmayan RC koşulu (async/spawn/Channel/`nox.thread`/`nox.http.serve`/havuz yok) LLVM'e de uygulanır; ek olarak yalnız barındırılan,
     # kütüphane olmayan, wasm olmayan hedefte ve parite kipi kapalıyken. Runtime'ın kendi RC yolları atomik kalır (tek iş parçacığında karışık kullanım güvenli).
-    cg.st_rc = not cg.parity and cg.backend == BK_LLVM and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and not is_wasm(cg) and not cg.conc
+    cg.st_rc = cg.backend == BK_LLVM and cg.ck.cfg_profile == 0 and (flags & 2) == 0 and not is_wasm(cg) and not cg.conc
     init_class_pos(cg, body)
     gen_classes(cg, body)
     prepare_calls(cg, body)
@@ -22811,15 +22736,6 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
 REFLECT_META_NAMES: list[str] = ["__nox_reflect_decorator_param_count", "__nox_reflect_decorator_return_type", "__nox_reflect_decorator_kind", "__nox_reflect_decorator_owner", "__nox_reflect_decorator_param_name", "__nox_reflect_decorator_param_type", "__nox_reflect_class_count", "__nox_reflect_class_name", "__nox_reflect_class_init_param_count", "__nox_reflect_class_init_param_name", "__nox_reflect_class_init_param_type"]
 DEC_RECORD_SIZE: int = 40
 
-def cd_has_decorators(cg: Cg, cd: int) -> bool:
-    a: Ast = cg.a
-    if pky(sl_at(a, cd, {{O:ClassDef.decorators}})) > 0:
-        return True
-    ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
-    for i in range(pky(ms)):
-        if pky(sl_at(a, stmt_at(a, ms, i), {{O:FuncDef.decorators}})) > 0:
-            return True
-    return False
 
 # Tur H: `uses_reflect_meta` yaklaşımı — Zig bayrağı meta yerleşiklerinden biri ÜRETİLİRKEN kurar; Nox modülde anılmasına bakar.
 def reflect_uses_meta(cg: Cg, body: int) -> bool:
@@ -23618,9 +23534,6 @@ class Sg:
     def __init__(self, seed: int) -> None:
         self.x = seed & 2147483647
 
-def sg_pick(g: Sg, n: int) -> int:
-    g.x = (g.x * 1103515245 + 12345) & 2147483647
-    return (g.x >> 8) % n
 
 SG_QT: list[int] = [QT_W, QT_L, QT_D]
 SG_VAL: list[str] = ["%a0", "%a1", "%a2", "7", "-3", "0", "$sym", "d_1.5", "d_2"]
@@ -23632,204 +23545,9 @@ SG_LBL: list[str] = ["@L0", "@L1", "@L2", "@L3"]
 SG_FN: list[str] = ["$f0", "$printf", "$nox_x"]
 SG_RET: list[int] = [QT_NONE, QT_W, QT_L, QT_D]
 
-def sg_val(g: Sg, allocs: list[str]) -> str:
-    i: int = sg_pick(g, len(SG_VAL) + len(allocs))
-    if i < len(SG_VAL):
-        return SG_VAL[i]
-    return allocs[i - len(SG_VAL)]
-
-def sg_addr(g: Sg, allocs: list[str]) -> str:
-    i: int = sg_pick(g, len(SG_ADDR) + len(allocs))
-    if i < len(SG_ADDR):
-        return SG_ADDR[i]
-    return allocs[i - len(SG_ADDR)]
-
-def sg_mn2(g: Sg) -> str:
-    i: int = sg_pick(g, len(CMP_MN) + len(SG_ARITH))
-    if i < len(CMP_MN):
-        return CMP_MN[i]
-    return SG_ARITH[i - len(CMP_MN)]
-
-def sg_args(g: Sg, allocs: list[str], qs: list[int], ts: list[str]) -> None:
-    n: int = sg_pick(g, 3)
-    for i in range(n):
-        q: int = SG_QT[sg_pick(g, 3)]
-        v: str = sg_val(g, allocs)
-        qs.append(q)
-        ts.append(v)
 
 NARROW: list[str] = ["ub", "sb", "uh", "sh"]
 
-def sg_op(cg: Cg, g: Sg, allocs: list[str], mark: list[int]) -> None:
-    k: int = sg_pick(g, 43)
-    if k == 0:
-        d: str = SG_DST[sg_pick(g, 4)]
-        q: int = SG_QT[sg_pick(g, 3)]
-        m: str = SG_OP1[sg_pick(g, len(SG_OP1))]
-        a: str = sg_val(g, allocs)
-        op1(cg, d, q, m, a)
-    elif k == 1 or k == 2:
-        d1: str = SG_DST[sg_pick(g, 4)]
-        q1: int = SG_QT[sg_pick(g, 3)]
-        m1: str = sg_mn2(g)
-        a1: str = sg_val(g, allocs)
-        if k == 1:
-            b1: str = sg_val(g, allocs)
-            op2(cg, d1, q1, m1, a1, b1)
-        else:
-            imm: int = sg_pick(g, 100) - 50
-            op2imm(cg, d1, q1, m1, a1, imm)
-    elif k == 3 or k == 18 or k == 20:
-        d2: str = SG_DST[sg_pick(g, 4)]
-        dq: int = SG_QT[sg_pick(g, 3)]
-        mq: int = SG_QT[sg_pick(g, 3)]
-        ad: str = sg_addr(g, allocs)
-        if k == 3:
-            load(cg, d2, dq, mq, ad)
-        elif k == 18:
-            load_special(cg, d2, dq, mq, ad, 1)
-        else:
-            load_special(cg, d2, dq, mq, ad, 2)
-    elif k == 4 or k == 8:
-        d3: str = SG_DST[sg_pick(g, 4)]
-        ad3: str = sg_addr(g, allocs)
-        if k == 4:
-            load_l(cg, d3, ad3)
-        else:
-            load_atomic_l(cg, d3, ad3)
-    elif k == 5 or k == 19 or k == 21:
-        q5: int = SG_QT[sg_pick(g, 3)]
-        v5: str = sg_val(g, allocs)
-        ad5: str = sg_addr(g, allocs)
-        if k == 5:
-            store(cg, q5, v5, ad5)
-        elif k == 19:
-            store_special(cg, q5, v5, ad5, 1)
-        else:
-            store_special(cg, q5, v5, ad5, 2)
-    elif k == 6 or k == 9 or k == 16 or k == 17 or k == 26 or k == 27:
-        v6: str = sg_val(g, allocs)
-        ad6: str = sg_addr(g, allocs)
-        if k == 6:
-            store_l(cg, v6, ad6)
-        elif k == 9:
-            store_atomic_l(cg, v6, ad6)
-        else:
-            store_narrow(cg, v6, ad6, k == 17 or k == 27, k >= 26)
-    elif k == 7:
-        imm7: int = sg_pick(g, 100) - 50
-        ad7: str = sg_addr(g, allocs)
-        store_imm_l(cg, imm7, ad7)
-    elif k == 10 or k == 11:
-        ad10: str = sg_addr(g, allocs)
-        imm10: int = sg_pick(g, 8) + 1
-        if k == 10:
-            atomic_rc(cg, ad10, imm10, "add")
-        else:
-            atomic_rc(cg, ad10, imm10, "sub")
-    elif (k >= 12 and k <= 15) or (k >= 22 and k <= 25):
-        d12: str = SG_DST[sg_pick(g, 4)]
-        ad12: str = sg_addr(g, allocs)
-        if k <= 15:
-            load_narrow(cg, d12, ad12, NARROW[k - 12], False)
-        else:
-            load_narrow(cg, d12, ad12, NARROW[k - 22], True)
-    elif k == 28:
-        memory_fence(cg)
-    elif k == 29:
-        compiler_fence(cg)
-    elif k == 30:
-        nm: str = "%s" + str(len(allocs))
-        sz: int = 4
-        if sg_pick(g, 2) == 1:
-            sz = 8
-        n30: int = (sg_pick(g, 4) + 1) * 8
-        alloc(cg, nm, sz, n30)
-        allocs.append(nm)
-    elif k == 31:
-        d31: str = SG_DST[sg_pick(g, 4)]
-        q31: int = SG_QT[sg_pick(g, 3)]
-        l1: str = SG_LBL[sg_pick(g, 4)]
-        v1: str = sg_val(g, allocs)
-        l2: str = SG_LBL[sg_pick(g, 4)]
-        v2: str = sg_val(g, allocs)
-        phi(cg, d31, q31, l1, v1, l2, v2)
-    elif k == 32 or k == 33 or k == 34:
-        c32: str = sg_val(g, allocs)
-        t32: str = SG_LBL[sg_pick(g, 4)]
-        fl32: str = SG_LBL[sg_pick(g, 4)]
-        if k == 32:
-            jnz(cg, c32, t32, fl32)
-        elif k == 33:
-            jnz_cold(cg, c32, t32, fl32)
-        else:
-            jnz_l(cg, c32, t32, fl32)
-    elif k == 35:
-        jmp(cg, SG_LBL[sg_pick(g, 4)])
-    elif k == 36:
-        label(cg, SG_LBL[sg_pick(g, 4)])
-    elif k == 37 or k == 38:
-        has: int = sg_pick(g, 2)
-        dq37: int = SG_QT[sg_pick(g, 3)]
-        fn: str = SG_FN[sg_pick(g, 3)]
-        qs: list[int] = []
-        ts: list[str] = []
-        sg_args(g, allocs, qs, ts)
-        dst37: str = ""
-        if has == 1:
-            dst37 = "%c"
-        if k == 37:
-            call(cg, dst37, dq37, fn, qs, ts)
-        else:
-            vq: list[int] = []
-            vt: list[str] = []
-            sg_args(g, allocs, vq, vt)
-            call_variadic(cg, dst37, dq37, fn, qs, ts, vq, vt)
-    elif k == 39:
-        hv: int = sg_pick(g, 2)
-        v39: str = sg_val(g, allocs)
-        ret(cg, hv == 1, v39)
-    elif k == 40:
-        mark[0] = begin_cold(cg)
-    elif k == 41:
-        if mark[0] >= 0:
-            stash_cold(cg, mark[0])
-            mark[0] = -1
-    else:
-        cg.mem_tag = sg_pick(g, 4)
-
-def nox_cg_seam(backend: int, seed: int, ops: int, mn_qbe: int) -> int:
-    global G_CG
-    G_CG = Cg(loaded_ast(), ck_current(), backend, 1)
-    cg: Cg = G_CG
-    cg.mn_qbe = mn_qbe != 0
-    g: Sg = Sg(seed)
-    nf: int = ops // 20 + 1
-    try:
-        for f in range(nf):
-            cg.tc = 0
-            cg.lc = 0
-            rq: int = SG_RET[sg_pick(g, 4)]
-            func_header_start(cg, rq, "$fn" + str(f))
-            np: int = sg_pick(g, 3)
-            for p in range(np):
-                pq: int = SG_QT[sg_pick(g, 3)]
-                func_param(cg, pq, "%p" + str(p), p == 0)
-            func_header_end(cg)
-            allocs: list[str] = []
-            mark: list[int] = [-1]
-            for i in range(20):
-                try:
-                    sg_op(cg, g, allocs, mark)
-                except CgUnsupported:
-                    w(cg, "<UNSUP>\n")
-            cg.mem_tag = 0
-            func_end(cg)
-        for j in range(len(cg.decl_lines)):
-            w(cg, cg.decl_lines[j])
-    except Exception:
-        return -1
-    return 0
 
 # ---- 4.4a-1 çağrı analizi (`exceptions.zig` `buildFuncSafetyInfoMap`/`collectRaiseInfo*`/`computeMustNotRaise`/`markRecursiveFuncs`,
 # `inlining.zig` `isFuncInlineEligible`). `FuncSafetyInfo` haritası eklenme sıralıdır (Zig `StringArrayHashMap`, v2.2.129): aynı ad yeniden
@@ -26769,14 +26487,6 @@ def nox_cg_text(which: int) -> int:
         G_TXT.append(u8(10))
     return len(G_TXT)
 
-# 4.9b: köprü giriş tamponu (Zig `HostAbiOpts` serileştirmesi; `parse_host_opts`). `base`/`n`: Zig'e ait bayt aralığı, kopyalanır.
-def nox_cg_set_input(base: int, n: int) -> int:
-    global G_IN
-    xs: list[u8] = []
-    G_IN = xs
-    if n > 0:
-        nox_u8list_extend_from_bytes(G_IN, base, n)
-    return n
 
 # ---- Aşama 5.1b (noxc-nox `build`, köprüsüz K2): Nox denetleyicisinin az önce denetlediği `a` (ve `ck_current()`) üzerinde modül IR'ı ----
 # `flags` `nox_cg_emit` ile aynı; `input` köprü giriş metni (`G\t<kaynak>` `-g`, `T\t<üçlü>` hedef). Dönüş: 0 hazır (`cg_ir`), 2 kapsam dışı (`cg_why`), -1 iç hata.

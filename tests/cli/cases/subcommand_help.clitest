@@ -1,0 +1,91 @@
+# v2.5.0 (3.0 yol haritası A1): `--help`/`-h` hiçbir alt komutta yan etki üretmez (eskiden `publish <repo> --help` yayına, `upgrade --help`
+# "--help" sürümüne yükseltmeye, `init --help` "--help" adlı projeye gidiyordu). Yalnız o komutun kullanım satırı basılır, çıkış 0.
+=== publish --help / -h / help: yayın yok, publish kullanımı
+env NOX_HOME=$T/home
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+run noxc publish --help
+exit 0
+stderr-has publish <repo>
+stderr-not not logged in
+run noxc publish -h
+exit 0
+stderr-has publish <repo>
+run noxc publish help
+exit 0
+stderr-has publish <repo>
+stderr-not not logged in
+
+=== publish <repo> --help: argümandan sonra da yardım (yayın denemesi yok)
+env NOX_HOME=$T/home
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+run noxc publish github.com/x/y --ref v1 --help
+exit 0
+stderr-has publish <repo>
+stderr-not not logged in
+stderr-not unknown option
+
+=== upgrade --help: sürüm "--help" olarak yorumlanmaz, ağa çıkılmaz
+env NOX_HOME=$T/home
+run noxc upgrade --help
+exit 0
+stderr-has upgrade
+stderr-not Upgrading
+
+=== init --help: "--help" adlı proje oluşturulmaz
+run noxc init --help
+exit 0
+stderr-has init [name]
+missing --help/nox.json
+missing --help
+
+=== logout/whoami/login --help: kimlik işlemi yok
+env NOX_HOME=$T/home
+run noxc logout --help
+exit 0
+stderr-has logout
+stderr-not not logged in
+run noxc whoami --help
+exit 0
+stderr-not not logged in
+run noxc login --help
+exit 0
+stderr-not Requesting
+
+=== derleme komutları: --help dosya adı sanılmaz, ortak seçenekler gösterilir
+run noxc build --help
+exit 0
+stderr-has build <file.nox>
+stderr-has --backend
+stderr-not unknown command
+run noxc check -h
+exit 0
+stderr-has check <file.nox>
+run noxc fmt --help
+exit 0
+stderr-has fmt <file.nox>
+stderr-not FileNotFound
+
+=== run: kaynak dosyadan sonraki --help programın argv'sidir
+file s.nox
+<<<
+import nox.os
+print(nox.os.arg_count())
+>>>
+run noxc run $T/s.nox --help
+exit 0
+stdout-has 2
+run noxc run --help
+exit 0
+stderr-has run <file.nox>
+
+=== alt komut yardımı genel ekrana yönlendirir
+run noxc add --help
+exit 0
+stderr-has add <alias>
+stderr-has noxc --help

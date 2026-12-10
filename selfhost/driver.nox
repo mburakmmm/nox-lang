@@ -291,12 +291,55 @@ def subcommand_of(args: list[str]) -> str:
     return "legacy"
 
 
-def is_helpable(sub: str) -> bool:
-    helpable: list[str] = ["publish", "add", "delete", "install", "uninstall", "login", "sign", "refresh", "cache", "search", "sbom"]
-    for h in helpable:
-        if sub == h:
+# v2.5.0 (3.0 yol haritası A1): yardım isteyen hiçbir alt komut yan etki üretmez. Eskiden yalnız ilk argüman `--help` iken ve yalnız bazı
+# komutlarda yardım basılıyordu: `publish <repo> --help` yayına, `upgrade --help` "--help" sürümüne yükseltmeye, `init --help` "--help" adlı
+# projeye, `logout --help` çıkışa gidiyordu. Kural: alt komutun kendi argümanlarında (`--`ten önce; `run`da kaynak dosyadan önce, sonrası
+# programın argv'sidir) `--help`/`-h` varsa ya da serbest ad almayan bir komutun ilk argümanı `help` ise yalnız yardım basılır.
+def help_requested(sub: str, rest: list[str]) -> bool:
+    if sub == "help" or sub == "version" or sub == "legacy" or sub == "bindgen":
+        return False
+    word_help: list[str] = ["publish", "upgrade", "login", "logout", "whoami", "list", "fetch", "update", "cache", "sbom", "sign"]
+    if len(rest) > 0 and rest[0] == "help":
+        for w in word_help:
+            if sub == w:
+                return True
+    for a in rest:
+        if a == "--":
+            return False
+        if sub == "run" and a.endswith(".nox"):
+            return False
+        if a == "--help" or a == "-h":
             return True
     return False
+
+
+# Alt komut yardımı: genel yardım ekranındaki o komutun satır(lar)ı + ortak seçenekler (derleme komutlarında). Satır bulunamazsa genel ekran.
+def print_command_help(cli: Cli, sub: str) -> None:
+    lines: list[str] = help_text(cli.is_tr).split("\n")
+    picked: list[str] = []
+    for line in lines:
+        if line.startswith("  " + sub + " ") or line == "  " + sub:
+            picked.append(line)
+    if len(picked) == 0:
+        print_help(cli)
+        return
+    out: str = "usage:\n" + "\n".join(picked) + "\n"
+    if sub == "build" or sub == "run" or sub == "check":
+        in_common: bool = False
+        for line in lines:
+            if line == "Common options:" or line == "Ortak seçenekler:":
+                in_common = True
+                out = out + "\n" + line + "\n"
+            elif in_common:
+                if line == "":
+                    in_common = False
+                else:
+                    out = out + line + "\n"
+    if cli.is_tr:
+        out = out + "\nTüm komutlar: noxc --help\n"
+    else:
+        out = out + "\nAll commands: noxc --help\n"
+    nox.os.write_stderr(out)
 
 
 def run_cli() -> None:
@@ -319,8 +362,8 @@ def run_cli() -> None:
         rest = args
     else:
         rest = args[1:len(args)]
-    if is_helpable(sub) and len(rest) > 0 and (rest[0] == "--help" or rest[0] == "-h"):
-        print_help(cli)
+    if help_requested(sub, rest):
+        print_command_help(cli, sub)
         return
     if sub == "help":
         print_help(cli)

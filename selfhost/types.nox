@@ -1,4 +1,4 @@
-# noxc-nightly Aşama 3.1: Nox tip temsili (compiler/typecheck/types.zig + checker.zig `assignable`/`isSubclassOf`/`typeText`/`appendMangledType` eşdeğeri).
+# Nox tip temsili (`assignable`/`is_subclass_of`/tip metni/mangle).
 # Tasarım kararları: project/asama3-tasarim-kararlari-2026-11-24.md (R2-J.1/J.3, R2-G.1/G.2).
 #
 # Temsil: tüm tipler tek `TT` nesnesinde DÜZ SÜTUNLARDA (`tag/xa/xb/xc` + işlev parametre havuzu `fp`); bir tip `TypeId` (= sütun indeksi). Yapısal tip = TEK TypeId (hash-consing):
@@ -281,8 +281,6 @@ def ty_dict(tt: TT, k: int, v: int) -> int:
 def ty_optional(tt: TT, e: int) -> int:
     return ty_mk(tt, 15, e, 0)
 
-def ty_fixed(kind: int) -> int:
-    return 6 + kind
 
 # ---- FixedIntKind ----
 # tür sırası: 0 u8, 1 u16, 2 u32, 3 u64, 4 usize, 5 i8, 6 i16, 7 i32, 8 i64, 9 isize
@@ -460,14 +458,6 @@ def ty_mangle(tt: TT, id: int) -> None:
             put(tt, "ptr_")
         ty_mangle(tt, tt.xa[id])
 
-# ---- yüklemler ----
-def ty_is_numeric(tt: TT, id: int) -> bool:
-    t: int = tt.tag[id]
-    return t == 0 or t == 1 or t == 16
-
-def ty_is_bitwise(tt: TT, id: int) -> bool:
-    t: int = tt.tag[id]
-    return t == 0 or t == 16
 
 # ---- sınıf hiyerarşisi (Checker.classes: base + mixins) ----
 def cls_register(tt: TT, sym: int) -> None:
@@ -524,56 +514,7 @@ def ty_assignable(tt: TT, d: int, v: int) -> bool:
         return ty_assignable(tt, tt.xa[d], v)
     return False
 
-# ---- invariant denetimi (R2-E.1 deseni; 0 = tamam, aksi halde hata kodu) ----
-# 1: bilinmeyen etiket, 2: çocuk id >= kendi id (DAG sırası), 3: sembol/aralık dışı, 4: func parametre havuzu aralık dışı, 5: hash tablosunda yok/yinelenen, 6: sabit kimlik bozuk
-def ty_validate(tt: TT) -> int:
-    n: int = len(tt.tag)
-    if n < 16:
-        return 6
-    if tt.tag[0] != 0 or tt.tag[1] != 1 or tt.tag[2] != 2 or tt.tag[3] != 3 or tt.tag[4] != 4 or tt.tag[5] != 12:
-        return 6
-    for k in range(10):
-        if tt.tag[6 + k] != 16 or tt.xa[6 + k] != k:
-            return 6
-    for id in range(n):
-        t: int = tt.tag[id]
-        if t < 0 or t > 18:  # v2.2.77: 18 = bytes
-            return 1
-        if t == 5 or t == 7 or t == 8 or t == 9 or t == 10 or t == 11 or t == 15 or t == 17:
-            if tt.xa[id] < 0 or tt.xa[id] >= id:
-                return 2
-        elif t == 13:
-            if tt.xa[id] < 0 or tt.xa[id] >= id or tt.xb[id] < 0 or tt.xb[id] >= id:
-                return 2
-        elif t == 6:
-            if tt.xa[id] < 0 or tt.xa[id] >= len(tt.so):
-                return 3
-        elif t == 16:
-            if tt.xa[id] < 0 or tt.xa[id] > 9:
-                return 3
-        elif t == 14:
-            a: int = tt.xa[id]
-            c: int = tt.xc[id]
-            if a < 0 or c < 0 or a + c > len(tt.fp):
-                return 4
-            if tt.xb[id] < 0 or tt.xb[id] >= id:
-                return 2
-            for i in range(c):
-                p: int = tt.fp[a + i]
-                if p < 0 or p >= id:
-                    return 2
-        # hash tablosunda tam bir kez bulunmalı
-        j: int = ty_hash_of(tt, id) & tt.mask
-        found: int = 0
-        while tt.slots[j] != 0:
-            if tt.slots[j] == id + 1:
-                found = found + 1
-            j = (j + 1) & tt.mask
-        if found != 1:
-            return 5
-    return 0
 
-# ---- Zig <-> Nox test köprüsü (noxc-nightly `types-diff`): TypeId'ler tamsayı olarak taşınır ----
 TG: TT = TT()
 TG_BASE: int = 0
 
@@ -587,155 +528,9 @@ def nox_ty_reset() -> int:
     ty_init_scalars(TG)
     return len(TG.tag)
 
-def nox_ty_names(base: int) -> int:
-    global TG_BASE
-    TG_BASE = base
-    return 0
-
-def nox_ty_sym(off: int, n: int) -> int:
-    return sym_intern(TG, TG_BASE, off, n)
-
-def nox_ty_scalar(tag: int) -> int:
-    return ty_mk(TG, tag, 0, 0)
-
-def nox_ty_fixed(kind: int) -> int:
-    return ty_mk(TG, 16, kind, 0)
-
-def nox_ty_unary(tag: int, e: int) -> int:
-    return ty_mk(TG, tag, e, 0)
-
-def nox_ty_class(sym: int) -> int:
-    return ty_class(TG, sym)
-
-def nox_ty_dict(k: int, v: int) -> int:
-    return ty_dict(TG, k, v)
-
-def nox_ty_func_begin() -> int:
-    ty_func_begin(TG)
-    return 0
-
-def nox_ty_func_param(p: int) -> int:
-    ty_func_param(TG, p)
-    return 0
-
-def nox_ty_func_end(ret: int) -> int:
-    return ty_func_end(TG, ret)
-
-def nox_ty_class_base(sym: int, base: int) -> int:
-    cls_set_base(TG, sym, base)
-    return 0
-
-def nox_ty_class_mixin(sym: int, m: int) -> int:
-    cls_add_mixin(TG, sym, m)
-    return 0
-
-def nox_ty_class_reg(sym: int) -> int:
-    cls_register(TG, sym)
-    return 0
-
-def nox_ty_format(id: int) -> int:
-    TG.out = []
-    ty_format(TG, id)
-    return len(TG.out)
-
-def nox_ty_mangle(id: int) -> int:
-    TG.out = []
-    ty_mangle(TG, id)
-    return len(TG.out)
-
-def nox_ty_out_buffer() -> int:
-    xs: list[int] = TG.out
-    p: int = 0
-    lowlevel:
-        p = ptr_to_int(ptr_of(xs))
-    return p
-
-def nox_ty_numeric(id: int) -> int:
-    if ty_is_numeric(TG, id):
-        return 1
-    return 0
-
-def nox_ty_bitwise(id: int) -> int:
-    if ty_is_bitwise(TG, id):
-        return 1
-    return 0
-
-def nox_ty_assignable(d: int, v: int) -> int:
-    if ty_assignable(TG, d, v):
-        return 1
-    return 0
-
-# which: 0 bitWidth, 1 isSigned, 2 fitsValue(v)
-def nox_ty_fx(which: int, kind: int, v: int) -> int:
-    if which == 0:
-        return fx_bits(kind)
-    if which == 1:
-        if fx_signed(kind):
-            return 1
-        return 0
-    if fx_fits(kind, v):
-        return 1
-    return 0
-
-def nox_ty_count() -> int:
-    return len(TG.tag)
-
-def nox_ty_validate() -> int:
-    return ty_validate(TG)
-
-# Nox yığınında canlı veri (bayt): sütunlar + havuzlar + sembol havuzu + tablolar.
-def nox_ty_mem() -> int:
-    t: TT = TG
-    return (len(t.tag) * 4 + len(t.fp) + len(t.slots) + len(t.sb) + len(t.so) * 2 + len(t.ssl) + len(t.creg) * 3 + len(t.mxs)) * 8
 
 # ---- ölçüm (types-bench): Zig `selfhost_types_diff.zig` `benchZig` ile AYNI iş yükü + AYNI sağlama toplamı (ayrıca anlamsal eşdeğerlik kanıtı) ----
 # LCG 31 bit: çarpım 2^62'yi aşmaz (taşma yok). Sınıf sembolleri 0..7 (Zig önce `class_names[0..8]`i internler).
 def lcg(x: int) -> int:
     return (x * 1103515245 + 12345) & 2147483647
 
-def nox_ty_bench(seed: int, k: int, m: int) -> int:
-    tt: TT = TG
-    pool: list[int] = [0, 1, 2, 3, 4]
-    x: int = seed & 2147483647
-    for i in range(k):
-        x = lcg(x)
-        kind: int = (x >> 8) % 7
-        x = lcg(x)
-        a: int = pool[(x >> 4) % len(pool)]
-        x = lcg(x)
-        b: int = pool[(x >> 4) % len(pool)]
-        x = lcg(x)
-        c: int = pool[(x >> 4) % len(pool)]
-        if kind == 0:
-            pool.append(ty_list(tt, a))
-        elif kind == 1:
-            pool.append(ty_optional(tt, a))
-        elif kind == 2:
-            pool.append(ty_dict(tt, a, b))
-        elif kind == 3:
-            ty_func_begin(tt)
-            ty_func_param(tt, a)
-            ty_func_param(tt, b)
-            pool.append(ty_func_end(tt, c))
-        elif kind == 4:
-            pool.append(ty_class(tt, (x >> 3) % 8))
-        elif kind == 5:
-            pool.append(ty_mk(tt, 7, a, 0))
-        else:
-            pool.append(ty_fixed((x >> 3) % 10))
-    acc: int = 0
-    n: int = len(pool)
-    for j in range(m):
-        x = lcg(x)
-        p: int = pool[(x >> 4) % n]
-        x = lcg(x)
-        q: int = pool[(x >> 4) % n]
-        if p == q:
-            acc = acc + 1
-        if ty_assignable(tt, p, q):
-            acc = acc + 3
-        if j % 64 == 0:
-            tt.out = []
-            ty_format(tt, p)
-            acc = acc + len(tt.out)
-    return acc + len(tt.tag)

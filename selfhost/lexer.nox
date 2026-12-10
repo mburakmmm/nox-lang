@@ -1,6 +1,6 @@
 # ÜRETİLMİŞ DOSYA: elle DÜZENLEMEYİN. Kaynak: selfhost/lexer.nox.in (+ selfhost/schema/token.zig, selfhost/schema/unicode_ident.zig).
 # Yeniden üretmek için: scripts/gen_selfhost_lexer.py   (güncel mi: --check)
-# noxc-nightly Aşama 1: Nox lexer'ı (compiler/lexer/lexer.zig'in birebir portu). Bu dosya ŞABLONDUR: `scripts/gen_selfhost_lexer.py` K-yer tutucularını (token türü sayıları), anahtar sözcük işlevini ve
+# Nox lexer'ı. Bu dosya ŞABLONDUR: `scripts/gen_selfhost_lexer.py` K-yer tutucularını (token türü sayıları), anahtar sözcük işlevini ve
 # Unicode tablolarını üretip `selfhost/lexer.nox`u yazar (elle düzenlenen kaynak BU dosyadır).
 #
 # Veri sınırı (düz sayı arabelleği): Zig, kaynak baytlarının adresini ve uzunluğunu verir; `nox_lex_run(base, n, want_trivia)` token başına 5 tamsayı yazar
@@ -915,23 +915,4 @@ def nox_lex_buffer() -> int:
         a = ptr_to_int(ptr_of(xs))
     return a
 
-# Son çalıştırmanın trivia kaydı sayısı ve arabellek adresi (kayıt başına 5 `i64`; `want_trivia = 0` ise 0).
-def nox_lex_trivia_count() -> int:
-    return len(G_TRIVIA) // 5
 
-def nox_lex_trivia_buffer() -> int:
-    xs: list[int] = G_TRIVIA
-    a: int = 0
-    lowlevel:
-        a = ptr_to_int(ptr_of(xs))
-    return a
-
-def nox_lex_err_line() -> int:
-    return G_ERR_LINE
-
-def nox_lex_err_col() -> int:
-    return G_ERR_COL
-
-# Hata konumunun bayt ofseti (Zig `posSpan`: start_byte = bayt, end_byte = bayt + 1).
-def nox_lex_err_byte() -> int:
-    return G_ERR_BYTE
