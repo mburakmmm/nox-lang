@@ -497,7 +497,7 @@ fn bindAndListen(port: i64, reuse_port: bool) ?posix.fd_t {
 /// gerçek portu `nox_http_server_port`la öğren.
 export fn nox_http_server_listen(rt: ?*anyopaque, port: i64) callconv(.c) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
-    const fd = bindAndListen(port, false) orelse return null;
+    const fd = bindAndListenShared(port) orelse return null;
 
     const handle = state.allocator().create(ServerHandle) catch {
         _ = closeSocket(fd);
@@ -530,7 +530,7 @@ export fn nox_http_server_listen_tls(rt: ?*anyopaque, port: i64, cert_path: ?[*:
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const cp = cert_path orelse return null;
     const kp = key_path orelse return null;
-    const fd = bindAndListen(port, false) orelse return null;
+    const fd = bindAndListenShared(port) orelse return null;
     var ctx_err: tls_server.CtxError = undefined;
     const ctx = tls_server.newServerCtx(cp, kp, &ctx_err, h2srv.supported) orelse {
         logTlsCtxFailure(ctx_err);
@@ -561,7 +561,7 @@ export fn nox_http_server_listen_tls(rt: ?*anyopaque, port: i64, cert_path: ?[*:
 /// üzerinden kayıt yaptığı `io.zig`).
 export fn nox_http_listen_fd(rt: ?*anyopaque, port: i64) callconv(.c) i64 {
     _ = rt;
-    const fd = bindAndListen(port, false) orelse return -1;
+    const fd = bindAndListenShared(port) orelse return -1;
     return fdToI64(fd);
 }
 
@@ -662,7 +662,7 @@ export fn nox_http_listen_fd_tls(rt: ?*anyopaque, port: i64, cert_path: ?[*:0]co
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const cp = cert_path orelse return null;
     const kp = key_path orelse return null;
-    const fd = bindAndListen(port, false) orelse return null;
+    const fd = bindAndListenShared(port) orelse return null;
     var ctx_err: tls_server.CtxError = undefined;
     const ctx = tls_server.newServerCtx(cp, kp, &ctx_err, h2srv.supported) orelse {
         logTlsCtxFailure(ctx_err);
@@ -4125,4 +4125,25 @@ test "configure(bind_address): dinleyici yalnızca seçilen IPv4 adresine bağla
     var len2: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
     try std.testing.expectEqual(@as(c_int, 0), std.c.getsockname(fd_any, @ptrCast(&sa2), &len2));
     try std.testing.expectEqual(@as(u32, 0), sa2.addr);
+}
+
+test "v2.8.2: tek dinleyici (listen/serve) configure(ip_family) ayarına uyar" {
+    if (comptime builtin.os.tag == .windows or builtin.cpu.arch.isWasm()) return error.SkipZigTest;
+    const prev = g_serve_config.ip_family.load(.monotonic);
+    defer g_serve_config.ip_family.store(prev, .monotonic);
+    g_serve_config.ip_family.store(2, .monotonic);
+    const fd6 = nox_http_listen_fd(null, 0);
+    if (fd6 < 0) return error.SkipZigTest; // IPv6 olmayan ortam
+    defer closeSocket(i64ToFd(fd6));
+    var ss: std.c.sockaddr.storage = undefined;
+    var len: std.c.socklen_t = @sizeOf(std.c.sockaddr.storage);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.getsockname(i64ToFd(fd6), @ptrCast(&ss), &len));
+    try std.testing.expectEqual(@as(std.c.sa_family_t, std.c.AF.INET6), ss.family);
+    g_serve_config.ip_family.store(0, .monotonic);
+    const fd4 = nox_http_listen_fd(null, 0);
+    try std.testing.expect(fd4 >= 0);
+    defer closeSocket(i64ToFd(fd4));
+    len = @sizeOf(std.c.sockaddr.storage);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.getsockname(i64ToFd(fd4), @ptrCast(&ss), &len));
+    try std.testing.expectEqual(@as(std.c.sa_family_t, std.c.AF.INET), ss.family);
 }

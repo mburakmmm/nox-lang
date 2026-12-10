@@ -13,7 +13,8 @@ program together with your own code.
   "bin": { "name": "myapp", "path": "main.nox" },
   "requires": [
     { "alias": "nyx", "repo": "github.com/mburakmmm/nyx", "ref": "v0.21.0" },
-    { "alias": "local", "repo": "/abs/path/to/pkg", "ref": "main", "require_signed_commit": false }
+    { "alias": "local", "repo": "/abs/path/to/pkg", "ref": "main", "require_signed_commit": false },
+    { "alias": "mylib", "path": "../mylib" }
   ]
 }
 ```
@@ -34,6 +35,7 @@ Each dependency has:
 | `repo` | where to get it: `github.com/owner/repo`, another Git host path, or an absolute local directory (for development) |
 | `ref` | the branch, tag or commit to follow |
 | `require_signed_commit` | optional; when `true` the resolved commit must carry a valid signature (`git verify-commit`) or the fetch fails |
+| `path` | (v2.8.2) a **path dependency**: a directory, relative to the project root or absolute. The package is loaded straight from that working tree, uncommitted changes included — no Git fetch, no cache, no `nox.lock` entry. `repo`/`ref` are not needed. Meant for developing a package and its consumer side by side; a missing directory is a compile error |
 
 ## `nox.lock`
 
@@ -102,6 +104,8 @@ Add `~/.nox/bin` to your `PATH`. `install` accepts a package name from the index
    ```
 
 4. A registry administrator reviews and approves the submission; once approved, `noxc search` and `noxc add` find it. The package page shows you as its publisher, and the name is yours for future releases.
+
+Without `--ref` (and without a `"publish": {"ref": ...}` template in `nox.json`), `publish` uses the release tag `v<version>` when the repository has it, otherwise the repository's default branch (v2.8.2; before, always `main`). Both are asked with `git ls-remote`; if the repository cannot be reached, `main`.
 
 `publish` sends **metadata only** (name, repository, ref, description, tags, source label); no code is uploaded — consumers fetch from your repository. See [noxpkg](noxpkg.md) for the service.
 

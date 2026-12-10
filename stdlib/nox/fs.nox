@@ -42,6 +42,7 @@ extern def nox_fs_write_fd_raw(fd: int, content: str) -> None from "zig-out/lib/
 extern def nox_fs_seek_raw(fd: int, offset: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_fs_fd_size_raw(fd: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_fs_close_raw(fd: int) -> None from "zig-out/lib/noxrt.o"
+extern def nox_fs_truncate_raw(path: str, size: int) -> None from "zig-out/lib/noxrt.o" with_rt
 import nox.path
 
 def read_to_string(path: str) -> str:
@@ -262,6 +263,13 @@ class FileWriter:
 
     def __exit__(self: FileWriter) -> None:
         self.close()
+
+# v2.8.2: dosyayı `size` bayta kısaltır — ilk `size` bayt korunur, kuyruk atılır, dosya belleğe alınmaz. `size` mevcut boyuta eşitse
+# dosyaya dokunulmaz; büyükse, negatifse ya da dosya yoksa/yazılamıyorsa `FsError` (dosya oluşturulmaz, büyütülmez).
+def truncate(path: str, size: int) -> None:
+    nox_fs_truncate_raw(path, size)
+    if int(nox_fs_last_op_ok()) == 0:
+        raise FsError("could not truncate file (missing, not writable, or size larger than the file): " + path)
 
 def open_read(path: str) -> FileReader:
     fd: int = nox_fs_open_raw(path, 0)

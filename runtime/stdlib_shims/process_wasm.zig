@@ -134,3 +134,44 @@ export fn nox_process_output_free_raw(h: ?*anyopaque) callconv(.c) void {
     if (o.stderr.len > 0) gpa.free(o.stderr);
     gpa.destroy(o);
 }
+
+// v2.8.2 `nox.process.launch`: bu hedefte canlı süreç başlatılamaz — `null` tutamaç (Nox `launch()` `ProcessError` verir); diğerleri etkisiz.
+export fn nox_process_spawn_raw(rt: ?*anyopaque, program: ?[*:0]const u8, args: ?*anyopaque, cwd: ?[*:0]const u8, timeout_ms: i64, env_pairs: ?*anyopaque) callconv(.c) ?*anyopaque {
+    _ = rt;
+    _ = program;
+    _ = args;
+    _ = cwd;
+    _ = timeout_ms;
+    _ = env_pairs;
+    return null;
+}
+
+export fn nox_process_proc_pid_raw(h: ?*anyopaque) callconv(.c) i64 {
+    _ = h;
+    return -1;
+}
+
+export fn nox_process_proc_kill_raw(h: ?*anyopaque) callconv(.c) void {
+    _ = h;
+}
+
+export fn nox_process_proc_try_wait_raw(h: ?*anyopaque) callconv(.c) i64 {
+    _ = h;
+    return -1;
+}
+
+export fn nox_process_proc_wait_raw(h: ?*anyopaque) callconv(.c) i64 {
+    _ = h;
+    return -1;
+}
+
+export fn nox_process_proc_read_raw(rt: ?*anyopaque, h: ?*anyopaque, which: i64, n: i64) callconv(.c) ?[*:0]u8 {
+    _ = h;
+    _ = which;
+    _ = n;
+    return shim_util.dupeToNoxStr(rt, "");
+}
+
+export fn nox_process_proc_free_raw(h: ?*anyopaque) callconv(.c) void {
+    _ = h;
+}

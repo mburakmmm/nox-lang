@@ -1221,7 +1221,7 @@ PUBLISH_USAGE: str = "usage: noxc publish [<repo>] [--ref <ref>] [--description 
 PUBLISH_FLAGS: list[str] = ["--ref", "--description", "--tags", "--source", "--key", "--no-attest", "--dry-run", "--json"]
 
 
-# v2.8.0 (3.0 yol haritası D2): `nox.json` `publish.ref` şablonu — `{version}` nox.json `version` ile değiştirilir; boşsa "main".
+# v2.8.0 (3.0 yol haritası D2): `nox.json` `publish.ref` şablonu — `{version}` nox.json `version` ile değiştirilir; boşsa "main" (v2.8.2'den beri çağıran boş şablonda `default_publish_ref` kullanır).
 def publish_ref_from(template: str, version: str) -> str:
     if template == "":
         return "main"
@@ -1231,6 +1231,34 @@ def publish_ref_from(template: str, version: str) -> str:
     if version == "":
         pkg.die("publish: nox.json \"publish\": {\"ref\": \"" + template + "\"} uses {version}, but nox.json has no \"version\" (add e.g. \"version\": \"0.1.0\", or pass --ref)\n")
     return template[0:k] + version + template[k + 9:len(template)]
+
+
+# v2.8.2 (Faz E3.1, Aether 4.3): `--ref` ve `publish.ref` yoksa yayımlanan sürüm etiketi `v{version}` (uzak depoda varsa), yoksa uzak deponun
+# varsayılan dalı (HEAD), ikisi de bulunamazsa (ağ yok, depo erişilemez) "main". Uzak sorgu `git ls-remote` ile yapılır (parola istemi kapalı).
+def default_publish_ref(repo: str, version: str) -> str:
+    url: str = ""
+    try:
+        url = fetch.resolve_clone_url(repo, False)
+    except fetch.FetchError as e:
+        return "main"
+    if version != "":
+        tag: str = "v" + version
+        try:
+            tags_out: str = fetch.run_git(["ls-remote", "--tags", url, "refs/tags/" + tag], "")
+            if tags_out.strip() != "":
+                return tag
+        except fetch.FetchError as e2:
+            pass
+    try:
+        head_out: str = fetch.run_git(["ls-remote", "--symref", url, "HEAD"], "")
+        for line in head_out.split("\n"):
+            if line.startswith("ref: refs/heads/"):
+                t: int = line.find("\t")
+                if t > 16:
+                    return line[16:t]
+    except fetch.FetchError as e3:
+        pass
+    return "main"
 
 
 def publish_summary_text(name: str, version: str, repo: str, ref: str, description: str, tags: list[str], license: str, label: str, base: str, account: str, attest: str, problems: list[str]) -> str:
@@ -1342,7 +1370,7 @@ def cmd_publish(env: Env, args: list[str]) -> None:
         repo = m.repository
     if repo == "":
         problems.append("no repository: add \"repository\": \"github.com/<owner>/<repo>\" to nox.json (or pass it: noxc publish <repo>)")
-    if not has_ref:
+    if not has_ref and m.publish_ref != "":
         ref = publish_ref_from(m.publish_ref, m.version)
     if not has_description:
         description = m.description
@@ -1375,6 +1403,10 @@ def cmd_publish(env: Env, args: list[str]) -> None:
         ci = cred_find(saved, base)
         if ci < 0:
             problems.append("you are not logged in to " + base + ": run 'noxc login' first")
+    if not has_ref and m.publish_ref == "" and repo != "" and (dry_run or len(problems) == 0):
+        ref = default_publish_ref(repo, m.version)
+    elif not has_ref and m.publish_ref == "":
+        ref = "main"
     if dry_run:
         login: str = ""
         account: str = "not logged in"

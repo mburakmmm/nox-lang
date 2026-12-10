@@ -17122,6 +17122,10 @@ def gen_spawn_call(cg: Cg, name: str, args: int) -> Val:
             release_if_temporary(cg, stmt_at(a, args, i), vals[i])
     for i in range(len(vals)):
         release_non_arc_if_temporary(cg, stmt_at(a, args, i), vals[i])
+        # v2.8.2: doğrudan `spawn g()` argümanı (`spawn f(spawn g())`, `await f(spawn g())`) kapanışa paketlenirken tutuldu; geçici kopya bırakılır
+        # (düz çağrının `release_temp_arg`ıyla aynı kural — önceden görev yapısı sızıyordu).
+        if a.n[stmt_at(a, args, i)] == {{T:Expr.spawn_expr}} and not vals[i].pinned and not vals[i].ss and is_spawn_rc(cg, vals[i].heap):
+            destroy_non_arc(cg, vals[i].text, vals[i].heap)
     wn: str = "spawn_wrap_" + str(cg.spawn_n)
     cg.spw_n.append(cg.spawn_n)
     cg.spw_fd.append(fd)

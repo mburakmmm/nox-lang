@@ -51,6 +51,10 @@ const StreamCtx = struct {
     upload_len: i64,
     shared: *http.Shared,
     timeout_ms: u64,
+    /// v2.8.2 (Faz E2.9): boş değilse ad çözülmez, bu IP literal'ine bağlanılır (SNI/sertifika URL'deki ada karşı; tamponlu `request` ile aynı).
+    connect_ip: []const u8 = "",
+    /// v2.8.2 (Faz E2.9): boş değilse HTTPS yalnızca bu PEM dosyasındaki CA'lara karşı doğrulanır.
+    ca_file: []const u8 = "",
 
     ready_r: posix.fd_t,
     ready_w: posix.fd_t,
@@ -91,6 +95,8 @@ const StreamCtx = struct {
         }
         if (self.response_headers.len > 0) gpa.free(self.response_headers);
         if (self.chunk.len > 0) gpa.free(self.chunk);
+        if (self.connect_ip.len > 0) gpa.free(self.connect_ip);
+        if (self.ca_file.len > 0) gpa.free(self.ca_file);
     }
 };
 
@@ -177,7 +183,16 @@ fn streamWorker(ctx: *StreamCtx) void {
         markFailed(ctx);
         return;
     };
-    if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) {
+    const https = std.ascii.eqlIgnoreCase(uri.scheme, "https");
+    if (https and ctx.ca_file.len > 0) {
+        // Özel CA: yalnızca bu dosyadaki kökler (sistem deposu yüklenmez); bundle istek arenasına aittir.
+        client.now = std.Io.Clock.real.now(io);
+        client.ca_bundle.addCertsFromFilePath(request_arena.allocator(), io, client.now.?, std.Io.Dir.cwd(), ctx.ca_file) catch |e| {
+            ctx.err_name = @errorName(e);
+            markFailed(ctx);
+            return;
+        };
+    } else if (https) {
         if (!http.adoptSharedCa(&client) and builtin.os.tag == .ios) {
             markFailed(ctx);
             return;
@@ -185,9 +200,32 @@ fn streamWorker(ctx: *StreamCtx) void {
     }
     // DNS + bağlanma işlem zaman aşımıyla sınırlı (bkz. `net_dial.zig`).
     if (ctx.timeout_ms > 0) http.net_dial.begin(ctx.timeout_ms);
+    var pinned_conn: ?*std.http.Client.Connection = null;
+    if (ctx.connect_ip.len > 0) {
+        var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
+        const hn = uri.getHost(&host_buf) catch |e| {
+            ctx.err_name = @errorName(e);
+            http.net_dial.end();
+            markFailed(ctx);
+            return;
+        };
+        const port: u16 = uri.port orelse (if (https) @as(u16, 443) else @as(u16, 80));
+        const pin: http.net_dial.Pin = .{ .ip = ctx.connect_ip };
+        http.net_dial.setPin(&pin);
+        pinned_conn = client.connectTcp(hn, port, if (https) .tls else .plain) catch |e| {
+            http.net_dial.setPin(null);
+            ctx.err_name = @errorName(e);
+            http.net_dial.end();
+            if (http.net_dial.timedOut()) shared.timed_out.store(true, .release);
+            markFailed(ctx);
+            return;
+        };
+        http.net_dial.setPin(null);
+    }
     var req = client.request(ctx.method, uri, .{
         .extra_headers = ctx.request_headers,
         .redirect_behavior = .unhandled,
+        .connection = pinned_conn,
     }) catch |e| {
         ctx.err_name = @errorName(e);
         http.net_dial.end();
@@ -480,6 +518,8 @@ fn openStream(
     body: ?[*:0]const u8,
     upload_len: i64,
     timeout_ms: i64,
+    connect_ip: []const u8,
+    ca_file: []const u8,
 ) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     const gpa = state.allocator();
@@ -539,7 +579,14 @@ fn openStream(
         .ready_w = ready[1],
         .cmd_r = cmdp[0],
         .cmd_w = cmdp[1],
+        .connect_ip = if (connect_ip.len > 0) (gpa.dupe(u8, connect_ip) catch "") else "",
+        .ca_file = if (ca_file.len > 0) (gpa.dupe(u8, ca_file) catch "") else "",
     };
+    if ((connect_ip.len > 0 and ctx.connect_ip.len == 0) or (ca_file.len > 0 and ctx.ca_file.len == 0)) {
+        // Kopyalanamadı: sabitleme/özel CA sessizce düşürülmez. Bekçi henüz kaydedilmedi: payı (varsa) burada bırakılır.
+        abort_spawn(ctx, gpa, ready, cmdp, timeout > 0);
+        return null;
+    }
 
     if (timeout > 0) {
         if (!http.g_watchdog.register(shared, timeout, .stream)) {
@@ -589,7 +636,29 @@ export fn nox_http_stream_open_raw(
     if (upload_len < no_upload) return null;
     if ((has_body != 0 or upload_len != no_upload) and !m.requestHasBody()) return null;
     if (has_body != 0 and upload_len != no_upload) return null;
-    return openStream(rt, m, url, headers, if (has_body != 0) body else null, upload_len, timeout_ms);
+    return openStream(rt, m, url, headers, if (has_body != 0) body else null, upload_len, timeout_ms, "", "");
+}
+
+/// v2.8.2 (Faz E2.9, Pulse HTTP-007 / Nova 14+22): `nox_http_stream_open_raw` + `connect_ip` (ad çözülmeden bu IP'ye bağlan) ve `ca_file` (özel CA).
+export fn nox_http_stream_open_ex_raw(
+    rt: ?*anyopaque,
+    method: ?[*:0]const u8,
+    url: ?[*:0]const u8,
+    headers: ?*anyopaque,
+    body: ?[*:0]const u8,
+    has_body: i32,
+    upload_len: i64,
+    timeout_ms: i64,
+    connect_ip: ?[*:0]const u8,
+    ca_file: ?[*:0]const u8,
+) callconv(.c) ?*anyopaque {
+    const m = http.parseMethod(str_mod.nox_str_slice(method orelse return null)) orelse return null;
+    if (upload_len < no_upload) return null;
+    if ((has_body != 0 or upload_len != no_upload) and !m.requestHasBody()) return null;
+    if (has_body != 0 and upload_len != no_upload) return null;
+    const ip: []const u8 = if (connect_ip) |p| str_mod.nox_str_slice(p) else "";
+    const ca: []const u8 = if (ca_file) |p| str_mod.nox_str_slice(p) else "";
+    return openStream(rt, m, url, headers, if (has_body != 0) body else null, upload_len, timeout_ms, ip, ca);
 }
 
 /// 0 = başarılı, 1 = zaman aşımı, 2 = diğer hata, 3 = geçersiz istek (tutamaç `null`).
@@ -622,13 +691,8 @@ export fn nox_http_stream_status(h: ?*anyopaque) callconv(.c) i64 {
 /// Yanıt başlıkları (başlık alınmadıysa boş sözlük); `nox_http_response_headers` ile aynı biçim.
 export fn nox_http_stream_headers(rt: ?*anyopaque, h: ?*anyopaque) callconv(.c) ?*anyopaque {
     const ctx: *StreamCtx = @ptrCast(@alignCast(h orelse return null));
-    const d = dict_mod.nox_dict_new(rt, 1) orelse return null;
-    for (ctx.response_headers) |header| {
-        const key_str = http.dupeToNoxStr(rt, header.name) orelse continue;
-        const value_str = http.dupeToNoxStr(rt, header.value) orelse continue;
-        dict_mod.nox_dict_set(rt, d, 1, 1, 0, @bitCast(@intFromPtr(key_str)), @bitCast(@intFromPtr(value_str)));
-    }
-    return d;
+    // v2.8.2 (Pulse HTTP-006): aynı adlı başlıklar tamponlu istemciyle aynı biçimde `\n` ile birleştirilir (önceden sonuncusu kalıyordu).
+    return http.headersToMergedDict(rt, ctx.allocator, ctx.response_headers);
 }
 
 /// En fazla `n` bayt gövde (en az bir bayt hazır olunca döner); gövde bitince boş `str`. Hata: boş `str` ve `ok == 0`.

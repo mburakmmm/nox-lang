@@ -411,6 +411,9 @@ def resolve_dependencies(env: Env, man: Manifest, lock: Lockfile, force_refetch:
     for lp in lock.packages:
         res.packages.append(lp)
     for req in man.requires:
+        if req.path != "":
+            # v2.8.2 (Faz E3.2): yol bağımlılığı getirilmez/kilitlenmez; derleme çalışma ağacını doğrudan kullanır.
+            continue
         li: int = project.find_locked(lock, req.alias)
         if not force_refetch and li >= 0:
             locked: LockedPackage = lock.packages[li]

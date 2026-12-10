@@ -225,7 +225,10 @@ jobs:
 
       # Aşama 7.6: yayımlanan `noxlsp` = Nox ile yazılmış dil sunucusu (selfhost/noxlsp.nox), sabit noktadaki stage3 `noxc` ile derlenir.
       - name: Nox noxlsp (stage3 noxc ile)
-        run: zig-out/bootstrap/llvm/stage3/bin/noxc build --backend llvm -o zig-out/nox/noxlsp selfhost/noxlsp.nox
+        # v2.8.2: `zig-out/nox` artık hiçbir derleme adımında oluşturulmuyor; dizin yokken `noxc build -o` `AccessDenied` veriyordu (Release v2.2.209 sonrası hep kırmızı).
+        run: |
+          mkdir -p zig-out/nox
+          zig-out/bootstrap/llvm/stage3/bin/noxc build --backend llvm -o zig-out/nox/noxlsp selfhost/noxlsp.nox
 
       - name: Paketle
         run: |
@@ -371,6 +374,7 @@ jobs:
       - name: Nox noxlsp (stage3 noxc ile)
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path zig-out\nox | Out-Null
           & ".\zig-out\bootstrap\llvm\stage3\bin\noxc.exe" build --backend llvm -o zig-out\nox\noxlsp selfhost\noxlsp.nox
           if ($LASTEXITCODE -ne 0) { throw "noxlsp derlemesi basarisiz (exit $LASTEXITCODE)" }
 

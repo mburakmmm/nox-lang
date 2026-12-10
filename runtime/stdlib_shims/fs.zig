@@ -103,6 +103,7 @@ const WinFile = if (builtin.os.tag == .windows) struct {
     extern "c" fn _close(fd: c_int) callconv(.c) c_int;
     extern "c" fn _filelengthi64(fd: c_int) callconv(.c) i64;
     extern "c" fn _lseeki64(fd: c_int, offset: i64, origin: c_int) callconv(.c) i64;
+    extern "c" fn _chsize_s(fd: c_int, size: i64) callconv(.c) c_int;
     extern "c" fn _get_osfhandle(fd: c_int) callconv(.c) isize;
     extern "kernel32" fn GetFileTime(h: isize, creation: ?*std.os.windows.FILETIME, access: ?*std.os.windows.FILETIME, write: ?*std.os.windows.FILETIME) callconv(.c) i32;
     extern "kernel32" fn GetFileAttributesA(path: [*:0]const u8) callconv(.c) u32;
@@ -856,6 +857,56 @@ export fn nox_fs_write_fd_raw(fd: i64, content: ?[*:0]const u8) callconv(.c) voi
     fsLastOkPtr().* = true;
 }
 
+/// v2.8.2 (Faz E2.1): dosyanın SHA-256 özeti, 64 KiB'lık parçalarla (dosya belleğe alınmaz). `nox.crypto.sha256_file`in çalışma zamanı tarafı
+/// (`crypto.zig` çağırır; `nox.crypto` `nox.fs`e bağımlı olmasın — freestanding profilde `nox.fs` yasak). Açılamaz/okunamazsa `false`.
+pub fn sha256File(rt: ?*anyopaque, path: ?[*:0]const u8, out: *[32]u8) bool {
+    if (!embed.allowsPath(rt, path)) return false;
+    const p = path orelse return false;
+    const fd = openFileRead(p);
+    if (fd < 0) return false;
+    defer closeFd(fd);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    var buf: [64 * 1024]u8 = undefined;
+    while (true) {
+        const n = readFd(fd, &buf);
+        if (n < 0) return false;
+        if (n == 0) break;
+        h.update(buf[0..@intCast(n)]);
+    }
+    h.final(out);
+    return true;
+}
+
+/// v2.8.2 (Faz E2.2, Nyx 2): dosyayı `size` bayta KISALTIR (önek korunur, dosya belleğe alınmaz). `size` mevcut boyuttan büyükse ya da
+/// negatifse başarısız (dosya değişmez); eşitse dokunulmaz. Dosya oluşturulmaz.
+export fn nox_fs_truncate_raw(rt: ?*anyopaque, path: ?[*:0]const u8, size: i64) callconv(.c) void {
+    fsLastOkPtr().* = false;
+    if (!embed.allowsPath(rt, path)) return;
+    const p = path orelse return;
+    if (size < 0) return;
+    const fd: c_int = if (comptime is_vfs)
+        vfs.open(std.mem.span(p), .append)
+    else if (builtin.os.tag == .windows)
+        WinFile._open(p, WinFile.O_WRONLY | WinFile.O_BINARY, 0)
+    else
+        std.c.open(p, oFlagsWrite(.{}), @as(c_uint, 0));
+    if (fd < 0) return;
+    defer closeFd(fd);
+    const info = fstatCompat(fd) orelse return;
+    const cur: i64 = @intCast(info.size);
+    if (size > cur) return;
+    if (size == cur) {
+        fsLastOkPtr().* = true;
+        return;
+    }
+    fsLastOkPtr().* = if (comptime is_vfs)
+        vfs.truncate(fd, @intCast(size))
+    else if (builtin.os.tag == .windows)
+        WinFile._chsize_s(fd, size) == 0
+    else
+        std.c.ftruncate(fd, @intCast(size)) == 0;
+}
+
 /// Mutlak konuma (dosya başından `offset` bayt) gider; yeni konumu döner, hata `-1`.
 export fn nox_fs_seek_raw(fd: i64, offset: i64) callconv(.c) i64 {
     if (fd < 0 or offset < 0) {
@@ -986,6 +1037,31 @@ test "Faz III.3: nox_fs_append_string_raw dosyayi KISALTMAZ, SONUNA ekler" {
     const content = nox_fs_read_to_string_raw(rt, full_path.ptr) orelse return error.Failed;
     defer str.nox_str_release(rt, content);
     try std.testing.expectEqualStrings("abcdef", std.mem.sliceTo(content, 0));
+}
+
+test "v2.8.2: nox_fs_truncate_raw kuyruğu keser, büyütmeyi/eksik dosyayı reddeder" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var full_buf: [test_path_cap]u8 = undefined;
+    const full_path = try std.fmt.bufPrintZ(&full_buf, "{s}/nox_truncate_test_{d}.txt", .{ testTmpPrefix(), hostPid() });
+    defer _ = std.c.unlink(full_path.ptr);
+    const str = @import("../str.zig");
+    const data = str.nox_str_from_bytes(rt, "abcdef") orelse return error.AllocFailed;
+    defer str.nox_str_release(rt, data);
+    nox_fs_write_string_raw(rt, full_path.ptr, data);
+    nox_fs_truncate_raw(rt, full_path.ptr, 10);
+    try std.testing.expect(!fsLastOkPtr().*);
+    nox_fs_truncate_raw(rt, full_path.ptr, 6);
+    try std.testing.expect(fsLastOkPtr().*);
+    nox_fs_truncate_raw(rt, full_path.ptr, 3);
+    try std.testing.expect(fsLastOkPtr().*);
+    const content = nox_fs_read_to_string_raw(rt, full_path.ptr) orelse return error.Failed;
+    defer str.nox_str_release(rt, content);
+    try std.testing.expectEqualStrings("abc", std.mem.sliceTo(content, 0));
+    _ = std.c.unlink(full_path.ptr);
+    nox_fs_truncate_raw(rt, full_path.ptr, 0);
+    try std.testing.expect(!fsLastOkPtr().*);
 }
 
 test "v2.0.69: akisli okuma/yazma — parcali okuma, gomulu NUL, seek, buyuk parca, ekleme" {

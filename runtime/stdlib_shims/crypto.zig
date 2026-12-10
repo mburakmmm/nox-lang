@@ -13,6 +13,7 @@ const http_client = if (@import("builtin").cpu.arch.isWasm() or @import("shim_ut
 /// v2.1.58: çıplak çekirdek (freestanding, wasm DEĞİL): OS entropisi/`std.Io` yoktur. Özetler (sha1/sha256/sha512/hmac) ve sabit-zamanlı karşılaştırma çalışır; bellek-yoğun parola özetleri (argon2, scrypt: MiB) ve tuz gerektiren `*_hash` işlevleri DESTEKLENMEZ (`""`/0 döner), `bcrypt_verify` çalışır; `secure_random_hex` boş dize döner (sessizce öngörülebilir rastgelelik üretmek yerine).
 const bare_kernel = @import("shim_util.zig").bare_kernel;
 const str_mod = @import("../str.zig");
+const asap = @import("../alloc/asap.zig");
 const arc = @import("../alloc/arc.zig");
 const abi_layout = @import("abi_layout");
 
@@ -163,6 +164,65 @@ export fn nox_crypto_sha256_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callc
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(span, &digest, .{});
 
+    var hex_buf: [64]u8 = undefined;
+    for (digest, 0..) |byte, i| {
+        hex_buf[i * 2] = hex_chars[byte >> 4];
+        hex_buf[i * 2 + 1] = hex_chars[byte & 0xF];
+    }
+    return dupeToNoxStr(rt, &hex_buf);
+}
+
+/// v2.8.2 (Faz E2.1, Nyx 1): artımlı SHA-256. Durum (`Sha256`) çalışma zamanının allocator'ında tutulur; `update` Nox dizesinin HAM
+/// baytlarını (gömülü NUL dahil) ekler, `hex` durumun bir kopyasını bitirir (tutamaç kullanılmaya devam edebilir), `free` bırakır.
+const Sha256 = std.crypto.hash.sha2.Sha256;
+
+fn sha256Gpa(rt: ?*anyopaque) ?std.mem.Allocator {
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
+    return state.allocator();
+}
+
+export fn nox_crypto_sha256_new_raw(rt: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const gpa = sha256Gpa(rt) orelse return null;
+    const h = gpa.create(Sha256) catch return null;
+    h.* = Sha256.init(.{});
+    return h;
+}
+
+export fn nox_crypto_sha256_update_raw(h: ?*anyopaque, data: ?[*:0]const u8) callconv(.c) void {
+    const st: *Sha256 = @ptrCast(@alignCast(h orelse return));
+    const d = data orelse return;
+    st.update(str_mod.nox_str_slice(d));
+}
+
+export fn nox_crypto_sha256_hexdigest_raw(rt: ?*anyopaque, h: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    const st: *Sha256 = @ptrCast(@alignCast(h orelse return dupeToNoxStr(rt, "")));
+    var copy = st.*;
+    var digest: [32]u8 = undefined;
+    copy.final(&digest);
+    var hex_buf: [64]u8 = undefined;
+    for (digest, 0..) |byte, i| {
+        hex_buf[i * 2] = hex_chars[byte >> 4];
+        hex_buf[i * 2 + 1] = hex_chars[byte & 0xF];
+    }
+    return dupeToNoxStr(rt, &hex_buf);
+}
+
+export fn nox_crypto_sha256_free_raw(rt: ?*anyopaque, h: ?*anyopaque) callconv(.c) void {
+    const gpa = sha256Gpa(rt) orelse return;
+    const st: *Sha256 = @ptrCast(@alignCast(h orelse return));
+    gpa.destroy(st);
+}
+
+/// v2.8.2 (Faz E2.1): `nox.crypto.sha256_file` — `fs.zig`nin `sha256File`ı ile; dosya sistemi olmayan çıplak çekirdekte `""` (Nox `CryptoError`).
+const fs_shim = if (bare_kernel) struct {
+    fn sha256File(_: ?*anyopaque, _: ?[*:0]const u8, _: *[32]u8) bool {
+        return false;
+    }
+} else @import("fs.zig");
+
+export fn nox_crypto_sha256_file_raw(rt: ?*anyopaque, path: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
+    var digest: [32]u8 = undefined;
+    if (!fs_shim.sha256File(rt, path, &digest)) return dupeToNoxStr(rt, "");
     var hex_buf: [64]u8 = undefined;
     for (digest, 0..) |byte, i| {
         hex_buf[i * 2] = hex_chars[byte >> 4];
@@ -569,7 +629,6 @@ fn keyPairFromHex(seed_hex: ?[*:0]const u8) ?std.crypto.sign.Ed25519.KeyPair {
 }
 
 test "nox_ed25519_verify_raw: geçerli imza 1, bozuk/yanlış girdi 0; parmak izi noxc sign ile aynı" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -654,7 +713,6 @@ fn makeTestStr(rt: ?*anyopaque, bytes: []const u8) [*:0]u8 {
 }
 
 test "nox_crypto_sha256_hex_raw bilinen vektörler" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -679,7 +737,6 @@ test "nox_crypto_sha256_hex_raw bilinen vektörler" {
 }
 
 test "nox_crypto_sha256_hex_raw hep 64 karakter, kucuk harf hex doner" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -699,7 +756,6 @@ test "nox_crypto_sha256_hex_raw hep 64 karakter, kucuk harf hex doner" {
 }
 
 test "nox_crypto_sha256_hex_raw deterministik VE farkli girdiler farkli hash uretir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -720,7 +776,6 @@ test "nox_crypto_sha256_hex_raw deterministik VE farkli girdiler farkli hash ure
 }
 
 test "Faz III.9: nox_crypto_sha1_hex_raw bilinen vektörler" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -745,7 +800,6 @@ test "Faz III.9: nox_crypto_sha1_hex_raw bilinen vektörler" {
 }
 
 test "Faz III.9: nox_crypto_sha512_hex_raw bilinen vektörler" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -770,7 +824,6 @@ test "Faz III.9: nox_crypto_sha512_hex_raw bilinen vektörler" {
 }
 
 test "Faz III.9: nox_crypto_sha1_hex_raw/sha512_hex_raw hep dogru sabit uzunlukta kucuk harf hex doner" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -797,7 +850,6 @@ test "Faz III.9: nox_crypto_sha1_hex_raw/sha512_hex_raw hep dogru sabit uzunlukt
 // Güvenlik bulguları M-4/M-5/M-6 (bkz. güvenlik raporu, 20 Temmuz 2026).
 
 test "Faz KK.6: nox_crypto_hmac_sha256_hex_raw bilinen test vektörü (RFC 4231/2202 'Jefe')" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -815,7 +867,6 @@ test "Faz KK.6: nox_crypto_hmac_sha256_hex_raw bilinen test vektörü (RFC 4231/
 }
 
 test "Faz KK.6: nox_crypto_hmac_sha256_hex_raw farklı anahtar farklı MAC üretir (mesaj AYNI kalsa BİLE)" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -834,7 +885,6 @@ test "Faz KK.6: nox_crypto_hmac_sha256_hex_raw farklı anahtar farklı MAC üret
 }
 
 test "Faz KK.6: nox_crypto_constant_time_eq_raw eşit/farklı/farklı-uzunluk dizeleri doğru ayırt eder" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -857,7 +907,6 @@ test "Faz KK.6: nox_crypto_constant_time_eq_raw eşit/farklı/farklı-uzunluk di
 }
 
 test "Faz KK.6: nox_crypto_secure_random_hex_raw doğru uzunlukta hex döner VE deterministik DEĞİLDİR" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -881,7 +930,6 @@ test "Faz KK.6: nox_crypto_secure_random_hex_raw doğru uzunlukta hex döner VE 
 }
 
 test "argon2_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -900,7 +948,6 @@ test "argon2_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
 }
 
 test "bcrypt_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -919,7 +966,6 @@ test "bcrypt_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
 }
 
 test "scrypt_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -938,7 +984,6 @@ test "scrypt_hash/verify: dogru parola dogrulanir, yanlis parola reddedilir" {
 }
 
 test "parola hash'leri her cagrida farkli tuz uretir (deterministik DEGIL)" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -956,7 +1001,6 @@ test "parola hash'leri her cagrida farkli tuz uretir (deterministik DEGIL)" {
 }
 
 test "bozuk/capraz-algoritma hash dizeleri cokme yerine guvenle reddedilir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -975,7 +1019,6 @@ test "bozuk/capraz-algoritma hash dizeleri cokme yerine guvenle reddedilir" {
 }
 
 test "v2.1.70: md5/sha384/sha3/blake3 bilinen vektörler" {
-    const asap = @import("../alloc/asap.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
     const abc = str_mod.nox_str_from_bytes(rt, "abc") orelse return error.Failed;
@@ -995,7 +1038,6 @@ test "v2.1.70: md5/sha384/sha3/blake3 bilinen vektörler" {
 }
 
 test "nox_crypto_aead_raw: ChaCha20-Poly1305 RFC 8439 §2.8.2 vektörü + bozuk etiket reddi" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -1030,7 +1072,6 @@ test "nox_crypto_aead_raw: ChaCha20-Poly1305 RFC 8439 §2.8.2 vektörü + bozuk 
 }
 
 test "nox_crypto_aead_raw: bayt-tam kip (bit 2) hex kiple aynı mührü verir, NUL/0xff korunur, bozuk etiket reddedilir" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -1090,7 +1131,6 @@ test "nox_crypto_aead_raw: bayt-tam kip (bit 2) hex kiple aynı mührü verir, N
 }
 
 test "nox_crypto_aead_raw: AES-256-GCM McGrew-Viega test case 16 (AAD'li, 60 baytlık düz metin)" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -1113,7 +1153,6 @@ test "nox_crypto_aead_raw: AES-256-GCM McGrew-Viega test case 16 (AAD'li, 60 bay
 }
 
 test "nox_ed25519_public_raw/sign_raw: Zig KeyPair ile birebir; NUL içeren ileti; bozuk tohum boş dize" {
-    const asap = @import("../alloc/asap.zig");
     const str = @import("../str.zig");
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);
@@ -1150,4 +1189,23 @@ test "nox_ed25519_public_raw/sign_raw: Zig KeyPair ile birebir; NUL içeren ilet
     try std.testing.expectEqual(@as(i32, 0), ff_ok);
     try std.testing.expectEqual(ff_ok, nox_ed25519_public_valid_raw(ffp));
     try std.testing.expectEqual(@as(i32, 0), nox_ed25519_public_valid_raw(bad));
+}
+
+test "nox_crypto_sha256 artımlı: parçalı update tek atışla aynı, hexdigest tutamacı tüketmez" {
+    const str = @import("../str.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const h = nox_crypto_sha256_new_raw(rt) orelse return error.Failed;
+    defer nox_crypto_sha256_free_raw(rt, h);
+    const empty = nox_crypto_sha256_hexdigest_raw(rt, h) orelse return error.Failed;
+    defer str.nox_str_release(rt, empty);
+    try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", std.mem.sliceTo(empty, 0));
+    for ([_][]const u8{ "a", "b", "c" }) |part| {
+        const p = makeTestStr(rt, part);
+        defer str.nox_str_release(rt, p);
+        nox_crypto_sha256_update_raw(h, p);
+    }
+    const abc = nox_crypto_sha256_hexdigest_raw(rt, h) orelse return error.Failed;
+    defer str.nox_str_release(rt, abc);
+    try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", std.mem.sliceTo(abc, 0));
 }

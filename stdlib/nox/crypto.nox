@@ -25,6 +25,41 @@ def sha256(data: str) -> str:
         raise CryptoError("sha256 failed")
     return result
 
+# v2.8.2 (Faz E2.1, Nyx 1): artımlı SHA-256. `update` dizenin HAM baytlarını (gömülü NUL dahil, kod noktası değil) ekler; `hex` o ana
+# kadarki özeti 64 karakter küçük harf hex olarak döner ve hasher'ı TÜKETMEZ (sonra `update` sürdürülebilir). Boş hasher `sha256("")` ile aynıdır.
+extern def nox_crypto_sha256_new_raw() -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_crypto_sha256_update_raw(h: ptr, data: str) -> None from "zig-out/lib/noxrt.o"
+extern def nox_crypto_sha256_hexdigest_raw(h: ptr) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_crypto_sha256_free_raw(h: ptr) -> None from "zig-out/lib/noxrt.o" with_rt
+
+class Sha256:
+    h: ptr
+
+    def __init__(self: Sha256) -> None:
+        self.h = nox_crypto_sha256_new_raw()
+
+    def __del__(self: Sha256) -> None:
+        nox_crypto_sha256_free_raw(self.h)
+
+    def update(self: Sha256, data: str) -> None:
+        nox_crypto_sha256_update_raw(self.h, data)
+
+    def hex(self: Sha256) -> str:
+        result: str = nox_crypto_sha256_hexdigest_raw(self.h)
+        if result == "":
+            raise CryptoError("sha256 failed")
+        return result
+
+# Dosyanın SHA-256 özeti, 64 KiB'lık parçalarla (dosya belleğe alınmaz). Açılamayan/okunamayan dosya `CryptoError` (`nox.crypto` `nox.fs`e bağımlı
+# değildir: freestanding profilde de kullanılabilir; orada dosya sistemi olmadığından her zaman `CryptoError`).
+extern def nox_crypto_sha256_file_raw(path: str) -> str from "zig-out/lib/noxrt.o" with_rt
+
+def sha256_file(path: str) -> str:
+    result: str = nox_crypto_sha256_file_raw(path)
+    if result == "":
+        raise CryptoError("could not read file for sha256: " + path)
+    return result
+
 # Faz III.9 (bkz. nox-teknik-spesifikasyon.md §3.69) — `sha256` İLE AYNI
 # desen: Zig'in KENDİ `std.crypto.hash.Sha1`/`sha2.Sha512`si.
 extern def nox_crypto_sha1_hex_raw(data: str) -> str from "zig-out/lib/noxrt.o" with_rt

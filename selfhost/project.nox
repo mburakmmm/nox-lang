@@ -20,12 +20,16 @@ class Requirement:
     repo: str
     ref: str
     require_signed_commit: bool
+    # v2.8.2 (Faz E3.2, Aether 4.3): boş değilse yol bağımlılığı — paket git önbelleğinden değil doğrudan bu dizinin ÇALIŞMA AĞACINDAN yüklenir
+    # (proje köküne göre ya da mutlak; kaydedilmemiş değişiklikler dahil). `repo`/`ref` gerekmez, `nox.lock`a yazılmaz, `noxc fetch` getirmez.
+    path: str
 
-    def __init__(self, alias: str, repo: str, ref: str, signed: bool) -> None:
+    def __init__(self, alias: str, repo: str, ref: str, signed: bool, path: str = "") -> None:
         self.alias = alias
         self.repo = repo
         self.ref = ref
         self.require_signed_commit = signed
+        self.path = path
 
 
 class Manifest:
@@ -128,6 +132,7 @@ def parse_requirement(v: JsonValue) -> Requirement:
     has_repo: bool = False
     has_ref: bool = False
     signed: bool = False
+    path: str = ""
     for i in range(nox.json.object_len(v)):
         k: str = nox.json.object_key(v, i)
         val: JsonValue = nox.json.object_value(v, i)
@@ -148,7 +153,16 @@ def parse_requirement(v: JsonValue) -> Requirement:
             if not nox.json.is_bool(val):
                 raise ManifestError("InvalidManifest")
             signed = nox.json.as_bool(val)
-    if not (has_alias and has_repo and has_ref):
+        elif k == "path":
+            check_dup(seen, k, "InvalidManifest")
+            path = req_str(val, "InvalidManifest")
+            if path == "":
+                raise ManifestError("InvalidManifest")
+    if not has_alias:
+        raise ManifestError("InvalidManifest")
+    if path != "":
+        return Requirement(alias, repo, ref, signed, path)
+    if not (has_repo and has_ref):
         raise ManifestError("InvalidManifest")
     return Requirement(alias, repo, ref, signed)
 
@@ -622,6 +636,13 @@ def json_opt(has: bool, s: str) -> str:
     return "null"
 
 
+# v2.8.2 (Faz E3.2): yol bağımlılığının mutlak dizini (proje köküne göre çözülür).
+def requirement_dir(root: str, r: Requirement) -> str:
+    if is_absolute(r.path):
+        return r.path
+    return resolve_path(root, r.path)
+
+
 # Zig `saveManifest`: `Stringify(Manifest, indent_2)` (alan sırası name, entry, bin, requires, source; sonda satır sonu yok).
 def manifest_json(m: Manifest) -> str:
     out: str = "{\n  \"name\": " + json_string(m.name) + ",\n  \"entry\": " + json_string(m.entry) + ",\n  \"bin\": "
@@ -636,12 +657,15 @@ def manifest_json(m: Manifest) -> str:
         out = out + "[\n"
         for i in range(len(m.requires)):
             r: Requirement = m.requires[i]
-            out = out + "    {\n      \"alias\": " + json_string(r.alias) + ",\n      \"repo\": " + json_string(r.repo) + ",\n      \"ref\": " + json_string(r.ref) + ",\n      \"require_signed_commit\": "
-            if r.require_signed_commit:
-                out = out + "true"
+            if r.path != "":
+                out = out + "    {\n      \"alias\": " + json_string(r.alias) + ",\n      \"path\": " + json_string(r.path) + "\n    }"
             else:
-                out = out + "false"
-            out = out + "\n    }"
+                out = out + "    {\n      \"alias\": " + json_string(r.alias) + ",\n      \"repo\": " + json_string(r.repo) + ",\n      \"ref\": " + json_string(r.ref) + ",\n      \"require_signed_commit\": "
+                if r.require_signed_commit:
+                    out = out + "true"
+                else:
+                    out = out + "false"
+                out = out + "\n    }"
             if i + 1 < len(m.requires):
                 out = out + ","
             out = out + "\n"

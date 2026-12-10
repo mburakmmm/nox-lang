@@ -166,6 +166,13 @@ def resolve_imports_for_build(env: Env, um: UserModule, path_arg: str) -> Resolv
         new_packages.append(lp)
     lock_changed: bool = False
     for req in man.requires:
+        if req.path != "":
+            # v2.8.2 (Faz E3.2): yol bağımlılığı — çalışma ağacı doğrudan kullanılır (getirme, önbellek, kilit yok).
+            pdir: str = project.requirement_dir(root, req)
+            if not nox.fs.is_dir(pdir):
+                clio.fail("path dependency not found (alias=" + req.alias + ", path=" + req.path + "): " + pdir + " is not a directory\n")
+            roots[req.alias] = pdir
+            continue
         fetch_ref: str = req.ref
         li: int = project.find_locked(lock, req.alias)
         if li >= 0:

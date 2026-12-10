@@ -178,7 +178,7 @@ extern def nox_http_response_free(h: ptr) -> None from "zig-out/lib/noxrt.o"
 #   read_timeout_ms   bir istek beklerken/okurken en uzun sessizlik (varsayılan 30000)
 #   max_connections   aynı anda en çok açık bağlantı (varsayılan 4096; aşan bağlantı reddedilir)
 #   drain_timeout_ms  shutdown'da uçuştaki isteklerin bitmesi için en uzun bekleme (varsayılan 10000)
-#   ip_family         `serve_multicore*` dinleyici ailesi (v2.1.32): 0 = IPv4 (varsayılan), 1 = IPv6 dual-stack (`::`, IPv4 istemciler de bağlanır), 2 = yalnızca IPv6
+#   ip_family         dinleyici ailesi (v2.1.32 `serve_multicore*`; v2.8.2'den beri tek işçili `listen`/`serve`/`serve_tls`/`serve_ws` de): 0 = IPv4 (varsayılan), 1 = IPv6 dual-stack (`::`, IPv4 istemciler de bağlanır), 2 = yalnızca IPv6
 # `shutdown()` graceful kapanış başlatır (SIGTERM/SIGINT de aynısını yapar): yeni bağlantı alınmaz, uçuştaki istekler biter, boştaki keep-alive bağlantılar kapanır ve `serve*` DÖNER;
 # çağıran sonrasında temizlik kodunu çalıştırabilir. İkinci sinyal hemen çıkar.
 # v2.0.120 — AYNI adlı birden çok yanıt başlığı (Set-Cookie, Link, Vary ...): `HttpResponse.headers` bir `dict[str, str]` olduğundan değerler `\n` ile birleştirilir ve sunucu HER parçayı
@@ -446,6 +446,7 @@ def options(url: str, headers: dict[str, str]) -> HttpResponse:
 # `HttpStream` işletim sistemi bağlantısını tutar ve kendiliğinden KAPATILMAZ: `with` kullanın ya da `close()` çağırın
 # (iki kez çağrılabilir). Yönlendirmeler izlenmez; gövde yalnızca POST/PUT/PATCH ile gönderilebilir (`request` ile aynı).
 extern def nox_http_stream_open_raw(method: str, url: str, headers: dict[str, str], body: str, has_body: int, upload_len: int, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_http_stream_open_ex_raw(method: str, url: str, headers: dict[str, str], body: str, has_body: int, upload_len: int, timeout_ms: int, connect_ip: str, ca_file: str) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_stream_error_kind(h: ptr) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_ok(h: ptr) -> i32 from "zig-out/lib/noxrt.o"
 extern def nox_http_stream_status(h: ptr) -> int from "zig-out/lib/noxrt.o"
@@ -517,8 +518,13 @@ class HttpStream:
     def __exit__(self: HttpStream) -> None:
         self.close()
 
-def _open_stream(method: str, url: str, body: str, has_body: int, headers: dict[str, str], upload_len: int, timeout_ms: int) -> HttpStream:
-    h: ptr = nox_http_stream_open_raw(method, url, headers, body, has_body, upload_len, timeout_ms)
+def _stream_handle(method: str, url: str, body: str, has_body: int, headers: dict[str, str], upload_len: int, timeout_ms: int, connect_ip: str, ca_file: str) -> ptr:
+    if len(connect_ip) == 0 and len(ca_file) == 0:
+        return nox_http_stream_open_raw(method, url, headers, body, has_body, upload_len, timeout_ms)
+    return nox_http_stream_open_ex_raw(method, url, headers, body, has_body, upload_len, timeout_ms, connect_ip, ca_file)
+
+def _open_stream(method: str, url: str, body: str, has_body: int, headers: dict[str, str], upload_len: int, timeout_ms: int, connect_ip: str = "", ca_file: str = "") -> HttpStream:
+    h: ptr = _stream_handle(method, url, body, has_body, headers, upload_len, timeout_ms, connect_ip, ca_file)
     if int(nox_http_stream_ok(h)) == 0:
         kind: int = nox_http_stream_error_kind(h)
         nox_http_stream_close_raw(h)
@@ -532,19 +538,20 @@ def _open_stream(method: str, url: str, body: str, has_body: int, headers: dict[
     return HttpStream(h, method + " " + url, upload_len != -2, nox_http_stream_status(h), nox_http_stream_headers(h))
 
 # İsteği gönderir, yanıt başlığını bekler ve gövdeyi parça parça okunacak şekilde döner. `body` (isteğe bağlı bellek-içi gövde)
-# yalnızca POST/PUT/PATCH ile geçerlidir.
-def stream(method: str, url: str, headers: dict[str, str], body: str = "", timeout_ms: int = 0) -> HttpStream:
+# yalnızca POST/PUT/PATCH ile geçerlidir. `connect_ip`/`ca_file` (v2.8.2) `request` ile aynı anlamdadır: ad çözülmeden bu IP'ye bağlanılır
+# (SNI/sertifika URL'deki ada karşı), özel CA dosyası sistem deposunun yerine geçer. Yanıtta aynı adlı başlıklar (v2.8.2) `\n` ile birleşir.
+def stream(method: str, url: str, headers: dict[str, str], body: str = "", timeout_ms: int = 0, connect_ip: str = "", ca_file: str = "") -> HttpStream:
     has_body: int = 0
     if body != "":
         has_body = 1
-    return _open_stream(method, url, body, has_body, headers, -2, timeout_ms)
+    return _open_stream(method, url, body, has_body, headers, -2, timeout_ms, connect_ip, ca_file)
 
 # Akışlı yükleme: `write` ile gövdeyi parça parça gönderin, `finish()` ile bitirip yanıtı okuyun. `content_length >= 0` sabit
 # Content-Length ile gönderir (toplam yazılan bayt tam eşit olmalı), `-1` chunked transfer encoding kullanır. Yalnızca POST/PUT/PATCH.
-def stream_upload(method: str, url: str, headers: dict[str, str], content_length: int = -1, timeout_ms: int = 0) -> HttpStream:
+def stream_upload(method: str, url: str, headers: dict[str, str], content_length: int = -1, timeout_ms: int = 0, connect_ip: str = "", ca_file: str = "") -> HttpStream:
     if content_length < -1:
         raise HttpError("content_length must be -1 (chunked) or a non-negative size")
-    return _open_stream(method, url, "", 0, headers, content_length, timeout_ms)
+    return _open_stream(method, url, "", 0, headers, content_length, timeout_ms, connect_ip, ca_file)
 
 # Bu iş parçacığında başarısız olan son `stream`/`stream_upload` işleminin (açılış, `read_chunk`, `write`, `finish`) alt düzey hata adı
 # (ör. `ConnectionRefused`, `UnknownHostName`; okuma hatası `ReadFailed`), hiç yoksa boş dize (v2.2.198). Tanılama/loglama içindir; WASM'da boştur.

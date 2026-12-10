@@ -1,0 +1,34 @@
+# v2.8.2 (Faz E3.2, Aether 4.3): `requires` içinde `"path"` — bağımlılık git önbelleğinden değil doğrudan çalışma ağacından (kaydedilmemiş değişiklikler dahil) yüklenir.
+require posix
+text lib/nox.json {"name":"mylib","entry":"util.nox"}\n
+text lib/util.nox def value() -> int:\n    return 1\n
+text app/nox.json {"name":"app","entry":"main.nox","requires":[{"alias":"mylib","path":"../lib"}]}\n
+text app/main.nox import mylib.util\nprint(mylib.util.value())\n
+cd app
+
+=== yol bağımlılığı çalışma ağacından yüklenir
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+1
+>>>
+
+=== çalışma ağacındaki değişiklik getirme olmadan görünür; nox.lock yazılmaz
+text lib/util.nox def value() -> int:\n    return 2\n
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+2
+>>>
+run noxc fetch
+exit 0
+run test -e nox.lock
+exit 1
+
+=== olmayan yol yönlendiren hata verir
+text app/nox.json {"name":"app","entry":"main.nox","requires":[{"alias":"mylib","path":"../yok"}]}\n
+run noxc run main.nox
+exit 1
+stderr-has path dependency not found (alias=mylib, path=../yok)

@@ -1093,6 +1093,15 @@ def cmd_build(env: Env, args: list[str], usage: str) -> None:
     if not o.has_path:
         clio.eprint(usage)
         nox.os.exit(1)
+    if o.has_output:
+        # v2.8.2: `-o` hedefinin üst dizini yoksa oluşturulur (önceden bağlayıcı anlamsız bir `error: AccessDenied` ile düşüyordu;
+        # Release iş akışının `-o zig-out/nox/noxlsp` adımı bu yüzden aylarca kırmızıydı).
+        odir: str = nox.path.dirname(o.output)
+        if odir != "" and odir != "." and not nox.fs.is_dir(odir):
+            try:
+                nox.fs.create_dir_all(odir)
+            except nox.fs.FsError as e:
+                clio.fail("could not create the output directory '" + odir + "' for -o " + o.output + "\n")
     out: str = build_one(env, o, o.path, o.output, o.has_output)
     clio.print_ok("built: " + out + "\n")
 

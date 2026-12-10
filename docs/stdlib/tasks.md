@@ -52,6 +52,33 @@ True
 [0, 2, 4, 6]
 ```
 
+## Waiting with a timeout (v2.8.2)
+
+`await nox.tasks.with_timeout(t, timeout_ms)` waits up to `timeout_ms` for the task `t` and returns its result. If the time runs out it asks the task to cancel (`t.cancel()`, cooperative) and raises `nox.tasks.TaskTimeoutError`; an error raised by the task itself propagates unchanged. It is built on `Task.wait(ms)` + `cancel`, so a CPU loop that never reaches an `await` or `nox.tasks.checkpoint()` keeps running in the background until it does.
+
+```nox
+import nox.tasks
+import nox.time
+
+async def slow() -> int:
+    nox.time.sleep_ms(500)
+    return 1
+
+async def run() -> None:
+    try:
+        v: int = await nox.tasks.with_timeout(spawn slow(), 20)
+        print(v)
+    except nox.tasks.TaskTimeoutError as e:
+        print("timed out")
+
+t: Task[None] = spawn run()
+await t
+```
+
+```output
+timed out
+```
+
 ## Cancelling CPU-bound work
 
 Cancellation is cooperative, so a loop that never awaits needs a checkpoint:

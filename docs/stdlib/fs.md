@@ -45,6 +45,7 @@ Files are read and written as text bytes; `content` is written exactly as given 
 | `set_mode(path, mode)` | sets the POSIX permission bits (`chmod`; `mode` in `0..0o7777`, e.g. `0o755` = `493`); raises `FsError` if the path does not exist or `mode` is out of range. Windows has no POSIX modes: an existing path is left unchanged |
 | `create_dir(path)` | creates one directory (the parent must exist); raises `FsError` on failure |
 | `create_dir_all(path)` | `mkdir -p`: also creates missing parents; does nothing if the directory exists; raises `FsError` if a path component is a file. On Windows both `/` and `\` separate components |
+| `truncate(path, size)` | (v2.8.2) cuts the file down to `size` bytes: the first `size` bytes are kept, the tail is dropped, the file is not loaded into memory. `size` equal to the current size leaves it untouched; a larger or negative `size`, or a missing/unwritable file, raises `FsError` (the file is never created or grown) |
 | `remove_dir(path)` | removes an **empty** directory; raises `FsError` if it is not empty, missing, or not a directory |
 | `remove_dir_all(path)` | removes a directory and everything under it (`rm -r`; symbolic links are not distinguished); raises `FsError` on failure |
 

@@ -1,0 +1,81 @@
+# v2.8.2 (Faz E2.1/E2.2/E2.3): artımlı SHA-256 + sha256_file, fs.truncate, canlı alt süreç (nox.process.launch).
+require posix
+=== E2.1 + E2.2 + E2.3
+file main.nox
+<<<
+import nox.crypto
+import nox.fs
+import nox.process
+import nox.strings
+from nox.process import Command
+
+h: nox.crypto.Sha256 = nox.crypto.Sha256()
+print(h.hex() == nox.crypto.sha256(""))
+h.update("a")
+h.update("b")
+h.update("c")
+print(h.hex() == nox.crypto.sha256("abc"))
+h.update("\x00d")
+print(h.hex() == nox.crypto.sha256("abc\x00d"))
+nox.fs.write_string("data.bin", "hello world")
+print(nox.crypto.sha256_file("data.bin") == nox.crypto.sha256("hello world"))
+nox.fs.truncate("data.bin", 11)
+nox.fs.truncate("data.bin", 5)
+print(nox.fs.read_to_string("data.bin"), nox.fs.metadata("data.bin").size)
+try:
+    nox.fs.truncate("data.bin", 50)
+except nox.fs.FsError as e:
+    print("grow rejected")
+try:
+    nox.fs.truncate("missing.bin", 0)
+except nox.fs.FsError as e:
+    print("missing rejected")
+p: nox.process.Process = nox.process.launch(Command("/bin/sh").arg("-c").arg("printf 'x\\000y'; printf e >&2; sleep 0.3; printf z; exit 4"))
+print(p.pid > 0)
+first: str = p.read_stdout(100)
+print(nox.strings.byte_len(first), p.try_wait())
+print(p.read_stdout(100), p.read_stdout(100) == "", p.read_stderr(10))
+print(p.wait(), p.try_wait())
+q: nox.process.Process = Command("/bin/sleep").arg("5").set_timeout(100).launch()
+print(q.read_stdout(10) == "", q.try_wait() != 0)
+k: nox.process.Process = Command("/bin/sleep").arg("5").launch()
+k.kill()
+print(k.try_wait() != 0)
+try:
+    nox.process.launch(Command("/nonexistent/prog"))
+except nox.process.ProcessError as e:
+    print("launch failed")
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+True
+True
+True
+True
+hello 5
+grow rejected
+missing rejected
+True
+3 -1
+z True e
+4 4
+True True
+True
+launch failed
+>>>
+
+=== noxc build -o: hedef dizin yoksa oluşturulur (Release noxlsp adımı AccessDenied ile düşüyordu)
+file hi.nox
+<<<
+print("hi")
+>>>
+run noxc build -o out/deep/hi hi.nox
+exit 0
+run out/deep/hi
+exit 0
+stdout-eq
+<<<
+hi
+>>>

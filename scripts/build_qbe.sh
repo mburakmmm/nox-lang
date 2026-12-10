@@ -47,7 +47,14 @@ PY
 grep -qF "$patched" "$file"
 
 jobs="$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) | head -1)"
-make -C "$src" -j"$jobs" >/dev/null
+# v2.8.2 (Faz E3.4, Ember NX-010): Linux x86-64'te taban ISA (`-march=x86-64`) ile derlenir. Dağıtımın varsayılan derleyici bayrakları ikiliye daha yüksek bir
+# x86 ISA düzeyi işareti koyabiliyor ve yayın arşivindeki `bin/qbe` eski/emüle amd64 CPU'larda "CPU ISA level is lower than required" ile açılmıyordu.
+# Upstream Makefile'ın uyarı bayrakları korunur, `-g` yerine `-O2`.
+qbe_cflags="-std=c99 -O2 -Wall -Wextra -Wpedantic"
+if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+  qbe_cflags="$qbe_cflags -march=x86-64 -mtune=generic"
+fi
+make -C "$src" -j"$jobs" CFLAGS="$qbe_cflags" >/dev/null
 mkdir -p "$(dirname "$dest")"
 cp "$src/qbe" "$dest"
 chmod 755 "$dest"

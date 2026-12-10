@@ -24,6 +24,30 @@ All return a lowercase hexadecimal string of the digest of the UTF-8 bytes of `d
 | `md5(data)` | MD5 (32 hex characters). **Not collision resistant**: use it only for checksums and legacy compatibility, never for security |
 | `sha1(data)` | SHA-1 — **broken for security** (practical collisions exist); only for legacy interoperability |
 
+### Incremental SHA-256 (v2.8.2)
+
+For data that arrives in pieces (a large file read with `nox.fs.FileReader.read_chunk`, a streamed body), feed a `Sha256` hasher instead of building one big string:
+
+| Member | Description |
+|---|---|
+| `Sha256()` | a new hasher |
+| `h.update(data)` | adds the **raw bytes** of `data` (embedded `\x00` included; not code points) |
+| `h.hex()` | the digest of everything added so far, 64 lowercase hex characters. It does **not** consume the hasher: you may keep calling `update`. An empty hasher gives the same digest as `sha256("")` |
+| `sha256_file(path)` | the SHA-256 of a file, read in 64 KiB chunks (the file is never held in memory); a missing or unreadable file raises `CryptoError` (`nox.crypto` does not depend on `nox.fs`, so it stays usable in the freestanding profile, where this always raises) |
+
+```nox
+import nox.crypto
+
+h: nox.crypto.Sha256 = nox.crypto.Sha256()
+h.update("ab")
+h.update("c")
+print(h.hex() == nox.crypto.sha256("abc"))
+```
+
+```output
+True
+```
+
 ## Message authentication and comparison
 
 | Function | Description |

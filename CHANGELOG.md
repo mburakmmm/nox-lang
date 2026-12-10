@@ -11,6 +11,33 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.8.2] - 2026-12-10
+
+Faz E (3.0 yol haritası), 2. grup — stdlib, çalışma zamanı ve araç limitasyonları. Ayrıca aylardır düşen Release iş akışı onarıldı.
+
+### Eklendi
+- `nox.crypto.Sha256` (`update`/`hex`, artımlı; ham bayt, NUL dahil; `hex` hasher'ı tüketmez) ve `nox.crypto.sha256_file(path)` (64 KiB parçalar).
+- `nox.fs.truncate(path, size)`: dosyayı kısaltır (büyütmez, oluşturmaz; belleğe almaz).
+- `nox.process.launch(cmd)` / `Command.launch()` → canlı `Process` (`pid`, `read_stdout/read_stderr(n)` ham bayt ve NUL güvenli, `try_wait`, `wait`, `kill`; `set_timeout` geçerli). `spawn` anahtar sözcük olduğundan ad `launch`. `run()` geriye uyumlu.
+- `nox.tasks.with_timeout(t, ms)` + `TaskTimeoutError` (kooperatif; `Task.wait` + `cancel`).
+- `nox.http.stream` / `stream_upload`: `connect_ip` ve `ca_file` parametreleri (tamponlu `request` ile aynı anlam).
+- `nox.json` `requires[]` girdisinde `"path"`: yol bağımlılığı, çalışma ağacından doğrudan yüklenir (getirme/önbellek/kilit yok).
+- Jenerik işlev parametresinde `Task[T]` / `Channel[T]` / `ThreadHandle[T]` / `ThreadChannel[T]` (`T` çıkarılır).
+
+### Değişti
+- `noxc publish`: `--ref`/`publish.ref` yoksa varsayılan ref, uzak depoda varsa `v<version>` etiketi, yoksa uzak varsayılan dal (önceden hep `main`).
+- `nox.http.configure(ip_family=...)` artık tek işçili dinleyicilere de (`serve`, `serve_tls`, `serve_ws`, `listen*`) uygulanır (önceden yalnız `serve_multicore*`).
+- Linux x86-64 yayın arşivindeki `qbe` taban ISA (`-march=x86-64`) ile derlenir (emüle/eski amd64'te "CPU ISA level" hatası).
+
+### Düzeltildi
+- **Release iş akışı (v2.2.209'dan beri hiç yayın çıkmıyordu):** `noxlsp` adımı `-o zig-out/nox/noxlsp` yazıyordu ama `zig-out/nox` artık oluşmuyordu; `noxc build -o` olmayan dizinde `error: AccessDenied` (Windows: `FileNotFound`) veriyordu. `noxc build -o` artık hedefin üst dizinini oluşturur; iş akışı da dizini açıkça kurar.
+- Akışlı HTTP yanıtında aynı adlı başlıklar (`Set-Cookie` …) `\n` ile birleşir (önceden sonuncusu kalıyordu; tamponlu istemciyle simetrik).
+- `spawn f(spawn g())` / `await f(spawn g())`: argümandaki geçici görev yapısı sızıyordu.
+
+### Test
+- Zig birim testleri: artımlı SHA-256, `nox_fs_truncate_raw`, `nox_process_spawn_raw` (parçalı okuma, NUL, zaman aşımı), tek dinleyicide `ip_family`.
+- `conformance_generic_task_param`; CLI: `faz_e2_stdlib`, `publish_default_ref`, `path_dependency`; compat `stream_connect_ip_dup_headers`.
+
 ## [2.8.1] - 2026-12-10
 
 Faz E (3.0 yol haritası), 1. grup — çerçeve limitasyonları: dil + küçük stdlib eklemeleri. Plan: `project/faz-e-limitasyon-plani-2026-12.md`.

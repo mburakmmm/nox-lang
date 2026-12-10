@@ -44,24 +44,24 @@ Doğrulama: her madde 2026-12-10'da `noxc 2.8.0` ile yeniden üretildi (prob dos
 
 ## E2 — Stdlib / çalışma zamanı (küçük)
 
-- [ ] E2.1 Nyx 1: `nox.crypto.Sha256` (`update`/`hex`) + `sha256_file(path)`.
-- [ ] E2.2 Nyx 2: `nox.fs.truncate(path, size)`.
-- [ ] E2.3 Nyx 3: `nox.process.spawn(cmd) -> Process` (`pid`, `kill`, `try_wait`, `read_stdout`, `read_stderr`; NUL güvenli; `set_timeout` geçerli). `run()` NUL'da hata vermesin mi — belge: `run()` geriye uyumlu kalır.
+- [x] E2.1 Nyx 1: `nox.crypto.Sha256` (`update`/`hex`) + `sha256_file(path)`.
+- [x] E2.2 Nyx 2: `nox.fs.truncate(path, size)`.
+- [x] E2.3 Nyx 3: `nox.process.spawn(cmd) -> Process` (`pid`, `kill`, `try_wait`, `read_stdout`, `read_stderr`; NUL güvenli; `set_timeout` geçerli). `run()` NUL'da hata vermesin mi — belge: `run()` geriye uyumlu kalır.
 - [x] E2.4 Pulse PROTOBUF-002: `Writer.packed_fixed64`, `packed_doubles` (+ `packed_fixed32`/`packed_floats`).
-- [ ] E2.5 Aether 2.2: tek worker `listen`/`serve`/`serve_ws` `configure(ip_family)`'ye uysun (bugün yalnız multicore).
+- [x] E2.5 Aether 2.2: tek worker `listen`/`serve`/`serve_ws` `configure(ip_family)`'ye uysun (bugün yalnız multicore).
 - [x] E2.6 Rune: `nox.signal.SIGWINCH` (POSIX; Windows'ta yok).
 - [x] E2.7 Aether 3.3: `create_dir_all` Windows'ta `\` ayırıcısı.
 - [x] E2.8 Aether 4.1: `class_init_param_type` mangled ad yerine kaynak adı (`nox.http.HttpRequest`) — paketler (noxen, feather) mangled biçime bağlı olduğundan geriye uyumlu EK API: `class_source_name`, `class_init_param_source_type`; `class_index` iki biçimi de kabul eder.
-- [ ] E2.9 Pulse HTTP-007 / Nova 14+22: `nox.http.stream` / `stream_upload` `connect_ip` + `ca_file`.
-- [ ] E2.10 Pulse HTTP-006: akışlı yanıtta yinelenen başlık adı (`\n` ile birleştir, tamponlu istemciyle simetrik).
-- [ ] E2.11 Aether 1.2: `nox.tasks.with_timeout` (kooperatif; `Task.wait(ms)` + `cancel` üstünde) + belge.
+- [x] E2.9 Pulse HTTP-007 / Nova 14+22: `nox.http.stream` / `stream_upload` `connect_ip` + `ca_file`.
+- [x] E2.10 Pulse HTTP-006: akışlı yanıtta yinelenen başlık adı (`\n` ile birleştir, tamponlu istemciyle simetrik).
+- [x] E2.11 Aether 1.2: `nox.tasks.with_timeout` (kooperatif; `Task.wait(ms)` + `cancel` üstünde) + belge.
 
 ## E3 — Araçlar
 
-- [ ] E3.1 Aether 4.2: `noxc publish` varsayılan ref `main` yerine yayımlanan etiket `v{version}` (yoksa uzak HEAD).
-- [ ] E3.2 Aether 4.3: `nox.json` yol bağımlılığı (path) çalışma ağacını doğrudan kullansın (git ref önbelleği değil).
+- [x] E3.1 Aether 4.2: `noxc publish` varsayılan ref `main` yerine yayımlanan etiket `v{version}` (yoksa uzak HEAD).
+- [x] E3.2 Aether 4.3: `nox.json` yol bağımlılığı (path) çalışma ağacını doğrudan kullansın (git ref önbelleği değil).
 - [ ] E3.3 Studio NOX-002: LSP `positionEncoding` pazarlığı (UTF-16 varsayılan, UTF-8 ilanı) — ayrıntısı Faz I'ye taşınabilir.
-- [ ] E3.4 Ember NX-010: Linux x64 paketindeki `qbe` amd64 emülasyonunda "CPU ISA level" — yayın derleme bayrağı.
+- [x] E3.4 Ember NX-010: Linux x64 paketindeki `qbe` amd64 emülasyonunda "CPU ISA level" — yayın derleme bayrağı.
 
 ## E4 — Mimari (kullanıcı onaylı)
 
@@ -76,6 +76,6 @@ Doğrulama: her madde 2026-12-10'da `noxc 2.8.0` ile yeniden üretildi (prob dos
 ## Partiler
 
 1. **2.8.1** — E1 (dil) + E2.4, E2.6, E2.7, E2.8. ✅ (2026-12-10)
-2. **2.8.2** — E2.1–E2.3, E2.5, E2.9–E2.11, E3.1, E3.2, E3.4.
+2. **2.8.2** ✅ — E2.1–E2.3, E2.5, E2.9–E2.11, E3.1, E3.2, E3.4 (E2.3 adı `launch`: `spawn` anahtar sözcük). Ayrıca Release iş akışı onarıldı.
 3. **2.8.3** — E4.1–E4.3, E4.5, E4.6, E4.7.
 4. **2.9.0** — E4.4 (WASM `@export`), E3.3, faz kapanışı (belgeler, çerçevelere bildirim listesi).

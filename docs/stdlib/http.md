@@ -176,8 +176,8 @@ and reading is pull-based (the network is read only when you ask for the next ch
 
 | Function / method | Description |
 |---|---|
-| `stream(method, url, headers, body="", timeout_ms=0)` | sends the request, waits for the response head and returns an `HttpStream` whose `status` and `headers` are set; `body` (optional, POST/PUT/PATCH only) is sent from memory |
-| `stream_upload(method, url, headers, content_length=-1, timeout_ms=0)` | opens a streamed **request** body (POST/PUT/PATCH): `content_length >= 0` sends a fixed `Content-Length` (you must write exactly that many bytes), `-1` uses chunked transfer encoding |
+| `stream(method, url, headers, body="", timeout_ms=0, connect_ip="", ca_file="")` | sends the request, waits for the response head and returns an `HttpStream` whose `status` and `headers` are set; `body` (optional, POST/PUT/PATCH only) is sent from memory |
+| `stream_upload(method, url, headers, content_length=-1, timeout_ms=0, connect_ip="", ca_file="")` | opens a streamed **request** body (POST/PUT/PATCH): `content_length >= 0` sends a fixed `Content-Length` (you must write exactly that many bytes), `-1` uses chunked transfer encoding |
 | `s.read_chunk(n)` | up to `n` bytes of the response body as a `str`; returns as soon as at least one byte is available, `""` at the end of the body |
 | `s.write(chunk)` | sends one piece of an uploaded body |
 | `s.finish()` | ends the upload and reads the response head; afterwards `s.status`/`s.headers` are set and the response body is read with `read_chunk` |
@@ -211,6 +211,8 @@ Details:
 - The body is decoded according to `Content-Encoding` (gzip/deflate) as it is read.
 - A server that closes the connection before sending the whole `Content-Length` / chunked body makes `read_chunk` raise `HttpError`; a truncated body is never reported as a complete one. (`get`/`post`/`request` apply the same check.)
 - `timeout_ms > 0` is an **idle** timeout per operation (waiting for the response head, each `read_chunk`, each `write`), not a limit on the whole transfer; when it runs out the connection is aborted and `HttpTimeoutError` is raised. After any failure the stream is closed and further calls raise `HttpError`.
+- `connect_ip` and `ca_file` (v2.8.2) mean the same as for `request`: connect to that IP literal without resolving the name (TLS SNI and certificate checks still use the URL's host), and trust only the CAs in that PEM file. On wasm32 targets a non-empty value makes the call fail (the host `fetch` cannot honour it).
+- Response headers that appear more than once (`Set-Cookie`, `Link`, ...) are joined with `\n` in `s.headers`, exactly like the buffered client (v2.8.2; before, only the last one was kept).
 - An `HttpStream` owns a network connection and a helper thread and is **not** closed automatically: use `with` or call `close()`.
 - Redirects are not followed, as for `request`. Streams can be read from lightweight tasks: waiting suspends only the calling task.
 
@@ -364,7 +366,7 @@ nox.http.shutdown()
 | `read_timeout_ms` | 30000 | longest silence while waiting for a request or its body; the connection is then closed |
 | `max_connections` | 4096 | connections open at once; further ones get a `503 Service Unavailable` (`Retry-After: 1`) and are closed until some close |
 | `drain_timeout_ms` | 10000 | how long a graceful shutdown waits for requests that are still being handled |
-| `ip_family` | 0 | listening family of `serve_multicore*`: `0` IPv4, `1` IPv6 dual-stack (`::`, IPv4 clients still connect), `2` IPv6 only (on Windows the workers share one listening socket) |
+| `ip_family` | 0 | listening family of every listener (`serve`, `serve_tls`, `serve_ws`, `listen*`, `serve_multicore*`; single-worker servers since v2.8.2): `0` IPv4, `1` IPv6 dual-stack (`::`, IPv4 clients still connect), `2` IPv6 only (on Windows the workers share one listening socket) |
 | `bind_address` | `""` | listen on **one** interface: an IPv4 or IPv6 literal (`"127.0.0.1"`, `"::1"`). Empty = all interfaces (`0.0.0.0`). An invalid value raises `HttpError` and never falls back to all interfaces; an IPv4 address combined with `ip_family` IPv6 makes the listener fail to start instead of widening it. The HTTP/3 UDP listener binds the same address. Call it before `serve*`/`listen*`; `nox.http.clear_bind_address()` goes back to all interfaces |
 
 **Graceful shutdown.** `SIGTERM` or `SIGINT` — on Windows Ctrl+C, Ctrl+Break and console close/logoff/shutdown events — (and `nox.http.shutdown()`, which you may call from a handler) stops the server cleanly: new connections are no longer accepted, requests that are already being handled finish and are answered with `Connection: close`, idle keep-alive connections are closed, and **`serve*` returns** — so the code after it (closing a database, flushing logs) runs and the program exits normally. A second signal exits immediately. After `drain_timeout_ms` the server stops waiting and also returns. On Windows only `nox.http.shutdown()` is available (there is no signal handler). A WebSocket connection already upgraded is not closed by a shutdown: close it from its handler, or rely on `drain_timeout_ms`.

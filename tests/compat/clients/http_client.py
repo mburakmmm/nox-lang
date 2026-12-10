@@ -683,6 +683,28 @@ print(resp.status, resp.body)
 ''' % (port, port), "['127.0.0.1']\n['2001:db8::1']\ndns error\nbad ip rejected\n200 pinned\n")
 
 
+@test("stream_connect_ip_dup_headers")
+def _():
+    # v2.8.2 (Faz E2.9/E2.10): akışlı istemci `connect_ip` ile ad çözmeden bağlanır; aynı adlı yanıt başlıkları `\n` ile birleşir.
+    ls, port = listener()
+    bg(serve_once, ls, b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nset-cookie: b=2\r\nContent-Length: 6\r\nConnection: close\r\n\r\npinned")
+    golden('''import nox.http
+
+s: nox_http_HttpStream = nox.http.stream("GET", "http://pin-target.invalid:%d/", {}, "", 3000, "127.0.0.1")
+print(s.status, s.read_chunk(100))
+print(s.headers["Set-Cookie"] == "a=1\\nb=2")
+s.close()
+try:
+    nox.http.stream("GET", "http://pin-target.invalid:%d/", {}, "", 3000, "not-an-ip")
+except nox.http.HttpError as e:
+    print("bad ip rejected")
+try:
+    nox.http.stream_upload("POST", "https://pin-target.invalid:%d/", {}, -1, 3000, "", "/no/such/ca.pem")
+except nox.http.HttpError as e:
+    print("bad ca rejected")
+''' % (port, port, port), "200 pinned\nTrue\nbad ip rejected\nbad ca rejected\n")
+
+
 @test("safehttp_strip_auth_port")
 def _():
     la, pa = listener()

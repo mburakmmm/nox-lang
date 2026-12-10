@@ -204,6 +204,13 @@ fn fetchStream(h: ?*anyopaque) ?*fetch.Stream {
     return @ptrCast(@alignCast(p));
 }
 
+/// v2.8.2: `connect_ip`/`ca_file`li akış — `nox_http_request_ex_raw` gibi fetch bunları seçtirmez: doluysa geçersiz istek (kapalı başarısızlık).
+export fn nox_http_stream_open_ex_raw(rt: ?*anyopaque, method: ?[*:0]const u8, url: ?[*:0]const u8, headers: ?*anyopaque, body: ?[*:0]const u8, has_body: i32, upload_len: i64, timeout_ms: i64, connect_ip: ?[*:0]const u8, ca_file: ?[*:0]const u8) callconv(.c) ?*anyopaque {
+    if (connect_ip) |p| if (str_mod.nox_str_slice(p).len > 0) return null;
+    if (ca_file) |p| if (str_mod.nox_str_slice(p).len > 0) return null;
+    return nox_http_stream_open_raw(rt, method, url, headers, body, has_body, upload_len, timeout_ms);
+}
+
 export fn nox_http_stream_open_raw(rt: ?*anyopaque, method: ?[*:0]const u8, url: ?[*:0]const u8, headers: ?*anyopaque, body: ?[*:0]const u8, has_body: i32, upload_len: i64, timeout_ms: i64) callconv(.c) ?*anyopaque {
     _ = rt;
     if (comptime fetch_enabled) {

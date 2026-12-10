@@ -7228,6 +7228,25 @@ def unify_type_expr(ck: Ck, a: Ast, te: int, actual: int, tps: int, bnd: Map2, f
                 raise mk_fail(ck, "TypeMismatch")
             unify_type_expr(ck, a, stmt_at(a, gargs, 0), tt.xa[actual], tps, bnd, fn_sym)
             return
+        # v2.8.2 (Faz E2.11): tek argümanlı yerleşik eşzamanlılık tipleri de jenerik işlev parametresinde çıkarılır (`def f[T](t: Task[T])`).
+        btag: int = -1
+        if n == 1:
+            if sref_eq(a, gn, "Task"):
+                btag = 7
+            elif sref_eq(a, gn, "Channel"):
+                btag = 8
+            elif sref_eq(a, gn, "ThreadHandle"):
+                btag = 9
+            elif sref_eq(a, gn, "ThreadChannel"):
+                btag = 10
+        if btag >= 0:
+            if tt.tag[actual] != btag:
+                mp(ck, "type mismatch for argument '")
+                mp_sym(ck, fn_sym)
+                mp(ck, "'")
+                raise mk_fail(ck, "TypeMismatch")
+            unify_type_expr(ck, a, stmt_at(a, gargs, 0), tt.xa[actual], tps, bnd, fn_sym)
+            return
         if sref_eq(a, gn, "dict") and n == 2:
             if tt.tag[actual] != 13:
                 mp(ck, "type mismatch for argument '")

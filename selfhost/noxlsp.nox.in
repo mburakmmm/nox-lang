@@ -1349,6 +1349,11 @@ def fill_alias_roots(s: Srv, file_uri: str, roots: dict[str, str]) -> str:
     except ManifestError as e2:
         lock = Lockfile()
     for req in man.requires:
+        if req.path != "":
+            pdir: str = project.requirement_dir(root, req)
+            if nox.fs.exists(pdir):
+                roots[req.alias] = pdir
+            continue
         li: int = project.find_locked(lock, req.alias)
         if li < 0:
             continue
@@ -1470,6 +1475,11 @@ def resolve_for_lsp(s: Srv, text: str, um: Um, file_dir: str) -> Resolved:
         lock = Lockfile()
     roots: dict[str, str] = {}
     for req in man.requires:
+        if req.path != "":
+            pdir: str = project.requirement_dir(root, req)
+            if nox.fs.exists(pdir):
+                roots[req.alias] = pdir
+            continue
         li: int = project.find_locked(lock, req.alias)
         if li < 0:
             continue

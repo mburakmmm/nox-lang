@@ -115,3 +115,18 @@ class TaskGroup[T]:
     # bekleme çağıranın döngüsünde yapılır.) Bir görev istisnayla bittiyse o görevin `await`i istisnayı fırlatır; kalanlar için `cancel_all()` çağrılabilir.
     def handles(self: TaskGroup) -> list[TaskHandle[T]]:
         return self._items
+
+# v2.8.2 (Faz E2.11, Aether 1.2): `with_timeout` süresi dolan görevin hatası.
+class TaskTimeoutError(Exception):
+    pass
+
+# Görevi en çok `timeout_ms` bekler ve sonucunu döner; süre dolarsa göreve iptal ister (`t.cancel()`, kooperatif: görev bir sonraki
+# `await`/`checkpoint()`inde `CancelledError` alır) ve `TaskTimeoutError` fırlatır. Görevin kendi hatası olduğu gibi yayılır. `Task.wait(ms)` +
+# `cancel` üzerinedir; zorla durdurma yoktur (CPU döngüsü `checkpoint()` çağırmıyorsa iptal edilene kadar arka planda sürer).
+#
+#     v: int = await nox.tasks.with_timeout(spawn fetch_price(), 500)
+async def with_timeout[T](t: Task[T], timeout_ms: int) -> T:
+    if not t.wait(timeout_ms):
+        t.cancel()
+        raise TaskTimeoutError("task did not finish within " + str(timeout_ms) + " ms")
+    return await t

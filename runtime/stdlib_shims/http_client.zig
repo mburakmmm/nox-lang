@@ -1621,17 +1621,22 @@ export fn nox_http_response_body(rt: ?*anyopaque, h: ?*anyopaque) callconv(.c) ?
 /// nox-teknik-spesifikasyon.md §3.30, D.1.2).
 export fn nox_http_response_headers(rt: ?*anyopaque, h: ?*anyopaque) callconv(.c) ?*anyopaque {
     const ctx: *RequestCtx = @ptrCast(@alignCast(h orelse return null));
+    return headersToMergedDict(rt, ctx.allocator, ctx.response_headers);
+}
+
+/// Yanıt başlıklarını Nox `dict[str, str]`ye çevirir; aynı adlı başlıklar (büyük/küçük harf duyarsız) `\n` ile birleştirilir. Tamponlu istemci ve
+/// akışlı istemci (`http_stream.zig`, v2.8.2) ortak kullanır.
+pub fn headersToMergedDict(rt: ?*anyopaque, gpa: std.mem.Allocator, headers: []const std.http.Header) ?*anyopaque {
     const d = dict_mod.nox_dict_new(rt, 1) orelse return null;
     // 2.2 limitasyon turu (Nova 16): aynı adlı yanıt başlıkları (birden çok `Set-Cookie`, `Link`, `Vary` ...) ÖNCEDEN sonuncusu dışında kayboluyordu. Şimdi (ad büyük/küçük harf duyarsız) tek anahtarda
     // `\n` ile birleştirilir: sunucu tarafındaki `nox.http.multi` kuralının simetriği (`nox.strings.split(v, "\n")` ile ayrılabilir). İlk görülen yazım anahtar olur; yinelenmeyen başlıklar değişmez.
-    const gpa = ctx.allocator;
     const Merged = struct { name: []const u8, value: []u8 };
     var merged: std.ArrayListUnmanaged(Merged) = .empty;
     defer {
         for (merged.items) |m| gpa.free(m.value);
         merged.deinit(gpa);
     }
-    for (ctx.response_headers) |header| {
+    for (headers) |header| {
         var found: ?usize = null;
         for (merged.items, 0..) |m, idx| {
             if (std.ascii.eqlIgnoreCase(m.name, header.name)) {

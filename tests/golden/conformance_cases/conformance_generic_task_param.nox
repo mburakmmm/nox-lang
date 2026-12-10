@@ -1,0 +1,40 @@
+# v2.8.2 (Faz E2.11): jenerik işlev `Task[T]` parametresi alır (`T` görevden çıkarılır); doğrudan `spawn g()` argümanı sızmaz;
+# `nox.tasks.with_timeout` sonucu döner, süre dolunca TaskTimeoutError, görevin kendi hatası yayılır.
+import nox.tasks
+import nox.time
+
+async def work(ms: int, v: int) -> int:
+    nox.time.sleep_ms(ms)
+    return v
+
+async def name_of(ms: int) -> str:
+    nox.time.sleep_ms(ms)
+    return "nox"
+
+async def boom() -> int:
+    raise ValueError("bad")
+
+def finished[T](t: Task[T], ms: int) -> bool:
+    return t.wait(ms)
+
+async def first[T](t: Task[T]) -> T:
+    return await t
+
+async def run() -> None:
+    print(finished(spawn work(1, 1), 1000))
+    s: str = await first(spawn name_of(1))
+    print(s)
+    print(await nox.tasks.with_timeout(spawn work(1, 7), 1000))
+    try:
+        b: int = await nox.tasks.with_timeout(spawn work(500, 9), 20)
+        print(b)
+    except nox.tasks.TaskTimeoutError as e:
+        print("timeout")
+    try:
+        c: int = await nox.tasks.with_timeout(spawn boom(), 1000)
+        print(c)
+    except ValueError as e:
+        print("err " + str(e))
+
+t: Task[None] = spawn run()
+await t

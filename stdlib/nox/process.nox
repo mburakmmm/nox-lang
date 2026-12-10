@@ -10,14 +10,12 @@
 # if out.success():
 #     print(out.stdout)
 #
-# **Bilinçli v1 kapsamı**: `Command.run()` TEK, bloklayan (ama fiber-
-# uyumlu) bir çağrıdır — canlı bir `Process` tutamacı/`kill()`/stdin
-# STREAMING YOK (`set_timeout` DIŞINDA). Çocuk süreç ebeveynin ortamını
+# `Command.run()` TEK, bloklayan (ama fiber-uyumlu) bir çağrıdır; canlı
+# süreç (parça parça okuma, `kill`, `try_wait`) için `launch(cmd)` (v2.8.2). stdin akışı yok. Çocuk süreç ebeveynin ortamını
 # MİRAS ALIR; `.env(ad, değer)` (v2.2.188) yalnız o çocuğa özel değişken
 # ekler/ezer, ebeveyni değiştirmez. Alt sürecin stdout/stderr'i GÖMÜLÜ bir NUL bayt İçerirse
 # (Nox string'leri NUL-sonlandırmalı OLDUĞUNDAN temsil EDİLEMEZ)
-# `ProcessError` fırlatılır — TAMAMEN ikili çıktı üreten süreçler v1
-# kapsamı DIŞI.
+# `run()`/`start()` `ProcessError` fırlatır (geriye uyumlu); ikili çıktı için `launch` + `read_stdout`.
 
 extern def nox_process_run_raw(program: str, args: list[str], cwd: str, timeout_ms: int) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_status_raw(program: str, args: list[str], cwd: str, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
@@ -29,6 +27,13 @@ extern def nox_process_output_stderr_raw(h: ptr) -> str from "zig-out/lib/noxrt.
 extern def nox_process_output_free_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
 extern def nox_process_start_raw(program: str, args: list[str], cwd: str, timeout_ms: int, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
 extern def nox_process_wait_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
+extern def nox_process_spawn_raw(program: str, args: list[str], cwd: str, timeout_ms: int, env_pairs: list[str]) -> ptr from "zig-out/lib/noxrt.o" with_rt
+extern def nox_process_proc_pid_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_process_proc_kill_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
+extern def nox_process_proc_try_wait_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_process_proc_wait_raw(h: ptr) -> int from "zig-out/lib/noxrt.o"
+extern def nox_process_proc_read_raw(h: ptr, which: int, n: int) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_process_proc_free_raw(h: ptr) -> None from "zig-out/lib/noxrt.o"
 
 class ProcessError(Exception):
     pass
@@ -60,6 +65,38 @@ class Child:
         if nox_process_output_ok_raw(self.h) == 0:
             raise ProcessError("could not run the process (not found / contains a NUL byte / timed out): " + self.program)
         return Output(nox_process_output_status_raw(self.h), nox_process_output_stdout_raw(self.h), nox_process_output_stderr_raw(self.h))
+
+# v2.8.2 (Faz E2.3): `launch(cmd)` / `cmd.launch()` ile başlatılmış CANLI süreç. `run()`/`start()`ın aksine çıktı biriktirilmez: `read_stdout(n)` /
+# `read_stderr(n)` en çok `n` baytı HAM olarak (gömülü NUL dahil, hata fırlatmadan) veri geldikçe döner, akış bitince `""`. Okuma, veri
+# gelene kadar çağıranı bloklar; iki akışı birden dolduran süreçlerde ikisini sırayla okuyun. `try_wait()` beklemeden durum sorar (`-1` =
+# hâlâ çalışıyor), `wait()` bitene kadar bekler; `kill()` zorla bitirir. `set_timeout` geçerlidir: süre dolunca süreç ilk `read_*`/
+# `try_wait`/`wait`te öldürülür ve durum sıfırdan farklıdır (POSIX'te sinyalle biten süreç 128+sinyal). stdin bağlanmaz. Tutamaç
+# bırakılırken (`__del__`) süreç hâlâ çalışıyorsa öldürülür.
+class Process:
+    h: ptr
+    pid: int
+
+    def __init__(self: Process, h: ptr) -> None:
+        self.h = h
+        self.pid = nox_process_proc_pid_raw(h)
+
+    def __del__(self: Process) -> None:
+        nox_process_proc_free_raw(self.h)
+
+    def kill(self: Process) -> None:
+        nox_process_proc_kill_raw(self.h)
+
+    def try_wait(self: Process) -> int:
+        return nox_process_proc_try_wait_raw(self.h)
+
+    def wait(self: Process) -> int:
+        return nox_process_proc_wait_raw(self.h)
+
+    def read_stdout(self: Process, n: int) -> str:
+        return nox_process_proc_read_raw(self.h, 1, n)
+
+    def read_stderr(self: Process, n: int) -> str:
+        return nox_process_proc_read_raw(self.h, 2, n)
 
 class Command:
     program: str
@@ -125,6 +162,10 @@ class Command:
         return Output(status, out, err)
 
     # v2.2.202: `run()` gibi (çıktı yakalanır, `set_timeout`/`env`/`set_cwd` uygulanır) ama beklemeden döner; birden çok `Child` aynı anda çalışır.
+    # v2.8.2: `nox.process.launch(self)` — canlı `Process` (parça parça okuma, `try_wait`, `kill`).
+    def launch(self: Command) -> Process:
+        return launch(self)
+
     def start(self: Command) -> Child:
         return Child(nox_process_start_raw(self.program, self.args, self.cwd_path, self.timeout_ms, self.env_pairs), self.program)
 
@@ -139,3 +180,10 @@ class Command:
         nox_process_output_free_raw(h)
         return code
 
+# v2.8.2 (Faz E2.3): komutu canlı bir `Process` olarak başlatır (`Command`ın argümanları, `set_cwd`, `env`, `set_timeout` uygulanır).
+# Başlatılamazsa (program bulunamadı, wasm hedefi) `ProcessError`. (`spawn` dilde anahtar sözcük olduğundan ad `launch`tir.)
+def launch(cmd: Command) -> Process:
+    h: ptr = nox_process_spawn_raw(cmd.program, cmd.args, cmd.cwd_path, cmd.timeout_ms, cmd.env_pairs)
+    if nox_process_proc_pid_raw(h) < 0:
+        raise ProcessError("could not start the process: " + cmd.program)
+    return Process(h)

@@ -30907,6 +30907,18 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.655 v2.8.2 — Faz E 2. grup: stdlib, çalışma zamanı ve araçlar (2026-12-10)
+
+- **`nox.crypto.Sha256`:** çalışma zamanı allocator'ında `std.crypto.hash.sha2.Sha256` durumu (`nox_crypto_sha256_{new,update,hexdigest,free}_raw`); `hexdigest` durumun kopyasını bitirir. `sha256_file` `nox.fs.FileReader` ile 64 KiB okur.
+- **`nox.fs.truncate`:** `nox_fs_truncate_raw` — POSIX `ftruncate`, Windows `_chsize_s`, WASM VFS `truncate`; boyut büyütme ve dosya oluşturma yok.
+- **`nox.process.launch`:** `nox_process_spawn_raw` + `nox_process_proc_*`: `std.process.spawn` (stdout/stderr boru, stdin yok), sonrası doğrudan OS çağrıları (`poll`/`read`/`waitpid`/`kill`; Windows `PeekNamedPipe`/`ReadFile`/`WaitForSingleObject`/`TerminateProcess`). Zaman aşımı tembel: son tarih geçince ilk okuma/sorgu süreci öldürür. Durum: çıkış kodu, sinyalde 128+sinyal. Tutamaç bırakılırken süreç öldürülür ve toplanır. WASM'da `null` (Nox `ProcessError`).
+- **Jenerik çıkarım:** `unify_type_expr` tek argümanlı yerleşik eşzamanlılık tiplerini (`Task`, `Channel`, `ThreadHandle`, `ThreadChannel`) eşler. `nox.tasks.with_timeout[T]` bunun üzerine kuruludur.
+- **Sahiplik:** `spawn`/örtük-spawn kapanış paketlemesinde doğrudan `spawn g()` argümanı (retain edildikten sonra) bırakılır — düz çağrının `release_temp_arg` kuralıyla aynı.
+- **HTTP:** akış açılışı `nox_http_stream_open_ex_raw` (`connect_ip` → `net_dial.Pin` + `connectTcp`, `ca_file` → istemciye özel CA paketi); yanıt başlıkları `headersToMergedDict` (tamponlu istemciyle ortak). Tek dinleyiciler `bindAndListenShared` (aileye duyarlı) kullanır.
+- **Paketler:** `Requirement.path` (göreli/mutlak); derleme ve dil sunucusu kökü doğrudan bu dizine bağlar, `noxc fetch`/`nox.lock` atlar. `noxc publish` varsayılan ref: `git ls-remote` ile `refs/tags/v<version>`, sonra `--symref HEAD`, sonra `main`.
+- **Araç:** `noxc build -o` üst dizini oluşturur. Linux x86-64 `qbe` `-march=x86-64 -mtune=generic`.
+- Değişmez İlkeler: ihlal yok.
+
 ### 3.654 v2.8.1 — Faz E 1. grup: çerçeve limitasyonları (dil + stdlib) (2026-12-10)
 
 - **Veya-deseni:** `case P1 | P2 | ...:` enum `match`inde; ayrıştırıcı `MatchCase.alts` diliminde tutar, koşul alternatiflerin koşul bağlaçlarının `or`udur, her alternatifin `__nox_match_check` ön deyimi korunur, kapsam kodlamasına her alternatif ayrı girer. Ad bağlayan alternatif sözdizimi hatasıdır (ilk sürümde bağlama birleşimi yok).

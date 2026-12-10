@@ -49,6 +49,34 @@ print(oa.stdout.strip(), oa.status, ob.stdout.strip(), ob.status)
 first 0 second 2
 ```
 
+## `Process` — a live child (v2.8.2)
+
+`nox.process.launch(cmd)` (or `cmd.launch()`) starts the program and returns at once. Unlike `run()`/`start()`, the output is not buffered: read it piece by piece while the program runs. (`spawn` is a language keyword, hence the name `launch`.)
+
+| Member | Description |
+|---|---|
+| `pid` | the operating-system process id |
+| `read_stdout(n)`, `read_stderr(n)` | up to `n` bytes as soon as some are available, as **raw bytes** (`\x00` included, never an error); `""` once the stream has ended. Blocks the caller until data arrives — when a program writes a lot to both streams, read both in turn |
+| `try_wait()` | `-1` while the program is still running, otherwise its exit status, without blocking |
+| `wait()` | waits for the program to end and returns its exit status |
+| `kill()` | ends the program forcibly (and reaps it) |
+
+`set_cwd`, `env` and `set_timeout` apply. When the timeout runs out, the program is killed at the next `read_*`/`try_wait`/`wait` (a read waits at most until the deadline) and the status is non-zero; on POSIX a program ended by a signal reports `128 + signal`. Standard input is not connected. Dropping a `Process` whose program is still running kills it. If the program cannot be started (not found; always on wasm32 targets) `launch` raises `ProcessError`.
+
+```nox
+import nox.process
+from nox.process import Command
+
+p: nox.process.Process = Command("sh").arg("-c").arg("printf ready; sleep 0.1; printf done").launch()
+print(p.read_stdout(100))
+print(p.read_stdout(100), p.wait())
+```
+
+```output
+ready
+done 0
+```
+
 ## `Output`
 
 | Field / method | Description |
@@ -85,6 +113,6 @@ could not run
 
 - A bare program name is looked up on the **current** `PATH` of the running program (including changes made with `nox.os.set_var`). Before v2.2.187 only the default system directories (`/usr/bin`, `/bin`) were searched on macOS/Linux, so tools installed elsewhere (e.g. Homebrew) were reported as not found.
 
-- `run()` blocks until the program ends and buffers all output in memory.
+- `run()` blocks until the program ends and buffers all output in memory; output containing a `\x00` byte makes `run()`/`start()` raise `ProcessError` (unchanged for compatibility). Use `launch` for binary output or to read while the program runs.
 - Standard input of the child is empty.
 - To run a command in parallel with other work, `spawn` a task that calls it ([Concurrency](../language/concurrency.md)).
