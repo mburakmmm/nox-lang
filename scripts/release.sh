@@ -54,7 +54,7 @@ zig build test --summary all || fail "zig build test"
 [ -z "$(git status --porcelain tests/golden/ir_snapshots)" ] || fail "IR snapshots changed; review and commit them"
 
 step "5/7 Nox test paketleri (golden/IR/CLI/uyumluluk/hedef; fikstürler iki backend'de)"
-zig build noxc-nox wasm-rt wasm-compiler wasm-rt-fast || fail "noxc-nox / wasm girdileri"
+sh scripts/build-noxc.sh && zig build wasm-rt wasm-rt-fast || fail "noxc-nox / wasm girdileri"
 NOXC=zig-out/bin/noxc-nox sh scripts/nox_test.sh -j 8 || fail "scripts/nox_test.sh"
 
 if [ "$do_stress" = 1 ]; then

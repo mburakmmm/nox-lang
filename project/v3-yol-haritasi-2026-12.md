@@ -57,10 +57,10 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 
 ## Faz C — Derleyici `build.nox` ile
 
-`selfhost/build.nox` stage2/3'te zaten kullanılıyor; günlük yol hâlâ `zig build noxc-nox` → `runtime_artifacts.py`.
-- [ ] C1 Hedef: `build.zig` yalnız çalışma zamanı; derleyici, `noxlsp`, `bindgen` ve `nox-test` `selfhost/build.nox` hedefleri (`build.zig.zon`'a denk sürüm/bağımlılık bilgisi `nox.json`da).
-- [ ] C2 Tohum → stage1 → derleyici akışı `build.nox`tan; `test-fast.sh`, CI `setup-nox`, release aynı yolu kullanır.
-- [ ] C3 `nox.build` API'sinde eksik çıkanlar (çok hedef, kurulum adımı, üretilmiş dosya `gen_selfhost_*` adımları) — gerekiyorsa stdlib'e.
+**Tamamlandı — v2.7.0.** Giriş: `sh scripts/build-noxc.sh` (kullanıcı kararı 2026-12-10: `zig build noxc-nox` adımı kaldırıldı, ince sarmalayıcı da yok).
+- [x] C1 `build.zig` yalnız çalışma zamanı (derleyici adımı, `build_info` üretimi ve `rt-stamp-e2e` adımı kalktı); `selfhost/build.nox` `noxc` + `noxlsp` hedefleri, sürüm `selfhost/nox.json`dan. `bindgen` `noxc`nin alt komutu; `nox-test` test koşucusu `nox_test.sh`in kendi derlemesinde kalır (ayrı ikili yayımlanmaz).
+- [x] C2 Tohum → stage1 → stage1 `build.nox`u çalıştırır (`scripts/runtime_artifacts.py compiler`/`setup`); `test-fast.sh`, `setup-nox`, mobile/stress/nightly, `release.sh`, site Dockerfile'ı `build-noxc.sh` kullanır. Release iş akışı zaten bootstrap'te `build.nox` (stage2/3); `build_info`yu artık `bootstrap.py` üretir.
+- [x] C3 `nox.build` API'sinde eksik çıkmadı (çok hedef = birden çok `exe` + `install`; `--prefix`). `gen_selfhost_*` şablon üretimi bilinçli olarak Python'da kalır (çıktılar git'te, precheck `--check` ile denetler; derleme anında çalışmaz).
 
 ## Faz D — CLI modernizasyonu + publish
 

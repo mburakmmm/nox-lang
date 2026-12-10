@@ -1,7 +1,7 @@
 # noxlang.com — çok aşamalı build. Bağlam DEPO KÖKÜ olmalı (docs/, assets/, scripts/, selfhost/ gerekir):
 #   docker build -f services/noxlang-site/Dockerfile -t noxlang-site:latest .
 #
-# 1) tool  : Zig (yalnız çalışma zamanı) + QBE + Nox noxc (yayımlanmış tohumdan iki aşama, `zig build noxc-nox`), Nyx uygulamasını
+# 1) tool  : Zig (yalnız çalışma zamanı) + QBE + Nox noxc (yayımlanmış tohumdan iki aşama, `sh scripts/build-noxc.sh`), Nyx uygulamasını
 #            (main.nox) native derler. v2.4.0: Playground geçici olarak kapalı (Zig tarayıcı ön yüzü kaldırıldı; sayfa "yakında" der).
 # 2) site  : docs/ + site/ -> public/ (scripts/build_site.py; Python yalnızca BU aşamada, çalışma zamanında YOK)
 # 3) run   : debian-slim + libsqlite3 (Nyx bellek-içi SQLite açar) + tek ikili + public/
@@ -25,7 +25,7 @@ COPY . .
 # (Neoverse, SVE2 vb.) derlenen imaj Apple Silicon'da (Mac mini M4) ilk komutta SIGILL (çıkış 132) veriyordu; v2.0.171 imajı bu yüzden sağlıksız çıkıp geri alındı.
 # Çalışma zamanı nesnesi (noxrt.o) ve ondan türeyen site ikilisi de bu tabana göre derlenir. aarch64: baseline, x86-64: x86_64_v2.
 RUN case "$(uname -m)" in aarch64|arm64) cpu=baseline;; *) cpu=x86_64_v2;; esac \
-    && zig build noxc-nox -Doptimize=ReleaseFast -Dcpu="$cpu"
+    && sh scripts/build-noxc.sh -Dcpu="$cpu"
 WORKDIR /src/services/noxlang-site
 RUN /src/zig-out/bin/noxc fetch && mkdir -p /app && /src/zig-out/bin/noxc build -o /app/noxlang-site main.nox
 

@@ -11,7 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
-## [2.6.0] - 2026-12-10
+## [2.7.0] - 2026-12-10
+
+Faz C (3.0 yol haritası) — derleyici `build.nox` ile.
+
+### Değişti
+- Derleyicinin TEK derleme tanımı `selfhost/build.nox` (`noxc` + `noxlsp` hedefleri). Yeni giriş: `sh scripts/build-noxc.sh [--optimize ReleaseFast|Debug] [--no-runtime] [-D<zig seçeneği>]` — `zig build` ile çalışma zamanı, ardından tohum → stage1 → stage1 `build.nox`u çalıştırır.
+- `build.zig` yalnız çalışma zamanı + stdlib'dir: `zig build noxc-nox` ve `zig build rt-stamp-e2e` adımları ile `selfhost/build_info.nox` üretimi kaldırıldı (`build_info`yu `scripts/runtime_artifacts.py`/`bootstrap.py` yazar).
+- `build.nox`: `-Druntime=` seçeneği `--build-info` `optimize` alanına bağlanan çalışma zamanının kipini yazar.
+- CI (`setup-nox`, mobile, mobile-nightly, stress TSan, nightly), `test-fast.sh`, `release.sh` (var olmayan `wasm-compiler` adımı da düştü) ve site Dockerfile'ı yeni yolu kullanır.
+
 
 Faz B (3.0 yol haritası) — yükleyicinin sessiz varsayılanları.
 

@@ -1,7 +1,7 @@
 name: nightly-perf
 
 # v2.4.0: Zig derleyicisi kaldırıldı; eski noxc-nightly (Zig ↔ Nox parite) işleri gitti. Kalan gece kapıları performanstır:
-# dil çekirdeği Nox/C oranı (lang_perf, macOS tabanı) ve döngü toplayıcı duraklaması. Derleyici: tohum + iki aşama (`zig build noxc-nox`).
+# dil çekirdeği Nox/C oranı (lang_perf, macOS tabanı) ve döngü toplayıcı duraklaması. Derleyici: tohum + iki aşama (`sh scripts/build-noxc.sh`).
 
 on:
   schedule:
@@ -43,7 +43,7 @@ jobs:
       - name: Çalışma zamanı + Nox derleyicisi (ReleaseFast)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: zig build noxc-nox -Doptimize=ReleaseFast
+        run: sh scripts/build-noxc.sh
       - name: Dil çekirdeği Nox/C kapısı (lang_perf, macOS)
         if: runner.os == 'macOS'
         run: python3 benchmarks/lang_perf/run.py --no-python --no-qbe --repeat 3 --check benchmarks/lang_perf/baseline.json --tolerance 1.25

@@ -1,4 +1,5 @@
-# Selfhost Aşama 6.6: `noxc`nin kendi derleme betiği — `cd selfhost && noxc build` → `nox-out/bin/noxc`.
+# Nox derleyicisinin TEK derleme tanımı (v2.7.0, 3.0 yol haritası faz C): `cd selfhost && noxc build` → `nox-out/bin/noxc` + `nox-out/bin/noxlsp`.
+# Günlük giriş `sh scripts/build-noxc.sh` (tohum → stage1 → stage1 bu betiği çalıştırır); bootstrap stage2/3 ve release de bunu kullanır.
 # `build_info` modülü (`noxc version --build-info` alanları) Zig adımı yerine burada üretilir (`.nox-build/gen/build_info.nox`).
 import nox.build
 from nox.build import Build, Module, Artifact
@@ -24,9 +25,12 @@ def build(b: Build) -> None:
     backend: str = b.option_str("backend", "code generator: llvm or qbe (empty: noxc default)", "")
     commit: str = b.option_str("commit", "source commit recorded in `noxc version --build-info`", "unknown")
     zig: str = b.option_str("zig", "Zig version recorded in `noxc version --build-info` (none: built without Zig)", "none")
-    label: str = "ReleaseFast"
-    if optimize == "debug":
-        label = "Debug"
+    # `--build-info` `optimize` alanı bağlanan çalışma zamanının kipidir (scripts/build-noxc.sh `-Druntime=` verir); yoksa -Doptimize'dan.
+    label: str = b.option_str("runtime", "runtime optimize mode recorded in `noxc version --build-info` (empty: from -Doptimize)", "")
+    if label == "":
+        label = "ReleaseFast"
+        if optimize == "debug":
+            label = "Debug"
     m: Module = b.module("build_info")
     m.add_str("version", b.package_version())
     m.add_str("commit", commit)
@@ -43,3 +47,12 @@ def build(b: Build) -> None:
     if backend != "":
         app.set_backend(backend)
     b.install(app)
+    # Dil sunucusu (`noxlsp`): derleyiciyle aynı ön yüz kaynaklarından, aynı hedef/kip/backend ile.
+    lsp: Artifact = b.exe("noxlsp", "noxlsp.nox")
+    if target != "":
+        lsp.set_target(target)
+    if optimize == "debug":
+        lsp.set_optimize("debug")
+    if backend != "":
+        lsp.set_backend(backend)
+    b.install(lsp)

@@ -30907,6 +30907,13 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.652 v2.7.0 — Faz C: derleyici `build.nox` ile (2026-12-10)
+
+- Derleyici ve dil sunucusunun tek derleme tanımı `selfhost/build.nox`'tur; `build.zig` yalnız çalışma zamanını ve stdlib'i kurar.
+- Kurulum zinciri: `zig build` → tohum `noxc` `driver.nox`u stage1'e derler (tohumun `build.nox` çalıştırıcısına güvenilmez, `build_info` betikle yazılır) →
+  stage1 `cd selfhost && noxc build --prefix … -Dcommit -Dzig -Druntime` → `zig-out/bin/noxc-nox`/`noxlsp-nox` (= `noxc`/`noxlsp`). Giriş `scripts/build-noxc.sh`.
+- Sabit nokta denetimi (`bootstrap.py`) değişmedi: stage2/3 zaten `build.nox` ile derlenir.
+
 ### 3.651 v2.6.0 — Faz B: yükleyici alan sadakati ve yeniden dışa aktarım (2026-12-10)
 
 - **Yükleyici:** içe aktarılan modülün AST'si birleşik gövdeye yeniden adlandırılarak kopyalanırken ayrıştırıcının koyduğu bütün alanlar taşınır

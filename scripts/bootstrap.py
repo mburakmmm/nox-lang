@@ -2,13 +2,13 @@
 """Aşama 6.1 / 7.3 / 6.6 — selfhost sabit noktası: stage0 (tohum) → stage1 → stage2 → stage3; stage2 ≡ stage3 bayt-bayt (ikili + IR).
 
 Kullanım: python3 scripts/bootstrap.py [--backend llvm|qbe] [--seed release|<yol>] [--keep]
-  Önce `zig build` (zig-out/lib: çalışma zamanı + stdlib; `selfhost/build_info.nox`). Çıktılar zig-out/bootstrap/<backend>/stage{1,2,3}/bin/noxc[.exe].
+  Önce `zig build` (zig-out/lib: çalışma zamanı + stdlib); `selfhost/build_info.nox` yoksa scripts/runtime_artifacts.py build-info ile üretilir. Çıktılar zig-out/bootstrap/<backend>/stage{1,2,3}/bin/noxc[.exe].
   --seed release (varsayılan, 7.3): önceki sürümün yayımlanmış `noxc` ikilisi; sürüm ve arşiv SHA256'ları `scripts/seed.lock`ta sabitlidir,
          arşiv indirilir, özeti doğrulanır, zig-out/seed/<sürüm>/ altına açılır (önbellek). Ayna: NOX_SEED_URL_BASE.
   --seed <yol>: verilen `noxc` ikilisi (ör. yayımlanmış tohumla derlenemeyen bir dil değişikliğinde, ara bir derleme; bkz. docs/internals/bootstrap.md).
   (v2.4.0: Zig derleyicisi kaldırıldı; `--seed zig` ve Zig'e göre `--budget` yok.)
 
-stage1 tohumla doğrudan derlenir (`noxc build selfhost/driver.nox`; tohumun build.nox çalıştırıcısı olmayabilir, `build_info` zig build'in
+stage1 tohumla doğrudan derlenir (`noxc build selfhost/driver.nox`; tohumun build.nox çalıştırıcısı olmayabilir, `build_info` scripts/runtime_artifacts.py'nin
 `selfhost/build_info.nox`ından gelir). stage2 ve stage3 noxc'nin kendi derleme betiğiyle (6.6): `cd selfhost && <önceki> build -Dbackend=…
 -Dcommit=… -Dzig=…`, her biri temiz `selfhost/.nox-build` önbelleğiyle; `build_info` betiğin `b.module`ü üretir.
 
@@ -182,7 +182,9 @@ def main():
     if not os.path.isdir(lib):
         die(f"{lib} yok; önce: zig build")
     if not os.path.isfile(os.path.join(ROOT, "selfhost", "build_info.nox")):
-        die("selfhost/build_info.nox yok; önce: zig build")
+        # v2.7.0: build.zig artık `build_info` yazmaz (derleyici build.zig'de değil); stage1 için burada üretilir (yayın: ReleaseFast).
+        subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "runtime_artifacts.py"), "build-info", "--optimize", "ReleaseFast"],
+                       cwd=ROOT, check=True)
     if args.seed == "release":
         stage0, ver = fetch_release_seed()
         seed_desc = f"yayımlanmış noxc {ver}"

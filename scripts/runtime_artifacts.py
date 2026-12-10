@@ -12,8 +12,8 @@ Alt komutlar:
   setup [--optimize M] [--as-noxc]  fetch + Nox derleyicisi (ReleaseFast'te iki aşama): yayımlanmış tohum `noxc` (scripts/seed.lock) selfhost/driver.nox'u
                                   stage1'e, stage1 (bu ağacın kod üreteci) zig-out/bin/noxc-nox'a, o da selfhost/noxlsp.nox'u
                                   zig-out/bin/noxlsp-nox'a derler
-                                  (`zig build noxc-nox` karşılığı). --as-noxc: noxc-nox ayrıca zig-out/bin/noxc olarak kopyalanır.
-  compiler [--optimize M]         (v2.4.0, `zig build noxc-nox`) zig-out'taki kurulu çalışma zamanıyla tohum -> stage1 -> noxc-nox (+ noxlsp-nox);
+                                  (`sh scripts/build-noxc.sh` karşılığı). --as-noxc: noxc-nox ayrıca zig-out/bin/noxc olarak kopyalanır.
+  compiler [--optimize M]         (v2.7.0, `sh scripts/build-noxc.sh`) zig-out'taki kurulu çalışma zamanıyla tohum -> stage1 -> noxc-nox (+ noxlsp-nox);
                                   ikisi zig-out/bin/noxc ve noxlsp olarak da kopyalanır. Tohum: NOX_SEED_NOXC=<yol> ya da scripts/seed.lock.
   build-info [--optimize M]       yalnız selfhost/build_info.nox'u üretir.
 
@@ -291,7 +291,8 @@ def verify_attestation(arc_path):
 
 def run(cmd, **kw):
     print("+ " + " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, cwd=ROOT, **kw)
+    cwd = kw.pop("cwd", ROOT)
+    r = subprocess.run(cmd, cwd=cwd, **kw)
     if r.returncode != 0:
         die(f"komut başarısız (çıkış {r.returncode}): {' '.join(cmd)}", 1)
 
@@ -303,7 +304,7 @@ def cmd_setup(a):
     return build_compiler(a.optimize, a.as_noxc, "1" if a.optimize == "Debug" else "2")
 
 
-# v2.4.0: Zig derleyicisi kaldırıldı; yerel `zig build noxc-nox` da bu yolu kullanır (çalışma zamanı + stdlib zig-out'ta kurulu, paket indirilmez).
+# v2.4.0: Zig derleyicisi kaldırıldı; yerel `sh scripts/build-noxc.sh` da bu yolu kullanır (çalışma zamanı + stdlib zig-out'ta kurulu, paket indirilmez).
 # Her zaman iki aşama: test edilen derleyici bu ağacın kod üreteciyle bu ağacın çalışma zamanına derlenir. Tohum: NOX_SEED_NOXC (yerel bir `noxc`,
 # ör. ağsız makinede ya da yayımlanmış tohumu olmayan bir ana makinede) yoksa scripts/seed.lock'taki yayımlanmış sürüm.
 def cmd_compiler(a):
@@ -327,16 +328,26 @@ def build_compiler(optimize, as_noxc, default_stages):
     # çalışma zamanıyla derler. Böylece CI'daki derleyici ikilisi de "eski kod üreteci + yeni çalışma zamanı" karışımı olmaz. Yalnız ReleaseFast:
     # Debug çalışma zamanıyla bağlanan stage1, driver.nox'u ~25 dk'da derler; Debug kurulumu tek aşamadır (kod üreteci ↔ çalışma zamanı imza
     # uyumunu orada scripts/check_runtime_call_abi.py statik olarak denetler). NOX_SETUP_STAGES=1|2 ile zorlanabilir.
+    # v2.7.0 (faz C): son aşama derleyicinin TEK tanımı olan selfhost/build.nox'u çalıştırır (noxc + noxlsp, `build_info` betiğin modülü).
+    # Tohum build.nox çalıştırıcısına güvenilmez: ilk aşama `noxc build -o` ile doğrudan derlenir, `build_info`yu da bu betik yazar.
+    write_build_info(optimize, abi_hash())
     stages = os.environ.get("NOX_SETUP_STAGES") or default_stages
+    builder = seed
     if stages == "2":
-        print(f"Nox derleyicisi: tohum noxc {ver} -> stage1 -> noxc-nox", flush=True)
+        print(f"Nox derleyicisi: tohum noxc {ver} -> stage1 -> selfhost/build.nox -> noxc-nox + noxlsp-nox", flush=True)
         run([seed, "build", "-o", stage1, "selfhost/driver.nox"], env=env)
-        run([stage1 + EXE, "build", "-o", noxc_nox, "selfhost/driver.nox"], env=env)
-        os.remove(stage1 + EXE)
+        builder = stage1 + EXE
     else:
-        print(f"Nox derleyicisi: tohum noxc {ver} -> noxc-nox", flush=True)
-        run([seed, "build", "-o", noxc_nox, "selfhost/driver.nox"], env=env)
-    run([noxc_nox + EXE, "build", "-o", os.path.join(bindir, "noxlsp-nox"), "selfhost/noxlsp.nox"], env=env)
+        print(f"Nox derleyicisi: tohum noxc {ver} -> selfhost/build.nox -> noxc-nox + noxlsp-nox", flush=True)
+    prefix = os.path.join(ROOT, "zig-out", "noxc-build")
+    shutil.rmtree(prefix, ignore_errors=True)
+    run([builder, "build", "--prefix", prefix, f"-Dcommit={bootstrap.source_commit()}", f"-Dzig={bootstrap.zig_version()}",
+         f"-Druntime={optimize}"], env=env, cwd=os.path.join(ROOT, "selfhost"))
+    for name in ("noxc", "noxlsp"):
+        shutil.copy2(os.path.join(prefix, "bin", name + EXE), os.path.join(bindir, name + "-nox" + EXE))
+    shutil.rmtree(prefix, ignore_errors=True)
+    if stages == "2":
+        os.remove(stage1 + EXE)
     if as_noxc:
         shutil.copy2(noxc_nox + EXE, os.path.join(bindir, "noxc" + EXE))
         shutil.copy2(os.path.join(bindir, "noxlsp-nox" + EXE), os.path.join(bindir, "noxlsp" + EXE))

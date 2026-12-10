@@ -39,7 +39,7 @@ noxc build -Dbackend=llvm -Dcommit=<git commit> -Dzig=<zig version or none>   # 
 
 `selfhost/build.nox` generates `build_info` with `b.module` (version from `selfhost/nox.json`, host and runtime ABI digest from the runner), so a compiler built this way needs neither Zig nor the generated `selfhost/build_info.nox`. The options are `-Dtarget`, `-Doptimize=release|debug`, `-Dbackend=llvm|qbe`, `-Dcommit` and `-Dzig`.
 
-For day-to-day work `zig build noxc-nox` is enough: it installs the runtime and builds seed → stage1 → `zig-out/bin/noxc-nox` (also copied to `zig-out/bin/noxc`), without the fixed-point check. `NOX_SEED_NOXC=<path>` replaces the release seed with a local `noxc`.
+For day-to-day work `sh scripts/build-noxc.sh` is enough: it installs the runtime (`zig build`; `--no-runtime` skips it), builds seed → stage1, and stage1 runs `selfhost/build.nox` → `zig-out/bin/noxc-nox` + `noxlsp-nox` (also copied to `zig-out/bin/noxc` and `noxlsp`), without the fixed-point check. `NOX_SEED_NOXC=<path>` replaces the release seed with a local `noxc`.
 
 ## Moving the seed forward
 
@@ -60,7 +60,7 @@ The rule is that `selfhost/` and the standard library must compile with the seed
 1. Add the feature to the compiler (`selfhost/`) without using it there, release it.
 2. Move the seed to that release (`update_seed.py`), then use the feature in `selfhost/` or the standard library.
 
-If a release must go out before that, build an intermediate compiler from step 1 and pass it with `--seed <path>` (or `NOX_SEED_NOXC=<path>` for `zig build noxc-nox`). Since v2.4.0 there is no Zig compiler to fall back on; Zig builds only the runtime.
+If a release must go out before that, build an intermediate compiler from step 1 and pass it with `--seed <path>` (or `NOX_SEED_NOXC=<path>` for `sh scripts/build-noxc.sh`). Since v2.4.0 there is no Zig compiler to fall back on; Zig builds only the runtime.
 
 ## Seed archive
 

@@ -51,8 +51,9 @@ Changes that would violate one of these are not accepted; they are raised with t
 
 Since v2.4.0 the compiler, the language server (`noxlsp`) and `bindgen` exist only in Nox (`selfhost/`); the runtime stays in Zig. The compiler is
 built from a **seed**: the previous release's `noxc` (pinned with SHA256 sums in `scripts/seed.lock`) compiles `selfhost/driver.nox` into stage1,
-and stage1 — this tree's code generator — compiles it again against this tree's runtime. `zig build noxc-nox` does both steps
-(`scripts/runtime_artifacts.py compiler`; `NOX_SEED_NOXC=<path>` uses a local seed instead). Releases additionally check the bootstrap fixed point
+and stage1 — this tree's code generator — runs `selfhost/build.nox`, which builds `noxc` and `noxlsp` against this tree's runtime.
+`sh scripts/build-noxc.sh` does all of it (`zig build` for the runtime, then `scripts/runtime_artifacts.py compiler`; `NOX_SEED_NOXC=<path>`
+uses a local seed instead). Since v2.7.0 `selfhost/build.nox` is the compiler's only build definition; `build.zig` builds the runtime only. Releases additionally check the bootstrap fixed point
 (stage2 ≡ stage3 byte for byte); see [Bootstrapping the compiler](bootstrap.md).
 
 A language change goes into `selfhost/` directly. If the previous release cannot compile the new compiler (it uses the new feature itself), the

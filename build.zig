@@ -557,27 +557,6 @@ fn addMobileRuntimeChain(
     return &install.step;
 }
 
-/// Derlenen kaynağın git commit'i (40 hex) ya da "unknown" (bkz. `version_options` notu).
-fn sourceCommit(b: *std.Build) []const u8 {
-    if (b.graph.environ_map.get("NOX_BUILD_COMMIT")) |c| {
-        if (c.len > 0) return b.dupe(c);
-    }
-    const r = std.process.run(b.allocator, b.graph.io, .{
-        .argv = &.{ "git", "-C", b.build_root.path orelse ".", "rev-parse", "HEAD" },
-    }) catch return "unknown";
-    if (r.term != .exited or r.term.exited != 0) return "unknown";
-    const t = std.mem.trim(u8, r.stdout, " \t\r\n");
-    if (t.len < 7) return "unknown";
-    // Kirli çalışma ağacı (izlenen dosyalarda yerel değişiklik) commit'e EŞİT bir kaynağı temsil etmez: açıkça işaretlenir.
-    const dirty = std.process.run(b.allocator, b.graph.io, .{
-        .argv = &.{ "git", "-C", b.build_root.path orelse ".", "status", "--porcelain", "--untracked-files=no" },
-    }) catch return b.dupe(t);
-    if (dirty.term == .exited and dirty.term.exited == 0 and std.mem.trim(u8, dirty.stdout, " \t\r\n").len > 0) {
-        return b.fmt("{s}-dirty", .{t});
-    }
-    return b.dupe(t);
-}
-
 /// v2.1.86: `zig build -Dtrace-frames=N` — Debug çalışma zamanındaki `DebugAllocator`ın tahsis/serbest bırakma başına yakaladığı yığın izi derinliği
 /// (varsayılan 6, eski davranış). Yerel hızlı test koşuları için 0 (güvenlik denetimleri `.safety = true` aynen açık kalır; yalnızca sızıntı
 /// raporlarında yığın izi yoktur). Bilinçli olarak `diag_sink` modülü üzerinden taşınır (asap.zig'i içeren her modülde zaten vardır).
@@ -716,43 +695,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // ---- noxc-nox: Nox derleyicisi (v2.4.0: Zig derleyicisi kaldırıldı; tohum + iki aşama) ----
-    // `scripts/runtime_artifacts.py compiler`: tohum `noxc` (NOX_SEED_NOXC=<yol> ya da scripts/seed.lock'taki yayımlanmış sürüm) `selfhost/driver.nox`u
-    // stage1'e, stage1 (bu ağacın kod üreteci) yine `driver.nox`u bu ağacın kurulu çalışma zamanıyla zig-out/bin/noxc-nox'a derler; noxc-nox
-    // `selfhost/noxlsp.nox`u derler. İkisi zig-out/bin/noxc ve noxlsp olarak da kopyalanır (betiklerin/editörlerin varsayılan yolu).
-    const build_zig_zon = @import("build.zig.zon");
-    const noxc_nox_step = b.step("noxc-nox", "Nox derleyicisi: tohum noxc -> stage1 -> zig-out/bin/noxc-nox (= noxc) + noxlsp-nox (= noxlsp)");
-    {
-        // `selfhost/build_info.nox` (git'te değil) `noxc version --build-info` alanlarını taşır.
-        const usf_build_info = b.addUpdateSourceFiles();
-        usf_build_info.addBytesToSource(b.fmt(
-            \\# ÜRETİLMİŞ DOSYA (build.zig): elle düzenlemeyin, git'e eklenmez.
-            \\def version() -> str:
-            \\    return "{s}"
-            \\
-            \\def commit() -> str:
-            \\    return "{s}"
-            \\
-            \\def zig() -> str:
-            \\    return "{s}"
-            \\
-            \\def target() -> str:
-            \\    return "{s}-{s}"
-            \\
-            \\def optimize() -> str:
-            \\    return "{s}"
-            \\
-            \\# Aşama 7.1: runtime yapıt sözleşmesi — beklenen `shared/abi_layout.zig` ABI özeti.
-            \\def abi_hash() -> str:
-            \\    return "{s}"
-            \\
-        , .{ build_zig_zon.version, sourceCommit(b), builtin.zig_version_string, @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(optimize), &@import("shared/abi_layout.zig").ABI_HASH_HEX }), "selfhost/build_info.nox");
-        b.getInstallStep().dependOn(&usf_build_info.step);
-        const compile_nox = b.addSystemCommand(&.{ if (builtin.os.tag == .windows) "python" else "python3", "scripts/runtime_artifacts.py", "compiler", "--optimize", @tagName(optimize) });
-        compile_nox.has_side_effects = true; // girdisi tüm selfhost/ + stdlib + kurulu çalışma zamanı
-        compile_nox.step.dependOn(b.getInstallStep());
-        noxc_nox_step.dependOn(&compile_nox.step);
-    }
+    // v2.7.0 (3.0 yol haritası faz C): Nox derleyicisi build.zig'de DEĞİL — tek tanımı `selfhost/build.nox`, giriş `sh scripts/build-noxc.sh`
+    // (bu dosya yalnız çalışma zamanını + stdlib'i kurar; `selfhost/build_info.nox`u da artık scripts/runtime_artifacts.py yazar).
 
     // Faz 12/13'ün köprüleri (Faz 14'ten beri `noxrt_mod`ün BİR PARÇASI —
     // bkz. runtime/wasm_call.zig, `nox_wasm_call`); bu
@@ -1269,13 +1213,7 @@ pub fn build(b: *std.Build) void {
     // `install_noxrt_freestanding`nin belge notu — F.0.7'nin manuel
     // doğrulamasını KALICI bir regresyon KORUMASINA çevirir).
     test_step.dependOn(&install_noxrt_freestanding.step);
-    // Aşama 7.1 (v2.2.211): runtime `NOXRT-ABI` damgası uçtan uca (doğru damga bağlanır; bozuk/eksik damga açık hata). v2.4.0: derleyici
-    // gerektirdiğinden `zig build test`ten (yalnız çalışma zamanı + Zig birim testleri, Debug) ayrıldı; `zig build rt-stamp-e2e` ile ya da
-    // `scripts/test-fast.sh` / CI'da kurulu Nox derleyicisinden sonra `sh scripts/rt_stamp_e2e.sh` ile koşar.
-    const rt_stamp_e2e = b.addSystemCommand(&.{ "sh", "scripts/rt_stamp_e2e.sh" });
-    rt_stamp_e2e.has_side_effects = true;
-    rt_stamp_e2e.step.dependOn(noxc_nox_step);
-    b.step("rt-stamp-e2e", "Runtime NOXRT-ABI damgası uçtan uca (Nox derleyicisini de derler)").dependOn(&rt_stamp_e2e.step);
+    // Aşama 7.1 (v2.2.211): runtime `NOXRT-ABI` damgası uçtan uca derleyici gerektirir: `sh scripts/rt_stamp_e2e.sh` (test-fast / CI, derleyici kurulduktan sonra).
     // Faz HH.4: `zig build test`nin KENDİSİ de PAYLAŞILAN yolları YENİDEN
     // KURDUĞUNDAN (test_step, `b.getInstallStep()`DEN BAĞIMSIZ KENDİ
     // bağımlılıklarını taşır) — kontaminasyon senaryosunun İKİNCİ YARISINI

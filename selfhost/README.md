@@ -5,12 +5,12 @@ v2.4.0'dan beri derleyicinin, dil sunucusunun (`noxlsp`) ve `bindgen`in TEK kayn
 
 ## Derleme
 
-- Günlük: `zig build noxc-nox` — çalışma zamanını + stdlib'i `zig-out`a kurar, sonra `scripts/runtime_artifacts.py compiler`:
-  tohum `noxc` (`scripts/seed.lock`'taki yayımlanmış sürüm ya da `NOX_SEED_NOXC=<yol>`) `driver.nox`u stage1'e, stage1 yine `driver.nox`u
-  bu ağacın çalışma zamanıyla `zig-out/bin/noxc-nox`a derler (= `zig-out/bin/noxc`); `noxlsp.nox` da `noxlsp-nox`/`noxlsp` olur.
+- Günlük: `sh scripts/build-noxc.sh` (v2.7.0) — çalışma zamanını + stdlib'i `zig build` ile `zig-out`a kurar, sonra `scripts/runtime_artifacts.py compiler`:
+  tohum `noxc` (`scripts/seed.lock`'taki yayımlanmış sürüm ya da `NOX_SEED_NOXC=<yol>`) `driver.nox`u stage1'e derler, stage1 bu dizindeki
+  `build.nox`u çalıştırır → `zig-out/bin/noxc-nox` (= `noxc`) + `noxlsp-nox` (= `noxlsp`). `--no-runtime` zig build'i atlar.
 - Sabit nokta (CI ve yayın): `python3 scripts/bootstrap.py --backend llvm|qbe --seed release` — stage2 ≡ stage3 bayt-birebir.
   Ayrıntı: `docs/internals/bootstrap.md`.
-- Derleyicinin kendi derleme betiği: `build.nox` (`cd selfhost && noxc build`), sürüm `nox.json`dan.
+- Derleyicinin TEK derleme tanımı: `build.nox` (`cd selfhost && noxc build` → `nox-out/bin/noxc` + `noxlsp`), sürüm `nox.json`dan; `build.zig` yalnız çalışma zamanıdır.
 
 ## Üretilmiş dosyalar (elle DÜZENLEMEYİN)
 
