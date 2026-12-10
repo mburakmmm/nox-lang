@@ -913,6 +913,92 @@ def set_segments(s: Ast, node: int, off: int, segs: list[str]) -> None:
     s.n[node + off + 1] = len(segs)
 
 
+# v2.8.1 (Faz E1.13): projenin KENDİ modülü hem `import api` hem `import <proje>.api` ile içe aktarılınca aynı dosya iki kimlikle (iki kez)
+# yükleniyordu. Kanonik kimlik göreli addır (`api`; hata iletileri ve iç adlar değişmez): `<proje>.api` öneki atılır, çıplak `import <proje>.api` için
+# `<proje>` boş bir modül takma adına bağlanır (`<proje>.api.f` → `api.f`). Yeni (ya da aynı) segment listesini döndürür.
+# v2.8.2: `load_recursive`in GÖVDESİNDEN çıkarıldı — orada (tek işlevde ~105 bin satır QBE IR) amd64 QBE çıktısı yanlış derleniyor, `import clio`
+# gibi tek parçalı yerel içe aktarmalar kayboluyordu (CI QBE sabit noktası, Linux x86-64; arm64'te ve LLVM'de doğru).
+def self_project_segments(L: Ld, s: Ast, stmt: int, node: int, segoff: int, is_import: bool, segs: list[str], cur_own_root: str) -> list[str]:
+    if not L.has_roots or L.project_name == "" or L.project_root == "" or cur_own_root != L.project_root:
+        return segs
+    if len(segs) < 2 or segs[0] != L.project_name:
+        return segs
+    rest: list[str] = segs[1:len(segs)]
+    prel: str = "/".join(segs)
+    if exists(L.project_root + "/" + prel + ".nox") or package_relative_path(L.project_root, rest) == "":
+        return segs
+    set_segments(s, node, segoff, rest)
+    if is_import and not has_opt(s, node, 2):
+        key3: str = "\x01self-alias\x00" + L.project_name
+        if not (key3 in L.loaded):
+            L.loaded[key3] = True
+            L.out.append(synth_import(L, s, stmt, [], L.project_name))
+    return rest
+
+
+# v2.8.2: `load_recursive`in içe aktarma hedefi çözümü (paket takma adı, paket-göreli yol, proje öz adı). Ayrı işlevde, çünkü
+# `load_recursive` tek işlevde ~92 bin satır QBE IR'e (173 yerel, her çıkışta tekrarlanan temizlik) büyüyordu ve amd64 QBE çıktısı
+# yanlış derleniyordu (CI QBE sabit noktası, Linux x86-64: `import clio` kayboluyordu; aynı IR arm64'te ve LLVM'de doğru).
+class ImportTarget:
+    segs: list[str]
+    forced_root: str
+    has_forced: bool
+    pkg_rel_path: str
+
+    def __init__(self, segs: list[str], forced_root: str, has_forced: bool, pkg_rel_path: str) -> None:
+        self.segs = segs
+        self.forced_root = forced_root
+        self.has_forced = has_forced
+        self.pkg_rel_path = pkg_rel_path
+
+
+def resolve_import_target(L: Ld, s: Ast, stmt: int, node: int, segoff: int, is_import: bool, cur_own_name: str, cur_own_root: str, mod_alias_out: dict[str, str]) -> ImportTarget:
+    segs: list[str] = strs_at(s, node, segoff)
+    forced_root: str = ""
+    has_forced: bool = False
+    if L.has_roots:
+        if len(segs) > 1 and segs[0] != "nox" and not (cur_own_name != "" and segs[0] == cur_own_name):
+            canon: str = canonical_package_name(L, segs[0])
+            if canon != "":
+                alias_name: str = segs[0]
+                forced_root = L.roots[alias_name]
+                has_forced = True
+                ns: list[str] = [canon]
+                for j in range(1, len(segs)):
+                    ns.append(segs[j])
+                set_segments(s, node, segoff, ns)
+                segs = ns
+                key: str = "\x01pkg-alias\x00" + alias_name
+                if not (key in L.loaded):
+                    L.loaded[key] = True
+                    L.out.append(synth_import(L, s, stmt, [canon], alias_name))
+    pkg_rel_path: str = ""
+    if L.has_roots and cur_own_name != "" and cur_own_root != "" and len(segs) > 0 and segs[0] != "nox" and segs[0] != cur_own_name and not (L.project_root != "" and cur_own_root == L.project_root):
+        path: str = package_relative_path(cur_own_root, segs)
+        if path != "":
+            own: str = cur_own_name
+            pkg_rel_path = path
+            ns2: list[str] = [own]
+            for sg in segs:
+                ns2.append(sg)
+            had_alias: bool = True
+            set_segments(s, node, segoff, ns2)
+            if is_import:
+                had_alias = has_opt(s, node, 2)
+            if not had_alias:
+                alias2: str = "__nox_pkg_" + own + "__" + segs[0]
+                mod_alias_out[segs[0]] = alias2
+                key2: str = "\x01pkg-rel\x00" + alias2
+                if not (key2 in L.loaded):
+                    L.loaded[key2] = True
+                    L.out.append(synth_import(L, s, stmt, [own, segs[0]], alias2))
+            segs = ns2
+    # v2.8.1 (Faz E1.13): `<proje>.api` → `api` (ayrı işlevde; bkz. `self_project_segments`).
+    if pkg_rel_path == "" and not has_forced:
+        segs = self_project_segments(L, s, stmt, node, segoff, is_import, segs, cur_own_root)
+    return ImportTarget(segs, forced_root, has_forced, pkg_rel_path)
+
+
 # Zig `loadImportsRecursive`. `cur_own_name`/`cur_own_root` "" = yok. `mod_alias_out`: paket-göreli kök takma adlarının çıktısı (`want_aliases`).
 def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, cur_own_root: str, mod_alias_out: dict[str, str]) -> None:
     for bi in range(body_n):
@@ -924,60 +1010,11 @@ def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, 
         segoff: int = 0
         if is_import:
             segoff = 0
-        segs: list[str] = strs_at(s, node, segoff)
-        forced_root: str = ""
-        has_forced: bool = False
-        if L.has_roots:
-            if len(segs) > 1 and segs[0] != "nox" and not (cur_own_name != "" and segs[0] == cur_own_name):
-                canon: str = canonical_package_name(L, segs[0])
-                if canon != "":
-                    alias_name: str = segs[0]
-                    forced_root = L.roots[alias_name]
-                    has_forced = True
-                    ns: list[str] = [canon]
-                    for j in range(1, len(segs)):
-                        ns.append(segs[j])
-                    set_segments(s, node, segoff, ns)
-                    segs = ns
-                    key: str = "\x01pkg-alias\x00" + alias_name
-                    if not (key in L.loaded):
-                        L.loaded[key] = True
-                        L.out.append(synth_import(L, s, stmt, [canon], alias_name))
-        pkg_rel_path: str = ""
-        if L.has_roots and cur_own_name != "" and cur_own_root != "" and len(segs) > 0 and segs[0] != "nox" and segs[0] != cur_own_name and not (L.project_root != "" and cur_own_root == L.project_root):
-            path: str = package_relative_path(cur_own_root, segs)
-            if path != "":
-                own: str = cur_own_name
-                pkg_rel_path = path
-                ns2: list[str] = [own]
-                for sg in segs:
-                    ns2.append(sg)
-                had_alias: bool = True
-                set_segments(s, node, segoff, ns2)
-                if is_import:
-                    had_alias = has_opt(s, node, 2)
-                if not had_alias:
-                    alias2: str = "__nox_pkg_" + own + "__" + segs[0]
-                    mod_alias_out[segs[0]] = alias2
-                    key2: str = "\x01pkg-rel\x00" + alias2
-                    if not (key2 in L.loaded):
-                        L.loaded[key2] = True
-                        L.out.append(synth_import(L, s, stmt, [own, segs[0]], alias2))
-                segs = ns2
-        # v2.8.1 (Faz E1.13): projenin KENDİ modülü hem `import api` hem `import <proje>.api` ile içe aktarılınca aynı dosya iki
-        # kimlikle (iki kez) yükleniyordu. Kanonik kimlik göreli addır (`api`; hata iletileri ve iç adlar değişmez): `<proje>.api`
-        # öneki atılır, çıplak `import <proje>.api` için `<proje>` boş bir modül takma adına bağlanır (`<proje>.api.f` → `api.f`).
-        if L.has_roots and pkg_rel_path == "" and not has_forced and L.project_name != "" and L.project_root != "" and cur_own_root == L.project_root and len(segs) > 1 and segs[0] == L.project_name:
-            rest: list[str] = segs[1:len(segs)]
-            prel: str = "/".join(segs)
-            if not exists(L.project_root + "/" + prel + ".nox") and package_relative_path(L.project_root, rest) != "":
-                set_segments(s, node, segoff, rest)
-                if is_import and not has_opt(s, node, 2):
-                    key3: str = "\x01self-alias\x00" + L.project_name
-                    if not (key3 in L.loaded):
-                        L.loaded[key3] = True
-                        L.out.append(synth_import(L, s, stmt, [], L.project_name))
-                segs = rest
+        tgt: ImportTarget = resolve_import_target(L, s, stmt, node, segoff, is_import, cur_own_name, cur_own_root, mod_alias_out)
+        segs: list[str] = tgt.segs
+        forced_root: str = tgt.forced_root
+        has_forced: bool = tgt.has_forced
+        pkg_rel_path: str = tgt.pkg_rel_path
         joined: str = ".".join(segs)
         if joined in L.loaded:
             emit_var_aliases(L, s, stmt, joined)

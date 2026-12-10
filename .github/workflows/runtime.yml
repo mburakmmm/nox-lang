@@ -113,8 +113,17 @@ jobs:
               || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null  # eşzamanlı matris işi oluşturduysa
           fi
           # Önce manifest, sonra arşiv: indirici manifest'i bulup arşivi bulamazsa açık hata verir (yarım paket sessizce kullanılmaz).
-          gh release upload "$TAG" runtime-pack/*.tar.gz runtime-pack/*.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
-          gh release upload "$TAG" runtime-pack/*.manifest.json --clobber --repo "$GITHUB_REPOSITORY"
+          # v2.8.2: eşzamanlı matris işi release'i az önce oluşturduysa yükleme uç noktası kısa süre HTTP 404 dönebiliyor (v2.8.1'de macos-arm64 düştü): yeniden dene.
+          upload() {
+            for i in 1 2 3 4 5 6; do
+              gh release upload "$TAG" "$@" --clobber --repo "$GITHUB_REPOSITORY" && return 0
+              echo "yükleme denemesi $i başarısız; $((i * 10)) sn sonra yeniden" >&2
+              sleep $((i * 10))
+            done
+            return 1
+          }
+          upload runtime-pack/*.tar.gz runtime-pack/*.tar.gz.sha256
+          upload runtime-pack/*.manifest.json
           # Budama: aynı platform+mod için en yeni 4 anahtar kalır (eski commit'lerin CI'ı o zaman Zig ile derlemeye düşer).
           prefix="noxrt-${{ matrix.asset }}-$(echo '${{ matrix.optimize }}' | sed -e 's/ReleaseFast/release-fast/' -e 's/Debug/debug/')-"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \

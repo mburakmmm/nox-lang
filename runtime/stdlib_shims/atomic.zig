@@ -49,7 +49,51 @@ const PlainCell = struct {
     }
 };
 
-const Cell = if (builtin.cpu.arch.isWasm()) PlainCell else std.atomic.Value(i64);
+/// v2.8.2: `wasm32-*-threads` (atomics özelliği açık) gerçek iş parçacıklıdır ama Zig wasm32'de 64-bit atomik vermez: değer 32-bit atomik
+/// bir döndürme kilidiyle korunur. Önceden tüm wasm hedefleri `PlainCell` alıyordu ve 4 iş parçacığının `increment`leri kayboluyordu
+/// (CI `wasm: threads`: 4000 yerine 3786).
+const LockedCell = struct {
+    lock: std.atomic.Value(u32),
+    v: i64,
+
+    fn init(x: i64) LockedCell {
+        return .{ .lock = std.atomic.Value(u32).init(0), .v = x };
+    }
+    fn acquire(self: *LockedCell) void {
+        while (self.lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    }
+    fn release(self: *LockedCell) void {
+        self.lock.store(0, .release);
+    }
+    fn load(self: *const LockedCell, _: std.builtin.AtomicOrder) i64 {
+        const m: *LockedCell = @constCast(self);
+        m.acquire();
+        defer m.release();
+        return m.v;
+    }
+    fn store(self: *LockedCell, x: i64, _: std.builtin.AtomicOrder) void {
+        self.acquire();
+        defer self.release();
+        self.v = x;
+    }
+    fn fetchAdd(self: *LockedCell, d: i64, _: std.builtin.AtomicOrder) i64 {
+        self.acquire();
+        defer self.release();
+        const old = self.v;
+        self.v = old +% d;
+        return old;
+    }
+    fn cmpxchgStrong(self: *LockedCell, expected: i64, desired: i64, _: std.builtin.AtomicOrder, _: std.builtin.AtomicOrder) ?i64 {
+        self.acquire();
+        defer self.release();
+        if (self.v != expected) return self.v;
+        self.v = desired;
+        return null;
+    }
+};
+
+const wasm_has_atomics = builtin.cpu.arch.isWasm() and std.Target.wasm.featureSetHas(builtin.cpu.features, .atomics);
+const Cell = if (wasm_has_atomics) LockedCell else if (builtin.cpu.arch.isWasm()) PlainCell else std.atomic.Value(i64);
 
 fn cellFromHandle(h: i64) ?*Cell {
     if (h == 0) return null;
@@ -205,4 +249,21 @@ test "nox_atomic_ref: set/version/free (str yardimcisi olmadan, bayt kopyasi)" {
     nox_atomic_ref_free(h);
     nox_atomic_ref_free(0);
     try std.testing.expectEqual(@as(i64, 0), nox_atomic_ref_version(0));
+}
+
+test "v2.8.2: LockedCell (wasm threads) iş parçacıkları arasında artırma kaybetmez" {
+    if (comptime builtin.cpu.arch.isWasm() or builtin.single_threaded) return error.SkipZigTest;
+    var cell = LockedCell.init(0);
+    const Worker = struct {
+        fn run(c: *LockedCell) void {
+            var i: usize = 0;
+            while (i < 20_000) : (i += 1) _ = c.fetchAdd(1, .seq_cst);
+        }
+    };
+    var ts: [4]std.Thread = undefined;
+    for (&ts) |*t| t.* = try std.Thread.spawn(.{}, Worker.run, .{&cell});
+    for (ts) |t| t.join();
+    try std.testing.expectEqual(@as(i64, 80_000), cell.load(.seq_cst));
+    try std.testing.expectEqual(@as(?i64, null), cell.cmpxchgStrong(80_000, 7, .seq_cst, .seq_cst));
+    try std.testing.expectEqual(@as(?i64, 7), cell.cmpxchgStrong(1, 2, .seq_cst, .seq_cst));
 }

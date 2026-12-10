@@ -30907,6 +30907,12 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.656 v2.8.3 — CI/Release onarımı (2026-12-10)
+
+- **Yükleyici:** içe aktarma hedef çözümü (`resolve_import_target` → `ImportTarget{segs, forced_root, has_forced, pkg_rel_path}`; proje öz adı `self_project_segments`) `load_recursive`ten ayrıldı. Davranış değişmedi. Neden: tek işlevde ~92 bin satır QBE IR, amd64 QBE çıktısında yanlış derleme (yerel içe aktarma kayboluyordu; IR arm64 ile bayt-aynı, arm64/LLVM doğru). QBE kök hatası açık.
+- **`nox.atomic`:** `atomics` özellikli wasm hedeflerinde hücre 32-bit atomik döndürme kilitli `LockedCell` (Zig wasm32'de 64-bit atomik yok); atomiksiz wasm'da `PlainCell`, yerelde `std.atomic.Value(i64)`.
+- Değişmez İlkeler: ihlal yok.
+
 ### 3.655 v2.8.2 — Faz E 2. grup: stdlib, çalışma zamanı ve araçlar (2026-12-10)
 
 - **`nox.crypto.Sha256`:** çalışma zamanı allocator'ında `std.crypto.hash.sha2.Sha256` durumu (`nox_crypto_sha256_{new,update,hexdigest,free}_raw`); `hexdigest` durumun kopyasını bitirir. `sha256_file` `nox.fs.FileReader` ile 64 KiB okur.

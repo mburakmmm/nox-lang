@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.8.3] - 2026-12-10
+
+CI/Release onarımı: v2.8.2'nin Release iş akışı, aynı commit'in `ci.yml` kapısı kırmızı olduğu için yine yayımlanmamıştı. Bu sürüm o kırmızıları kapatır.
+
+### Düzeltildi
+- **Derleyici, Linux x86-64 QBE:** yayımlanmış tohumdan QBE ile derlenen `noxc`, projenin tek parçalı yerel içe aktarmalarını (`import clio`) kaybediyordu: `undefined variable: clio`. Hata v2.8.1'den beri vardı; CI QBE sabit noktası bu yüzden kırmızıydı. Nedeni, yükleyicinin `load_recursive` işlevinin ~92 bin satır QBE IR'e büyümesi ve amd64 QBE çıktısının yanlış olması (aynı IR arm64'te ve LLVM'de doğru). İçe aktarma hedef çözümü ayrı bir işleve taşındı; amd64 sabit noktası (stage2 ≡ stage3) doğrulandı.
+- **`nox.atomic` wasm32-*-threads:** hücre atomik değildi (tüm wasm hedefleri tek iş parçacıklı varsayılıyordu); iş parçacıkları arasında `increment` kayboluyordu. Artık 32-bit atomik kilitli hücre.
+- **CI `runtime.yml`:** eşzamanlı matris işi release'i yeni oluşturduğunda varlık yüklemesi HTTP 404 ile düşüyordu; yükleme yeniden denenir.
+
+### Test
+- Zig birim testi: `LockedCell` dört iş parçacığında artırma kaybetmez.
+
 ## [2.8.2] - 2026-12-10
 
 Faz E (3.0 yol haritası), 2. grup — stdlib, çalışma zamanı ve araç limitasyonları. Ayrıca aylardır düşen Release iş akışı onarıldı.
