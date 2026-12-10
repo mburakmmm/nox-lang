@@ -30907,6 +30907,11 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.657 v2.8.4 — Windows Release onarımı (2026-12-11)
+
+- **`release.yml` `windows-x64`:** `bootstrap.py` aşama dizinine `lib` bağını yalnız POSIX'te kurar. Windows'ta stage3 `noxc.exe` için kaynak kökü `NOX_RESOURCE_DIR=<çalışma alanı>\zig-out` ile açıkça verilir (`noxlsp` derlemesi + duman testi). Duman testi kaldırılmış `zig-out\bin\noxc.exe` yerine stage3 `noxc.exe`'yi çağırır. Paketlenen `noxc.exe` kendi kök dizininden çalışır (değişmedi).
+- Dil/derleyici/çalışma zamanı davranışı değişmedi. Değişmez İlkeler: ihlal yok.
+
 ### 3.656 v2.8.3 — CI/Release onarımı (2026-12-10)
 
 - **Yükleyici:** içe aktarma hedef çözümü (`resolve_import_target` → `ImportTarget{segs, forced_root, has_forced, pkg_rel_path}`; proje öz adı `self_project_segments`) `load_recursive`ten ayrıldı. Davranış değişmedi. Neden: tek işlevde ~92 bin satır QBE IR, amd64 QBE çıktısında yanlış derleme (yerel içe aktarma kayboluyordu; IR arm64 ile bayt-aynı, arm64/LLVM doğru). QBE kök hatası açık.

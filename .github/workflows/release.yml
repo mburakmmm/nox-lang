@@ -373,6 +373,10 @@ jobs:
       # Aşama 7.6: Nox `noxlsp.exe` (stage3 `noxc.exe` ile; macOS/Linux işiyle aynı).
       - name: Nox noxlsp (stage3 noxc ile)
         shell: pwsh
+        # v2.8.4: bootstrap.py aşama dizinine `lib` bağını Windows'ta kurmaz (symlink yetkisi yok); kaynak kökü açıkça verilmezse
+        # stage3 `noxc.exe` stdlib'i `stage3\lib` altında arar ve `error: FileNotFound` ile düşer (v2.5.0'dan beri kırmızıydı).
+        env:
+          NOX_RESOURCE_DIR: ${{ github.workspace }}\zig-out
         run: |
           New-Item -ItemType Directory -Force -Path zig-out\nox | Out-Null
           & ".\zig-out\bootstrap\llvm\stage3\bin\noxc.exe" build --backend llvm -o zig-out\nox\noxlsp selfhost\noxlsp.nox
@@ -380,10 +384,13 @@ jobs:
 
       - name: Duman testi — noxc.exe run
         shell: pwsh
+        # v2.8.4: `zig build` v2.7.0'dan beri `zig-out\bin\noxc.exe` üretmez; duman testi stage3 `noxc.exe` ile koşar.
+        env:
+          NOX_RESOURCE_DIR: ${{ github.workspace }}\zig-out
         run: |
           $ErrorActionPreference = "Stop"
           Set-Content -Path release_smoke.nox -Value "print(21 + 21)" -NoNewline
-          $output = & ".\zig-out\bin\noxc.exe" run release_smoke.nox
+          $output = & ".\zig-out\bootstrap\llvm\stage3\bin\noxc.exe" run release_smoke.nox
           if ($LASTEXITCODE -ne 0) { throw "noxc run basarisiz (exit $LASTEXITCODE): $output" }
           if ($output -ne "42") { throw "noxc run yanlis cikti: '$output' (beklenen '42')" }
 

@@ -78,5 +78,6 @@ Doğrulama: her madde 2026-12-10'da `noxc 2.8.0` ile yeniden üretildi (prob dos
 1. **2.8.1** — E1 (dil) + E2.4, E2.6, E2.7, E2.8. ✅ (2026-12-10)
 2. **2.8.2** ✅ — E2.1–E2.3, E2.5, E2.9–E2.11, E3.1, E3.2, E3.4 (E2.3 adı `launch`: `spawn` anahtar sözcük). Ayrıca Release iş akışı onarıldı.
 3. **2.8.3** ✅ — CI/Release onarımı (2.8.2 yayını Release kapısında düştü): amd64 QBE yanlış derlemesi (yükleyici), wasm-threads atomik sayaç, runtime yükleme yarışı.
-4. **2.8.4** — E4.1–E4.3, E4.5, E4.6, E4.7.
-5. **2.9.0** — E4.4 (WASM `@export`), E3.3, faz kapanışı (belgeler, çerçevelere bildirim listesi).
+4. **2.8.4** ✅ — Windows Release onarımı (stage3 `noxc.exe` kaynak kökü, duman testi yolu).
+5. **2.8.5** — E4.1–E4.3, E4.5, E4.6, E4.7.
+6. **2.9.0** — E4.4 (WASM `@export`), E3.3, faz kapanışı (belgeler, çerçevelere bildirim listesi).

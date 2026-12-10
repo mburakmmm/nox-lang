@@ -11,6 +11,14 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.8.4] - 2026-12-11
+
+Release onarımı (Windows): v2.8.3'te CI kapısı yeşildi, ancak Release iş akışının `windows-x64` işi düştü. Bu iş v2.5.0'dan beri kırmızıydı.
+
+### Düzeltildi
+- **CI `release.yml` (Windows):** `scripts/bootstrap.py` aşama dizinine `lib` bağını Windows'ta kurmuyor. Bu yüzden stage3 `noxc.exe` stdlib'i `stage3\lib` altında arıyor ve `noxlsp` derlemesi `error: FileNotFound` ile düşüyordu. `noxlsp` ve duman testi adımları artık `NOX_RESOURCE_DIR` ile koşar.
+- **CI `release.yml` (Windows):** duman testi v2.7.0'dan beri üretilmeyen `zig-out\bin\noxc.exe`'yi çağırıyordu; artık stage3 `noxc.exe` kullanılır.
+
 ## [2.8.3] - 2026-12-10
 
 CI/Release onarımı: v2.8.2'nin Release iş akışı, aynı commit'in `ci.yml` kapısı kırmızı olduğu için yine yayımlanmamıştı. Bu sürüm o kırmızıları kapatır.
