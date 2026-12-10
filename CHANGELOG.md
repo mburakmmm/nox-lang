@@ -11,6 +11,11 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.5.1] - 2026-12-10
+
+### Düzeltildi
+- CI: `mobile.yml`, `mobile-nightly.yml` ve `stress.yml`nin TSan işi derleyiciyi hâlâ `zig build` ile kuruyordu; v2.4.0'dan beri `zig build` yalnız çalışma zamanı + stdlib kurar, `zig-out/bin/noxc` yoktu ("noxc: not found", "noxc or the … runtime is missing"). Üçü de `zig build noxc-nox` kullanır.
+
 ## [2.5.0] - 2026-12-10
 
 Faz A (3.0 yol haritası, `project/v3-yol-haritasi-2026-12.md`) — açıklar ve acil düzeltmeler. A4 (kanal/iş parçacığı iptali) ve A6 (TSan) faz G'ye, A2'nin yeniden dışa aktarım kısmı faz B'ye taşındı.

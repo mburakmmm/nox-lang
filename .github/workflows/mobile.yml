@@ -31,7 +31,7 @@ jobs:
           tar -xJf /tmp/zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - name: Build noxc
-        run: zig build -Doptimize=ReleaseFast
+        run: zig build noxc-nox -Doptimize=ReleaseFast
       - name: Simulator runtime
         run: zig build mobile-rt-simulator -Doptimize=ReleaseFast
       - name: Boot the simulator and run the stdlib suite
@@ -106,7 +106,7 @@ jobs:
           unzip -q /tmp/ndk.zip -d "$RUNNER_TEMP"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r28c" >> "$GITHUB_ENV"
       - name: Build noxc
-        run: zig build -Doptimize=ReleaseFast
+        run: zig build noxc-nox -Doptimize=ReleaseFast
       - name: Android runtime
         run: zig build mobile-rt-android -Doptimize=ReleaseFast
       - name: Android shared library and 16 KiB alignment
@@ -136,7 +136,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r28c" >> "$GITHUB_ENV"
       - name: Build noxc and the Android runtime
         run: |
-          zig build -Doptimize=ReleaseFast
+          zig build noxc-nox -Doptimize=ReleaseFast
           zig build mobile-rt-android -Doptimize=ReleaseFast
       - name: Enable KVM
         run: |
