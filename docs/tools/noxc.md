@@ -15,6 +15,13 @@ noxc <subcommand> [options]
 `0` on success. `1` for any failure: a syntax or type error, a failed build, a failing test, an uncaught exception in a program started by `run` (the program's own exit status is returned when it exits
 normally).
 
+A mistyped command or option gets a suggestion (`unknown command 'buidl' (did you mean 'build'?)`). Since v2.8.0 an unknown option of `build`, `run`,
+`check`, `test` or `explain` is always an error, wherever it appears (it was taken for the file name, or ignored after it); arguments after the source file of
+`noxc run` still belong to the program.
+
+**Color.** Error lines are red and success lines green when stderr is a terminal. `--color=always|never|auto` (any command) overrides that; with `auto`,
+`NO_COLOR` (non-empty) disables color and `FORCE_COLOR` (non-empty, not `0`) enables it.
+
 ## Building and running
 
 | Command | Description |
@@ -64,7 +71,7 @@ A bare `noxc file.nox` builds `file`; it does not run it (use `noxc run`).
 | `noxc login [--no-browser]` | sign in to the registry with GitHub (needed to publish); saves a token in `~/.nox/credentials` |
 | `noxc logout` | delete the local token and revoke it on the server |
 | `noxc whoami` | show which GitHub account you are signed in as |
-| `noxc publish <repo> [--ref <ref>] [--description <text>] [--tags a,b,c] [--source nox\|c\|cpp\|rust\|go\|zig\|mixed]` | submit package metadata to the central index (requires `noxc login`; awaits admin approval) |
+| `noxc publish [<repo>] [--ref <ref>] [--description <text>] [--tags a,b,c] [--source nox\|c\|cpp\|rust\|go\|zig\|mixed] [--dry-run [--json]]` | submit package metadata to the central index (requires `noxc login`; awaits admin approval). Repository, ref (`publish.ref`, `{version}` substituted), description and tags default to `nox.json`'s `repository`, `publish`, `description`, `tags`; `--dry-run` prints what would be sent and sends nothing |
 | `noxc install <name\|repo[@ref]> [--ref <ref>] [--force]` | globally install a package that declares a `bin` entry point. `github.com/org/name@v1.2.3` sets the ref; `--ref` overrides it. `git@host:path` is not split on the first `@` |
 | `noxc refresh [command] [--force]` | update globally installed packages (all of them without an argument). A package whose remote commit is unchanged, built by the same `noxc`, is reported as *up to date* and skipped (one `git ls-remote`, no clone or build); `--force` rebuilds anyway. After `noxc upgrade`, packages are rebuilt once with the new compiler |
 | `noxc uninstall <command>` | remove a globally installed command |
@@ -78,7 +85,7 @@ Details: [Packages](packages.md) and [noxpkg](noxpkg.md).
 | Command | Description |
 |---|---|
 | `noxc upgrade [--check] [vX.Y.Z]` | update `noxc` itself to the highest stable release (or a given version); `--check` only reports. The version is the highest `vX.Y.Z` in the release list (drafts and pre-releases are skipped), not GitHub's "latest" flag, and `noxc upgrade` never downgrades without an explicit version |
-| `noxc version`, `noxc --version`, `-V` | print the version |
+| `noxc version`, `noxc --version`, `-V` | print the version (`--build-info` for commit/target/runtime mode, `--json` for one JSON object on stdout) |
 | `noxc --help`, `-h` | print the help screen |
 
 ## Progress output

@@ -86,6 +86,10 @@ def set_emit(o: BuildOpts, kind: int) -> None:
     o.emit = kind
 
 
+# `parse_build_opts`un tanıdığı bayraklar (öneri adayları; yeni bayrak eklenince buraya da).
+BUILD_FLAGS: list[str] = ["--dump", "-v", "-g", "--strict-spawn-shared", "--release", "--backend", "-o", "--profile", "--target", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi", "--module-name", "--export-public", "--strict-export", "--export-modules", "--export-select", "--specialize"]
+
+
 def parse_build_opts(args: list[str]) -> BuildOpts:
     o: BuildOpts = BuildOpts()
     asyncify: bool = False
@@ -171,6 +175,9 @@ def parse_build_opts(args: list[str]) -> BuildOpts:
                 if len(o.specialize) == SPECIALIZE_MAX:
                     clio.fail("--specialize: at most " + str(SPECIALIZE_MAX) + " specializations\n")
                 o.specialize.append(args[i])
+        elif arg.startswith("-") and len(arg) > 1:
+            # v2.8.0 (D1): bilinmeyen bayrak eskiden dosya yolu sanılıyor ("unknown command or file") ya da yoldan sonra sessizce yok sayılıyordu.
+            clio.fail("unknown option '" + arg + "'" + clio.did_you_mean(arg, BUILD_FLAGS) + "; see: noxc build --help\n")
         elif not o.has_path:
             o.path = arg
             o.has_path = True

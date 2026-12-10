@@ -37,6 +37,14 @@ class Manifest:
     requires: list[Requirement]
     has_source: bool
     source: str
+    # v2.8.0 (3.0 yol haritası D2): yayın alanları — `noxc publish` bunları argümansız kullanır (komut satırı bayrakları önceliklidir).
+    version: str
+    repository: str
+    description: str
+    license: str
+    tags: list[str]
+    has_tags: bool
+    publish_ref: str
 
     def __init__(self) -> None:
         self.name = ""
@@ -47,6 +55,13 @@ class Manifest:
         self.requires = []
         self.has_source = False
         self.source = ""
+        self.version = ""
+        self.repository = ""
+        self.description = ""
+        self.license = ""
+        self.tags = []
+        self.has_tags = False
+        self.publish_ref = ""
 
 
 class LockedPackage:
@@ -202,6 +217,40 @@ def parse_manifest(text: str) -> Manifest:
             else:
                 m.source = req_str(v, "InvalidManifest")
                 m.has_source = True
+        elif k == "version":
+            # Hoşgörülü: metin değilse yok sayılır (sürüm doğrulamasını `--host-abi`/paket araçları kendi bağlamında yapar).
+            check_dup(seen, k, "InvalidManifest")
+            if nox.json.is_string(v):
+                m.version = nox.json.as_string(v)
+        elif k == "repository":
+            check_dup(seen, k, "InvalidManifest")
+            m.repository = req_str(v, "InvalidManifest")
+        elif k == "description":
+            check_dup(seen, k, "InvalidManifest")
+            m.description = req_str(v, "InvalidManifest")
+        elif k == "license":
+            check_dup(seen, k, "InvalidManifest")
+            m.license = req_str(v, "InvalidManifest")
+        elif k == "tags":
+            check_dup(seen, k, "InvalidManifest")
+            if not nox.json.is_array(v):
+                raise ManifestError("InvalidManifest")
+            tl: list[str] = []
+            for j in range(nox.json.array_len(v)):
+                tl.append(req_str(nox.json.array_get(v, j), "InvalidManifest"))
+            m.tags = tl
+            m.has_tags = True
+        elif k == "publish":
+            # `"publish": {"ref": "v{version}"}` — yayımlanan git ref'i; `{version}` nox.json `version` ile değiştirilir.
+            check_dup(seen, k, "InvalidManifest")
+            if not nox.json.is_object(v):
+                raise ManifestError("InvalidManifest")
+            pseen: list[str] = []
+            for j in range(nox.json.object_len(v)):
+                pk2: str = nox.json.object_key(v, j)
+                if pk2 == "ref":
+                    check_dup(pseen, pk2, "InvalidManifest")
+                    m.publish_ref = req_str(nox.json.object_value(v, j), "InvalidManifest")
     return m
 
 

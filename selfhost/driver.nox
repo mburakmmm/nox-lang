@@ -2,6 +2,7 @@
 # olarak derler. `build_info.nox` derleme adımının ürettiği (git'te olmayan) dosyadır: sürüm, commit, hedef, kip.
 # v2.4.0: Zig derleyicisi kaldırıldı; davranışın kaynağı bu ağaçtır, CLI sözleşmesi tests/cli/cases/*.clitest ile sınanır.
 import nox.os
+import nox.fs
 import nox.terminal
 import build_info
 import clio
@@ -10,6 +11,7 @@ import buildcmd
 import tools
 import hostabi
 import pkg
+import project
 import sign
 import upgrade
 import buildscript
@@ -26,12 +28,14 @@ class Cli:
     is_tr: bool
     deny_capabilities: str
     vfs_dir: str
+    color_mode: str
 
     def __init__(self) -> None:
         self.use_color = False
         self.is_tr = False
         self.deny_capabilities = ""
         self.vfs_dir = ""
+        self.color_mode = "auto"
 
 
 # `printErr`: renk açıksa kırmızı ANSI ile sarılır; her zaman stderr.
@@ -54,10 +58,18 @@ def env_is_set(name: str) -> bool:
         return False
 
 
-# `detectUseColor`: `NO_COLOR` boş olmayan bir değerle verilmişse kapalı; aksi halde stderr bir terminalse açık.
-def detect_use_color() -> bool:
+# `detectUseColor`: `--color=always|never` (v2.8.0) kazanır; sonra `NO_COLOR` boş olmayan bir değerle verilmişse kapalı, `FORCE_COLOR`
+# (boş ve "0" dışında) verilmişse açık; aksi halde stderr bir terminalse açık.
+def detect_use_color(mode: str) -> bool:
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
     if env_or_empty("NO_COLOR") != "":
         return False
+    fc: str = env_or_empty("FORCE_COLOR")
+    if fc != "" and fc != "0":
+        return True
     return nox.terminal.is_tty(2)
 
 
@@ -105,7 +117,8 @@ def help_text(is_tr: bool) -> str:
             "  search <indeks> <q>   belirtilen bir paket indeksini (dosya veya URL) sorgular",
             "  add <alias> [repo]    bagimliligi nox.json'a ekler (repo verilmezse indeksten cozer)",
             "  delete <alias>        bagimliligi nox.json'dan (ve nox.lock'tan) cikarir",
-            "  publish <repo>        paket metadatasini merkezi indekse gonderir (admin onayi bekler)",
+            "  publish [<repo>]      paket metadatasini merkezi indekse gonderir (admin onayi bekler; depo/ref/aciklama/etiketler nox.json'dan)",
+            "  publish --dry-run     gonderilecek ozeti gosterir, hicbir sey gondermez (--json: makine okunur)",
             "  login                 GitHub ile giris yapar (publish icin gerekli; jeton ~/.nox/credentials'a yazilir)",
             "  logout                cikis yapar ve sunucudaki jetonu iptal eder",
             "  whoami                hangi GitHub hesabiyla girildigini gosterir",
@@ -115,7 +128,7 @@ def help_text(is_tr: bool) -> str:
             "  list                  global kurulu paketleri listeler",
             "  refresh [paket] [--force]  global kurulu paket(ler)i gunceller; zaten guncel olani atlar (paket verilmezse TUMU; --force yeniden derler)",
             "  cache prune [--dry-run] [--all]  paket onbelleginin eski SHA dizinlerini siler (install/refresh/upgrade de otomatik yapar)",
-            "  version               sürüm bilgisini yazdırır (--version/-V ile aynı)",
+            "  version [--json]      sürüm bilgisini yazdırır (--version/-V ile aynı; --build-info ayrıntı, --json makine okunur)",
             "",
             "Ortak seçenekler:",
             "  --dump, -v             ayrıntılı/AST dökümü (build/run/check ile)",
@@ -123,6 +136,7 @@ def help_text(is_tr: bool) -> str:
             "  --profile <hosted|freestanding>  stdlib import allowlist'i (build/check ile, varsayılan: hosted)",
             "  --backend <llvm|qbe>   kod üretim backend'i (varsayılan: llvm; freestanding/--target/--emit-asm/-g yada clang ve zig yoksa qbe)",
             "  --strict-spawn-shared  lint: spawn ile paylaşılan list/dict/sınıfın eş zamanlı değiştirilmesini derleme hatası yap (varsayılan kapalı)",
+            "  --color=<auto|always|never>  renkli çıktı (her komutta; varsayılan auto: terminal ise renkli, NO_COLOR kapatır, FORCE_COLOR açar)",
             "",
             "Örnekler:",
             "  noxc run main.nox -- a b c",
@@ -157,7 +171,8 @@ def help_text(is_tr: bool) -> str:
         "  search <index> <q>    query a specific package index (file or URL)",
         "  add <alias> [repo]    add a dependency to nox.json (resolves repo from the index if omitted)",
         "  delete <alias>        remove a dependency from nox.json (and nox.lock)",
-        "  publish <repo>        submit package metadata to the central index (awaits admin approval)",
+        "  publish [<repo>]      submit package metadata to the central index (awaits admin approval; repository/ref/description/tags from nox.json)",
+        "  publish --dry-run     show the summary of what would be sent, send nothing (--json: machine-readable)",
         "  login                 sign in with GitHub (required to publish; the token is saved in ~/.nox/credentials)",
         "  logout                sign out and revoke the token on the server",
         "  whoami                show which GitHub account you are signed in as",
@@ -167,7 +182,7 @@ def help_text(is_tr: bool) -> str:
         "  list                  list globally installed packages",
         "  refresh [command] [--force]  update globally installed packages; ones that are already current are skipped (--force rebuilds)",
         "  cache prune [--dry-run] [--all]  delete stale package-cache SHA dirs (install/refresh/upgrade also do this automatically)",
-        "  version               print version info (same as --version/-V)",
+        "  version [--json]      print version info (same as --version/-V; --build-info details, --json machine-readable)",
         "",
         "Common options:",
         "  --dump, -v             verbose/AST dump (with build/run/check)",
@@ -175,6 +190,7 @@ def help_text(is_tr: bool) -> str:
         "  --profile <hosted|freestanding>  stdlib import allowlist (with build/check, default: hosted)",
         "  --backend <llvm|qbe>   code generation backend (default: llvm; qbe for freestanding/--target/--emit-asm/-g or when clang is not found)",
         "  --strict-spawn-shared  lint: reject concurrent mutation of lists/dicts/classes shared through spawn (off by default)",
+        "  --color=<auto|always|never>  colored output (any command; default auto: colored on a terminal, NO_COLOR disables, FORCE_COLOR enables)",
         "",
         "Examples:",
         "  noxc run main.nox -- a b c",
@@ -196,9 +212,19 @@ def print_help(cli: Cli) -> None:
 # `cmdVersion`: düz biçim stderr'e tek satır (`install.sh` buna güvenir); `--build-info` stdout'a `anahtar: değer` satırları.
 def cmd_version(args: list[str]) -> None:
     build_info_flag: bool = False
+    json_flag: bool = False
     for a in args:
         if a == "--build-info":
             build_info_flag = True
+        elif a == "--json":
+            json_flag = True
+        else:
+            clio.print_err("noxc version: unknown option '" + a + "'" + clio.did_you_mean(a, ["--build-info", "--json"]) + "\n")
+            nox.os.exit(2)
+    # v2.8.0 (D1): makine okunur çıktı (stdout).
+    if json_flag:
+        nox.os.write_stdout("{\"version\":" + project.json_string(build_info.version()) + ",\"commit\":" + project.json_string(build_info.commit()) + ",\"zig\":" + project.json_string(build_info.zig()) + ",\"target\":" + project.json_string(build_info.target()) + ",\"optimize\":" + project.json_string(build_info.optimize()) + "}\n")
+        return
     if not build_info_flag:
         nox.os.write_stderr("noxc " + build_info.version() + "\n")
         return
@@ -229,6 +255,18 @@ def strip_global_flags(cli: Cli, args: list[str]) -> list[str]:
     r: int = 0
     while r < len(args):
         arg: str = args[r]
+        if arg == "--":
+            for t in args[r:len(args)]:
+                out.append(t)
+            break
+        if arg.startswith("--color="):
+            cm: str = arg[len("--color="):len(arg)]
+            if cm != "auto" and cm != "always" and cm != "never":
+                print_err(cli, "--color expects auto, always or never" + clio.did_you_mean(cm, ["auto", "always", "never"]) + "\n")
+                nox.os.exit(2)
+            cli.color_mode = cm
+            r = r + 1
+            continue
         if arg == "--deny-capability":
             if r + 1 >= len(args):
                 print_err(cli, "--deny-capability expects a comma-separated list of capabilities\n")
@@ -276,12 +314,28 @@ def strip_global_flags(cli: Cli, args: list[str]) -> list[str]:
 
 # `realMain`in alt komut tablosu. Kapsam dışı (K3: bindgen; K5: selfhost geliştirme komutları normal `noxc`de de olmayan nightly komutlarıdır ve burada
 # `legacy`ye düşer; `tokens`/`ast` normal `noxc`de açıktır, burada açık hatayla reddedilir).
+COMMANDS: list[str] = ["sbom", "sign", "build", "run", "test", "fmt", "fetch", "update", "search", "add", "delete", "publish", "login", "logout", "whoami", "init", "check", "tokens", "ast", "expand", "explain", "bindgen", "upgrade", "install", "uninstall", "list", "refresh", "cache"]
+
+
+# v2.8.0 (D1): `noxc buidl` gibi bir yazım hatası dosya sanılıp "unknown command or file" veriyordu; komut adına yakınsa öneri verilir.
+def reject_unknown_command(cli: Cli, first: str) -> None:
+    if first.startswith("-") or first.endswith(".nox") or first.find("/") >= 0 or first.find("\\") >= 0 or nox.fs.exists(first):
+        return
+    cands: list[str] = ["help", "version"]
+    for c in COMMANDS:
+        cands.append(c)
+    s: str = clio.suggest(first, cands)
+    if s == "":
+        return
+    print_err(cli, "unknown command '" + first + "' (did you mean '" + s + "'?); all commands: noxc --help\n")
+    nox.os.exit(1)
+
+
 def subcommand_of(args: list[str]) -> str:
     if len(args) == 0:
         return "help"
     first: str = args[0]
-    known: list[str] = ["sbom", "sign", "build", "run", "test", "fmt", "fetch", "update", "search", "add", "delete", "publish", "login", "logout", "whoami", "init", "check", "tokens", "ast", "expand", "explain", "bindgen", "upgrade", "install", "uninstall", "list", "refresh", "cache"]
-    for k in known:
+    for k in COMMANDS:
         if first == k:
             return k
     if first == "version" or first == "--version" or first == "-V":
@@ -344,8 +398,6 @@ def print_command_help(cli: Cli, sub: str) -> None:
 
 def run_cli() -> None:
     cli: Cli = Cli()
-    cli.use_color = detect_use_color()
-    clio.set_use_color(cli.use_color)
     raw: list[str] = []
     i: int = 1
     n: int = nox.os.arg_count()
@@ -355,6 +407,8 @@ def run_cli() -> None:
     if env_is_set("NOX_DENY_CAPABILITY"):
         cli.deny_capabilities = env_or_empty("NOX_DENY_CAPABILITY")
     args: list[str] = strip_global_flags(cli, raw)
+    cli.use_color = detect_use_color(cli.color_mode)
+    clio.set_use_color(cli.use_color)
     cli.is_tr = detect_turkish_locale()
     sub: str = subcommand_of(args)
     rest: list[str] = []
@@ -368,6 +422,8 @@ def run_cli() -> None:
     if sub == "help":
         print_help(cli)
         return
+    if sub == "legacy" and len(args) > 0:
+        reject_unknown_command(cli, args[0])
     if sub == "version":
         cmd_version(rest)
         return

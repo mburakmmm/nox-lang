@@ -34,3 +34,71 @@ exit 1
 stderr-has not logged in
 stderr-has noxc login
 stderr-not could not submit
+
+=== publish --dry-run (v2.8.0 D2/D3): alanlar nox.json'dan, publish.ref şablonu, giriş açık → hazır özet stdout'a, ağ çağrısı yok
+text proj/nox.json {"name":"testpkg","entry":"main.nox","version":"1.2.0","repository":"github.com/example/testpkg","description":"test paketi","license":"MIT","tags":["cli","demo"],"publish":{"ref":"v{version}"}}\n
+text proj/main.nox print(1)\n
+text home/credentials {"servers":[{"server":"http://127.0.0.1:1","token":"nxp_testtoken","login":"tester"}]}\n
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish --dry-run
+exit 0
+stdout-eq
+<<<
+publish plan (dry run — nothing is sent):
+  name:        testpkg
+  version:     1.2.0
+  repository:  github.com/example/testpkg
+  ref:         v1.2.0
+  description: test paketi
+  tags:        cli, demo
+  license:     MIT
+  source:      nox
+  registry:    http://127.0.0.1:1
+  account:     @tester
+  attestation: yes (signed release statement after the submission)
+ready: run without --dry-run to publish
+>>>
+stderr-not could not submit
+
+=== publish --dry-run --json: komut satırı nox.json'u ezer; giriş yoksa ready:false, çıkış 1
+text proj/nox.json {"name":"testpkg","entry":"main.nox","repository":"github.com/example/testpkg","tags":["cli"]}\n
+text proj/main.nox print(1)\n
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish github.com/other/repo --tags x,y --ref dev --dry-run --json
+exit 1
+stdout-has "ready":false
+stdout-has "repository":"github.com/other/repo"
+stdout-has "ref":"dev"
+stdout-has "tags":["x","y"]
+stdout-has "login":null
+stdout-has not logged in
+
+=== publish: depo argümanı yoksa nox.json "repository" kullanılır
+text proj/nox.json {"name":"testpkg","entry":"main.nox","repository":"github.com/example/testpkg"}\n
+text home/credentials {"servers":[{"server":"http://127.0.0.1:{PORT}","token":"nxp_testtoken","login":"tester"}]}\n
+run python3 $ROOT/tests/cli/tools/fixture_http.py --route "" "text:{\"ok\":true,\"id\":\"abc123\"}" --subst $T/home/credentials --env "NOX_PUBLISH_API_BASE=http://127.0.0.1:{PORT}" -- $NOXC publish
+exit 0
+stderr-has submitted: testpkg
+
+=== publish: depo hiçbir yerde yoksa yönlendiren hata
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish
+exit 1
+stderr-has no repository
+stderr-has "repository": "github.com/<owner>/<repo>"
+
+=== publish: publish.ref {version} kullanıp version yoksa yönlendiren hata
+text proj/nox.json {"name":"testpkg","entry":"main.nox","repository":"github.com/example/testpkg","publish":{"ref":"v{version}"}}\n
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish --dry-run
+exit 1
+stderr-has uses {version}
+
+=== publish: --json yalnız --dry-run ile; yazım hatasına öneri
+env NOX_PUBLISH_API_BASE=http://127.0.0.1:1
+run noxc publish github.com/example/testpkg --json
+exit 1
+stderr-has only for --dry-run
+run noxc publish --dryrun
+exit 2
+stderr-has did you mean '--dry-run'

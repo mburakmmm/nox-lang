@@ -51,7 +51,7 @@ The registry records one **version** per package: the `--ref` given to the last 
 
 ## Submitting a package
 
-`noxc publish <repo> [--ref <ref>] [--description <text>] [--tags a,b,c]` (after `noxc login`) sends `POST /api/publish` with the token in an `Authorization: Bearer` header and this JSON:
+`noxc publish [<repo>] [--ref <ref>] [--description <text>] [--tags a,b,c]` (after `noxc login`; missing values come from `nox.json`, see [noxc](noxc.md)) sends `POST /api/publish` with the token in an `Authorization: Bearer` header and this JSON:
 
 | Field | Type | Required | |
 |---|---|---|---|

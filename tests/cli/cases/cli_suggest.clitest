@@ -1,0 +1,50 @@
+# v2.8.0 (3.0 yol haritası D1): yazım hatalarına "did you mean" önerisi, bilinmeyen bayrak açık hata, `version --json`, `--color`.
+=== bilinmeyen komut: yakın komut önerilir
+run noxc buidl
+exit 1
+stderr-has unknown command 'buidl' (did you mean 'build'?)
+
+=== uzak ad: dosya/komut bulunamadı iletisi korunur
+run noxc zzqqxxyy
+exit 1
+stderr-has unknown command or file
+stderr-not did you mean
+
+=== build: bilinmeyen bayrak (dosyadan önce) dosya sanılmaz
+text a.nox print(1)\n
+run noxc build --relase a.nox
+exit 1
+stderr-has unknown option '--relase' (did you mean '--release'?)
+stderr-not unknown command or file
+
+=== build: dosyadan sonraki bilinmeyen bayrak artık yok sayılmaz
+text a.nox print(1)\n
+run noxc build a.nox --bakend qbe
+exit 1
+stderr-has did you mean '--backend'
+missing a
+
+=== run: dosyadan sonraki argümanlar programındır
+text a.nox import nox.os\nprint(nox.os.arg_count())\n
+run noxc run a.nox --foo
+exit 0
+stdout-eq
+<<<
+2
+>>>
+
+=== version --json makine okunur; bilinmeyen seçenek öneri alır
+run noxc version --json
+exit 0
+stdout-starts {"version":"
+stdout-has "commit":
+run noxc version --jsn
+exit 2
+stderr-has did you mean '--json'
+
+=== --color: geçersiz değer
+run noxc --color=sometimes version
+exit 2
+stderr-has --color expects auto, always or never
+run noxc --color=never version
+exit 0

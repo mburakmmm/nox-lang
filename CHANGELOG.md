@@ -11,7 +11,25 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
-## [2.7.0] - 2026-12-10
+## [2.8.0] - 2026-12-10
+
+Faz D (3.0 yol haritası) — CLI modernizasyonu + publish.
+
+### Eklendi
+- `noxc publish` alanları `nox.json`dan: `repository`, `description`, `tags`, `license`, `version` ve `"publish": {"ref": "v{version}"}`; depo argümanı artık isteğe bağlı (komut satırı önceliklidir). Eksik depo, `{version}` kullanıp `version` olmaması ve oturum yokluğu için yönlendiren hata.
+- `noxc publish --dry-run [--json]`: hiçbir şey göndermeden yayın özeti (stdout); eksikler listelenir, hazır değilse çıkış 1.
+- `noxc version --json`; global `--color=auto|always|never` ve `FORCE_COLOR`.
+- Yazım hatalarına öneri: `unknown command 'buidl' (did you mean 'build'?)`, `unknown option '--relase' (did you mean '--release'?)` (build/run/check/test/explain, publish, version, `--color`).
+
+### Değişti
+- `build`/`run`/`check`/`test`/`explain`te bilinmeyen bayrak her konumda açık hatadır: dosyadan önce geldiğinde dosya adı sanılıyor ("unknown command or file"), sonra geldiğinde sessizce yok sayılıyordu. `noxc run`da kaynak dosyadan sonraki argümanlar programın argv'si olmayı sürdürür.
+- Global bayraklar (`--deny-capability`, `--vfs-dir`, seçiciler, `--color`) `--`ten sonra artık ayıklanmaz.
+- Test: `tests/cli/cases/cli_suggest.clitest`, `publish.clitest` (+6 senaryo).
+
+### CI
+- Gecelik `debug-runtime` işi (`nightly.yml`; iş akışı adı `nightly-perf` → `nightly`): derleyici ReleaseFast, `conformance`/`llvm`/`fixtures` paketlerindeki programlar Debug çalışma zamanıyla (DebugAllocator: sızıntı, çift serbest bırakma, kullanım-sonrası) koşar. Push/PR CI'ı ve yayın kapısı ReleaseFast'te kalır.
+- Test koşucusu: `NOX_TEST_TIMEOUT_SCALE=<n>` durum süre sınırlarını n ile çarpar. Debug kökü yerelde: `zig build -Doptimize=Debug --prefix zig-out-debug`, sonra `NOX_RESOURCE_DIR=$PWD/zig-out-debug sh scripts/nox_test.sh --suite fixtures`.
+
 
 Faz C (3.0 yol haritası) — derleyici `build.nox` ile.
 

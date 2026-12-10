@@ -66,11 +66,36 @@ noxc login
 `noxc` shows a short code, opens GitHub's device page in your browser and waits while you approve. The registry sees only your public GitHub profile, and your
 GitHub credentials never reach `noxc`. A token for the registry is saved in `~/.nox/credentials`, readable only by you.
 
-Then announce the package:
+Then describe the release in `nox.json` once (since v2.8.0), so every later release is a bare `noxc publish`:
+
+```json
+{
+  "name": "textkit",
+  "version": "0.1.0",
+  "repository": "github.com/you/textkit",
+  "description": "Small text helpers",
+  "license": "MIT",
+  "tags": ["text", "strings"],
+  "publish": {"ref": "v{version}"}
+}
+```
+
+`publish.ref` is the git ref that gets published; `{version}` is replaced with `version`, so this publishes `v0.1.0`. Without it the ref is `main`. Check what
+would be sent, without sending anything:
 
 ```sh
-noxc publish github.com/you/textkit --ref v0.1.0 --description "Small text helpers" --tags text,strings
+noxc publish --dry-run          # add --json for machine-readable output
 ```
+
+The summary lists every field and, if something is missing (no repository, not logged in, a source label that does not match the files), what to fix. Then
+announce the package:
+
+```sh
+noxc publish
+```
+
+Command-line options still win over `nox.json` (`noxc publish github.com/you/textkit --ref v0.1.0 --description "…" --tags text,strings`). The registry does
+not store `license` yet; it is shown in the dry-run summary only.
 
 ```text
 submitted: textkit (id=…) as @you — awaiting approval

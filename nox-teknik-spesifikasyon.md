@@ -30907,6 +30907,15 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.653 v2.8.0 — Faz D: CLI modernizasyonu + publish (2026-12-10)
+
+- **Öneriler:** bilinmeyen komut/bayrak için en yakın aday (Levenshtein; ≤4 baytlık kelimede uzaklık 1, aksi halde 2) "did you mean" ile önerilir.
+- **Bilinmeyen bayrak:** derleme ailesinde (`build/run/check/test/explain` ve dosya biçimli çağrı) `-` ile başlayan tanınmayan argüman her konumda hatadır.
+- **Renk:** `--color=always|never` > `NO_COLOR` (boş değil) > `FORCE_COLOR` (boş/"0" değil) > stderr terminal mi.
+- **`nox.json` yayın alanları:** `version`, `repository`, `description`, `license`, `tags` (metin dizisi), `publish.ref` (`{version}` değişir; yoksa `main`). Metin olmayan `version` yok sayılır.
+  `noxc publish` önceliği: komut satırı > `nox.json` > varsayılan. `--dry-run` ağa çıkmaz; `--json` yalnız `--dry-run` ile.
+- **Gecelik Debug çalışma zamanı:** program çalıştıran test paketleri her gece Debug çalışma zamanıyla (DebugAllocator) koşar; derleyici ReleaseFast kalır (`nightly.yml` `debug-runtime`).
+
 ### 3.652 v2.7.0 — Faz C: derleyici `build.nox` ile (2026-12-10)
 
 - Derleyici ve dil sunucusunun tek derleme tanımı `selfhost/build.nox`'tur; `build.zig` yalnız çalışma zamanını ve stdlib'i kurar.

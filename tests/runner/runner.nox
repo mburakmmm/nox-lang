@@ -332,6 +332,21 @@ def file_of(path: str) -> str:
     return path[path.rfind("/") + 1:]
 
 
+# v2.8.0: `NOX_TEST_TIMEOUT_SCALE=<n>` her durumun süre sınırını n ile çarpar (gecelik Debug çalışma zamanı koşusu: DebugAllocator yavaştır).
+def scaled_timeout(ms: int) -> int:
+    v: str = env_or("NOX_TEST_TIMEOUT_SCALE", "")
+    if v == "":
+        return ms
+    k: int = 0
+    for ch in v:
+        if ch < "0" or ch > "9":
+            die("NOX_TEST_TIMEOUT_SCALE must be a positive integer, got '" + v + "'")
+        k = k * 10 + (ord(ch) - 48)
+    if k < 1:
+        die("NOX_TEST_TIMEOUT_SCALE must be a positive integer, got '" + v + "'")
+    return ms * k
+
+
 def command_for(c: Case, o: Opts, root: str) -> Command:
     if c.mode == "cli":
         noxc_abs: str = o.noxc
@@ -340,7 +355,7 @@ def command_for(c: Case, o: Opts, root: str) -> Command:
         ccmd: Command = Command(nox.os.executable_path())
         ccmd.arg_list(["--exec-cli", c.path, str(c.cli_index), c.out, noxc_abs, root])
         ccmd.set_cwd(root)
-        ccmd.set_timeout(c.timeout_ms)
+        ccmd.set_timeout(scaled_timeout(c.timeout_ms))
         # Senaryolar başka çalışma dizininde koşar: göreli kaynak dizini depo köküne göre mutlaklaştırılır.
         rd: str = env_or("NOX_RESOURCE_DIR", "")
         if rd != "" and not rd.startswith("/") and not (len(rd) > 1 and rd[1] == ":"):
@@ -366,7 +381,7 @@ def command_for(c: Case, o: Opts, root: str) -> Command:
         cmd.arg(c.out)
     cmd.arg(c.path)
     cmd.set_cwd(root)
-    cmd.set_timeout(c.timeout_ms)
+    cmd.set_timeout(scaled_timeout(c.timeout_ms))
     return cmd
 
 

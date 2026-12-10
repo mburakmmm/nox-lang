@@ -64,9 +64,10 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 
 ## Faz D — CLI modernizasyonu + publish
 
-- [ ] D1 Tutarlı yardım/hata biçimi, alt komut yardımları, `--json` çıktılar, renk/TTY algısı, öneriler ("did you mean").
-- [ ] D2 `nox.json`da yayın alanları (depo, ref/etiket kuralı, açıklama, lisans…) → `noxc publish` tek başına yeter (oturum açıksa); eksik alan için yönlendiren hata.
-- [ ] D3 `noxc publish --dry-run` ve özet ekranı.
+- [x] D1 — **v2.8.0**: komut ve bayrak yazım hatalarına "did you mean" (`clio.suggest`, Levenshtein); `build/run/check/test/explain`te bilinmeyen bayrak her konumda açık hata (eskiden dosya adı sanılıyor ya da dosyadan sonra yok sayılıyordu); `version --json`; global `--color=auto|always|never` + `FORCE_COLOR`. Alt komut yardımları v2.5.0'da (A1). Kalan: tüm iletilerin ortak önek biçimi (`noxc <komut>: error: …`) geniş bir metin değişikliği — test iletilerini toplu etkiler, ayrı iş olarak bırakıldı.
+- [x] D2 — **v2.8.0**: `nox.json` `version`, `repository`, `description`, `license`, `tags`, `publish.ref` (`{version}` şablonu); `noxc publish` argümansız yeter, komut satırı önceliklidir; eksik depo / `{version}`suz sürüm / oturum için yönlendiren hata. `license` kayıt sunucusunda henüz tutulmuyor (yalnız özet).
+- [x] D3 — **v2.8.0**: `noxc publish --dry-run [--json]`: ağsız özet (stdout), eksikler listesi, hazır değilse çıkış 1.
+- [x] D4 (kullanıcı isteği, 2026-12-10) — **v2.8.0**: gecelik `debug-runtime` işi (`nightly.yml`, ubuntu + macOS): ReleaseFast derleyici, program çalıştıran paketler (`conformance,llvm,fixtures`) Debug çalışma zamanına (`zig-out-debug`, DebugAllocator) bağlanır; `NOX_TEST_TIMEOUT_SCALE=6`. Yerelde 1369 durum ~16 dk, temiz.
 
 ## Faz E — Çerçeve limitasyonları (belge bekleniyor)
 ## Faz F — Performans turu (belge bekleniyor; `benchmarks/` perf suite tekrarlı ölçüm + darboğaz listesi)

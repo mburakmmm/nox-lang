@@ -1,7 +1,11 @@
-name: nightly-perf
+name: nightly
 
 # v2.4.0: Zig derleyicisi kaldırıldı; eski noxc-nightly (Zig ↔ Nox parite) işleri gitti. Kalan gece kapıları performanstır:
 # dil çekirdeği Nox/C oranı (lang_perf, macOS tabanı) ve döngü toplayıcı duraklaması. Derleyici: tohum + iki aşama (`sh scripts/build-noxc.sh`).
+# v2.8.0: `debug-runtime` işi — CI'daki Nox test paketleri ReleaseFast çalışma zamanıyla koşar (v2.4.0); burada program çalıştıran paketler
+# (fixtures/conformance/llvm) Debug çalışma zamanına (DebugAllocator: sızıntı, çift serbest bırakma, kullanım-sonrası) bağlanarak gece koşar.
+# Derleyici ReleaseFast kalır (Debug'a bağlı derleyici çok yavaş); yalnız derlenen programlar `NOX_RESOURCE_DIR=zig-out-debug` ile Debug
+# çalışma zamanını alır. Süre sınırları `NOX_TEST_TIMEOUT_SCALE` ile ölçeklenir.
 
 on:
   schedule:
@@ -49,3 +53,45 @@ jobs:
         run: python3 benchmarks/lang_perf/run.py --no-python --no-qbe --repeat 3 --check benchmarks/lang_perf/baseline.json --tolerance 1.25
       - name: "GC duraklama kapısı (cycle_gc_pause, ort. ≤ 400 ns, en kötü ≤ 40 ms)"
         run: python3 scripts/gc_pause_gate.py
+
+  debug-runtime:
+    name: nightly-debug-runtime (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Yerel ölçüm (M-serisi, -j 4): 1369 durum ~16 dk; CI makineleri için pay bırakıldı.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Zig 0.16.0 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf /tmp/zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Zig 0.16.0 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/zig.tar.xz "https://ziglang.org/download/0.16.0/zig-aarch64-macos-0.16.0.tar.xz"
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf /tmp/zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: QBE (yamalı, önbellekli)
+        uses: ./.github/actions/setup-qbe
+      - name: Nox derleyicisi (ReleaseFast)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/build-noxc.sh
+      - name: Debug çalışma zamanı (ayrı kök, zig-out-debug)
+        run: zig build -Doptimize=Debug --prefix zig-out-debug
+      - name: Program çalıştıran paketler Debug çalışma zamanıyla (DebugAllocator)
+        timeout-minutes: 150
+        env:
+          NOX_RESOURCE_DIR: ${{ github.workspace }}/zig-out-debug
+          NOX_TEST_TIMEOUT_SCALE: "6"
+        run: sh scripts/nox_test.sh --suite conformance,llvm,fixtures -j 4

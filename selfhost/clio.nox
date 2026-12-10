@@ -63,6 +63,52 @@ def fail(msg: str) -> None:
     exit_build_failed()
 
 
+# v2.8.0 (3.0 yol haritası D1): "did you mean" önerileri — Levenshtein uzaklığı, bayt düzeyinde (komut/bayrak adları ASCII).
+def edit_distance(a: str, b: str) -> int:
+    n: int = len(a)
+    m: int = len(b)
+    prev: list[int] = []
+    for j in range(m + 1):
+        prev.append(j)
+    for i in range(1, n + 1):
+        cur: list[int] = [i]
+        for j in range(1, m + 1):
+            cost: int = 1
+            if a[i - 1] == b[j - 1]:
+                cost = 0
+            best: int = prev[j - 1] + cost
+            if prev[j] + 1 < best:
+                best = prev[j] + 1
+            if cur[j - 1] + 1 < best:
+                best = cur[j - 1] + 1
+            cur.append(best)
+        prev = cur
+    return prev[m]
+
+
+# En yakın aday (uzaklık en çok 2 ve kelimenin üçte birinden küçük değilse yok sayılır: kısa kelimede rastgele eşleşme olmasın); yoksa "".
+def suggest(word: str, candidates: list[str]) -> str:
+    best: str = ""
+    best_d: int = 3
+    limit: int = 2
+    if len(word) <= 4:
+        limit = 1
+    for c in candidates:
+        d: int = edit_distance(word, c)
+        if d <= limit and d < best_d:
+            best = c
+            best_d = d
+    return best
+
+
+# " (did you mean 'x'?)" ya da "".
+def did_you_mean(word: str, candidates: list[str]) -> str:
+    s: str = suggest(word, candidates)
+    if s == "":
+        return ""
+    return " (did you mean '" + s + "'?)"
+
+
 # Zig `error.BuildFailed` (`main`: ileti yok, çıkış 1; tanı önceden basılmıştır).
 def exit_build_failed() -> None:
     if CLIO_CATCH:

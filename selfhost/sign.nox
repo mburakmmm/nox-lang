@@ -1217,79 +1217,184 @@ def publish_attestation(env: Env, base: str, root: str, name: str, repo: str, re
         clio.print_err("warning: attestation rejected: " + ack.err + "\n")
 
 
+PUBLISH_USAGE: str = "usage: noxc publish [<repo>] [--ref <ref>] [--description <text>] [--tags a,b,c] [--source nox|c|cpp|rust|go|zig|mixed] [--key <name>] [--no-attest] [--dry-run [--json]]\n"
+PUBLISH_FLAGS: list[str] = ["--ref", "--description", "--tags", "--source", "--key", "--no-attest", "--dry-run", "--json"]
+
+
+# v2.8.0 (3.0 yol haritası D2): `nox.json` `publish.ref` şablonu — `{version}` nox.json `version` ile değiştirilir; boşsa "main".
+def publish_ref_from(template: str, version: str) -> str:
+    if template == "":
+        return "main"
+    k: int = template.find("{version}")
+    if k < 0:
+        return template
+    if version == "":
+        pkg.die("publish: nox.json \"publish\": {\"ref\": \"" + template + "\"} uses {version}, but nox.json has no \"version\" (add e.g. \"version\": \"0.1.0\", or pass --ref)\n")
+    return template[0:k] + version + template[k + 9:len(template)]
+
+
+def publish_summary_text(name: str, version: str, repo: str, ref: str, description: str, tags: list[str], license: str, label: str, base: str, account: str, attest: str, problems: list[str]) -> str:
+    def_tags: str = "-"
+    if len(tags) > 0:
+        def_tags = ", ".join(tags)
+    out: str = "publish plan (dry run — nothing is sent):\n"
+    rows: list[list[str]] = [["name", name], ["version", version], ["repository", repo], ["ref", ref], ["description", description], ["tags", def_tags], ["license", license], ["source", label], ["registry", base], ["account", account], ["attestation", attest]]
+    for r in rows:
+        v: str = r[1]
+        if v == "":
+            v = "-"
+        pad: str = ""
+        for q in range(12 - len(r[0])):
+            pad = pad + " "
+        out = out + "  " + r[0] + ":" + pad + v + "\n"
+    if len(problems) == 0:
+        out = out + "ready: run without --dry-run to publish\n"
+    else:
+        out = out + "not ready:\n"
+        for p in problems:
+            out = out + "  - " + p + "\n"
+    return out
+
+
+def publish_summary_json(name: str, version: str, repo: str, ref: str, description: str, tags: list[str], license: str, label: str, base: str, login: str, attest: bool, problems: list[str]) -> str:
+    tj: list[str] = []
+    for t in tags:
+        tj.append(project.json_string(t))
+    pj: list[str] = []
+    for p in problems:
+        pj.append(project.json_string(p))
+    lj: str = "null"
+    if login != "":
+        lj = project.json_string(login)
+    at: str = "false"
+    if attest:
+        at = "true"
+    rd: str = "false"
+    if len(problems) == 0:
+        rd = "true"
+    return "{\"ready\":" + rd + ",\"name\":" + project.json_string(name) + ",\"version\":" + project.json_string(version) + ",\"repository\":" + project.json_string(repo) + ",\"ref\":" + project.json_string(ref) + ",\"description\":" + project.json_string(description) + ",\"tags\":[" + ",".join(tj) + "],\"license\":" + project.json_string(license) + ",\"source\":" + project.json_string(label) + ",\"registry\":" + project.json_string(base) + ",\"login\":" + lj + ",\"attestation\":" + at + ",\"problems\":[" + ",".join(pj) + "]}\n"
+
+
 def cmd_publish(env: Env, args: list[str]) -> None:
     repo: str = ""
     has_repo: bool = False
-    ref: str = "main"
+    ref: str = ""
+    has_ref: bool = False
     description: str = ""
+    has_description: bool = False
     tags: list[str] = []
+    has_tags: bool = False
     key_arg: str = ""
     has_key: bool = False
     no_attest: bool = False
     source_arg: str = ""
     has_source: bool = False
+    dry_run: bool = False
+    json_out: bool = False
     i: int = 0
     while i < len(args):
         a: str = args[i]
-        if a == "--source":
+        if a == "--source" or a == "--key" or a == "--ref" or a == "--description" or a == "--tags":
+            if i + 1 >= len(args):
+                pkg.die("noxc publish: " + a + " expects a value\n" + PUBLISH_USAGE)
             i += 1
-            if i < len(args):
-                source_arg = args[i]
+            val: str = args[i]
+            if a == "--source":
+                source_arg = val
                 has_source = True
+            elif a == "--key":
+                key_arg = val
+                has_key = True
+            elif a == "--ref":
+                ref = val
+                has_ref = True
+            elif a == "--description":
+                description = val
+                has_description = True
+            else:
+                tags = val.split(",")
+                has_tags = True
         elif a == "--no-attest":
             no_attest = True
-        elif a == "--key":
-            i += 1
-            if i < len(args):
-                key_arg = args[i]
-                has_key = True
-        elif a == "--ref":
-            i += 1
-            if i < len(args):
-                ref = args[i]
-        elif a == "--description":
-            i += 1
-            if i < len(args):
-                description = args[i]
-        elif a == "--tags":
-            i += 1
-            if i < len(args):
-                tags = args[i].split(",")
+        elif a == "--dry-run":
+            dry_run = True
+        elif a == "--json":
+            json_out = True
         elif a.startswith("-") and nox.strings.byte_len(a) > 1:
-            clio.eprint("noxc publish: unknown option '" + a + "' (see: noxc publish --help)\n")
+            clio.eprint("noxc publish: unknown option '" + a + "'" + clio.did_you_mean(a, PUBLISH_FLAGS) + " (see: noxc publish --help)\n")
             nox.os.exit(2)
         elif not has_repo:
             repo = a
             has_repo = True
+        else:
+            clio.eprint("noxc publish: unexpected argument '" + a + "' (the repository is already '" + repo + "')\n")
+            nox.os.exit(2)
         i += 1
-    if not has_repo:
-        pkg.usage("usage: noxc publish <repo> [--ref <ref>] [--description <text>] [--tags a,b,c] [--source nox|c|cpp|rust|go|zig|mixed] [--key <name>] [--no-attest]\n")
+    if json_out and not dry_run:
+        pkg.die("noxc publish: --json is only for --dry-run (the summary of what would be sent)\n")
     root: str = pkg.find_root_or_exit("publish")
     m: Manifest = pkg.load_manifest_or_exit(root)
+    # Komut satırı > nox.json. Eksik alanlar kuru koşuda listelenir, gerçek yayında ilk eksik yönlendiren hatayla durdurur.
+    problems: list[str] = []
     if m.name == "":
-        pkg.die("publish: 'name' in nox.json is empty, but it is required to publish\n")
+        problems.append("'name' in nox.json is empty, but it is required to publish")
+    if not has_repo:
+        repo = m.repository
+    if repo == "":
+        problems.append("no repository: add \"repository\": \"github.com/<owner>/<repo>\" to nox.json (or pass it: noxc publish <repo>)")
+    if not has_ref:
+        ref = publish_ref_from(m.publish_ref, m.version)
+    if not has_description:
+        description = m.description
+    if not has_tags:
+        tags = m.tags
     declared: str = ""
+    label: str = ""
     if has_source or m.has_source:
         dt: str = m.source
         if has_source:
             dt = source_arg
         declared = parse_kind(dt)
         if declared == "":
-            pkg.die("publish: invalid source label '" + dt + "' (use nox, c, cpp, rust, go, zig or mixed)\n")
-    label: str = ""
-    try:
-        label = verify_kind(declared, detect_kind(root))
-    except PkgFail as pf:
-        pkg.die("publish: source label mismatch: " + pf.message + "\n")
+            problems.append("invalid source label '" + dt + "' (use nox, c, cpp, rust, go, zig or mixed)")
+    if declared != "" or not (has_source or m.has_source):
+        try:
+            label = verify_kind(declared, detect_kind(root))
+        except PkgFail as pf:
+            problems.append("source label mismatch: " + pf.message)
     base: str = publish_api_base()
     saved: list[Cred] = []
+    cred_ok: bool = True
     try:
         saved = cred_load(env.nox_home)
     except ManifestError as e:
-        pkg.die("publish: could not read " + env.nox_home + "/credentials (" + e.message + "); run 'noxc login' again\n")
-    ci: int = cred_find(saved, base)
-    if ci < 0:
-        pkg.die("publish: you are not logged in to " + base + ": run 'noxc login' first\n")
+        cred_ok = False
+        problems.append("could not read " + env.nox_home + "/credentials (" + e.message + "); run 'noxc login' again")
+    ci: int = -1
+    if cred_ok:
+        ci = cred_find(saved, base)
+        if ci < 0:
+            problems.append("you are not logged in to " + base + ": run 'noxc login' first")
+    if dry_run:
+        login: str = ""
+        account: str = "not logged in"
+        if ci >= 0:
+            login = saved[ci].login
+            account = "@" + login
+        attest: str = "yes (signed release statement after the submission)"
+        if no_attest:
+            attest = "no (--no-attest)"
+        elif has_key:
+            attest = "yes (key: " + key_arg + ")"
+        if json_out:
+            nox.os.write_stdout(publish_summary_json(m.name, m.version, repo, ref, description, tags, m.license, label, base, login, not no_attest, problems))
+        else:
+            nox.os.write_stdout(publish_summary_text(m.name, m.version, repo, ref, description, tags, m.license, label, base, account, attest, problems))
+        if len(problems) > 0:
+            nox.os.exit(1)
+        return
+    if len(problems) > 0:
+        pkg.die("publish: " + problems[0] + "\n")
     cred: Cred = saved[ci]
     tag_json: list[str] = []
     for t in tags:
