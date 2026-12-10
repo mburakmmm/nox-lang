@@ -700,6 +700,8 @@ class Fx:
     async_cap_n: Map2
     async_cap_pool: list[int]
     clos_path: str
+    # Faz E1.9: optional bir yerele en son atanan değer optional OLMAYAN bir tip miydi (sym -> 1)
+    asg_nonopt: Map2
 
     def __init__(self, scope: int, ret: int, in_async: bool) -> None:
         self.awaited = -1
@@ -712,6 +714,7 @@ class Fx:
         self.is_init = False
         self.infer_lines = Map2()
         self.narrowed = Map2()
+        self.asg_nonopt = Map2()
         self.cls_alias = -1
         self.fn_path = ""
         self.async_locals = Map2()
@@ -854,6 +857,13 @@ def type_expr_to_type(ck: Ck, a: Ast, te: int) -> int:
         qms: int = join_syms(ck, qsegs, qn, 95)
         if class_idx(ck, qms) >= 0:
             return ty_class(tt, qms)
+        # Faz E1.13: protokoller modül önekiyle değil düz adla kaydedilir (`api.Hook` tip konumunda)
+        if m2_get(ck.proto_defs, 0, qsegs[qn - 1]) >= 0:
+            psr: int = syn(a, sym_to_str(ck, qsegs[qn - 1]))
+            a.n[te] = 0
+            a.n[te + 1] = pkx(psr)
+            a.n[te + 2] = pky(psr)
+            return simple_type(ck, a, psr)
         mp(ck, "module '")
         mp_sym(ck, qmod)
         mp(ck, "' has no class named '")
@@ -1385,12 +1395,51 @@ def check_generic_construct(ck: Ck, a: Ast, fx: Fx, g: int) -> int:
         fail2(ck, "TypeMismatch", "the argument (capacity) of the 'Channel' constructor must be an int")
     return ty_mk(tt, 8, celem, 0)
 
+# Faz E1.11: çağrının hedefi bir `async def` (işlev, modül işlevi, içe aktarılan ad ya da sınıf metodu) mu?
+def await_call_is_async(ck: Ck, a: Ast, fx: Fx, c: int) -> bool:
+    callee: int = a.n[c + 0]
+    if a.n[callee] == 5:
+        sym: int = sym_of(ck, a, pk(a.n[callee + 1], a.n[callee + 2]))
+        # iç içe `async def` (async_locals) bilinçli olarak açık `spawn` ister (err_nested_async_call_directly)
+        if sc_lookup(ck, fx.scope, sym) >= 0 or m2_get(fx.async_locals, 0, sym) >= 0:
+            return False
+        return sym_is_async_fn(ck, a, sym)
+    if a.n[callee] != 9:
+        return False
+    raw_segs: list[int] = []
+    if flatten_dotted(ck, a, callee, raw_segs) and len(raw_segs) >= 2:
+        segs: list[int] = subst_alias(ck, raw_segs)
+        mod_sym: int = join_syms(ck, segs, len(segs) - 1, 46)
+        if m2_get(ck.imod, 0, mod_sym) >= 0:
+            return sym_is_async_fn(ck, a, join_syms(ck, segs, len(segs), 95))
+    at: int = a.n[callee + 1]
+    rt: int = check_expr(ck, a, fx, a.n[at + 0])
+    if ck.tt.tag[rt] != 6:
+        return False
+    md: int = find_method_def(ck, a, ck.tt.xa[rt], sym_of(ck, a, pk(a.n[at + 1], a.n[at + 1 + 1])))
+    return md >= 0 and a.n[md + 10] != 0
+
+def sym_is_async_fn(ck: Ck, a: Ast, sym: int) -> bool:
+    if m2_get(ck.afn, 0, sym) >= 0:
+        return True
+    ge: int = m2_get(ck.gfn, 0, sym)
+    if ge >= 0:
+        return a.n[ck.gfn.vv[ge] + 10] != 0
+    fe: int = m2_get(ck.fimp, 0, sym)
+    if fe >= 0 and ck.fimp.vv[fe] != sym:
+        return sym_is_async_fn(ck, a, ck.fimp.vv[fe])
+    return False
+
 # `.await_expr` (Task operandı; Channel/ThreadHandle işlemleri ve `spawn` kapsam dışı)
 def check_await(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
     if not fx.in_async:
         mp(ck, "'await' can only be used inside an 'async def' body")
         raise mk_fail(ck, "TypeMismatch")
     opd: int = a.n[e + 1]
+    # v2.8.1 (Faz E1.11, Pulse ASYNC-002 / Prism): `await f()` / `await obj.m()` (async hedef) = `await spawn ...`
+    if a.n[opd] == 8 and await_call_is_async(ck, a, fx, a.n[opd + 1]):
+        opd = mk_Expr_spawn_expr(a, opd)
+        a.n[e + 1] = opd
     saved: int = fx.awaited
     fx.awaited = -1
     if a.n[opd] == 8:
@@ -1527,6 +1576,12 @@ def check_ternary(ck: Ck, a: Ast, fx: Fx, t: int, expected: int) -> int:
     finally:
         restore_narrows(fx, ek, esav)
     tg: int = ck.tt.tag[then_t]
+    # v2.8.1 (Faz E1.7, pulse TYPE-005): beklenen tip optional ise (`x: T | None = a if c else None`,
+    # `return a if c else b` -> `T | None`) her dal ona atanabilir olmalı; iki dal da aynı optional ise de geçerli.
+    if expected >= 0 and ck.tt.tag[expected] == 15 and ty_assignable(ck.tt, expected, then_t) and ty_assignable(ck.tt, expected, else_t):
+        return expected
+    if tg == 15 and then_t == else_t:
+        return then_t
     if then_t != 0 and then_t != 1 and then_t != 2 and then_t != 3 and tg != 16 and tg != 5 and tg != 13 and tg != 6:
         fail2(ck, "TypeMismatch", "the type of the ternary expression's branches is not supported (it must be int/float/bool/str/list/dict/class)")
     if then_t != else_t:
@@ -2618,6 +2673,11 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
             return 2
         if (tt.tag[l] == 15 and r == 4) or (l == 4 and tt.tag[r] == 15):
             return 2
+        # Faz E1.9: daraltılmış optional yerel (`if x is None: x = v` sonrası) yine `None` ile karşılaştırılabilir
+        if l == 4 or r == 4:
+            oe: int = a.n[b + 1] if r == 4 else a.n[b + 2]
+            if a.n[oe] == 5 and m2_get(fx.narrowed, 0, sym_of(ck, a, pk(a.n[oe + 1], a.n[oe + 2]))) >= 0:
+                return 2
         mp(ck, "the compared types do not match")
         raise mk_fail(ck, "TypeMismatch")
     if op == 9 or op == 10 or op == 11 or op == 12:
@@ -3197,6 +3257,12 @@ def check_bind_method(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         fail2(ck, "ArgumentCountMismatch", "'__nox_bind_method' (internal) takes exactly (object, \"name\")")
     a1: int = stmt_at(a, args, 1)
     asr: int = pk(a.n[a1 + 1], a.n[a1 + 2])
+    nrs: int = reserved_meth_sref(a, asr)
+    if nrs != 0:
+        # Faz E1.3: `obj.release` bağlı metot değeri iç metot adına (`release__m`) gider
+        a.n[a1 + 1] = pkx(nrs)
+        a.n[a1 + 2] = pky(nrs)
+        asr = nrs
     astr: str = sref_str(a, asr)
     asym: int = sym_lit(ck, astr)
     obj_t: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
@@ -3487,10 +3553,10 @@ def check_reflect_builtin(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
         m_argc = 0
     elif sref_eq(a, cv, "__nox_reflect_decorator_param_count") or sref_eq(a, cv, "__nox_reflect_decorator_kind") or sref_eq(a, cv, "__nox_reflect_class_init_param_count"):
         m_argc = 1
-    elif sref_eq(a, cv, "__nox_reflect_decorator_return_type") or sref_eq(a, cv, "__nox_reflect_decorator_owner") or sref_eq(a, cv, "__nox_reflect_class_name"):
+    elif sref_eq(a, cv, "__nox_reflect_decorator_return_type") or sref_eq(a, cv, "__nox_reflect_decorator_owner") or sref_eq(a, cv, "__nox_reflect_class_name") or sref_eq(a, cv, "__nox_reflect_class_source_name"):
         m_argc = 1
         m_ret = 3
-    elif sref_eq(a, cv, "__nox_reflect_decorator_param_name") or sref_eq(a, cv, "__nox_reflect_decorator_param_type") or sref_eq(a, cv, "__nox_reflect_class_init_param_name") or sref_eq(a, cv, "__nox_reflect_class_init_param_type"):
+    elif sref_eq(a, cv, "__nox_reflect_decorator_param_name") or sref_eq(a, cv, "__nox_reflect_decorator_param_type") or sref_eq(a, cv, "__nox_reflect_class_init_param_name") or sref_eq(a, cv, "__nox_reflect_class_init_param_type") or sref_eq(a, cv, "__nox_reflect_class_init_param_source_type"):
         m_argc = 2
         m_ret = 3
     if m_argc >= 0:
@@ -4364,6 +4430,11 @@ def check_call_inner(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
     # yerel değer çağrısı (Zig: önce kapsam): işlev-tipli değer kapsam dışı, diğeri hata
     lt: int = sc_lookup(ck, fx.scope, sym)
     if lt >= 0:
+        # v2.8.1 (Faz E1.2, chronos NXL-012): `None` korumasıyla daraltılmış `(...) -> T | None` çağrılabilir.
+        if ck.tt.tag[lt] == 15:
+            nre: int = m2_get(fx.narrowed, 0, sym)
+            if nre >= 0 and ck.tt.tag[fx.narrowed.vv[nre]] == 14:
+                lt = fx.narrowed.vv[nre]
         if ck.tt.tag[lt] == 14:
             check_args_func_type(ck, a, fx, c, lt, sym)
             return ck.tt.xb[lt]
@@ -4812,12 +4883,24 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
         et_n: list[int] = []
         collect_narrows(ck, a, fx, a.n[pay + 0], True, tk, tt_n)
         collect_narrows(ck, a, fx, a.n[pay + 0], False, ek, et_n)
+        for ak in ek:
+            if m2_get(fx.asg_nonopt, 0, ak) >= 0:
+                m2_remove(fx.asg_nonopt, 0, ak)
         tsav: list[int] = apply_narrows(fx, tk, tt_n)
         try:
             check_block(ck, a, fx, sl_at(a, pay, 1))
         finally:
             restore_narrows(fx, tk, tsav)
         ecs: int = sl_at(a, pay, 3)
+        # v2.8.1 (Faz E1.9, pulse TYPE-009): `if x is None: x = <optional olmayan>` (elif/else yok) sonrası
+        # iki yol da `x`i None-dışı bırakır: yanlış yol koşuldan, doğru yol gövdenin üst düzey atamasından.
+        # Yalnız işaretçi temsilli iç tipler (str/list/class/dict) — kod üretimi açma gerektirmez.
+        if pky(ecs) == 0 and a.n[pay + 5] == -4611686018427387904:
+            for ni in range(len(ek)):
+                ig9: int = ck.tt.tag[et_n[ni]]
+                if (ig9 == 3 or ig9 == 5 or ig9 == 6 or ig9 == 13) and m2_get(fx.asg_nonopt, 0, ek[ni]) >= 0 and body_assigns_ident(ck, a, sl_at(a, pay, 1), ek[ni]):
+                    m2_put(fx.narrowed, 0, ek[ni], et_n[ni])
+            return
         # v2.2.114 (Zig, Pulse NOX-TYPE-004): `elif` koşulu/gövdesi önceki koşulların yanlış tarafıyla, gövde ayrıca kendi koşulunun doğru tarafıyla; `else` tüm koşulların yanlış tarafıyla
         for j in range(pky(ecs)):
             ec: int = stmt_at(a, ecs, j)
@@ -5749,6 +5832,10 @@ def validate_module_exports(ck: Ck, a: Ast, body: int) -> None:
             ms: int = sym_lit(ck, us + "_" + nstr)
             if m2_get(ck.fmap, 0, ms) >= 0 or class_idx(ck, ms) >= 0 or m2_get(ck.gcls, 0, ms) >= 0 or m2_get(ck.gfn, 0, ms) >= 0:
                 continue
+            # v2.8.1 (Faz E1.4, chronos NXL-015): `__all__` protocol adlarını da dışa aktarır
+            # (yükleyici protocol adlarını modül önekiyle yeniden adlandırmaz; düz ad da denenir)
+            if m2_get(ck.proto_defs, 0, ms) >= 0 or m2_get(ck.proto_defs, 0, sym_lit(ck, nstr)) >= 0:
+                continue
             if export_alias_ok(ck, a, body, ms, nstr):
                 continue
             mp(ck, "__all__ of module '")
@@ -5849,6 +5936,11 @@ def collect_imports(ck: Ck, a: Ast, body: int) -> None:
         pay: int = a.n[kn + 1]
         if a.n[kn] == 15:
             segs: list[int] = seg_syms(ck, a, pay, 0)
+            if len(segs) == 0:
+                # Faz E1.13: yükleyicinin `<proje>` → (boş) öz takma adı
+                if a.n[pay + 2] != -4611686018427387904:
+                    alias_put(ck, sym_of(ck, a, pk(a.n[pay + 2], a.n[pay + 2 + 1])), segs)
+                continue
             m2_put(ck.imod, 0, join_syms(ck, segs, len(segs), 46), 1)
             if a.n[pay + 2] != -4611686018427387904:
                 alias_put(ck, sym_of(ck, a, pk(a.n[pay + 2], a.n[pay + 2 + 1])), segs)
@@ -6022,7 +6114,16 @@ def is_thread_transfer_safe_type(ck: Ck, t: int) -> bool:
 # Zig `isSpawnParamSafeType`: paylaşımsız çalışma zamanında list/class/dict kapanış paketlemesinden geçemez.
 def is_spawn_param_safe_type(ck: Ck, t: int) -> bool:
     g: int = ck.tt.tag[t]
-    if g == 9 or g == 14 or g == 15:
+    # v2.8.1 (Faz E1.6, chronos NXL-014 / ember NX-009): paylaşımlı çalışma zamanında (hosted M:N) işlev değeri
+    # (kapanış, ARC'li) ve işaretçi temsilli optional'lar (`str`/sınıf/protokol/`list`/`dict` `| None`) da paketlenir.
+    if g == 14:
+        return shares_runtime(ck)
+    if g == 15:
+        ig: int = ck.tt.tag[ck.tt.xa[t]]
+        if ig == 3:
+            return True
+        return shares_runtime(ck) and (ig == 5 or ig == 6 or ig == 13)
+    if g == 9:
         return False
     if shares_runtime(ck):
         return True
@@ -7341,6 +7442,12 @@ def instantiate_generic_func(ck: Ck, a: Ast, fx: Fx, gfd: int, fn_sym: int, args
     for ti in range(ntp):
         tpr: int = pk(a.l[pkx(tps) + ti * 2], a.l[pkx(tps) + ti * 2 + 1])
         be: int = m2_get(bnd, 0, sym_of(ck, a, tpr))
+        if be < 0 and m2_get(ck.proto_defs, 0, sym_of(ck, a, tpr)) >= 0:
+            # v2.8.1 (Faz E1.5, pulse TYPE-006 / chronos NXL-005): protokol parametresine bağlı tip parametresi
+            # hiçbir argümandan çıkarılamadıysa (ör. `policy: Policy | None = None` atlandı) heterojen geri düşüş
+            # tabanına (`<Protokol>__Base`) bağlanır — AGENTS §12'deki fat-pointer yolu.
+            m2_put(bnd, 0, sym_of(ck, a, tpr), ensure_protocol_base(ck, a, sym_of(ck, a, tpr)))
+            be = m2_get(bnd, 0, sym_of(ck, a, tpr))
         if be < 0:
             mp(ck, "for '")
             mp_sym(ck, fn_sym)
@@ -7937,6 +8044,7 @@ def ensure_class_sig(ck: Ck, a: Ast, idx: int) -> None:
         bi: int = class_idx(ck, sym_of(ck, a, pk(a.n[cd + 6], a.n[cd + 6 + 1])))
         if bi >= 0:
             ensure_class_sig(ck, a, bi)
+    rename_reserved_defs(a, sl_at(a, cd, 16))
     register_class_sigs(ck, a, idx)
     ck.cls_regd[idx] = 2
 
@@ -8515,7 +8623,8 @@ def qualified_module_var(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
     if m2_get(ck.imod, 0, join_syms(ck, segs, n - 1, 46)) < 0:
         return -1
     ms: int = reexport_target(ck, join_syms(ck, segs, n, 95))
-    if m2_get(ck.globs, 0, ms) < 0:
+    # v2.8.1 (Faz E1.12, Aether 3.1): `mod.f` işlev DEĞERİ (çağrı değil) de somut ada çevrilir
+    if m2_get(ck.globs, 0, ms) < 0 and (m2_get(ck.fmap, 0, ms) < 0 or m2_get(ck.afn, 0, ms) >= 0):
         return -1
     require_public(ck, join_syms(ck, segs, n - 1, 46), segs[n - 1])
     idn: int = mk_ident_node(a, sym_to_str(ck, ms))
@@ -8563,6 +8672,10 @@ def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
             raise mk_fail(ck, "TypeMismatch")
     rc: int = receiver_class_name(ck, a, fx, obj)
     if rc >= 0:
+        nattr: int = fix_reserved_attr(a, at, attr)
+        if nattr != attr:
+            attr = nattr
+            asym = sym_of(ck, a, attr)
         rc_cd: int = ck.cls_node[rc]
         if pky(sl_at(a, rc_cd, 22)) > 0:
             astr: str = sref_str(a, attr)
@@ -8651,6 +8764,18 @@ def require_not_optional_sref(ck: Ck, t: int, a: Ast, what: int) -> None:
         raise mk_fail(ck, "OptionalNotNarrowed")
 
 
+# Faz E1.8: `Ad.Varyant` varsayılanı — `Ad` jenerik olmayan bir enum, `Varyant` yüksüz varyantı mı?
+def enum_variant_default_ok(ck: Ck, a: Ast, at: int) -> bool:
+    obj: int = a.n[at + 0]
+    ci: int = class_idx(ck, sym_of(ck, a, pk(a.n[obj + 1], a.n[obj + 2])))
+    if ci < 0 or ck.cls_node[ci] < 0:
+        return False
+    cd: int = ck.cls_node[ci]
+    if pky(sl_at(a, cd, 22)) == 0:
+        return False
+    ev: int = find_enum_variant(a, cd, pk(a.n[at + 1], a.n[at + 1 + 1]))
+    return ev >= 0 and pky(sl_at(a, ev, 3)) == 0
+
 def validate_param_defaults(ck: Ck, a: Ast, fn_sr: int, ps: int, start_i: int, skip_types: bool) -> None:
     seen_default: bool = False
     for i in range(start_i, pky(ps)):
@@ -8681,6 +8806,10 @@ def validate_param_defaults(ck: Ck, a: Ast, fn_sr: int, ps: int, start_i: int, s
             lit_t = ty_mk(ck.tt, 18, 0, 0)
         elif dt == 4:
             lit_t = 4
+        elif dt == 9 and a.n[a.n[a.n[d + 1] + 0]] == 5 and enum_variant_default_ok(ck, a, a.n[d + 1]):
+            # v2.8.1 (Faz E1.8, pulse TYPE-008): yüksüz enum varyantı (`mode: Mode = Mode.Identity`) sabit bir
+            # değerdir; tipi çağrı yerinde argüman olarak denetlenir (varsayılan düğüm argüman listesine girer).
+            continue
         elif dt == 6:
             up: int = a.n[d + 1]
             uop: int = a.n[up + 0]
@@ -9552,11 +9681,13 @@ def check_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
         oc: int = a.n[obj + 1]
         ocal: int = a.n[oc + 0]
         if a.n[ocal] == 5 and sref_eq(a, pk(a.n[ocal + 1], a.n[ocal + 2]), "super") and pky(sl_at(a, oc, 1)) == 0:
-            return check_super_call(ck, a, fx, c, attr)
+            return check_super_call(ck, a, fx, c, fix_reserved_attr(a, at, attr))
     obj_t: int = check_expr(ck, a, fx, obj)
     require_not_optional_sref(ck, obj_t, a, attr)
     tt: TT = ck.tt
     g: int = tt.tag[obj_t]
+    if g != 3 and g != 5 and g != 7 and g != 8 and g != 9 and g != 10 and g != 11 and g != 13 and g != 18:
+        attr = fix_reserved_attr(a, at, attr)
     if g == 5:
         return check_list_method(ck, a, fx, c, obj, attr, obj_t)
     if g == 13:
@@ -9849,7 +9980,22 @@ def check_assign(ck: Ck, a: Ast, fx: Fx, asg: int) -> None:
         mp(ck, "'")
         raise mk_fail(ck, "TypeMismatch")
 
+    if ck.tt.tag[existing] == 15 and ck.tt.tag[value_t] != 15 and value_t != 4:
+        m2_put(fx.asg_nonopt, 0, sym, 1)
+    elif m2_get(fx.asg_nonopt, 0, sym) >= 0:
+        m2_remove(fx.asg_nonopt, 0, sym)
     invalidate_narrow_prefix(ck, fx, sym_to_str(ck, sym))
+
+# Faz E1.9: deyim listesinin ÜST DÜZEYİNDE `sym = ...` ataması var mı (koşullu iç bloklar sayılmaz).
+def body_assigns_ident(ck: Ck, a: Ast, s: int, sym: int) -> bool:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        if a.n[kn] == 3:
+            tg: int = a.n[a.n[kn + 1] + 0]
+            if a.n[tg] == 5 and sym_of(ck, a, pk(a.n[tg + 1], a.n[tg + 2])) == sym:
+                return True
+    return False
 
 # `alwaysReturns`
 def always_returns(a: Ast, s: int) -> bool:
@@ -9886,6 +10032,48 @@ def always_returns(a: Ast, s: int) -> bool:
         return always_returns(a, sl_at(a, pay, 3))
     if kn == 14:
         return always_returns(a, sl_at(a, pay, 0))
+    # v2.8.1 (Faz E1.1, chronos NXL-011): `while True:` gövdesi bu döngüyü kıran bir `break` içermiyorsa
+    # döngü sonlanmaz — ardından gelen yol erişilemez, fonksiyon "her yolda döner" sayılır.
+    if kn == 5:
+        ce: int = a.n[pay + 0]
+        if a.n[ce] == 2 and a.n[ce + 1] != 0:
+            return not block_breaks(a, sl_at(a, pay, 1))
+    return False
+
+# Bir deyim listesi, KENDİ döngüsünü kıran bir `break` içeriyor mu (iç içe `while`/`for` gövdeleri sayılmaz).
+def block_breaks(a: Ast, s: int) -> bool:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[a.n[st + 0]]
+        pay: int = a.n[a.n[st + 0] + 1]
+        if kn == 18:
+            return True
+        if kn == 4:
+            if block_breaks(a, sl_at(a, pay, 1)):
+                return True
+            ecs: int = sl_at(a, pay, 3)
+            for j in range(pky(ecs)):
+                if block_breaks(a, sl_at(a, stmt_at(a, ecs, j), 1)):
+                    return True
+            if a.n[pay + 5] != -4611686018427387904:
+                if block_breaks(a, sl_at(a, pay, 5)):
+                    return True
+        elif kn == 13:
+            if block_breaks(a, sl_at(a, pay, 0)):
+                return True
+            exs: int = sl_at(a, pay, 2)
+            for k in range(pky(exs)):
+                if block_breaks(a, sl_at(a, stmt_at(a, exs, k), 4)):
+                    return True
+            if a.n[pay + 4] != -4611686018427387904:
+                if block_breaks(a, sl_at(a, pay, 4)):
+                    return True
+        elif kn == 21:
+            if block_breaks(a, sl_at(a, pay, 3)):
+                return True
+        elif kn == 14:
+            if block_breaks(a, sl_at(a, pay, 0)):
+                return True
     return False
 
 def sref_eq_ref(a: Ast, u: int, v: int) -> bool:
@@ -10854,6 +11042,34 @@ def ty_str(ck: Ck, ty: int) -> str:
     while len(ck.mb) > sv:
         _ = ck.mb.pop()
     return out
+
+# v2.8.1 (Faz E2.8, Aether 4.1): yansıma tip dizesindeki mangled modül adlarını (`aether_context_HttpContext`) kaynak biçimine
+# (`aether.context.HttpContext`) çevirir. Her tanımlayıcı belirteci için en uzun eşleşen içe aktarılmış modül öneki seçilir.
+def reflect_src_name(ck: Ck, s: str) -> str:
+    mods: list[str] = []
+    for i in range(len(ck.imod.k1)):
+        if ck.imod.dead[i] == 0:
+            mods.append(sym_to_str(ck, ck.imod.k2[i]))
+    out: str = ""
+    tok: str = ""
+    s2: str = s + " "
+    for ci in range(len(s2)):
+        ch: str = s2[ci]
+        if ch.isalnum() or ch == "_":
+            tok = tok + ch
+            continue
+        if tok != "":
+            best: str = ""
+            for m in mods:
+                mp_: str = m.replace(".", "_") + "_"
+                if len(m) > len(best) and len(tok) > len(mp_) and tok.startswith(mp_):
+                    best = m
+            if best != "":
+                tok = best + "." + tok[len(best) + 1:]
+            out = out + tok
+            tok = ""
+        out = out + ch
+    return out[0:len(out) - 1]
 
 # `from_imports.get(ad) orelse ad` (karıştırılmış ad).
 def fimp_name(ck: Ck, nm: str) -> str:
@@ -15964,6 +16180,41 @@ def gn_norm_block(a: Ast, s: int) -> None:
         elif tag == 7:
             gn_norm_block(a, sl_at(a, pay, 8))
 
+# v2.8.1 (Faz E1.3, chronos NXL-013): derleyicinin her sınıf için ürettiği `<Sınıf>_release`/`_trace`/`_gc_free`
+# işlevleriyle çakışan kullanıcı metot adları iç ada (`<ad>__m`) taşınır; sınıf/protokol alıcılı erişimler
+# (`x.release()`, `x.release` değeri, `super().release()`) aynı ada yeniden yazılır. Kaynak yüzeyi değişmez.
+# Dönüş 0 = ayrılmış değil (sentezlenmiş sref negatiftir).
+def reserved_meth_sref(a: Ast, s: int) -> int:
+    if sref_eq(a, s, "release") or sref_eq(a, s, "trace") or sref_eq(a, s, "gc_free"):
+        return syn(a, sref_str(a, s) + "__m")
+    return 0
+
+def rename_reserved_defs(a: Ast, ms: int) -> None:
+    for i in range(pky(ms)):
+        m: int = stmt_at(a, ms, i)
+        nm: int = reserved_meth_sref(a, pk(a.n[m + 0], a.n[m + 0 + 1]))
+        if nm != 0:
+            a.n[m + 0] = pkx(nm)
+            a.n[m + 0 + 1] = pky(nm)
+
+def reserved_methods_run(a: Ast, body: int) -> None:
+    for j in range(pky(body)):
+        st: int = stmt_at(a, body, j)
+        kn: int = a.n[st + 0]
+        if a.n[kn] == 8:
+            rename_reserved_defs(a, sl_at(a, a.n[kn + 1], 16))
+        elif a.n[kn] == 9:
+            rename_reserved_defs(a, sl_at(a, a.n[kn + 1], 2))
+
+# Alıcı sınıf/protokol ise `obj.<ayrılmış>` öznitelik adını iç ada yeniden yazar; yeni sref'i (ya da değişmemiş olanı) döner.
+def fix_reserved_attr(a: Ast, at: int, attr: int) -> int:
+    nm: int = reserved_meth_sref(a, attr)
+    if nm == 0:
+        return attr
+    a.n[at + 1] = pkx(nm)
+    a.n[at + 1 + 1] = pky(nm)
+    return nm
+
 def guard_normalize_run(a: Ast, body: int) -> None:
     for i in range(pky(body)):
         st: int = stmt_at(a, body, i)
@@ -16220,6 +16471,8 @@ def top_level_guards(ck: Ck, a: Ast, body: int, out_l: list[int]) -> Map2:
         pay2: int = a.n[kn2 + 1]
         if a.n[kn2] == 15 and a.n[pay2 + 2] != -4611686018427387904:
             segs: list[int] = seg_syms(ck, a, pay2, 0)
+            if len(segs) == 0:
+                continue
             j: str = ""
             for si in range(len(segs)):
                 if si > 0:
@@ -17567,6 +17820,9 @@ def bmf_fix_expr(ck: Ck, a: Ast, e: int, val_pos: bool, mnames: Map2, evnames: M
         if val_pos and a.n[obj] == 5:
             asr: int = pk(a.n[at + 1], a.n[at + 1 + 1])
             asym: int = sym_of(ck, a, asr)
+            rsr: int = reserved_meth_sref(a, asr)
+            if rsr != 0:
+                asym = sym_of(ck, a, rsr)
             if m2_get(mnames, 0, asym) >= 0 and m2_get(evnames, 0, asym) < 0:
                 cal: int = mk_ident_node(a, "__nox_bind_method")
                 al: int = ast_expr_list(a, [obj, mk_Expr_string_lit(a, pkx(asr), pky(asr))])
@@ -18094,6 +18350,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         generator_desugar_run(ck, a, body)
         nonlocal_desugar_run(ck, a, body)
         guard_normalize_run(a, body)
+        reserved_methods_run(a, body)
         collect_imports(ck, a, body)
         mixin_flatten_run(ck, a, body)
         class_attr_promote_run(ck, a, body)

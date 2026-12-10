@@ -23,7 +23,8 @@ print(await a + await b)
 85
 ```
 
-A call to an async function without `spawn` is a compile error: starting a task is always explicit.
+Awaiting a call directly, `await f(args)` or `await obj.method(args)`, is shorthand for `await spawn f(args)`: the task is started and
+awaited at once. Any other call to an async function without `spawn` is a compile error: starting a task you do not await is always explicit.
 
 An `async def` **method** may `await` too, and `spawn obj.method(args)` starts it as a task (its body runs on the task's fiber).
 

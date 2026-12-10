@@ -1,4 +1,4 @@
-# nox.signal — işlem sinyallerine abonelik (SIGINT/SIGTERM/SIGHUP/SIGUSR1/SIGUSR2). Ember NL-008.
+# nox.signal — işlem sinyallerine abonelik (SIGINT/SIGTERM/SIGHUP/SIGUSR1/SIGUSR2/SIGWINCH). Ember NL-008.
 #
 # İşleyici yalnızca bir bayrak kurar (async-signal-safe); Nox kodu bayrağı kendi akışında okur. Tipik graceful-shutdown döngüsü:
 #
@@ -39,6 +39,10 @@ def sigusr1() -> int:
 
 def sigusr2() -> int:
     return nox_signal_number_raw(4)
+
+# Terminal boyutu değişti (v2.8.1, Rune). Yalnız POSIX; Windows/wasm/freestanding'de 0 döner (`install(0)` False).
+def sigwinch() -> int:
+    return nox_signal_number_raw(5)
 
 def install(sig: int) -> bool:
     return int(nox_signal_install_raw(sig)) == 1

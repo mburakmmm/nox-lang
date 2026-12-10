@@ -67,3 +67,11 @@ Tam tablo: `project/framework-limitasyon-dogrulama-2026-11-24.md`. Özet:
 - [-] **F6 TASARIM GEREĞİ**: Pulse NOX-TYPE-002 (yalnız modül-düzeyi global; belge notu), NOX-HTTP-005 (`max_connections` erken dönüş; belge netleştirildi), Prism `\x80` kaçışı / `int(float)` / taşma sarma / işlev içi `import` / `list[Task[T]]`.
 - [ ] **F7 Açık (ayrı karar)**: `import m; m.SABIT` niteleyicili modül sabiti okuma ve `facade.helper()` niteleyicili yeniden-dışa-aktarım çağrısı; `nox.sqlite` `bind_text` NUL'da keser; `await ch.send`/`ThreadChannel`/`ThreadHandle.join` iptalle uyandırılmaz.
 
+
+## G. Faz E — çerçeve limitasyonları (2026-12-10, 11 belge)
+
+Tam liste ve durum: `project/faz-e-limitasyon-plani-2026-12.md`.
+
+- [x] **G1 (v2.8.1) dil:** `while True` dönüşü (MissingReturn), optional çağrılabilir daraltması + `(() -> T) | None` tipi, ayrılmış metot adları (`release`/`trace`…), `__all__` içinde protokol, atlanan `Protocol | None` varsayılanı, `spawn` çağrılabilir/optional parametreler, optional dallı üçlü ifade, enum varyantı varsayılanı, `if x is None: x = …` daraltması, `case A | B:`, `await f()`/`await obj.m()` (örtük `spawn`), `mod.f` işlev değeri, projenin kendi modülünün tek kimliği (`import api` + `import <proje>.api`), nitelikli protokol tipi `api.Hook`. Nova 13 (FFI geçici argüman SIGSEGV) yeniden üretilemedi — gerileme golden'ı eklendi.
+- [x] **G2 (v2.8.1) stdlib:** protobuf packed sabit genişlik (yaz/oku), `nox.signal.sigwinch()`, Windows `create_dir_all` `\`, `nox.reflect` kaynak adları (ek API; mevcut mangled biçim korunur).
+- [ ] **G3** 2.8.2 / 2.8.3 / 2.9.0 grupları (planda).

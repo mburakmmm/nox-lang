@@ -1,0 +1,76 @@
+# v2.8.1 (Faz E2.4/E2.7/E2.8): protobuf packed sabit genişlik, create_dir_all, nox.reflect kaynak adları.
+=== E2.4 + E2.7 + E2.8
+file nox.json
+<<<
+{"name":"aeth","version":"0.1.0","entry":"main.nox"}
+>>>
+file aeth/context.nox
+<<<
+class HttpContext:
+    n: int
+    def __init__(self, n: int) -> None:
+        self.n = n
+>>>
+file main.nox
+<<<
+import nox.reflect
+import nox.http
+import nox.protobuf
+import nox.fs
+from aeth.context import HttpContext
+class Svc:
+    ctx: HttpContext
+    def __init__(self, ctx: HttpContext, req: list[nox.http.HttpRequest] | None, k: int) -> None:
+        self.ctx = ctx
+i: int = nox.reflect.class_index("Svc")
+print(nox.reflect.class_init_param_type(i, 0), nox.reflect.class_init_param_source_type(i, 0))
+print(nox.reflect.class_init_param_source_type(i, 1), nox.reflect.class_init_param_source_type(i, 2))
+j: int = nox.reflect.class_index("aeth.context.HttpContext")
+print(j >= 0, nox.reflect.class_source_name(j), nox.reflect.class_name(j))
+w: nox.protobuf.Writer = nox.protobuf.Writer()
+w.packed_fixed64(1, [1, -2])
+w.packed_fixed32(2, [7, 4294967295])
+w.packed_doubles(3, [1.5, -0.25])
+w.packed_floats(4, [2.5])
+print(w.to_bytes()[0:4], w.size())
+r: nox.protobuf.Reader = nox.protobuf.Reader(w.to_bytes(), 0, w.size())
+r.next_field()
+print(r.field, r.read_packed_fixed64())
+r.next_field()
+print(r.field, r.read_packed_fixed32())
+r.next_field()
+print(r.field, r.read_packed_doubles())
+r.next_field()
+print(r.field, r.read_packed_floats())
+nox.fs.create_dir_all("out_q/a/b")
+print(nox.fs.is_dir("out_q/a/b"))
+nox.fs.remove_dir_all("out_q")
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+aeth_context_HttpContext aeth.context.HttpContext
+list[nox.http.HttpRequest] | None int
+True aeth.context.HttpContext aeth_context_HttpContext
+[10, 16, 1, 0] 52
+1 [1, -2]
+2 [7, 4294967295]
+3 [1.5, -0.25]
+4 [2.5]
+True
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+aeth_context_HttpContext aeth.context.HttpContext
+list[nox.http.HttpRequest] | None int
+True aeth.context.HttpContext aeth_context_HttpContext
+[10, 16, 1, 0] 52
+1 [1, -2]
+2 [7, 4294967295]
+3 [1.5, -0.25]
+4 [2.5]
+True
+>>>

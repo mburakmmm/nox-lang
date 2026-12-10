@@ -208,7 +208,7 @@ fn validSig(sig: i64) ?usize {
     return @intCast(sig);
 }
 
-/// `which`: 0 = SIGINT, 1 = SIGTERM, 2 = SIGHUP, 3 = SIGUSR1, 4 = SIGUSR2 → platformun sinyal numarası; desteklenmiyorsa 0.
+/// `which`: 0 = SIGINT, 1 = SIGTERM, 2 = SIGHUP, 3 = SIGUSR1, 4 = SIGUSR2, 5 = SIGWINCH (v2.8.1) → platformun sinyal numarası; desteklenmiyorsa 0.
 pub export fn nox_signal_number_raw(which: i64) i64 {
     if (comptime wasm_sig) return switch (which) {
         0 => 2,
@@ -229,6 +229,7 @@ pub export fn nox_signal_number_raw(which: i64) i64 {
         2 => @intFromEnum(std.posix.SIG.HUP),
         3 => @intFromEnum(std.posix.SIG.USR1),
         4 => @intFromEnum(std.posix.SIG.USR2),
+        5 => @intFromEnum(std.posix.SIG.WINCH),
         else => 0,
     };
 }
@@ -326,4 +327,14 @@ test "nox_signal: install + raise bayrağı kurar, take temizler" {
     try std.testing.expectEqual(@as(i32, 1), nox_signal_take_raw(usr1));
     try std.testing.expectEqual(@as(i32, 0), nox_signal_pending_raw(usr1));
     try std.testing.expectEqual(@as(i32, 0), nox_signal_install_raw(0));
+}
+
+test "nox_signal: SIGWINCH numarası (POSIX) kurulur ve bayrağı tüketilir" {
+    if (comptime !supported or is_win or wasm_sig) return error.SkipZigTest;
+    const winch = nox_signal_number_raw(5);
+    try std.testing.expectEqual(@as(i64, @intFromEnum(std.posix.SIG.WINCH)), winch);
+    try std.testing.expectEqual(@as(i32, 1), nox_signal_install_raw(winch));
+    try std.testing.expectEqual(@as(i32, 1), nox_signal_raise_raw(winch));
+    try std.testing.expectEqual(@as(i32, 1), nox_signal_take_raw(winch));
+    try std.testing.expectEqual(@as(i64, 0), nox_signal_number_raw(6));
 }

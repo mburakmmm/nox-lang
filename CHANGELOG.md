@@ -11,6 +11,35 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.8.1] - 2026-12-10
+
+Faz E (3.0 yol haritası), 1. grup — çerçeve limitasyonları: dil + küçük stdlib eklemeleri. Plan: `project/faz-e-limitasyon-plani-2026-12.md`.
+
+### Eklendi
+- `case A.X | A.Y:` veya-desenleri (enum `match`; alternatifler ad bağlayamaz, kapsam denetimine hepsi sayılır).
+- `await f(...)` / `await obj.metot(...)` / `await mod.f(...)`: async hedefe doğrudan `await`, `await spawn ...` kısaltmasıdır.
+- Parametre varsayılanı olarak alansız enum varyantı (`mode: Mode = Mode.Gzip`).
+- Parantezli tip: `(() -> bool) | None`; biçimlendirici parantezi korur.
+- `nox.protobuf`: `Writer.packed_fixed64/packed_fixed32/packed_doubles/packed_floats`, `Reader.read_packed_fixed64/fixed32/doubles/floats`.
+- `nox.signal.sigwinch()` (POSIX; Windows/wasm'da 0).
+- `nox.reflect.class_source_name(i)`, `class_init_param_source_type(i, k)`: sınıf/tip adları kaynak biçiminde (`app.context.HttpContext`); `class_index` iki biçimi de kabul eder. Mevcut `class_name`/`class_init_param_type` değişmedi.
+
+### Düzeltildi
+- `while True:` gövdesi her yolda döndüren (ve `break` içermeyen) işlev artık `MissingReturn` vermez.
+- `if cb is not None: cb()` (`cb: (() -> T) | None`, takma ad dahil) daraltılmış çağrılabilir olarak çağrılır.
+- `release`, `trace` gibi çalışma zamanı adlarıyla çakışan metot adları (sınıf ve protokolde; `super()`, bağlı metot ve protokol dağıtımı dahil).
+- `__all__` protokol adlarını kabul eder; liste dışı protokolü içe aktarmak reddedilir.
+- `p: Proto | None = None` varsayılanlı parametre atlanınca "type parameter could not be inferred" hatası (aynı ve farklı modülde).
+- `spawn`: çağrılabilir ve işaretçi temsilli optional (`Proto | None`, `list/dict/sınıf | None`) parametreler (paylaşılan çalışma zamanında) ve `None` değişmezi argümanı.
+- Üçlü ifadede optional dallar (`B(1) if c else None`, `a if c else b` → `T | None`).
+- `if x is None: x = <T değeri>` (elif/else yok) sonrası `x` daraltılır (str/list/dict/sınıf).
+- `mod.f` modül işlevi değer olarak (`apply(api.build, 4)`).
+- Projenin kendi modülü hem `import api` hem `import <proje>.api` ile içe aktarılınca iki kez yükleniyordu (`DuplicateDefinition`); tek kanonik kimlik. Nitelikli protokol tipi `api.Hook` çözülür.
+- Windows: `nox.fs.create_dir_all` `\` ayırıcısını da tanır.
+
+### Test
+- Golden: `conformance_{while_true_returns,optional_callable,reserved_method_names,omitted_protocol_default,spawn_callable_optional,ternary_optional,enum_variant_default,assign_narrows_optional,match_or_pattern,await_async_call,ffi_temp_heap_arg}`, typecheck `err_{while_true_with_break_missing_return,enum_default_wrong_enum,conditional_assign_no_narrow,match_or_pattern_nonexhaustive}`; CLI `faz_e_modules.clitest`, `faz_e_stdlib.clitest`; Zig birim testi (SIGWINCH). IR anlık görüntüleri: `nox.fs` artık `nox.path`i içe aktarır, `nox.reflect` tabloları ve `sigwinch` eklendi.
+
 ## [2.8.0] - 2026-12-10
 
 Faz D (3.0 yol haritası) — CLI modernizasyonu + publish.

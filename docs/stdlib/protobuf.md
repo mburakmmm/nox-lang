@@ -42,6 +42,8 @@ while r.next_field():
 | `bytes_field(field, data)` | `bytes` (`list[int]`) | 2 |
 | `message(field, inner)` | nested message (`inner` is another `Writer`) | 2 |
 | `packed_varints(field, values)` | packed `repeated` varint field | 2 |
+| `packed_fixed64(field, values)` / `packed_fixed32(field, values)` | packed `repeated` `fixed64`/`sfixed64` / `fixed32`/`sfixed32` | 2 |
+| `packed_doubles(field, values)` / `packed_floats(field, values)` | packed `repeated` `double` / `float` | 2 |
 
 `to_bytes()` returns the encoding as `list[int]`, `to_str()` as a byte-exact `str`, `size()` the length. Negative `int32`/`int64` values are written as 10-byte varints, as the specification requires.
 
@@ -49,7 +51,7 @@ while r.next_field():
 
 `nox.protobuf.reader(data)` (or `reader_from_str(s)`) reads a message. `next_field()` reads the next tag and returns `False` at the end; `field` and `wire_type` describe it. Then call the matching reader for the field, or `skip()`:
 
-`read_varint`, `read_bool`, `read_sint`, `read_fixed64`, `read_fixed32` (zero-extended), `read_sfixed32` (sign-extended), `read_double`, `read_float32`, `read_string`, `read_bytes`, `read_message` (a `Reader` over the nested bytes), `read_packed_varints`.
+`read_varint`, `read_bool`, `read_sint`, `read_fixed64`, `read_fixed32` (zero-extended), `read_sfixed32` (sign-extended), `read_double`, `read_float32`, `read_string`, `read_bytes`, `read_message` (a `Reader` over the nested bytes), `read_packed_varints`, `read_packed_fixed64`, `read_packed_fixed32`, `read_packed_doubles`, `read_packed_floats` (a length that is not a multiple of the element width raises `ProtobufError`).
 
 ## Notes
 

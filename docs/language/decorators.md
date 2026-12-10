@@ -54,7 +54,7 @@ the accessors below take the record index `i`:
 | `decorator_arg(i, j)`, `decorator_arg_int(i, j)`, `decorator_arg_bool(i, j)` | the argument value |
 | `decorator_arg_list_len(i, j)`, `decorator_arg_list_item(i, j, k)` | a list argument |
 | `decorator_param_count(i)`, `decorator_param_name(i, k)`, `decorator_param_type(i, k)`, `decorator_return_type(i)` | the decorated declaration's signature (informational) |
-| `class_count()`, `class_name(i)`, `class_init_param_count(i)`, `class_init_param_name(i, k)`, `class_init_param_type(i, k)`, `class_index(name)` | every class's `__init__` signature — enough for a framework to write its own dependency-injection wiring |
+| `class_count()`, `class_name(i)`, `class_init_param_count(i)`, `class_init_param_name(i, k)`, `class_init_param_type(i, k)`, `class_source_name(i)`, `class_init_param_source_type(i, k)`, `class_index(name)` | every class's `__init__` signature — enough for a framework to write its own dependency-injection wiring |
 | `decorator_is_handler(i)`, `decorator_handler(i)` | for `kind == 0` records with a `(Context) -> HttpResponse` signature, the function as a callable value |
 | `router_from_decorators()` | builds a `nox.router.Router` from `@get`/`@post`/`@put`/`@delete` handlers (a small example consumer) |
 

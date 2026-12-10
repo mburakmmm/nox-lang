@@ -21,7 +21,7 @@ while not nox.signal.take(nox.signal.sigterm()):
 
 | Function | Description |
 |---|---|
-| `sigint()`, `sigterm()`, `sighup()`, `sigusr1()`, `sigusr2()` | the platform's signal number (`0` where signals do not exist) |
+| `sigint()`, `sigterm()`, `sighup()`, `sigusr1()`, `sigusr2()`, `sigwinch()` | the platform's signal number (`0` where signals do not exist; `sigwinch()` — terminal resized — is POSIX only) |
 | `install(sig)` | routes the signal to the flag-setting handler; `True` on success |
 | `pending(sig)` | is the flag set? (does not clear it) |
 | `take(sig)` | reads **and clears** the flag: `True` once per delivered signal |

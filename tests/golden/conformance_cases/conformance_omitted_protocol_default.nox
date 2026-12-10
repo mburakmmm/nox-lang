@@ -1,0 +1,14 @@
+protocol Policy:
+    def allow(self) -> bool:
+        pass
+class P:
+    def allow(self) -> bool:
+        return True
+def make(n: int, policy: Policy | None = None) -> int:
+    if policy is None:
+        return n
+    if policy.allow():
+        return n + 1
+    return n
+print(make(3))
+print(make(3, P()))

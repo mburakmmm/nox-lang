@@ -962,6 +962,20 @@ def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, 
                         L.loaded[key2] = True
                         L.out.append(synth_import(L, s, stmt, [own, segs[0]], alias2))
                 segs = ns2
+        # v2.8.1 (Faz E1.13): projenin KENDİ modülü hem `import api` hem `import <proje>.api` ile içe aktarılınca aynı dosya iki
+        # kimlikle (iki kez) yükleniyordu. Kanonik kimlik göreli addır (`api`; hata iletileri ve iç adlar değişmez): `<proje>.api`
+        # öneki atılır, çıplak `import <proje>.api` için `<proje>` boş bir modül takma adına bağlanır (`<proje>.api.f` → `api.f`).
+        if L.has_roots and pkg_rel_path == "" and not has_forced and L.project_name != "" and L.project_root != "" and cur_own_root == L.project_root and len(segs) > 1 and segs[0] == L.project_name:
+            rest: list[str] = segs[1:len(segs)]
+            prel: str = "/".join(segs)
+            if not exists(L.project_root + "/" + prel + ".nox") and package_relative_path(L.project_root, rest) != "":
+                set_segments(s, node, segoff, rest)
+                if is_import and not has_opt(s, node, {{O:ImportStmt.alias}}):
+                    key3: str = "\x01self-alias\x00" + L.project_name
+                    if not (key3 in L.loaded):
+                        L.loaded[key3] = True
+                        L.out.append(synth_import(L, s, stmt, [], L.project_name))
+                segs = rest
         joined: str = ".".join(segs)
         if joined in L.loaded:
             emit_var_aliases(L, s, stmt, joined)

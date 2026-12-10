@@ -1,0 +1,22 @@
+protocol Res:
+    def release(self) -> int:
+        pass
+class Base:
+    def release(self) -> int:
+        return 1
+    def trace(self) -> str:
+        return "t"
+class Slot(Base):
+    def release(self) -> int:
+        return super().release() + 10
+def use(r: Res) -> int:
+    return r.release()
+s: Slot = Slot()
+print(s.release())
+f: () -> int = s.release
+print(f())
+print(use(s))
+print(s.trace())
+items: list[Slot] = [Slot(), Slot()]
+for it in items:
+    print(it.release())

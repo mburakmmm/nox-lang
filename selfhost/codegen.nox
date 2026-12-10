@@ -13,7 +13,7 @@ from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list
-from typecheck import Ck, Map2, ck_current, ty_str, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
+from typecheck import Ck, Map2, ck_current, ty_str, reflect_src_name, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, nox_u8list_to_str, float_from_bits
 from nox.strings import nox_str_byte_at, nox_str_byte_len
@@ -4024,7 +4024,7 @@ REFLECT_FIXED_NAMES: list[str] = ["__nox_reflect_decorator_count", "__nox_reflec
 REFLECT_FIXED_ARGC: list[int] = [0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 1, 1]
 REFLECT_FIXED_HEAP: list[int] = [0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 7]
 REFLECT_FIXED_BOOL: list[bool] = [False, False, False, False, False, False, False, True, False, False, True, False]
-REFLECT_META_STR: list[bool] = [False, True, False, True, True, True, False, True, False, True, True]
+REFLECT_META_STR: list[bool] = [False, True, False, True, True, True, False, True, False, True, True, True, True]
 
 def gen_reflect_builtin(cg: Cg, c: int, name: str) -> Val:
     a: Ast = cg.a
@@ -7137,6 +7137,11 @@ def gen_expr_target_list(cg: Cg, e: int, t: TI, ga: str) -> Val:
         return av
     if a.n[e] == 16 and (t.heap == HK_LIST or t.heap == HK_DICT):
         return gen_ternary(cg, a.n[e + 1], t, True)
+    if a.n[e] == 16 and t.heap != HK_NONE:
+        # Faz E1.7: optional hedefe `a if c else None` — `None` dalı hedef tipin boş değeri olur
+        tp_: int = a.n[e + 1]
+        if a.n[a.n[tp_ + 1]] == 4 or a.n[a.n[tp_ + 2]] == 4:
+            return gen_ternary(cg, tp_, t, True)
     if a.n[e] == 11 and pky(pk(a.n[e + 1], a.n[e + 2])) == 0 and t.heap == HK_LIST:
         return gen_empty_list_lit(cg, t, ga)
     if a.n[e] == 12 and t.heap == HK_DICT:
@@ -17094,6 +17099,10 @@ def gen_spawn_call(cg: Cg, name: str, args: int) -> Val:
     vals: list[Val] = []
     for i in range(pky(args)):
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
+        if a.n[stmt_at(a, args, i)] == 4:
+            # Faz E1.6: optional parametreye düz `None` — boş işaretçi (sahiplik yok)
+            vals.append(Val("0", pt.qt, HK_NONE))
+            continue
         vals.append(convert(cg, gen_expr(cg, stmt_at(a, args, i)), pt.qt))
     clo: str = new_temp(cg)
     call(cg, clo, QT_L, "$nox_alloc", [QT_L, QT_L], ["%rt", str(8 + 8 * len(vals))])
@@ -17102,7 +17111,7 @@ def gen_spawn_call(cg: Cg, name: str, args: int) -> Val:
         av: Val = vals[i]
         if av.heap == HK_STR:
             emit_inline_retain(cg, av.text, HK_STR)
-        elif mn(cg) and (av.heap == HK_LIST or av.heap == HK_CLASS or av.heap == HK_DICT):
+        elif mn(cg) and (av.heap == HK_LIST or av.heap == HK_CLASS or av.heap == HK_DICT or av.heap == HK_CLOSURE):
             emit_inline_retain(cg, av.text, av.heap)
         elif is_spawn_rc(cg, av.heap):
             retain_non_arc(cg, av.text, av.heap)
@@ -17111,7 +17120,7 @@ def gen_spawn_call(cg: Cg, name: str, args: int) -> Val:
         op2imm(cg, ad, QT_L, "add", clo, 8 + 8 * i)
         store(cg, av.qt, av.text, ad)
     for i in range(len(vals)):
-        if vals[i].heap == HK_STR or (mn(cg) and (vals[i].heap == HK_LIST or vals[i].heap == HK_CLASS or vals[i].heap == HK_DICT)):
+        if vals[i].heap == HK_STR or (mn(cg) and (vals[i].heap == HK_LIST or vals[i].heap == HK_CLASS or vals[i].heap == HK_DICT or vals[i].heap == HK_CLOSURE)):
             release_if_temporary(cg, stmt_at(a, args, i), vals[i])
     for i in range(len(vals)):
         release_non_arc_if_temporary(cg, stmt_at(a, args, i), vals[i])
@@ -19974,7 +19983,7 @@ def gen_spawn_wrappers(cg: Cg) -> None:
             if mn(cg):
                 for i in range(len(pts)):
                     h: int = pts[i].heap
-                    if h == HK_LIST or h == HK_CLASS or h == HK_DICT:
+                    if h == HK_LIST or h == HK_CLASS or h == HK_DICT or h == HK_CLOSURE:
                         release_value_if_set(cg, ats[i], pts[i])
             for i in range(len(pts)):
                 if is_spawn_rc(cg, pts[i].heap):
@@ -22735,7 +22744,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
 # ---- Tur G: `decorators.genDecoratorMetadata` (+ `genReflectMetadata`) — dekoratörsüz, yansıma meta yerleşiklerini anmayan modülde
 # sabit şablon: boş tablolar (`$__nox_decorators`/`_args`/`_arg_kinds`/`_list_items`, tek `0` kelimesi) + 12 erişimci. Dekoratörlü ya da
 # `uses_reflect_meta` modül kapsam dışı (erişimciler eksik kalır). ----
-REFLECT_META_NAMES: list[str] = ["__nox_reflect_decorator_param_count", "__nox_reflect_decorator_return_type", "__nox_reflect_decorator_kind", "__nox_reflect_decorator_owner", "__nox_reflect_decorator_param_name", "__nox_reflect_decorator_param_type", "__nox_reflect_class_count", "__nox_reflect_class_name", "__nox_reflect_class_init_param_count", "__nox_reflect_class_init_param_name", "__nox_reflect_class_init_param_type"]
+REFLECT_META_NAMES: list[str] = ["__nox_reflect_decorator_param_count", "__nox_reflect_decorator_return_type", "__nox_reflect_decorator_kind", "__nox_reflect_decorator_owner", "__nox_reflect_decorator_param_name", "__nox_reflect_decorator_param_type", "__nox_reflect_class_count", "__nox_reflect_class_name", "__nox_reflect_class_init_param_count", "__nox_reflect_class_init_param_name", "__nox_reflect_class_init_param_type", "__nox_reflect_class_source_name", "__nox_reflect_class_init_param_source_type"]
 DEC_RECORD_SIZE: int = 40
 
 
@@ -23363,6 +23372,17 @@ def gen_reflect_meta(cg: Cg) -> None:
         cw.append(str(cst))
     emit_data_words(cg, "__nox_class_table", cw)
     emit_data_words(cg, "__nox_class_params", cp)
+    # v2.8.1 (Faz E2.8): kaynak adlı paralel tablolar (aynı düzen; yalnız tip/sınıf dizesi demangle edilmiş)
+    src_ty: list[str] = []
+    for ti in range(len(ck.ctor_pty)):
+        src_ty.append(reflect_src_name(ck, ck.ctor_pty[ti]))
+    cps: list[str] = []
+    csn: list[str] = []
+    for i in range(len(ck.ctor_cls)):
+        emit_meta_pairs(cg, ck.ctor_pnm, src_ty, ck.ctor_ps[i], ck.ctor_pn[i], cps)
+        csn.append(intern_pinned_const(cg, reflect_src_name(ck, ck.ctor_cls[i])))
+    emit_data_words(cg, "__nox_class_params_src", cps)
+    emit_data_words(cg, "__nox_class_src", csn)
     gen_meta_word_getter(cg, "__nox_reflect_decorator_param_count", "$__nox_dec_sigs", 40, 0)
     gen_meta_word_getter(cg, "__nox_reflect_decorator_return_type", "$__nox_dec_sigs", 40, 16)
     gen_meta_word_getter(cg, "__nox_reflect_decorator_kind", "$__nox_dec_sigs", 40, 24)
@@ -23378,6 +23398,8 @@ def gen_reflect_meta(cg: Cg) -> None:
     gen_meta_word_getter(cg, "__nox_reflect_class_init_param_count", "$__nox_class_table", 24, 8)
     gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_name", "$__nox_class_table", "$__nox_class_params", 0)
     gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_type", "$__nox_class_table", "$__nox_class_params", 8)
+    gen_meta_word_getter(cg, "__nox_reflect_class_source_name", "$__nox_class_src", 8, 0)
+    gen_meta_pair_getter(cg, "__nox_reflect_class_init_param_source_type", "$__nox_class_table", "$__nox_class_params_src", 8)
 
 def gen_reflect_templates(cg: Cg, body: int) -> None:
     s: Snap = snap(cg)

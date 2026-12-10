@@ -607,6 +607,9 @@ def parse_base_type_expr(p: P) -> int:
             while mtc(p, 47):
                 params.append(parse_type_expr(p))
         expect(p, 50)
+        # v2.8.1 (Faz E1.2): parantezli tip `(T)` — ör. `(() -> bool) | None` (işlev tipinin optional'ı).
+        if len(params) == 1 and not chk(p, 55):
+            return params[0]
         expect(p, 55)
         ret: int = parse_type_expr(p)
         pst: int = sl(a, params)
@@ -2496,7 +2499,7 @@ def new_pattern_arg(a: Ast, keyword: int, bind: int, sub: int, literal: int) -> 
     return mk_MatchPatternArg(a, opt_sl_x(keyword), opt_sl_y(keyword), opt_sl_x(bind), opt_sl_y(bind), sub, literal)
 
 def new_case(a: Ast, path: int, args: int, has_parens: int, wildcard: int, scalars: int, capture: int, guard: int, prefix: int, line: int) -> int:
-    return mk_MatchCase(a, pkx(path), pky(path), pkx(args), pky(args), has_parens, wildcard, pkx(scalars), pky(scalars), opt_sl_x(capture), opt_sl_y(capture), guard, prefix, line)
+    return mk_MatchCase(a, pkx(path), pky(path), pkx(args), pky(args), has_parens, wildcard, pkx(scalars), pky(scalars), opt_sl_x(capture), opt_sl_y(capture), guard, prefix, line, 0, 0)
 
 def parse_match_pattern_arg(p: P) -> int:
     a: Ast = p.a
@@ -2554,6 +2557,19 @@ def parse_enum_pattern(p: P) -> int:
         raise ErrUnexpected("")
     return new_case(a, sl2_of(a, path), sl_of(a, args), has_parens, 0, sl_empty(a), -1, -1, 0, line)
 
+# Faz E1.10: enum deseni (iç içe dahil) bir ad bağlıyor mu?
+def enum_pattern_binds(a: Ast, pat: int) -> bool:
+    ast_: int = a.n[pat + 2]
+    for j in range(a.n[pat + 2 + 1]):
+        arg: int = a.l[ast_ + j]
+        sub: int = a.n[arg + 4]
+        if sub >= 0:
+            if enum_pattern_binds(a, sub):
+                return True
+        elif a.n[arg + 5] < 0 and a.n[arg + 2] != -4611686018427387904:
+            return True
+    return False
+
 def parse_match_pattern(p: P) -> int:
     a: Ast = p.a
     line: int = p.tk[p.pos * 5 + 1]
@@ -2571,6 +2587,21 @@ def parse_match_pattern(p: P) -> int:
         pat = new_case(a, sl_empty(a), sl_empty(a), 0, 0, sl_of(a, lits), -1, -1, 0, line)
     else:
         pat = parse_enum_pattern(p)
+        # v2.8.1 (Faz E1.10, chronos/pulse): `case A.X | A.Y:` — bağlamasız varyant alternatifleri
+        if chk(p, 56):
+            alts: list[int] = []
+            while mtc(p, 56):
+                alts.append(parse_enum_pattern(p))
+            all_p: list[int] = [pat]
+            for al in alts:
+                all_p.append(al)
+            for ap in all_p:
+                if enum_pattern_binds(a, ap):
+                    set_diag(p, -1, kd(p), p.pos - 1, "an or-pattern (`A | B`) cannot bind names; use separate cases")
+                    raise ErrUnexpected("")
+            sa: int = sl_of(a, alts)
+            a.n[pat + 13] = pkx(sa)
+            a.n[pat + 13 + 1] = pky(sa)
     if mtc(p, 7):
         gx: int = parse_expr(p)
         a.n[pat + 10] = gx
@@ -2842,6 +2873,19 @@ def parse_match(p: P, start_tok: int) -> int:
         p.lp_bn = []
         p.lp_bv = []
         lower_pattern(p, subj_ref, c2)
+        alt_n: int = a.n[c2 + 13 + 1]
+        if alt_n > 0:
+            # Faz E1.10: her alternatifin koşul bağlacı `or` ile birleşir; denetim çağrıları önek olarak kalır
+            ors: int = and_all(a, p.lp_conds)
+            for ai in range(alt_n):
+                alt: int = a.l[a.n[c2 + 13] + ai]
+                if guard < 0:
+                    p.cov.append(59)
+                    encode_coverage_pattern(p, alt)
+                p.lp_conds = []
+                lower_pattern(p, subj_ref, alt)
+                ors = ex_bin(a, 14, ors, and_all(a, p.lp_conds))
+            p.lp_conds = [ors]
         if guard >= 0:
             p.lp_conds.append(substitute_binds(p, guard, p.lp_bn, p.lp_bv))
         conds.append(and_all(a, p.lp_conds))

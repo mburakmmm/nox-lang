@@ -1,0 +1,210 @@
+# v2.8.1 (Faz E1.4/E1.5/E1.11/E1.12/E1.13): modüller arası protokol dışa aktarımı, atlanan protokol varsayılanı, modül async işlevine await,
+# modül işlevi değer olarak, projenin kendi modülünün tek kimliği.
+=== E1.4 + E1.5: __all__ içinde protokol, atlanan protokol varsayılanı
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+file api.nox
+<<<
+__all__: list[str] = ["Hook", "LIMIT", "make", "Policy", "build", "fetch"]
+LIMIT: int = 5
+protocol Hook:
+    def check(self) -> bool:
+        pass
+protocol Policy:
+    def allow(self) -> bool:
+        pass
+def make(n: int, policy: Policy | None = None) -> int:
+    if policy is None:
+        return n
+    return n + 1
+def build(x: int) -> int:
+    return x * 2
+async def fetch(x: int) -> int:
+    return x + 100
+protocol Secret:
+    def s(self) -> int:
+        pass
+>>>
+file main.nox
+<<<
+from probe.api import Hook, LIMIT, make, Policy
+class H:
+    def check(self) -> bool:
+        return True
+class P:
+    def allow(self) -> bool:
+        return True
+def run(h: Hook) -> bool:
+    return h.check()
+print(run(H()), LIMIT)
+print(make(3), make(3, P()))
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+True 5
+3 4
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+True 5
+3 4
+>>>
+
+=== E1.4: __all__ dışındaki protokol reddedilir
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+file api.nox
+<<<
+__all__: list[str] = ["Hook", "LIMIT", "make", "Policy", "build", "fetch"]
+LIMIT: int = 5
+protocol Hook:
+    def check(self) -> bool:
+        pass
+protocol Policy:
+    def allow(self) -> bool:
+        pass
+def make(n: int, policy: Policy | None = None) -> int:
+    if policy is None:
+        return n
+    return n + 1
+def build(x: int) -> int:
+    return x * 2
+async def fetch(x: int) -> int:
+    return x + 100
+protocol Secret:
+    def s(self) -> int:
+        pass
+>>>
+file main.nox
+<<<
+from probe.api import Secret
+>>>
+run noxc check main.nox
+exit 1
+stderr-has 'Secret' is not part of the public API of module 'api'
+
+=== E1.11 + E1.12: modül async işlevine await, modül işlevi değer olarak
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+file api.nox
+<<<
+__all__: list[str] = ["Hook", "LIMIT", "make", "Policy", "build", "fetch"]
+LIMIT: int = 5
+protocol Hook:
+    def check(self) -> bool:
+        pass
+protocol Policy:
+    def allow(self) -> bool:
+        pass
+def make(n: int, policy: Policy | None = None) -> int:
+    if policy is None:
+        return n
+    return n + 1
+def build(x: int) -> int:
+    return x * 2
+async def fetch(x: int) -> int:
+    return x + 100
+protocol Secret:
+    def s(self) -> int:
+        pass
+>>>
+file main.nox
+<<<
+import api
+def apply(f: (int) -> int, v: int) -> int:
+    return f(v)
+print(apply(api.build, 4))
+print(await api.fetch(1))
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+8
+101
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+8
+101
+>>>
+
+=== E1.13: aynı modül göreli ve proje adıyla (tek kimlik)
+file nox.json
+<<<
+{"name":"probe","version":"0.1.0","entry":"main.nox"}
+>>>
+file api.nox
+<<<
+__all__: list[str] = ["Hook", "LIMIT", "make", "Policy", "build", "fetch"]
+LIMIT: int = 5
+protocol Hook:
+    def check(self) -> bool:
+        pass
+protocol Policy:
+    def allow(self) -> bool:
+        pass
+def make(n: int, policy: Policy | None = None) -> int:
+    if policy is None:
+        return n
+    return n + 1
+def build(x: int) -> int:
+    return x * 2
+async def fetch(x: int) -> int:
+    return x + 100
+protocol Secret:
+    def s(self) -> int:
+        pass
+>>>
+file sub/tool.nox
+<<<
+def twice(x: int) -> int:
+    return x * 2
+>>>
+file main.nox
+<<<
+from api import Hook
+from probe.api import build
+import api
+import probe.api
+import sub.tool
+class H:
+    def check(self) -> bool:
+        return True
+def run(h: api.Hook) -> bool:
+    return h.check()
+def run2(h: Hook) -> bool:
+    return h.check()
+print(run(H()), run2(H()))
+print(build(3), api.build(5), probe.api.build(1))
+print(sub.tool.twice(4))
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+True True
+6 10 2
+8
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+True True
+6 10 2
+8
+>>>
+

@@ -514,6 +514,10 @@ def print_match(pr: Pr, f: int, mo: int, line_no: int, depth: int) -> None:
         indent_to(pr, depth + 1)
         w(pr, "case ")
         print_match_pattern(pr, c)
+        alts: int = sl_at(a, c, {{O:MatchCase.alts}})
+        for ai in range(sl_len(alts)):
+            w(pr, " | ")
+            print_match_pattern(pr, sl_get(a, alts, ai))
         g: int = a.n[c + {{O:MatchCase.guard}}]
         if g >= 0:
             w(pr, " if ")
@@ -1315,7 +1319,13 @@ def print_type(pr: Pr, t: int) -> None:
         print_type(pr, a.n[ft + {{O:FuncTypeExpr.return_type}}])
         return
     if tag == {{T:TypeExpr.optional}}:
-        print_type(pr, a.n[t + 1])
+        # işlev tipinin optional'ı parantezlenir: `(() -> T) | None` (parantezsiz biçim `() -> (T | None)` okunur)
+        if a.n[a.n[t + 1]] == {{T:TypeExpr.func_type}}:
+            w(pr, "(")
+            print_type(pr, a.n[t + 1])
+            w(pr, ")")
+        else:
+            print_type(pr, a.n[t + 1])
         w(pr, " | None")
         return
     # qualified

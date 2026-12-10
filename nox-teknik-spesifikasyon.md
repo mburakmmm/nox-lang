@@ -30907,6 +30907,20 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.654 v2.8.1 — Faz E 1. grup: çerçeve limitasyonları (dil + stdlib) (2026-12-10)
+
+- **Veya-deseni:** `case P1 | P2 | ...:` enum `match`inde; ayrıştırıcı `MatchCase.alts` diliminde tutar, koşul alternatiflerin koşul bağlaçlarının `or`udur, her alternatifin `__nox_match_check` ön deyimi korunur, kapsam kodlamasına her alternatif ayrı girer. Ad bağlayan alternatif sözdizimi hatasıdır (ilk sürümde bağlama birleşimi yok).
+- **Doğrudan `await`:** işlenenin çağrı hedefi `async def` (yerel/içe aktarılan/jenerik işlev, `mod.f`, sınıf metodu) ise denetleyici işleneni yerinde `spawn_expr` ile sarar; `await` olmayan doğrudan çağrı yine hatadır.
+- **Varsayılan:** alansız, jenerik olmayan enum varyantı (`E.V`) sabit varsayılandır; tip çağrı yerinde argüman olarak denetlenir.
+- **Üçlü ifade:** beklenen tip optional ise dallar ona atanabilir olmalı, sonuç beklenen tiptir; iki dal aynı optional ise o tip. Kod üretiminde `None` dalı hedef tipin boş değeridir.
+- **Atama daraltması:** `if x is None: x = v` (elif/else yok; üst düzey atama; `v` optional değil) sonrası `x`, iç tipi işaretçi temsilli (str/list/dict/sınıf) ise bloğun geri kalanında daraltılır.
+- **`while True`:** koşulu `True` değişmezi olan ve (iç döngüler hariç) `break` içermeyen döngü sonlanmaz sayılır (`always_returns`).
+- **Ayrılmış metot adları:** çalışma zamanı/kod üreteci adlarıyla çakışan metot adları (`release`, `trace`, …) denetleyicide `ad__m` olarak yeniden adlandırılır (tanım, çağrı, `super()`, bağlı metot, protokol); kullanıcıya görünmez.
+- **Modül kimliği:** adı olan projede `<proje>.api` biçimli içe aktarma kanonik göreli ada (`api`) çevrilir (proje kökünde `<proje>/api.nox` yoksa); çıplak `import <proje>.api` için yükleyici `<proje>`yi boş bir modül takma adına bağlayan sentetik içe aktarma ekler (`<proje>.api.f` → `api.f`). Aynı dosya tek kez yüklenir; hata iletileri ve iç (mangled) adlar göreli biçimde kalır. Nitelikli tip konumunda protokol adı (`api.Hook`) düz protokol adına çözülür (protokoller modül önekiyle kaydedilmez).
+- **`mod.f` değeri**, `__all__`te protokol, atlanan `Proto | None` varsayılanı (`<Proto>__Base`), `spawn` çağrılabilir/optional parametre paketlemesi (closure ve işaretçi optional retain/release; `None` değişmezi 0).
+- **stdlib:** `nox.protobuf` packed sabit genişlik; `nox.signal.sigwinch()` (`nox_signal_number_raw(5)`); `create_dir_all` Windows'ta `\` ayırıcısını da kullanır (platform `nox.path.is_absolute("C:\\")` ile anlaşılır; yeni çalışma zamanı sembolü yok); `nox.reflect` kaynak adlı paralel tablolar (`__nox_class_params_src`, `__nox_class_src`; `reflect_src_name` en uzun içe aktarılmış modül önekini `.` ile ayırır).
+- Değişmez İlkeler: ihlal yok (ownership sözdizimi yok, unwind yok, tip denetimi zorunlu).
+
 ### 3.653 v2.8.0 — Faz D: CLI modernizasyonu + publish (2026-12-10)
 
 - **Öneriler:** bilinmeyen komut/bayrak için en yakın aday (Levenshtein; ≤4 baytlık kelimede uzaklık 1, aksi halde 2) "did you mean" ile önerilir.

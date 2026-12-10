@@ -1,0 +1,21 @@
+import nox.transfer
+class Headers:
+    d: dict[str, str]
+    def __init__(self) -> None:
+        self.d = {"a": "b"}
+    def to_dict(self) -> dict[str, str]:
+        return {"x": self.d["a"]}
+class Req:
+    headers: Headers
+    url: str
+    def __init__(self) -> None:
+        self.headers = Headers()
+        self.url = "http://127.0.0.1:1/x"
+    def go(self, path: str, timeout: int) -> int:
+        try:
+            return nox.transfer.download_to_file(self.url, path, self.headers.to_dict(), timeout)
+        except Exception as e:
+            return -2
+r: Req = Req()
+print(r.go("/tmp/nonexist_dir_q/x", 100))
+print(r.go("/tmp/nonexist_dir_q/y", 100))

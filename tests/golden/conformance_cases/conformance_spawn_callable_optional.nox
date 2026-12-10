@@ -1,0 +1,41 @@
+protocol Sink:
+    def read(self) -> int:
+        pass
+class Fixed:
+    n: int
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def read(self) -> int:
+        return self.n
+async def consume(sink: Sink | None) -> int:
+    if sink is not None:
+        return sink.read()
+    return 0
+async def maybe(s: str | None, b: Fixed | None) -> str:
+    if s is None or b is None:
+        return "none"
+    return s + str(b.n)
+def make() -> int:
+    return 7
+async def work(factory: () -> int) -> int:
+    return factory()
+def adder(k: int) -> (int) -> int:
+    def f(x: int) -> int:
+        return x + k
+    return f
+async def apply(f: (int) -> int, v: int) -> int:
+    return f(v)
+sink: Sink | None = Fixed(1)
+t1: Task[int] = spawn consume(sink)
+print(await t1)
+none_sink: Sink | None = None
+t2: Task[int] = spawn consume(none_sink)
+print(await t2)
+t3: Task[int] = spawn work(make)
+print(await t3)
+t4: Task[int] = spawn apply(adder(10), 5)
+print(await t4)
+t5: Task[str] = spawn maybe("x", Fixed(4))
+print(await t5)
+t6: Task[str] = spawn maybe(None, None)
+print(await t6)

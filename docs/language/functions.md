@@ -27,8 +27,9 @@ Functions can be defined at module level, inside other functions (nested functio
 
 ## Default parameter values
 
-A parameter may have a default. The default must be a **constant literal** — an `int`, `float`, `bool`, `str`, a negative number, or
-`None` for an optional parameter — and parameters with defaults come last:
+A parameter may have a default. The default must be a **constant literal** — an `int`, `float`, `bool`, `str`, a negative number,
+`None` for an optional parameter, or a variant without fields of a (non-generic) enum (`mode: Mode = Mode.Gzip`) — and parameters with
+defaults come last:
 
 ```nox
 def connect(host: str, port: int = 8080, label: str | None = None) -> str:

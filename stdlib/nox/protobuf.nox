@@ -119,6 +119,31 @@ class Writer:
         self._put_tag(field, 2)
         self._put_bytes(body.buf)
 
+    # packed repeated sabit genişlikli alanlar (v2.8.1, Pulse PROTOBUF-002): fixed64/sfixed64/double (8 bayt), fixed32/sfixed32/float (4 bayt).
+    def packed_fixed64(self: Writer, field: int, values: list[int]) -> None:
+        self._put_tag(field, 2)
+        self._put_varint(len(values) * 8)
+        for v in values:
+            self._put_fixed(v, 8)
+
+    def packed_fixed32(self: Writer, field: int, values: list[int]) -> None:
+        self._put_tag(field, 2)
+        self._put_varint(len(values) * 4)
+        for v in values:
+            self._put_fixed(v, 4)
+
+    def packed_doubles(self: Writer, field: int, values: list[float]) -> None:
+        self._put_tag(field, 2)
+        self._put_varint(len(values) * 8)
+        for v in values:
+            self._put_fixed(nox_float_bits_raw(v), 8)
+
+    def packed_floats(self: Writer, field: int, values: list[float]) -> None:
+        self._put_tag(field, 2)
+        self._put_varint(len(values) * 4)
+        for v in values:
+            self._put_fixed(nox_float32_bits_raw(v), 4)
+
     def size(self: Writer) -> int:
         return len(self.buf)
 
@@ -245,6 +270,34 @@ class Reader:
         out: list[int] = []
         while inner.pos < inner.end:
             out.append(inner._varint())
+        return out
+
+    # packed repeated sabit genişlikli alanlar (v2.8.1): uzunluk genişliğin katı değilse ProtobufError.
+    def _read_packed_fixed(self: Reader, width: int) -> list[int]:
+        inner: Reader = self.read_message()
+        if (inner.end - inner.pos) % width != 0:
+            raise ProtobufError("packed field length is not a multiple of " + str(width))
+        out: list[int] = []
+        while inner.pos < inner.end:
+            out.append(inner._fixed(width))
+        return out
+
+    def read_packed_fixed64(self: Reader) -> list[int]:
+        return self._read_packed_fixed(8)
+
+    def read_packed_fixed32(self: Reader) -> list[int]:
+        return self._read_packed_fixed(4)
+
+    def read_packed_doubles(self: Reader) -> list[float]:
+        out: list[float] = []
+        for b in self._read_packed_fixed(8):
+            out.append(nox_float_from_bits_raw(b))
+        return out
+
+    def read_packed_floats(self: Reader) -> list[float]:
+        out: list[float] = []
+        for b in self._read_packed_fixed(4):
+            out.append(nox_float32_from_bits_raw(b))
         return out
 
     # Geçerli alanı atlar (bilinmeyen alanlar için).

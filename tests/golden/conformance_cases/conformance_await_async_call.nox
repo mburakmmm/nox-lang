@@ -1,0 +1,17 @@
+class W:
+    n: int
+    def __init__(self) -> None:
+        self.n = 2
+    async def stop(self) -> int:
+        return self.n + 1
+async def plain(x: int) -> int:
+    return x * 2
+async def entry() -> None:
+    w: W = W()
+    a: int = await plain(4)
+    print(a)
+    b: int = await w.stop()
+    print(b)
+    t: Task[int] = spawn w.stop()
+    print(await t)
+await entry()

@@ -42,6 +42,7 @@ extern def nox_fs_write_fd_raw(fd: int, content: str) -> None from "zig-out/lib/
 extern def nox_fs_seek_raw(fd: int, offset: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_fs_fd_size_raw(fd: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_fs_close_raw(fd: int) -> None from "zig-out/lib/noxrt.o"
+import nox.path
 
 def read_to_string(path: str) -> str:
     content: str = nox_fs_read_to_string_raw(path)
@@ -146,7 +147,12 @@ def create_dir_all(path: str) -> None:
     if is_dir(path):
         return
     cut: int = path.rfind("/")
-    if cut > 0:
+    # v2.8.1 (Faz E2.7): Windows'ta `\` de ayırıcıdır (`C:\a\b`, `a/b\c`); son ayırıcı esas alınır. Sürücü kökü (`C:`) oluşturulmaz.
+    if nox.path.is_absolute("C:\\"):
+        bcut: int = path.rfind("\\")
+        if bcut > cut:
+            cut = bcut
+    if cut > 0 and not (cut == 2 and path[1] == ":"):
         create_dir_all(path[0:cut])
     # v2.4.0: `is_dir` ile `create_dir` arasında başka bir süreç aynı dizini oluşturabilir (paralel `noxc run`, boş NOX_HOME):
     # o zaman `create_dir` başarısız olur ama dizin vardır — Zig `makePath` gibi başarı sayılır.

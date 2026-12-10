@@ -118,12 +118,20 @@ def class_init_param_name(i: int, k: int) -> str:
 def class_init_param_type(i: int, k: int) -> str:
     return __nox_reflect_class_init_param_type(i, k)
 
-# `name` adlı sınıfın `class_*` indeksi, yoksa `-1`.
+# v2.8.1: `class_name`/`class_init_param_type` derleyicinin iç (mangled) adını verir (`aether_context_HttpContext`); aşağıdaki
+# ikisi aynı tabloyu KAYNAK adıyla verir (`aether.context.HttpContext`, `list[nox.http.HttpRequest] | None`).
+def class_source_name(i: int) -> str:
+    return __nox_reflect_class_source_name(i)
+
+def class_init_param_source_type(i: int, k: int) -> str:
+    return __nox_reflect_class_init_param_source_type(i, k)
+
+# `name` adlı sınıfın `class_*` indeksi, yoksa `-1`. İç ad ya da (v2.8.1) kaynak adı kabul edilir.
 def class_index(name: str) -> int:
     n: int = class_count()
     i: int = 0
     while i < n:
-        if class_name(i) == name:
+        if class_name(i) == name or class_source_name(i) == name:
             return i
         i = i + 1
     return -1

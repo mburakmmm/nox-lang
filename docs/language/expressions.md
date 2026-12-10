@@ -79,8 +79,9 @@ True True True True False
 ## Conditional expressions
 
 `a if cond else b` evaluates only the chosen branch. `cond` must be a `bool`; both branches must have the same type
-(`1 if ok else 2.5` is rejected — convert explicitly). After an `x is not None` / `x is None` test the optional is narrowed in the
-matching branch.
+(`1 if ok else 2.5` is rejected — convert explicitly). Optional branches are allowed: when the target is `T | None`
+(`x: B | None = B(1) if ok else None`, `return a if ok else b` in a `-> int | None` function) each branch only needs to be assignable to it.
+After an `x is not None` / `x is None` test the optional is narrowed in the matching branch.
 
 ```nox
 n: int = 15
