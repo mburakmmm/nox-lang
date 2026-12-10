@@ -333,16 +333,20 @@ def build_compiler(optimize, as_noxc, default_stages):
     write_build_info(optimize, abi_hash())
     stages = os.environ.get("NOX_SETUP_STAGES") or default_stages
     builder = seed
+    # v2.8.4: Windows'ta `zig` yoksa tohum varsayılan olarak QBE (amd64_win) seçer; QBE'nin amd64 çıktısı derleyicinin kendi büyük
+    # işlevlerini yanlış derliyor (stage1 `check driver.nox` → `DuplicateDefinition: nox_str_from_addr`; v2.8.3 Linux bulgusunun eşi).
+    # Derleyici ikilileri her iki aşamada da LLVM (clang) ile derlenir; QBE backend'i test paketlerinde ayrıca sınanmaya devam eder.
+    backend_args = ["--backend", "llvm"] if IS_WINDOWS else []
     if stages == "2":
         print(f"Nox derleyicisi: tohum noxc {ver} -> stage1 -> selfhost/build.nox -> noxc-nox + noxlsp-nox", flush=True)
-        run([seed, "build", "-o", stage1, "selfhost/driver.nox"], env=env)
+        run([seed, "build", *backend_args, "-o", stage1, "selfhost/driver.nox"], env=env)
         builder = stage1 + EXE
     else:
         print(f"Nox derleyicisi: tohum noxc {ver} -> selfhost/build.nox -> noxc-nox + noxlsp-nox", flush=True)
     prefix = os.path.join(ROOT, "zig-out", "noxc-build")
     shutil.rmtree(prefix, ignore_errors=True)
     run([builder, "build", "--prefix", prefix, f"-Dcommit={bootstrap.source_commit()}", f"-Dzig={bootstrap.zig_version()}",
-         f"-Druntime={optimize}"], env=env, cwd=os.path.join(ROOT, "selfhost"))
+         f"-Druntime={optimize}", *(["-Dbackend=llvm"] if IS_WINDOWS else [])], env=env, cwd=os.path.join(ROOT, "selfhost"))
     for name in ("noxc", "noxlsp"):
         shutil.copy2(os.path.join(prefix, "bin", name + EXE), os.path.join(bindir, name + "-nox" + EXE))
     shutil.rmtree(prefix, ignore_errors=True)

@@ -30907,6 +30907,11 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.658 v2.8.5 — Windows CI araç zinciri onarımı (2026-12-11)
+
+- **`scripts/runtime_artifacts.py`:** Windows'ta tohum → stage1 (`--backend llvm`) ve stage1 → `selfhost/build.nox` (`-Dbackend=llvm`) açıkça LLVM ile derlenir. `zig` olmadığında tohum QBE amd64_win'e düşüyor, QBE'nin amd64 çıktısı da derleyiciyi yanlış derliyordu: stage1 `check driver.nox` → `DuplicateDefinition`. Aynı kaynağı tohum denetler; LLVM ile derlenen stage1 de temiz geçer. QBE amd64 kök hatası açık kalır (bkz. `project/limitasyon-kaydi-2026-11.md` G3b); QBE backend'i test paketlerinde sınanmaya devam eder.
+- Dil/derleyici/çalışma zamanı davranışı değişmedi. Değişmez İlkeler: ihlal yok.
+
 ### 3.657 v2.8.4 — Windows Release onarımı (2026-12-11)
 
 - **`release.yml` `windows-x64`:** `bootstrap.py` aşama dizinine `lib` bağını yalnız POSIX'te kurar. Windows'ta stage3 `noxc.exe` için kaynak kökü `NOX_RESOURCE_DIR=<çalışma alanı>\zig-out` ile açıkça verilir (`noxlsp` derlemesi + duman testi). Duman testi kaldırılmış `zig-out\bin\noxc.exe` yerine stage3 `noxc.exe`'yi çağırır. Paketlenen `noxc.exe` kendi kök dizininden çalışır (değişmedi).

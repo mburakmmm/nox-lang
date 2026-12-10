@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.8.5] - 2026-12-11
+
+CI onarımı (Windows): v2.8.4'ün CI kapısı, Windows araç zinciri işinde düştü. Release bu yüzden yine yayımlanmadı.
+
+### Düzeltildi
+- **CI Windows araç zinciri (`scripts/runtime_artifacts.py`):** CI'da `zig` yok. Bu durumda tohum `noxc` stage1'i QBE (amd64_win) ile derliyor. QBE'nin amd64 çıktısı derleyicinin büyük işlevlerini yanlış derlediği için (v2.8.3 Linux bulgusunun eşi), stage1 `driver.nox`'u denetlerken `DuplicateDefinition: nox_str_from_addr` veriyordu. Hata koddan değil derleme biçiminden kaynaklandığı için bir commit'te geçip diğerinde düşebiliyordu. Windows'ta iki aşama da artık açıkça LLVM ile derlenir (`--backend llvm`, `-Dbackend=llvm`). Ev Windows makinesinde yeniden üretildi ve doğrulandı.
+
 ## [2.8.4] - 2026-12-11
 
 Release onarımı (Windows): v2.8.3'te CI kapısı yeşildi, ancak Release iş akışının `windows-x64` işi düştü. Bu iş v2.5.0'dan beri kırmızıydı.

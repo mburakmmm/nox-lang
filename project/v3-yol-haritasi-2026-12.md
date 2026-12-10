@@ -25,7 +25,7 @@ gelen gereksinimler (çerçeveler → performans), sonra büyük çalışma zama
 | B | 2.6.0 | Yükleyicinin sessiz varsayılanları (1) | — |
 | C | 2.7.0 | `build.nox` ile derleyici yapısı (6) | — |
 | D | 2.8.0 | `noxc` CLI modernizasyonu + `noxc publish` kolaylığı (4, 5) | — |
-| E | 2.9.0 | Çerçeve limitasyonları ve istekleri (2) | sürüyor (2.8.1 ✅, 2.8.2 ✅, 2.8.3 ✅, 2.8.4 ✅) |
+| E | 2.9.0 | Çerçeve limitasyonları ve istekleri (2) | sürüyor (2.8.1 ✅, 2.8.2 ✅, 2.8.3 ✅, 2.8.4 ✅, 2.8.5 ✅) |
 | F | 2.10.0 | Performans turu: perf suite + çerçeve bulguları (3) | bekleniyor |
 | G | 2.11.0 | Eşzamanlı (concurrent) Bacon–Rajan döngü toplayıcı (7) | bekleniyor |
 | H | 2.12.0 | Script modu + REPL (12) | — |
@@ -75,7 +75,8 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 - [x] E-2 — **v2.8.2**: E2.1–3, E2.5, E2.9–11, E3.1, E3.2, E3.4 + Release iş akışı onarımı.
 - [x] E-2b — **v2.8.3**: CI/Release onarımı (amd64 QBE yükleyici, wasm-threads atomik, runtime yükleme yarışı).
 - [x] E-2c — **v2.8.4**: Windows Release onarımı (stage3 `noxc.exe` kaynak kökü, duman testi yolu).
-- [ ] E-3 — 2.8.5: E4.1–3, E4.5–7.
+- [x] E-2d — **v2.8.5**: Windows CI araç zinciri onarımı (stage1 LLVM ile).
+- [ ] E-3 — 2.8.6: E4.1–3, E4.5–7.
 - [ ] E-4 — 2.9.0: E4.4, E3.3, faz kapanışı.
 
 ## Faz F — Performans turu (belge bekleniyor; `benchmarks/` perf suite tekrarlı ölçüm + darboğaz listesi)
