@@ -619,6 +619,24 @@ pub export fn nox_dict_new(rt: ?*anyopaque, key_is_str: i32) ?*anyopaque {
     return d;
 }
 
+/// v2.9.5 (F2.2): BOŞ sözlükte `n` girdilik yer ayırır (`{k: v for x in range(n)}` kavraması): `entries` kapasitesi ve (n eşiği aşıyorsa)
+/// yük ≤ 0,5 olacak boyutta dizin tablosu baştan kurulur — ekleme sırasında büyütme/yeniden karma yok. Yalnız bir ipucudur: boş olmayan ya da
+/// paylaşılan sözlükte, `n <= 0`da ve bellek yetmezse hiçbir şey yapmaz (davranış aynıdır, yalnız hız).
+pub export fn nox_dict_reserve(rt: ?*anyopaque, dp: ?*anyopaque, n: i64) void {
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return));
+    const d: *Dict = @ptrCast(@alignCast(dp orelse return));
+    if (n <= 0 or d.shared or d.entries.items.len != 0 or d.index_built) return;
+    const want: usize = @intCast(@min(n, 1 << 30));
+    d.entries.ensureTotalCapacity(state.allocator(), want) catch return;
+    if (want <= SMALL_MAP_THRESHOLD) return;
+    const slots_len = @max(@as(usize, 16), std.math.ceilPowerOfTwo(usize, 2 * (want + 1)) catch return);
+    const ns = state.allocator().alloc(u64, slots_len) catch return;
+    @memset(ns, 0);
+    d.index.deinit(state.allocator());
+    d.index.slots = ns;
+    d.index_built = true;
+}
+
 /// Bir anahtar/değer çiftini ekler ya da (ZATEN varsa) üzerine yazar.
 /// Üzerine yazma: ESKİ anahtar/değer (`str` iseler) serbest bırakılır,
 /// YENİ anahtar/değer (çağıran tarafından ZATEN retain edilmiş — bkz. modül
@@ -638,6 +656,22 @@ pub export fn nox_dict_set(rt: ?*anyopaque, dp: ?*anyopaque, key_is_str: i32, va
         if (key_is_str != 0) str_mod.nox_str_release(rt, payloadToStrPtr(old.key));
         d.entries.items[i] = .{ .key = key, .value = value };
     } else {
+        appendNew(state, d, ctx, rt, key, value);
+    }
+}
+
+/// v2.9.5 (F2.1): anahtarın sözlükte OLMADIĞI bilinirken ekleme (derleyici `if k in d: ... else: d[k] = v` kalıbının `else` dalında
+/// çağırır; `int` anahtar, skaler değer). Arama atlanır. Paylaşılan sözlükte (eşzamanlı ekleme olabilir) `nox_dict_set`e düşer.
+pub export fn nox_dict_insert_absent(rt: ?*anyopaque, dp: ?*anyopaque, key: i64, value: i64) void {
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return));
+    const d: *Dict = @ptrCast(@alignCast(dp orelse return));
+    if (d.shared or d.key_is_str) return nox_dict_set(rt, dp, @intFromBool(d.key_is_str), 0, 0, key, value);
+    appendNew(state, d, .{ .key_is_str = false, .rt = rt }, rt, key, value);
+}
+
+/// Yeni girdiyi sona ekler ve indeksi günceller (anahtarın yokluğu çağıranca doğrulanmıştır).
+fn appendNew(state: *asap.RuntimeState, d: *Dict, ctx: StrOrIntContext, rt: ?*anyopaque, key: i64, value: i64) void {
+    {
         d.entries.append(state.allocator(), .{ .key = key, .value = value }) catch return;
         if (d.dead != 0) {
             // Mezar taşı bit kümesi yeni girdiyi de kapsamalı (yeni bitler 0 = canlı).
@@ -1152,6 +1186,71 @@ test "nox_dict_eq — ekleme sırası önemsiz, boyut/değer farkı eşitsiz, fl
     nox_dict_release(rt, b, 0, 0, 0);
     nox_dict_release(rt, fa, 0, 0, 0);
     nox_dict_release(rt, fb, 0, 0, 0);
+}
+
+test "nox_dict_insert_absent — küçük/indeksli/mezar taşlı sözlükte nox_dict_set ile aynı sonuç, sıra korunur" {
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+
+    const a = nox_dict_new(rt, 0) orelse return error.NewFailed;
+    const b = nox_dict_new(rt, 0) orelse return error.NewFailed;
+    var k: i64 = 0;
+    while (k < 300) : (k += 1) {
+        const key = @mod(k * 7919, 1009);
+        if (nox_dict_contains(rt, a, 0, key) == 0) nox_dict_insert_absent(rt, a, key, k) else nox_dict_set(rt, a, 0, 0, 0, key, k);
+        nox_dict_set(rt, b, 0, 0, 0, key, k);
+        if (k == 150) {
+            // Mezar taşı yolu: silmeden sonra eklemeler bit kümesini büyütür.
+            _ = nox_dict_remove(rt, a, 0, 0, 0, @mod(7 * 7919, 1009));
+            _ = nox_dict_remove(rt, b, 0, 0, 0, @mod(7 * 7919, 1009));
+        }
+    }
+    try std.testing.expectEqual(nox_dict_len(b), nox_dict_len(a));
+    try std.testing.expectEqual(@as(i32, 1), nox_dict_eq(rt, a, b, 0, null));
+    k = 0;
+    while (k < 1009) : (k += 1) {
+        try std.testing.expectEqual(nox_dict_contains(rt, b, 0, k), nox_dict_contains(rt, a, 0, k));
+        if (nox_dict_contains(rt, b, 0, k) != 0) try std.testing.expectEqual(nox_dict_get(rt, b, 0, k), nox_dict_get(rt, a, 0, k));
+    }
+    nox_dict_release(rt, a, 0, 0, 0);
+    nox_dict_release(rt, b, 0, 0, 0);
+}
+
+test "nox_dict_reserve — ön boyutlu sözlük büyümeden dolar, silme/clear sonrası doğru; dolu sözlükte etkisiz" {
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+
+    const a = nox_dict_new(rt, 0) orelse return error.NewFailed;
+    nox_dict_reserve(rt, a, 1000);
+    const da: *Dict = @ptrCast(@alignCast(a));
+    try std.testing.expect(da.index_built);
+    const slots0 = da.index.slots.ptr;
+    var k: i64 = 0;
+    while (k < 1000) : (k += 1) nox_dict_set(rt, a, 0, 0, 0, k * 3, k);
+    try std.testing.expectEqual(slots0, da.index.slots.ptr); // büyütme olmadı
+    try std.testing.expectEqual(@as(i64, 1000), nox_dict_len(a));
+    k = 0;
+    while (k < 1000) : (k += 1) try std.testing.expectEqual(k, nox_dict_get(rt, a, 0, k * 3));
+    try std.testing.expectEqual(@as(i32, 0), nox_dict_contains(rt, a, 0, 1));
+    _ = nox_dict_remove(rt, a, 0, 0, 0, 30);
+    try std.testing.expectEqual(@as(i32, 0), nox_dict_contains(rt, a, 0, 30));
+    nox_dict_reserve(rt, a, 5000); // dolu: etkisiz
+    try std.testing.expectEqual(slots0, da.index.slots.ptr);
+    nox_dict_clear(rt, a, 0, 0, 0);
+    nox_dict_set(rt, a, 0, 0, 0, 5, 6);
+    try std.testing.expectEqual(@as(i64, 6), nox_dict_get(rt, a, 0, 5));
+
+    // Küçük ayırma dizin kurmaz; eşik aşılınca olağan yol devreye girer.
+    const b = nox_dict_new(rt, 0) orelse return error.NewFailed;
+    nox_dict_reserve(rt, b, 4);
+    try std.testing.expect(!@as(*Dict, @ptrCast(@alignCast(b))).index_built);
+    k = 0;
+    while (k < 20) : (k += 1) nox_dict_set(rt, b, 0, 0, 0, k, k + 1);
+    k = 0;
+    while (k < 20) : (k += 1) try std.testing.expectEqual(k + 1, nox_dict_get(rt, b, 0, k));
+    nox_dict_reserve(rt, b, 0);
+    nox_dict_release(rt, a, 0, 0, 0);
+    nox_dict_release(rt, b, 0, 0, 0);
 }
 
 test "nox_dict_new/set/get/contains/len/destroy — int anahtar/değer" {

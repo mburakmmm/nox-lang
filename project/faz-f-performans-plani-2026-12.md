@@ -91,15 +91,16 @@ concat_plus 1.84, ops_large_text 1.00, small_arc_pass 1.50, bytes_buffer 3.00.
 - [x] F1.6 (2.9.4) `nox.strings.byte_slice`, `index_of_byte`, `index_of_any_byte`, `has_ctl`, `is_ascii_token` (`memchr`/SIMD; 1.95 MB satır sayımı 5.9 → 0.4 ms).
   Yapılan: `fastIndexOf` ilk+son bayt SIMD süzgeci (`replace` 5 → 0.9 ms), `upper`/`lower` ASCII işareti.
 
-## F2 — koleksiyonlar (2.9.5)
+## F2 — koleksiyonlar (2.9.5) ✅
 
 Vakalar: `dict_int_hot_cache_2m` 2.29, `dict_int_random_2m` 1.55, `dict_int_miss_heavy_2m` 1.41, `list_append_int_5m` 1.81, `list_index_rw_10m` 1.54, `list_sort_int_500k` 1.33, `arc_tax_dict_obj_lookup_5m` 3.83; Python'dan yavaş: `set_union_inter_50k_x5` 2.46×Py, `list_pop0_20k` ≈ Py.
+Kapanış (Nox / en iyi derlenen): hot_cache 1.38, random 1.28, miss_heavy 1.52, tombstone 1.17, dict_str 1.07, list_append 1.72, list_index_rw 1.23, sort_int 1.34; set_union_inter 1.3×Py, dict_comprehension 0.74×Py. Ayrıntı: spesifikasyon §3.664.
 
-- [ ] F2.1 `dict[int, V]` için tamsayıya özel karma (karıştırıcı) + açık adresleme yolu; tek aramalı `in` + `[]` kalıbının birleştirilmesi (derleyici iki aramayı tek aramaya indirir).
-- [ ] F2.2 Boş `{}` tembel tahsis (kova dizisi ilk eklemede).
-- [ ] F2.3 `list.with_capacity(n)` ve `[x] * n` için `calloc`/`memset` yolu; `append` sıcak yolu satır içi.
-- [ ] F2.4 Liste indeksleme döngüsünde sınır denetimi elenmesi (F3.1 ile ortak), sıralama için tip-özel karşılaştırıcı.
-- [ ] F2.5 `Set` birleşim/kesişim toplu yol; `list.swap_remove`, `list.retain`; `Deque` sıcak yolu.
+- [x] F2.1 `if k in d: ... d[k] ... else: d[k] = v` tek aramaya kaynaşır (`dict_entry_find` + `nox_dict_insert_absent`); tek başına `d[k]` tek arama. `lang_perf` `dict_int_1.5M` 14.1 → 11.1 ms (oran 3.3, taban 4.26).
+- [x] F2.2 Dict kavraması `range` sayısına göre ön boyutlanır (`nox_dict_reserve`; 16.6 → 10.8 ms). "Boş `{}` tembel tahsis" gereksiz çıktı: boş `Dict` tampon tahsis etmiyor.
+- [ ] F2.3 → F4'e: `append` döngü kodu C ile aynı; fark ilk dokunma sayfa hataları ve büyümede kopya. macOS `vm_copy` denendi (C'de 3.0 → 1.7 ms) ama paket yerel listeyi arenada büyütüyor, kazanç ölçülmedi, geri alındı.
+- [ ] F2.4 → F3.1 ile: `list_index_rw` döngüsünde veri göstericisi her yinelemede yeniden yükleniyor (`inttoptr` + depo); sıralama MSD radix (tahsissiz), Rust `sort_unstable` 1.34×.
+- [x] F2.5 `Set.union`/`intersection` toplu yol (11.2 → 5.6 ms). `list.swap_remove`/`retain`, `Deque` → F4.
 
 ## F3 — sayısal kod üretimi (2.9.6)
 
@@ -123,6 +124,7 @@ Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payl
 - [ ] F4.5 Kapanış ve lambda: `nonlocal` hücresi, sabit hedefli kapanış çağrısında doğrudan çağrı/satır içi; heterojen protokol ve çok biçimli çağrıda vtable yükünün döngü dışına alınması.
 - [ ] F4.6 Değişmeyen modül sabitleri ve boş koleksiyonlar için ölümsüz (immortal) referans sayacı.
 - [ ] F4.7 F1'den devreden dize payı: iç içe satır içi açma (`Span.get` → `Buffer.get`, `bytes_buffer` 2.77), `s = s + "lit"` ekleme başına kapasite denetimi + NUL yazımı (`concat_plus` 1.81).
+- [ ] F4.8 F2'den devreden koleksiyon payı: `append` büyümesinde sayfa hataları (arena + yığın, `list_append_int` 1.72), sıralama (`list_sort_int` 1.34), dict 2 düzeyli arama (`miss_heavy` 1.52), `list.swap_remove`/`retain`, `Deque` sıcak yolu.
 
 ## F5 — eşzamanlılık ve hata yolu (2.9.8)
 

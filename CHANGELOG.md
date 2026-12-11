@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.5] - 2026-12-11
+
+Faz F2 (koleksiyonlar). Spesifikasyon §3.664.
+
+### Değişti
+- **Performans — `if k in d` kalıbı:** `dict[int, skaler]` için `if k in d: ... d[k] ... else: d[k] = v` tek aramaya kaynaşır: girdi adresi bir kez bulunur, then dalındaki `d[k]` okuma/yazmaları onu kullanır, else dalındaki ekleme arama yapmadan sona ekler (`dict_int_hot_cache_2m` 3.71 → 2.24 ms, `dict_int_random_2m` 22.4 → 18.1 ms, `lang_perf` `dict_int_1.5M` 14.1 → 11.1 ms). Tek başına `d[k]` okuması da tek arama yapar. Paylaşılan sözlükte, küçük sözlükte ve `-g` ile eski yol kullanılır.
+- **Performans — dict kavraması:** tek `for ... in range(...)` cümleli `{k: v for ...}` sözlüğü baştan boyutlandırır (`dict_comprehension_500k` 16.6 → 10.8 ms; Python 14.6).
+- **Performans — `Set.union`/`intersection`:** `self`in öğeleri karma hesaplamadan kopyalanır, karma dizini bir kez son boyuta göre kurulur (`set_union_inter_50k_x5` 11.2 → 5.6 ms). Sonuç ve sıra aynı.
+
+### Eklendi
+- Çalışma zamanı: `nox_dict_insert_absent`, `nox_dict_reserve` (kod üretecinin kullandığı iç dışa aktarımlar).
+- Golden: `dict_fused_in`, `dict_comp_reserve`, `set_union_inter_bulk` (iki backend); IR denetimleri `dict_fused_in.ircheck`, `dict_comp_reserve.ircheck`.
+
 ## [2.9.4] - 2026-12-11
 
 Faz F1 (dizeler), devamı ve kapanışı. Spesifikasyon §3.663.

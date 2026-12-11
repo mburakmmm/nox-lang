@@ -570,6 +570,10 @@ class Cg:
     sg_locks: bool
     sg_crossing: bool
     sg_closures: bool
+    # v2.9.5 (F2.1): `if k in d:` birleştirmesi — gövdedeki `d[k]` okuma/yazmaları yoklamanın giriş adresini (`dh_slot`) kullanır.
+    dh_obj: str
+    dh_key: str
+    dh_slot: str
     sg_any: bool
     sg_gslot_off: int
     sg_dslot: list[str]
@@ -909,6 +913,9 @@ class Cg:
         self.sg_locks = False
         self.sg_crossing = False
         self.sg_closures = False
+        self.dh_obj = ""
+        self.dh_key = ""
+        self.dh_slot = ""
         self.sg_any = False
         self.sg_gslot_off = 0
         self.sg_dslot = []
@@ -3340,7 +3347,9 @@ def gen_dict_comp(cg: Cg, dc: int) -> Val:
     st.key = a.n[dc + {{O:DictComp.key}}]
     st.value = a.n[dc + {{O:DictComp.value}}]
     st.di = ti.di
-    gen_comp_clauses(cg, sl_at(a, dc, {{O:DictComp.clauses}}), 0, st)
+    dcls: int = sl_at(a, dc, {{O:DictComp.clauses}})
+    st.reserve = pky(dcls) == 1 and a.n[stmt_at(a, dcls, 0)] == {{T:CompClause.for_clause}}
+    gen_comp_clauses(cg, dcls, 0, st)
     r: str = new_temp(cg)
     load_l(cg, r, rs)
     v: Val = Val(r, QT_L, HK_DICT)
@@ -3348,10 +3357,14 @@ def gen_dict_comp(cg: Cg, dc: int) -> Val:
     return v
 
 def emit_comp_reserve(cg: Cg, st: CST, cnt: str) -> None:
-    if not st.reserve or not st.is_list:
+    if not st.reserve:
         return
     cur: str = new_temp(cg)
     load_l(cg, cur, st.res)
+    if not st.is_list:
+        # v2.9.5 (F2.2): `{k: v for x in range(n)}` — sözlük `n` girdiye göre baştan boyutlanır (yinelenen anahtar yalnız fazla yer demektir).
+        call(cg, "", QT_NONE, "$nox_dict_reserve", [QT_L, QT_L, QT_L], ["%rt", cur, cnt])
+        return
     np: str = new_temp(cg)
     call(cg, np, QT_L, "$nox_list_reserve", [QT_L, QT_L, QT_L, QT_L], ["%rt", cur, cnt, st.esz])
     store_l(cg, np, st.res)
@@ -5788,7 +5801,26 @@ def gen_dict_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     # Faz 9.0 F5: paylaşım kipinde yığın değerli sözlüğe konan değer eklenmeden ÖNCE yayımlanır.
     if cg.sg_owned:
         emit_publish_dict_value(cg, obj.di, vv.text)
-    if not dd.key_is_str and not dd.val_is_str and not dict_val_is_arc(dd) and dd.val_heap == HK_NONE:
+    if dict_scalar_int(dd) and dh_match(cg, a.n[ix + {{O:Index.obj}}], ke):
+        # v2.9.5 (F2.1): `if k in d:` gövdesinde girdi adresine yerinde yazım (genel durumda eski yol).
+        ep: str = new_temp(cg)
+        load_l(cg, ep, cg.dh_slot)
+        gl: str = new_label(cg, "dset_gen")
+        fl: str = new_label(cg, "dset_fast")
+        dn: str = new_label(cg, "dset_done")
+        isg: str = new_temp(cg)
+        op2imm(cg, isg, QT_W, "ceql", ep, 1)
+        jnz(cg, isg, gl, fl)
+        label(cg, fl)
+        sva: str = new_temp(cg)
+        op2imm(cg, sva, QT_L, "add", ep, DICT_ENTRY_VALUE_OFF)
+        store_l(cg, vp.text, sva)
+        jmp(cg, dn)
+        label(cg, gl)
+        dict_set_scalar(cg, obj.text, kp.text, vp.text)
+        jmp(cg, dn)
+        label(cg, dn)
+    elif not dd.key_is_str and not dd.val_is_str and not dict_val_is_arc(dd) and dd.val_heap == HK_NONE:
         dict_set_scalar(cg, obj.text, kp.text, vp.text)
     else:
         call(cg, "", QT_NONE, "$nox_dict_set", [QT_L, QT_L, QT_W, QT_W, QT_W, QT_L, QT_L], ["%rt", obj.text, b01(dd.key_is_str), b01(dd.val_is_str), b01(dict_val_is_arc(dd)), kp.text, vp.text])
@@ -8013,6 +8045,319 @@ def dict_get_inline(cg: Cg, dst: str, obj: str, ks: str, key: str) -> None:
     label(cg, dn)
     phi(cg, dst, QT_L, pr[0], hv, pr[1], sv)
 
+# v2.9.5 (F2.1): `int` anahtarlı, skaler değerli sözlükte tek yoklama — giriş adresi (`.l`): bulunduysa girdinin adresi, yoksa 0,
+# paylaşılan ya da indeksi kurulmamış (küçük) sözlükte 1 (çağıran genel yola düşer). İsabette `last_idx` yazılır (runtime ile aynı).
+def dict_scalar_int(dd: DI) -> bool:
+    return not dd.key_is_str and not dd.val_is_str and not dict_val_is_arc(dd) and dd.val_heap == HK_NONE
+
+def dict_entry_find(cg: Cg, obj: str, key: str) -> str:
+    rs: str = new_temp(cg)
+    alloc(cg, rs, 8, 8)
+    gl: str = new_label(cg, "dief_gen")
+    c1: str = new_label(cg, "dief_chk")
+    c2: str = new_label(cg, "dief_last")
+    lh: str = new_label(cg, "dief_lhit")
+    ib: str = new_label(cg, "dief_ib")
+    hl: str = new_label(cg, "dief_hash")
+    lp: str = new_label(cg, "dief_loop")
+    tg: str = new_label(cg, "dief_tag")
+    kc: str = new_label(cg, "dief_key")
+    nx: str = new_label(cg, "dief_next")
+    hit: str = new_label(cg, "dief_hit")
+    mis: str = new_label(cg, "dief_miss")
+    jn: str = new_label(cg, "dief_join")
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "add", obj, DICT_SHARED_OFF)
+    sh: str = new_temp(cg)
+    load_narrow(cg, sh, sa, "ub", False)
+    jnz(cg, sh, gl, c1)
+    label(cg, c1)
+    li: str = new_temp(cg)
+    la: str = new_temp(cg)
+    op2imm(cg, la, QT_L, "add", obj, DICT_LAST_IDX_OFF)
+    load_l(cg, li, la)
+    ln: str = new_temp(cg)
+    lna: str = new_temp(cg)
+    op2imm(cg, lna, QT_L, "add", obj, DICT_ENTRIES_OFF + 8)
+    load_l(cg, ln, lna)
+    inr: str = new_temp(cg)
+    op2(cg, inr, QT_W, "cultl", li, ln)
+    jnz(cg, inr, c2, ib)
+    label(cg, c2)
+    base: str = new_temp(cg)
+    load_l(cg, base, obj)
+    off: str = new_temp(cg)
+    op2imm(cg, off, QT_L, "shl", li, 4)
+    e: str = new_temp(cg)
+    op2(cg, e, QT_L, "add", base, off)
+    k: str = new_temp(cg)
+    load_l(cg, k, e)
+    eq: str = new_temp(cg)
+    op2(cg, eq, QT_W, "ceql", k, key)
+    jnz(cg, eq, lh, ib)
+    label(cg, lh)
+    store_l(cg, e, rs)
+    jmp(cg, jn)
+    label(cg, ib)
+    ba: str = new_temp(cg)
+    op2imm(cg, ba, QT_L, "add", obj, DICT_INDEX_BUILT_OFF)
+    bt: str = new_temp(cg)
+    load_narrow(cg, bt, ba, "ub", False)
+    jnz(cg, bt, hl, gl)
+    label(cg, hl)
+    h: str = new_temp(cg)
+    emit_inline_int_hash(cg, h, key)
+    tag: str = new_temp(cg)
+    op2imm(cg, tag, QT_L, "and", h, 4294967295)
+    spa: str = new_temp(cg)
+    op2imm(cg, spa, QT_L, "add", obj, DICT_INDEX_SLOTS_OFF)
+    sp: str = new_temp(cg)
+    load_l(cg, sp, spa)
+    sna: str = new_temp(cg)
+    op2imm(cg, sna, QT_L, "add", obj, DICT_INDEX_SLOTS_OFF + 8)
+    sn: str = new_temp(cg)
+    load_l(cg, sn, sna)
+    msk: str = new_temp(cg)
+    op2imm(cg, msk, QT_L, "sub", sn, 1)
+    p0: str = new_temp(cg)
+    op2(cg, p0, QT_L, "and", tag, msk)
+    eb: str = new_temp(cg)
+    load_l(cg, eb, obj)
+    hb: str = cg.cur_label
+    jmp(cg, lp)
+    label(cg, lp)
+    pos: str = new_temp(cg)
+    p1: str = new_temp(cg)
+    p2: str = new_temp(cg)
+    phi(cg, pos, QT_L, hb, p0, nx, p2)
+    so: str = new_temp(cg)
+    op2imm(cg, so, QT_L, "shl", pos, 3)
+    sad: str = new_temp(cg)
+    op2(cg, sad, QT_L, "add", sp, so)
+    sv: str = new_temp(cg)
+    load_l(cg, sv, sad)
+    ez: str = new_temp(cg)
+    op2imm(cg, ez, QT_W, "ceql", sv, 0)
+    jnz(cg, ez, mis, tg)
+    label(cg, tg)
+    st: str = new_temp(cg)
+    op2imm(cg, st, QT_L, "shr", sv, 32)
+    teq: str = new_temp(cg)
+    op2(cg, teq, QT_W, "ceql", st, tag)
+    dl: str = new_temp(cg)
+    op2imm(cg, dl, QT_W, "cnel", sv, -1)
+    both: str = new_temp(cg)
+    op2(cg, both, QT_W, "and", teq, dl)
+    jnz(cg, both, kc, nx)
+    label(cg, kc)
+    il: str = new_temp(cg)
+    op2imm(cg, il, QT_L, "and", sv, 4294967295)
+    ix: str = new_temp(cg)
+    op2imm(cg, ix, QT_L, "sub", il, 1)
+    eo: str = new_temp(cg)
+    op2imm(cg, eo, QT_L, "shl", ix, 4)
+    ead: str = new_temp(cg)
+    op2(cg, ead, QT_L, "add", eb, eo)
+    ek: str = new_temp(cg)
+    load_l(cg, ek, ead)
+    keq: str = new_temp(cg)
+    op2(cg, keq, QT_W, "ceql", ek, key)
+    jnz(cg, keq, hit, nx)
+    label(cg, nx)
+    op2imm(cg, p1, QT_L, "add", pos, 1)
+    op2(cg, p2, QT_L, "and", p1, msk)
+    jmp(cg, lp)
+    label(cg, hit)
+    lia: str = new_temp(cg)
+    op2imm(cg, lia, QT_L, "add", obj, DICT_LAST_IDX_OFF)
+    store_l(cg, ix, lia)
+    store_l(cg, ead, rs)
+    jmp(cg, jn)
+    label(cg, mis)
+    store_imm_l(cg, 0, rs)
+    jmp(cg, jn)
+    label(cg, gl)
+    store_imm_l(cg, 1, rs)
+    jmp(cg, jn)
+    label(cg, jn)
+    r: str = new_temp(cg)
+    load_l(cg, r, rs)
+    return r
+
+def dh_match(cg: Cg, oe: int, ke: int) -> bool:
+    return cg.dh_slot != "" and is_ident(cg, oe, cg.dh_obj) and is_ident(cg, ke, cg.dh_key)
+
+# v2.9.5 (F2.1): skaler `dict[int, V]` okuması — `in` + get yerine tek yoklama; yok → `KeyError`, genel (1) → eski çağrı yolu.
+def gen_dict_get_scalar_int(cg: Cg, oe: int, obj: Val, ke: int, dd: DI) -> Val:
+    kv0: Val = gen_expr(cg, ke)
+    ll_esc(cg, kv0)
+    kp: Val = to_payload(cg, kv0)
+    ep: str = ""
+    if dh_match(cg, oe, ke):
+        ep = new_temp(cg)
+        load_l(cg, ep, cg.dh_slot)
+    else:
+        ep = dict_entry_find(cg, obj.text, kp.text)
+    vs: str = new_temp(cg)
+    alloc(cg, vs, 8, 8)
+    gl: str = new_label(cg, "dget_gen")
+    ck: str = new_label(cg, "dget_chk")
+    fl: str = new_label(cg, "dget_fast")
+    gg: str = new_label(cg, "dget_call")
+    el: str = new_label(cg, "dict_get_err")
+    dn: str = new_label(cg, "dget_done")
+    isg: str = new_temp(cg)
+    op2imm(cg, isg, QT_W, "ceql", ep, 1)
+    jnz(cg, isg, gl, ck)
+    label(cg, ck)
+    isz: str = new_temp(cg)
+    op2imm(cg, isz, QT_W, "ceql", ep, 0)
+    jnz(cg, isz, el, fl)
+    label(cg, fl)
+    va: str = new_temp(cg)
+    op2imm(cg, va, QT_L, "add", ep, DICT_ENTRY_VALUE_OFF)
+    v1: str = new_temp(cg)
+    load_l(cg, v1, va)
+    store_l(cg, v1, vs)
+    jmp(cg, dn)
+    label(cg, gl)
+    ct: str = new_temp(cg)
+    call(cg, ct, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, "0", kp.text])
+    jnz(cg, ct, gg, el)
+    label(cg, gg)
+    v2: str = new_temp(cg)
+    call(cg, v2, QT_L, "$nox_dict_get", [QT_L, QT_L, QT_W, QT_L], ["%rt", obj.text, "0", kp.text])
+    store_l(cg, v2, vs)
+    jmp(cg, dn)
+    label(cg, el)
+    emit_key_error(cg, ke, kv0, oe, obj)
+    label(cg, dn)
+    pt: str = new_temp(cg)
+    load_l(cg, pt, vs)
+    cv: Val = from_payload(cg, pt, dd.val_qt)
+    release_if_temporary(cg, ke, kv0)
+    release_if_temporary(cg, oe, obj)
+    return dict_value_value(cg, obj.di, cv.text, cv.qt)
+
+# v2.9.5 (F2.1): `if k in d: <gövde> [else: d[k] = v]` birleştirmesi. `d` skaler `dict[int, V]` yereli, `k` skaler yerel; gövde yalnız
+# skaler yerellere atama/bildirim, iç içe `if` ve `pass` içerir; ifadeler çağrı içermez, `d` yalnız `d[k]` biçiminde geçer, `d`/`k`
+# yeniden bağlanmaz. Bu koşullarda gövde boyunca `d`ye ekleme olamaz: yoklamanın giriş adresi geçerli kalır.
+def dfz_expr_ok(cg: Cg, e: int, dn: str, kn: str) -> bool:
+    a: Ast = cg.a
+    if expr_rewritten(cg.ck, e):
+        return False
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}}:
+        return True
+    if tag == {{T:Expr.identifier}}:
+        li: int = lv_find(cg, ast_name(cg, e, 1))
+        return li >= 0 and cg.lv_heap[li] == HK_NONE and cg.lv_ga[li] == ""
+    p: int = a.n[e + 1]
+    if tag == {{T:Expr.unary}}:
+        return dfz_expr_ok(cg, a.n[p + {{O:Unary.operand}}], dn, kn)
+    if tag == {{T:Expr.binary}}:
+        if a.n[p + {{O:Binary.fstring}}] != 0 or a.n[p + {{O:Binary.is_form}}] != 0 or a.n[p + {{O:Binary.spread}}] != 0:
+            return False
+        return dfz_expr_ok(cg, a.n[p + {{O:Binary.left}}], dn, kn) and dfz_expr_ok(cg, a.n[p + {{O:Binary.right}}], dn, kn)
+    if tag == {{T:Expr.ternary}}:
+        return dfz_expr_ok(cg, a.n[p + {{O:Ternary.cond}}], dn, kn) and dfz_expr_ok(cg, a.n[p + {{O:Ternary.then_expr}}], dn, kn) and dfz_expr_ok(cg, a.n[p + {{O:Ternary.else_expr}}], dn, kn)
+    if tag == {{T:Expr.index}}:
+        return is_ident(cg, a.n[p + {{O:Index.obj}}], dn) and is_ident(cg, a.n[p + {{O:Index.index}}], kn)
+    return False
+
+def dfz_body_ok(cg: Cg, s: int, dn: str, kn: str) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        if stmt_rewritten(cg.ck, st):
+            return False
+        knd: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[knd]
+        if tag == {{T:StmtKind.pass_stmt}}:
+            continue
+        pay: int = a.n[knd + 1]
+        if tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[pay + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}}:
+                nm: str = ast_name(cg, tg, 1)
+                if nm == dn or nm == kn or not dfz_expr_ok(cg, tg, dn, kn):
+                    return False
+            elif a.n[tg] == {{T:Expr.index}}:
+                if not dfz_expr_ok(cg, tg, dn, kn):
+                    return False
+            else:
+                return False
+            if not dfz_expr_ok(cg, a.n[pay + {{O:Assign.value}}], dn, kn):
+                return False
+        elif tag == {{T:StmtKind.var_decl}}:
+            vn: str = ast_name(cg, pay, {{O:VarDecl.name}})
+            ve: int = a.n[pay + {{O:VarDecl.value}}]
+            li: int = lv_find(cg, vn)
+            if vn == dn or vn == kn or li < 0 or cg.lv_heap[li] != HK_NONE or ve < 0 or not dfz_expr_ok(cg, ve, dn, kn):
+                return False
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if not dfz_expr_ok(cg, a.n[pay + {{O:IfStmt.cond}}], dn, kn) or not dfz_body_ok(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), dn, kn):
+                return False
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                ec: int = stmt_at(a, ecs, j)
+                if not dfz_expr_ok(cg, a.n[ec + {{O:ElifClause.cond}}], dn, kn) or not dfz_body_ok(cg, sl_at(a, ec, {{O:ElifClause.body}}), dn, kn):
+                    return False
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}} and not dfz_body_ok(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), dn, kn):
+                return False
+        else:
+            return False
+    return True
+
+# Koşul `k in d` ve birleştirme uygunsa `d`nin `Val`ını (yoksa `di < 0`) üretmeden yalnız uygunluğu söyler.
+def dfz_cond(cg: Cg, f: int) -> bool:
+    a: Ast = cg.a
+    if is_wasm(cg) or cg.sg_owned or cg.dh_slot != "" or cg.dbg or pky(sl_at(a, f, {{O:IfStmt.elif_clauses}})) > 0:
+        return False
+    c: int = a.n[f + {{O:IfStmt.cond}}]
+    if a.n[c] != {{T:Expr.binary}}:
+        return False
+    p: int = a.n[c + 1]
+    if a.n[p + {{O:Binary.op}}] != {{E:BinaryOp.in_}}:
+        return False
+    le: int = a.n[p + {{O:Binary.left}}]
+    re: int = a.n[p + {{O:Binary.right}}]
+    if a.n[le] != {{T:Expr.identifier}} or a.n[re] != {{T:Expr.identifier}}:
+        return False
+    kl: int = lv_find(cg, ast_name(cg, le, 1))
+    dl: int = lv_find(cg, ast_name(cg, re, 1))
+    if kl < 0 or dl < 0 or cg.lv_heap[kl] != HK_NONE or cg.lv_qt[kl] != QT_L or cg.lv_heap[dl] != HK_DICT or cg.lv_ga[dl] != "":
+        return False
+    dn: str = ast_name(cg, re, 1)
+    kn: str = ast_name(cg, le, 1)
+    return dfz_body_ok(cg, sl_at(a, f, {{O:IfStmt.then_body}}), dn, kn)
+
+# `else` gövdesi tam olarak `d[k] = v` (v çağrısız, `d`yi kullanmıyor) ise değer ifadesi; aksi halde -1.
+def dfz_else_insert(cg: Cg, f: int, dn: str, kn: str) -> int:
+    a: Ast = cg.a
+    if a.n[f + {{O:IfStmt.else_body}}] == {{NONE}}:
+        return -1
+    eb: int = sl_at(a, f, {{O:IfStmt.else_body}})
+    if pky(eb) != 1:
+        return -1
+    st: int = stmt_at(a, eb, 0)
+    if stmt_rewritten(cg.ck, st):
+        return -1
+    knd: int = a.n[st + {{O:Stmt.kind}}]
+    if a.n[knd] != {{T:StmtKind.assign}}:
+        return -1
+    pay: int = a.n[knd + 1]
+    tg: int = a.n[pay + {{O:Assign.target}}]
+    if a.n[tg] != {{T:Expr.index}}:
+        return -1
+    tp: int = a.n[tg + 1]
+    if not is_ident(cg, a.n[tp + {{O:Index.obj}}], dn) or not is_ident(cg, a.n[tp + {{O:Index.index}}], kn):
+        return -1
+    ve: int = a.n[pay + {{O:Assign.value}}]
+    if not dfz_expr_ok(cg, ve, "", "") or expr_rewritten(cg.ck, ve):
+        return -1
+    return ve
+
 # `stmt.genDictGet`: varlık denetimi + `KeyError` (soğuk olmayan dal; Zig `qbeJnz`) + ödünç okuma (geçici tabanda yığın değeri retain).
 def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     if obj.di < 0:
@@ -8023,6 +8368,8 @@ def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     # Paylaşılan (sözlük alanlı sınıf) kipinde TÜM `str`/sınıf değerli sözlük okumaları sahiplidir.
     if cg.sg_owned and (dd.val_is_str or dict_val_is_arc(dd)):
         return gen_dict_get_owned(cg, oe, obj, ke)
+    if dict_scalar_int(dd) and not is_wasm(cg) and not cg.sg_owned:
+        return gen_dict_get_scalar_int(cg, oe, obj, ke, dd)
     kv0: Val = gen_expr(cg, ke)
     ll_esc(cg, kv0)
     kp: Val = to_payload(cg, kv0)
@@ -12632,6 +12979,9 @@ def gen_if(cg: Cg, f: int) -> None:
     if has_else:
         collect_reassigned(cg, sl_at(a, f, {{O:IfStmt.else_body}}), names)
     mc_invalidate_names(cg, names)
+    if dfz_cond(cg, f):
+        gen_if_dict_fused(cg, f, end_l)
+        return
     cond0: Val = gen_expr(cg, a.n[f + {{O:IfStmt.cond}}])
     then_l: str = new_label(cg, "if_then")
     next_l: str = end_l
@@ -12676,6 +13026,71 @@ def gen_if(cg: Cg, f: int) -> None:
         label(cg, next_l)
         s2: McSnap = mc_snapshot(cg)
         gen_narrowed_stmts(cg, prior_n, sl_at(a, f, {{O:IfStmt.else_body}}))
+        mc_restore(cg, s2)
+        jmp(cg, end_l)
+    label(cg, end_l)
+
+# v2.9.5 (F2.1): `dfz_cond` uygun `if k in d:` — tek yoklama; `then` gövdesi giriş adresini kullanır, `else: d[k] = v` aramasız ekler.
+def gen_if_dict_fused(cg: Cg, f: int, end_l: str) -> None:
+    a: Ast = cg.a
+    c: int = a.n[f + {{O:IfStmt.cond}}]
+    p: int = a.n[c + 1]
+    le: int = a.n[p + {{O:Binary.left}}]
+    re: int = a.n[p + {{O:Binary.right}}]
+    dn: str = ast_name(cg, re, 1)
+    kn: str = ast_name(cg, le, 1)
+    kv: Val = gen_expr(cg, le)
+    dv: Val = gen_expr(cg, re)
+    ll_esc(cg, kv)
+    ll_esc(cg, dv)
+    has_else: bool = a.n[f + {{O:IfStmt.else_body}}] != {{NONE}}
+    if dv.di < 0 or not dict_scalar_int(cg.dis[dv.di]):
+        raise unsup(cg, "if:dict-fuse")
+    kp: Val = to_payload(cg, kv)
+    ep: str = dict_entry_find(cg, dv.text, kp.text)
+    es: str = new_temp(cg)
+    alloc(cg, es, 8, 8)
+    store_l(cg, ep, es)
+    gl: str = new_label(cg, "dfz_gen")
+    ck: str = new_label(cg, "dfz_chk")
+    then_l: str = new_label(cg, "if_then")
+    next_l: str = end_l
+    if has_else:
+        next_l = new_label(cg, "if_else")
+    isg: str = new_temp(cg)
+    op2imm(cg, isg, QT_W, "ceql", ep, 1)
+    jnz(cg, isg, gl, ck)
+    label(cg, gl)
+    ct: str = new_temp(cg)
+    call(cg, ct, QT_W, "$nox_dict_contains", [QT_L, QT_L, QT_W, QT_L], ["%rt", dv.text, "0", kp.text])
+    jnz(cg, ct, then_l, next_l)
+    label(cg, ck)
+    fnd: str = new_temp(cg)
+    op2imm(cg, fnd, QT_W, "cnel", ep, 0)
+    jnz(cg, fnd, then_l, next_l)
+    label(cg, then_l)
+    s0: McSnap = mc_snapshot(cg)
+    cg.dh_obj = dn
+    cg.dh_key = kn
+    cg.dh_slot = es
+    gen_stmts(cg, sl_at(a, f, {{O:IfStmt.then_body}}))
+    cg.dh_obj = ""
+    cg.dh_key = ""
+    cg.dh_slot = ""
+    mc_restore(cg, s0)
+    jmp(cg, end_l)
+    if has_else:
+        label(cg, next_l)
+        s2: McSnap = mc_snapshot(cg)
+        ve: int = dfz_else_insert(cg, f, dn, kn)
+        if ve >= 0:
+            v0: Val = gen_expr(cg, ve)
+            dd: DI = cg.dis[dv.di]
+            vv: Val = convert(cg, v0, dd.val_qt)
+            vp: Val = to_payload(cg, vv)
+            call(cg, "", QT_NONE, "$nox_dict_insert_absent", [QT_L, QT_L, QT_L, QT_L], ["%rt", dv.text, kp.text, vp.text])
+        else:
+            gen_stmts(cg, sl_at(a, f, {{O:IfStmt.else_body}}))
         mc_restore(cg, s2)
         jmp(cg, end_l)
     label(cg, end_l)

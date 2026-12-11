@@ -1,0 +1,37 @@
+# v2.9.5 (F2.5): Set.union / intersection toplu yolları; sıra, mezar taşı ve öz-birleşim.
+from nox.collections import Set
+
+a: Set[int] = Set[int]()
+b: Set[int] = Set[int]()
+for i in range(40):
+    a.add(i * 2)
+    b.add(i * 3)
+u: Set[int] = a.union(b)
+x: Set[int] = a.intersection(b)
+print(u.size(), x.size())
+print(u.to_list()[0:5], u.to_list()[40:45], x.to_list()[0:5])
+print(u.contains(3), u.contains(5), x.contains(6), x.contains(4))
+for i in range(0, 20):
+    a.remove(i * 2)
+u2: Set[int] = a.union(b)
+x2: Set[int] = a.intersection(b)
+print(u2.size(), x2.size(), u2.to_list()[0:3], x2.to_list()[0:3])
+u2.add(1000)
+print(u2.size(), u2.contains(1000), a.contains(1000))
+selfu: Set[int] = b.union(b)
+print(selfu.size(), selfu.to_list() == b.to_list())
+e: Set[int] = Set[int]()
+print(e.union(e).size(), e.intersection(a).size(), a.intersection(e).size(), e.union(b).size())
+s1: Set[str] = Set[str]()
+s2: Set[str] = Set[str]()
+for w in ["a", "b", "c", "d"]:
+    s1.add(w)
+for w in ["c", "d", "e"]:
+    s2.add(w)
+print(s1.union(s2).to_list(), s1.intersection(s2).to_list())
+big1: Set[int] = Set[int]()
+big2: Set[int] = Set[int]()
+for i in range(20000):
+    big1.add(i)
+    big2.add(i * 2)
+print(big1.union(big2).size(), big1.intersection(big2).size(), big2.intersection(big1).size())

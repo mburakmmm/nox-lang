@@ -1,0 +1,97 @@
+# v2.9.5 (F2.1): `if k in d: ... d[k] ... else: d[k] = v` tek aramaya kaynaşır (int anahtar/skaler değer).
+def count(keys: list[int]) -> dict[int, int]:
+    d: dict[int, int] = {}
+    for k in keys:
+        if k in d:
+            d[k] = d[k] + 1
+        else:
+            d[k] = 1
+    return d
+
+def total_hits(d: dict[int, int], probes: list[int]) -> int:
+    s: int = 0
+    for k in probes:
+        if k in d:
+            v: int = d[k]
+            if v > 2:
+                s = s + v * 10
+            else:
+                s = s + v
+            d[k] = v - 1
+    return s
+
+def floats(n: int) -> dict[int, float]:
+    d: dict[int, float] = {}
+    i: int = 0
+    while i < n:
+        k: int = i % 7
+        if k in d:
+            d[k] = d[k] + 0.5
+        else:
+            d[k] = 1.25
+        i = i + 1
+    return d
+
+def flags(n: int) -> dict[int, bool]:
+    d: dict[int, bool] = {}
+    i: int = 0
+    while i < n:
+        k: int = (i * 5) % 11
+        if k in d:
+            d[k] = not d[k]
+        else:
+            d[k] = True
+        i = i + 1
+    return d
+
+def not_fused(keys: list[int]) -> int:
+    d: dict[int, int] = {}
+    extra: int = 0
+    for k in keys:
+        if k in d:
+            d[k] = d[k] + 1
+        else:
+            d[k] = 1
+            extra = extra + 1
+    return extra * 1000 + len(d)
+
+def missing(d: dict[int, int], k: int) -> int:
+    try:
+        return d[k]
+    except KeyError:
+        return -99
+
+small: dict[int, int] = count([3, 1, 3, 2, 3, 1])
+print(len(small), small[1], small[2], small[3])
+print(list(small.keys()))
+
+big_keys: list[int] = []
+for i in range(5000):
+    big_keys.append((i * 7919) % 613)
+big: dict[int, int] = count(big_keys)
+s: int = 0
+for k in big.keys():
+    s = s + k * big[k]
+print(len(big), s, list(big.keys())[0:5])
+
+print(total_hits(big, [0, 1, 2, 9999, 5, -3]))
+print(big[0], big[1], big[2], 9999 in big)
+print(total_hits(small, [1, 3, 4]), small[1], small[3])
+
+fd: dict[int, float] = floats(100)
+print(len(fd), fd[0], fd[6])
+bd: dict[int, bool] = flags(37)
+print(len(bd), bd[0], bd[5])
+print(not_fused([5, 5, 6, 7, 7, 7, 8]))
+print(missing(big, 12345), missing(big, 0))
+
+# Silmeden sonra kaynaşmış yol (mezar taşlı dizin) ve yeniden ekleme sırası.
+del big[0]
+del big[1]
+again: list[int] = [0, 1, 2, 0]
+for k in again:
+    if k in big:
+        big[k] = big[k] + 100
+    else:
+        big[k] = 7
+print(len(big), big[0], big[1], big[2], list(big.keys())[-2:])

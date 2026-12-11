@@ -30907,6 +30907,37 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.664 v2.9.5 — Faz F2: koleksiyonlar (kaynaşık `in`, dict kavraması ön boyutu, `Set` toplu işlemleri) (2026-12-11)
+
+**Kaynaşık `if k in d` (F2.1).** Koşulu tam `k in d` olan (`k` skaler `int` yerel, `d` yerel `dict[int, V]`, `V` skaler ve ARC'siz) `if`
+deyiminde (elif yok) then gövdesi yalnız `pass`, skaler yerel atama/bildirimi, `d[k] = ifade` ve iç `if`lerden oluşuyorsa ve ifadeler
+yalnız değişmez, skaler yerel, aritmetik/karşılaştırma, koşullu ifade ve `d[k]` okumasından oluşuyorsa kod üreteci aramayı bir kez yapar
+(`dict_entry_find`): `last_idx` önbelleği, sonra satır içi dizin yoklaması (bulunursa `last_idx` güncellenir). Sonuç girdi adresi, 0
+(yok) ya da 1 (paylaşılan sözlük / dizin kurulmamış: genel yol `nox_dict_contains`) olur. Then dalındaki `d[k]` okuması girdinin değer
+alanını, `d[k] = v` yazması aynı alanı kullanır (1 ise `nox_dict_set`). Else gövdesi tam `d[k] = v` ise (`v` aynı kurala uyar, `d[k]`
+içermez) `nox_dict_insert_absent` çağrılır: anahtarın olmadığı bilindiğinden arama yapılmadan sona eklenir (paylaşılan ya da `str`
+anahtarlı sözlükte `nox_dict_set`e düşer). Diğer else gövdeleri olağan kod üretimidir. Then gövdesi `k`yı ya da `d`yi yeniden bağlayamaz,
+`d`ye başka anahtarla yazamaz, çağrı yapamaz; bu yüzden girdi adresi gövde boyunca geçerlidir. `-g`, WASM, `sg_owned` ve iç içe
+kaynaşmada eski yol. Kaynaşık olmayan `d[k]` okuması (`dict[int, skaler]`) da tek `dict_entry_find` yapar, yoksa `KeyError`.
+Davranış (sıra, `KeyError`, mezar taşları) değişmez. Golden: `dict_fused_in` (+ IR denetimi).
+
+**Dict kavraması ön boyutu (F2.2).** Tek `for x in range(a, b)` cümleli (adım 1, süzgeç yok) sözlük kavraması `nox_dict_reserve(rt, d,
+b - a)` çağırır: boş ve paylaşılmayan sözlükte `entries` kapasitesi ve (n > 8 ise) yük ≤ 0.5 boyutunda dizin tablosu baştan kurulur.
+Bir ipucudur: dolu/paylaşılan sözlükte, `n <= 0`da ya da bellek yetmezse etkisizdir; yinelenen anahtarlar yalnız fazla yer kullanır.
+Liste kavramasının `nox_list_reserve`i ile aynı koşul. Golden: `dict_comp_reserve` (+ IR denetimi). İlk plandaki "boş `{}` tembel
+tahsis" maddesi gerekmedi: `Dict` boşken zaten tampon tahsis etmez.
+
+**`Set.union`/`intersection` (F2.5).** `union`: `self`in öğe listesi kopyalanır (benzersiz oldukları biliniyor), karma dizini bir kez
+`len(self) + len(other)`a göre kurulur (aynı boyuttaysa `self`in dizini kopyalanır), yalnız `other`ın öğeleri `add` ile eklenir.
+`intersection`: sonuç dizini `min(boyutlar)`a göre baştan ayrılır. Sıra kuralı aynı: önce `self`, sonra `other`ın yenileri.
+Golden: `set_union_inter_bulk`.
+
+F2 kapanış ölçümü (`05_collections`, Nox LLVM / en iyi derlenen, 7 koşu medyanı): dict_int_hot_cache 1.38 (2.32), dict_int_random 1.28
+(1.58), dict_int_miss_heavy 1.52, tombstone 1.17, dict_str_random 1.07, list_append_int 1.72 (2.29), list_index_rw 1.23, list_sort_int 1.34.
+Python'a göre: `set_union_inter_50k_x5` 2.6× → 1.3× Py, `dict_comprehension_500k` 1.13× → 0.74× Py. Açık kalan (F4'e): `append` ilk
+dokunma sayfa hataları (arenada büyüme), sıralama (MSD radix, tahsissiz; Rust `sort_unstable` 1.34×), `list_index_rw` döngüsünde veri
+göstericisinin yeniden yüklenmesi (F3.1 ile), dict 2 düzeyli arama (ekleme sırası; C taklidi 3.3 ns/`in`, Nox ~5 ns).
+
 ### 3.663 v2.9.4 — Faz F1 devamı: `len` önbelleği, sabitlenmiş dize yerelleri, bayt tarama yardımcıları (2026-12-11)
 
 **`len(s)` (F1.1, kullanıcı kararı: başlık alanı yerine mevcut önbellek, ABI değişmez).** Kod üreteci `len(s)`yi

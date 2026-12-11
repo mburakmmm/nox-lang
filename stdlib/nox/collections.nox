@@ -310,23 +310,32 @@ class Set[T]:
         return self._items
 
     # v3 sertleştirme yol haritası, madde 10: `Set[T]` döner (v4 Faz A madde 2 ile `substituteStmt`in `Expr` ağaçlarını gezmeme sorunu düzeltildi).
+    # v2.9.5 (F2.5): `self`in öğeleri tek kopyayla alınır (zaten benzersiz: karma/arama yok), karma dizini bir kez son boyuta göre
+    # kurulur (aynı boyuttaysa kopyalanır); yalnız `other`ın öğeleri aranır. Sıra aynı: önce `self`, sonra `other`ın yenileri.
     def union(self: Set, other: Set) -> Set[T]:
         result: Set[T] = Set[T]()
         mine: list[T] = self.to_list()
         theirs: list[T] = other.to_list()
-        i: int = 0
-        while i < len(mine):
-            result.add(mine[i])
-            i = i + 1
+        cap: int = _hx_cap_for(len(mine) + len(theirs), 0)
+        result._items = mine[0:len(mine)]
+        if cap == len(self._slots):
+            result._slots = self._slots[0:cap]
+        else:
+            result._slots = _hx_rebuild(result._items, cap)
         j: int = 0
         while j < len(theirs):
             result.add(theirs[j])
             j = j + 1
         return result
 
+    # v2.9.5 (F2.5): sonuç en fazla `min(boyutlar)` öğe alır; karma dizini baştan o boyuta göre ayrılır (büyütme/yeniden kurma yok).
     def intersection(self: Set, other: Set) -> Set[T]:
         result: Set[T] = Set[T]()
         mine: list[T] = self.to_list()
+        most: int = len(mine)
+        if other.size() < most:
+            most = other.size()
+        result._slots = [0] * _hx_cap_for(most, 0)
         i: int = 0
         while i < len(mine):
             if other.contains(mine[i]):
