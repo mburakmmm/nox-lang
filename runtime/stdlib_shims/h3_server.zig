@@ -14,6 +14,8 @@ const Allocator = std.mem.Allocator;
 const quic = @import("quic.zig");
 const h3 = @import("h3.zig");
 const SpinLock = @import("../async_rt/spinlock.zig").SpinLock;
+const serve_text = @import("http_serve_text.zig");
+const io_mod = @import("../async_rt/io.zig");
 
 pub const Header = h3.Header;
 
@@ -28,6 +30,9 @@ pub const Request = struct {
     trailers: []const Header = &.{},
     /// Akışlı yanıt / trailer erişimi için bu isteğin akış denetimi (motor sahibi; handler dönene dek geçerli).
     ctl: *StreamCtl,
+    /// v2.9.0 (E4.6): karşı uç `a.b.c.d:port` / `[v6]:port` (TCP yolunun `peer_addr` biçimi); bilinmiyorsa boş. Bağlantı durumunun tamponuna
+    /// işaret eder: bağlantı, bekleyen iş kalmadıkça serbest bırakılmaz.
+    peer_addr: []const u8 = "",
 };
 
 /// Handler hook'unun doldurduğu yanıt: `headers`/`body` `gpa` ile ayrılmış olmalı (motor serbest bırakır). `streamed`: yanıt `StreamCtl` ile yazıldı (başlık/gövde yok sayılır).
@@ -292,6 +297,8 @@ const UniStream = struct {
 
 const ConnState = struct {
     conn: quic.Conn,
+    /// v2.9.0 (E4.6): kabulde bir kez okunan karşı uç adresi (`req.peer_addr`).
+    peer: io_mod.PeerAddr = .{},
     reqs: std.ArrayListUnmanaged(*ReqStream) = .empty,
     unis: std.ArrayListUnmanaged(*UniStream) = .empty,
     /// Bizim açtığımız tek yönlü akışlar: 0 kontrol, 1 QPACK kodlayıcı, 2 QPACK çözücü.
@@ -371,6 +378,16 @@ fn encodeResponse(gpa: Allocator, rs: *ReqStream, resp: *const Response, head_on
 }
 
 fn queueError(gpa: Allocator, rs: *ReqStream, status: u16) void {
+    // v2.9.0 (E4.3): `configure(too_large_body=...)` ayarlıysa 413 o gövde/türle yazılır.
+    if (status == 413) if (serve_text.tooLarge(gpa)) |tl| {
+        defer tl.free(gpa);
+        var hdr = [_]Header{.{ .name = "content-type", .value = tl.contentType() }};
+        const resp: Response = .{ .status = 413, .headers = &hdr, .body = tl.body };
+        encodeResponse(gpa, rs, &resp, false) catch {};
+        rs.dispatched = true;
+        rs.response_complete = true;
+        return;
+    };
     const resp: Response = .{ .status = status, .body = @constCast(statusText(status)) };
     encodeResponse(gpa, rs, &resp, false) catch {};
     rs.dispatched = true;
@@ -560,6 +577,7 @@ fn dispatch(e: *Engine, cs: *ConnState, rs: *ReqStream) void {
         return queueError(e.gpa, rs, 500);
     };
     job.* = .{ .engine = e, .cs = cs, .rs = rs, .req = req };
+    job.req.peer_addr = cs.peer.slice();
     if (!e.hooks.spawn(e.hooks.user, jobEntry, job, false)) {
         freeRequest(e.gpa, &job.req);
         e.gpa.destroy(job);
@@ -951,6 +969,10 @@ fn loopOnce(e: *Engine) void {
         dbg("conn accepted", .{});
         const cs = gpa.create(ConnState) catch break;
         cs.* = .{ .conn = c, .qdec = h3.QpackDecoder.init(gpa, e.cfg.qpack_capacity) };
+        if (c.peerAddr()) |pa| cs.peer = switch (pa.addr) {
+            .v4 => |a| io_mod.formatPeerAddr(@bitCast(a), pa.port_be),
+            .v6 => |a| io_mod.formatPeerAddr6(a, pa.port_be),
+        };
         if (e.draining) {
             cs.close(.no_error);
         }

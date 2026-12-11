@@ -11,6 +11,28 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.0] - 2026-12-11
+
+Faz E kapanışı: çerçeve belgelerindeki mimari maddeler (E4.1–E4.7) ve LSP konum kodlaması (E3.3). Spesifikasyon §3.659.
+
+### Eklendi
+- **`nox.http`:** `serve_multicore*` fabrikası başka bir modülden gelebilir (`app.make_handler`) ve isteğe bağlı bir `str` yapılandırması alabilir: `configure(handler_config="...")`.
+- **`nox.http`:** `configure(too_large_body=, too_large_content_type=)` gövde sınırı aşıldığında dönen 413 yanıtını özelleştirir (HTTP/1.1, HTTP/2, HTTP/3).
+- **`nox.tasks.set_pool_workers(n)` / `pool_workers()`:** görev havuzunun boyutu.
+- **`nox.atomic.Event`:** worker'lar ve iş parçacıkları arası hafif sinyal: `set`/`clear`/`is_set`/`wait` ve kuşak yayını `pulse`/`generation`/`wait_generation`.
+- **HTTP/3:** `req.peer_addr` artık dolu (OpenSSL ≥ 4.0 gerekir; 3.5/3.6'da boş kalır, `NOX_OPENSSL_LIB` ile kütüphane seçilebilir). `serve_multicore_tls` HTTP/3'ü her worker'da `SO_REUSEPORT` ile açar.
+- **`nox.terminal` Windows'ta:** raw kip, yankı, TTY algılama, boyut ve `poll_input` artık Windows konsolunda çalışır.
+- **WASM `--reactor`:** `noxc build --target wasm32-freestanding --reactor` JavaScript'ten çağrılan bir kütüphane modülü üretir: `@export def` işlevleri (`int`, `float`, `bool`, `str`, `None`), durum çağrılar arasında korunur. JS yardımcısı `loadNoxReactor` (`wasm_host.mjs`). Ayırıcı dışa aktarımları `nox_reactor_alloc`/`nox_reactor_free`/`nox_reactor_error` adlarını taşır.
+- **WASM uyku:** `wasm32-freestanding --asyncify` programında `nox.time.sleep_ms` sayfayı bloklamadan host zamanlayıcısıyla bekler; `process` yeteneği gerekmez.
+- **`noxlsp`:** `positionEncoding` pazarlığı. Varsayılan UTF-16 (sütunlar çevrilir), istemci sunarsa UTF-8.
+
+### Değişti
+- `serve_multicore*` içeren programlar görev havuzunu 1 işçiyle başlatır; `serve_multicore(..., num_threads)` sunucu başlarken havuzu o sayıya büyütür (önceden ölü dalda bile varsayılan havuz büyüyordu). `set_pool_workers` havuzu yalnız büyütür (en çok 64).
+
+### Düzeltildi
+- `serve_tls`/`serve_multicore_tls`: geçici bir ifadeyle verilen sertifika/anahtar yolu (`root + "cert.pem"`) çağrıdan önce bırakılıyordu ve "could not use the certificate file" hatası veriyordu.
+- CI GHCR duman testi (`scripts/site_image_smoke.sh`) düzenli ifadesi.
+
 ## [2.8.5] - 2026-12-11
 
 CI onarımı (Windows): v2.8.4'ün CI kapısı, Windows araç zinciri işinde düştü. Release bu yüzden yine yayımlanmadı.

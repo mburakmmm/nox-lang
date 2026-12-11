@@ -1,0 +1,11 @@
+# v2.9.0 (E4.1): fabrikanın tek parametresi yalnız `str` olabilir; `int` parametreli işlev ne fabrika ne de işleyicidir.
+import nox.http
+from nox.http import HttpRequest, HttpResponse
+
+def make_handler(n: int) -> (HttpRequest) -> HttpResponse:
+    def handle(req: HttpRequest) -> HttpResponse:
+        return HttpResponse(200, str(n), {})
+    return handle
+
+if False:
+    nox.http.serve_multicore(8080, make_handler, 2)

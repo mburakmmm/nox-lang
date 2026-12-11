@@ -60,18 +60,18 @@ Doğrulama: her madde 2026-12-10'da `noxc 2.8.0` ile yeniden üretildi (prob dos
 
 - [x] E3.1 Aether 4.2: `noxc publish` varsayılan ref `main` yerine yayımlanan etiket `v{version}` (yoksa uzak HEAD).
 - [x] E3.2 Aether 4.3: `nox.json` yol bağımlılığı (path) çalışma ağacını doğrudan kullansın (git ref önbelleği değil).
-- [ ] E3.3 Studio NOX-002: LSP `positionEncoding` pazarlığı (UTF-16 varsayılan, UTF-8 ilanı) — ayrıntısı Faz I'ye taşınabilir.
+- [x] E3.3 Studio NOX-002: LSP `positionEncoding` pazarlığı (UTF-16 varsayılan, istemci sunarsa UTF-8) — 2.9.0; tanılama, gezinme, yeniden adlandırma ve anlamsal tokenlar çevrilir.
 - [x] E3.4 Ember NX-010: Linux x64 paketindeki `qbe` amd64 emülasyonunda "CPU ISA level" — yayın derleme bayrağı.
 
 ## E4 — Mimari (kullanıcı onaylı)
 
-- [ ] E4.1 Aether 1.3: `serve_multicore*` fabrikası başka modülden (`app.make_handler`) ve isteğe bağlı `str` yapılandırma argümanlı (`(str) -> handler`).
-- [ ] E4.2 Aether 2.3: havuz boyutu API'si (`nox.tasks.set_pool_workers(n)`, ilk spawn/serve öncesi) + ölü dalda `serve_multicore` varsayılan havuzu büyütmesin.
-- [ ] E4.3 Aether 2.4: `configure` ile 413 özel gövde + Content-Type.
-- [ ] E4.4 Studio NOX-001/003: tarayıcı WASM `@export` (reaktör modu: `_initialize`, durum korunur, skaler + UTF-8 `str` ABI'si, `nox_alloc`/`nox_free`), `process` yetkisi gerektirmeyen uyanma.
-- [ ] E4.5 Aether 1.1: worker'lar arası hafif sinyal/yayın (atomik olay) — tasarım notu ile.
-- [ ] E4.6 Aether 2.1 / Pulse: HTTP/3 `peer_addr`; çoklu worker UDP.
-- [ ] E4.7 Rune / E10: Windows konsol raw mode / echo / TTY.
+- [x] E4.1 Aether 1.3: `serve_multicore*` fabrikası başka modülden (`app.make_handler`) ve isteğe bağlı `str` yapılandırma argümanlı (`(str) -> handler`).
+- [x] E4.2 Aether 2.3: havuz boyutu API'si (`nox.tasks.set_pool_workers(n)`, ilk spawn/serve öncesi) + ölü dalda `serve_multicore` varsayılan havuzu büyütmesin.
+- [x] E4.3 Aether 2.4: `configure` ile 413 özel gövde + Content-Type.
+- [x] E4.4 Studio NOX-001/003: tarayıcı WASM `@export` (`--reactor`: `_initialize`, durum korunur, skaler + UTF-8 `str` ABI'si), `process` yetkisi gerektirmeyen uyanma (`--asyncify` `sleep_ms` host zamanlayıcısı). **Plandan sapma:** ayırıcı adları `nox_reactor_alloc`/`nox_reactor_free`/`nox_reactor_error` — `nox_alloc`/`nox_free` çalışma zamanının kendi iç ayırıcısıdır (`asap.zig`, `(rt, size)` imzası). JS yardımcısı `loadNoxReactor`.
+- [x] E4.5 Aether 1.1: worker'lar arası hafif sinyal/yayın (atomik olay) — tasarım notu ile.
+- [x] E4.6 Aether 2.1 / Pulse: HTTP/3 `peer_addr`; çoklu worker UDP.
+- [x] E4.7 Rune / E10: Windows konsol raw mode / echo / TTY.
 
 ## Partiler
 
@@ -80,5 +80,20 @@ Doğrulama: her madde 2026-12-10'da `noxc 2.8.0` ile yeniden üretildi (prob dos
 3. **2.8.3** ✅ — CI/Release onarımı (2.8.2 yayını Release kapısında düştü): amd64 QBE yanlış derlemesi (yükleyici), wasm-threads atomik sayaç, runtime yükleme yarışı.
 4. **2.8.4** ✅ — Windows Release onarımı (stage3 `noxc.exe` kaynak kökü, duman testi yolu).
 5. **2.8.5** ✅ — Windows CI araç zinciri onarımı (stage1 QBE amd64_win yanlış derlemesi → LLVM).
-6. **2.8.6** — E4.1–E4.3, E4.5, E4.6, E4.7.
-7. **2.9.0** — E4.4 (WASM `@export`), E3.3, faz kapanışı (belgeler, çerçevelere bildirim listesi).
+6. **2.9.0** ✅ (2026-12-11) — E4.1–E4.7 ve E3.3 tek partide (kullanıcı kararı: 2.8.6 ayrı yayımlanmadı); faz kapanışı. Notlar: HTTP/3 `peer_addr` OpenSSL ≥ 4.0 ister (3.5/3.6'da boş); multicore programlar havuzu 1 işçiyle başlatır; `serve_tls` geçici yol argümanı düzeltmesi (kod üreteci yolları erken bırakıyordu).
+
+## Faz kapanışı — çerçevelere bildirim listesi (2.9.0)
+
+Faz E kapandı. Her çerçeveye "artık `noxc ≥ <sürüm>` ile geçiyor" diye bildirilecek maddeler:
+
+| Çerçeve | Kapanan (sürüm) |
+|---|---|
+| Nyx | `Sha256`/`sha256_file`, `fs.truncate`, `process.launch` (adı `spawn` değil: anahtar sözcük) — 2.8.2 |
+| Aether | 1.1 `nox.atomic.Event`, 1.3 fabrika başka modülden + `configure(handler_config=)`, 2.1 HTTP/3 `peer_addr` (OpenSSL ≥ 4.0), 2.3 `set_pool_workers`, 2.4 özel 413 — 2.9.0; 1.2, 2.2, 3.1, 3.3, 4.1–4.3 — 2.8.1/2.8.2; 3.2, 3.4 zaten kapalıydı |
+| nox-studio | NOX-001 `--reactor` + `@export`, NOX-003 `sleep_ms` host zamanlayıcısı, NOX-002 LSP `positionEncoding` — 2.9.0 |
+| Pulse | HTTP-006/007, PROTOBUF-002 — 2.8.1/2.8.2; HTTP/3 `peer_addr` + worker başına UDP — 2.9.0 |
+| Rune | `SIGWINCH` — 2.8.1; Windows konsolu (raw/echo/TTY) — 2.9.0 |
+| Nova | 13 (yeniden üretilemedi, golden), 14/22, 18 — 2.8.1/2.8.2 |
+| Prism | sondaki virgül, `_ =`, zincirleme, `assert_false`, `__all__` sabiti (zaten kapalı); `await` doğrudan — 2.8.1 |
+| Ember | NX-009/010, NL-004 — 2.8.1/2.8.2 |
+| Chronos | protokol/optional maddeleri (E1.4–E1.6) — 2.8.1 |

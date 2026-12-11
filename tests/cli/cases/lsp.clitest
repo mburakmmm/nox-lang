@@ -249,3 +249,46 @@ stdout-eq
 <<<
 OK
 >>>
+
+=== uçtan uca (E3.3): positionEncoding — varsayılan UTF-16 (sütunlar çevrilir), istemci "utf-8" sunarsa UTF-8 bayt sütunları
+filesub s.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"general":{"positionEncodings":["utf-16"]}}}}
+has "positionEncoding":"utf-16"
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc16.nox","languageId":"nox","version":1,"text":"def f(a: int) -> int:\n    return a\n\nz: str = \"ğü🌙\"; y: int = f(1)\n"}}}
+has publishDiagnostics
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc16.nox"},"position":{"line":3,"character":26}}}
+has "start":{"line":0,"character":0}
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc16.nox"},"position":{"line":3,"character":26},"context":{"includeDeclaration":true}}}
+has "start":{"line":3,"character":26}
+send {"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s.lsp $ROOT/zig-out/bin/noxlsp-nox
+exit 0
+stdout-eq
+<<<
+OK
+>>>
+
+filesub s8.lsp
+<<<
+send {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}}
+has "positionEncoding":"utf-8"
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc8.nox","languageId":"nox","version":1,"text":"def f(a: int) -> int:\n    return a\n\nz: str = \"ğü🌙\"; y: int = f(1)\n"}}}
+has publishDiagnostics
+send {"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc8.nox"},"position":{"line":3,"character":30}}}
+has "start":{"line":0,"character":0}
+send {"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///tmp/noxlsp_enc8.nox"},"position":{"line":3,"character":30},"context":{"includeDeclaration":true}}}
+has "start":{"line":3,"character":30}
+send {"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}
+send {"jsonrpc":"2.0","method":"exit"}
+exit 0
+>>>
+run python3 $ROOT/tests/cli/tools/lsp_session.py $T/s8.lsp $ROOT/zig-out/bin/noxlsp-nox
+exit 0
+stdout-eq
+<<<
+OK
+>>>

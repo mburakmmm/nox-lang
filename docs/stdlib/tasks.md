@@ -79,6 +79,18 @@ await t
 timed out
 ```
 
+## Pool size (2.9.0)
+
+| Function | Description |
+|---|---|
+| `set_pool_workers(n)` | grows the pool that runs `spawn`ed tasks to at least `n` worker threads (at most 64, and no more than the pool's capacity) and returns how many are running. The pool never shrinks, so a smaller `n` does nothing. `n` below 1 raises `ValueError`. It is the in-process form of the `NOX_POOL_WORKERS` environment variable; call it before the first `spawn` or `serve*` |
+| `pool_workers()` | how many pool workers are running |
+
+A program that uses `nox.http.serve_multicore*` starts the pool with one worker, and `serve_multicore(..., num_threads)` grows it to `num_threads` by itself, so a
+call is only needed for something else (CPU-heavy tasks started before the server, for example). A program with shared module-level state and no `serve_multicore`
+stays on one worker for safety: there the pool does not grow and both functions report 1. Without a task pool (a build without M:N, WebAssembly without
+`--threads`, freestanding) both return 0.
+
 ## Cancelling CPU-bound work
 
 Cancellation is cooperative, so a loop that never awaits needs a checkpoint:

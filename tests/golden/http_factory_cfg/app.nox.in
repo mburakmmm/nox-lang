@@ -1,0 +1,18 @@
+# v2.9.0 (E4.1/E4.3/E4.5): BAŞKA modüldeki `str` parametreli fabrika. `config` = `configure(handler_config=...)`: burada paylaşılan
+# `nox.atomic.Event` tutamacı. scripts/http_factory_probe.py bu dizini geçici bir projeye kopyalar (`.in` uzantısı atılır).
+import nox.atomic
+import nox.fs
+import nox.os
+from nox.http import HttpRequest, HttpResponse
+
+def make_handler(config: str) -> (HttpRequest) -> HttpResponse:
+    nox.fs.append_string(nox.os.getenv("FAC_LOG"), "factory:" + config + "\n")
+    ev: nox.atomic.Event = nox.atomic.from_event_handle(int(config))
+
+    def handle(req: HttpRequest) -> HttpResponse:
+        if req.target == "/stop":
+            ev.set()
+            return HttpResponse(200, "stopping", {})
+        return HttpResponse(200, "set:" + str(ev.is_set()), {})
+
+    return handle

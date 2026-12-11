@@ -379,6 +379,10 @@ class Cg:
     lib_mode: bool
     lib_split: bool
     habi: bool
+    # v2.9.0 (E4.4): `--reactor` (wasm32-freestanding): `@export def` sarmalayıcıları (`nox_wexp_<ad>`) + saplama `main`; `fn_attr` sonraki LLVM işlev başlığına eklenir.
+    wreact: bool
+    wx: list[HX]
+    fn_attr: str
     # 4.9b: `HostAbiOpts` (köprü giriş tamponundan): modül adı, sınıflar, dışa aktarımlar.
     hx_mod: str
     hx_cls: list[str]
@@ -618,6 +622,7 @@ class Cg:
     mcw_hdr: list[bool]
     mcw_bnd: list[bool]
     mcw_ff: list[str]
+    mcw_fcfg: list[bool]
     mcw_tls: list[bool]
     mcw_ws: list[str]
     sp_bad: bool
@@ -745,6 +750,9 @@ class Cg:
         self.lib_mode = False
         self.lib_split = False
         self.habi = False
+        self.wreact = False
+        self.wx = []
+        self.fn_attr = ""
         self.hx_mod = ""
         self.hx_cls = []
         self.hx = []
@@ -930,6 +938,7 @@ class Cg:
         self.mcw_hdr = []
         self.mcw_bnd = []
         self.mcw_ff = []
+        self.mcw_fcfg = []
         self.mcw_tls = []
         self.mcw_ws = []
         self.sp_bad = False
@@ -1301,6 +1310,9 @@ def func_header_end(cg: Cg) -> None:
     else:
         if cg.fn_local:
             w(cg, ") nounwind noinline cold {\nstart:\n")
+        elif cg.fn_attr != "":
+            w(cg, ") nounwind " + cg.fn_attr + " {\nstart:\n")
+            cg.fn_attr = ""
         else:
             w(cg, ") nounwind {\nstart:\n")
         cg.block_open = True
@@ -12905,6 +12917,16 @@ def http_arg_l(cg: Cg, e: int) -> str:
     release_if_temporary(cg, e, v0)
     return v.text
 
+# v2.9.0: `http_arg_l`in dize (sertifika/anahtar yolu) eşi — geçici değer çağrıdan ÖNCE değil, `http_arg_release` ile çağrıdan SONRA bırakılır
+# (önceden `serve_tls(p, h, root + "c.pem", ...)` yolu çalışma zamanına ulaşmadan serbest kalıyordu).
+def http_arg_keep(cg: Cg, e: int) -> Val:
+    v0: Val = gen_expr(cg, e)
+    ll_esc(cg, v0)
+    return v0
+
+def http_arg_release(cg: Cg, e: int, v0: Val) -> None:
+    release_if_temporary(cg, e, v0)
+
 # `staticHandlerName`: yerel değişkenle gölgelenmeyen üst düzey işlev adı mı.
 def http_static_handler(cg: Cg, e: int) -> bool:
     if cg.a.n[e] != {{T:Expr.identifier}}:
@@ -12958,10 +12980,12 @@ def http_register_static(cg: Cg, hn: str, we: int) -> list[str]:
         raise unsup(cg, "http:handler")
     hps: int = sl_at(a, hfd, {{O:FuncDef.params}})
     rst: TI = resolve_type(cg, a.n[hfd + {{O:FuncDef.return_type}}])
-    if pky(hps) == 0 and rst.heap == HK_CLOSURE:
-        # Fabrika modu: her işçi kendi `RuntimeState`inde fabrikayı çağırır (`emitFactoryCtx`).
+    if pky(hps) <= 1 and rst.heap == HK_CLOSURE:
+        # Fabrika modu: her işçi kendi `RuntimeState`inde fabrikayı çağırır (`emitFactoryCtx`). v2.9.0 (E4.1): tek `str` parametreli fabrika
+        # `configure(handler_config=...)` dizesini alır (5. öğe "1").
         fw: str = http_push_wrapper(cg, "", "nox_http_HttpRequest", "nox_http_HttpResponse", 31, True)
-        return [fw, http_push_ws(cg, we, True), "1", user_fn_name(cg, hn)]
+        fcfg: str = "1" if pky(hps) == 1 else "0"
+        return [fw, http_push_ws(cg, we, True), "1", user_fn_name(cg, hn), fcfg]
     if pky(hps) != 1:
         raise unsup(cg, "http:handler-sig")
     rqt: TI = resolve_type(cg, a.n[stmt_at(a, hps, 0) + {{O:Param.type_expr}}])
@@ -12972,7 +12996,7 @@ def http_register_static(cg: Cg, hn: str, we: int) -> list[str]:
     hdr: str = "0"
     if (used & 8) != 0:
         hdr = "1"
-    return [wn, http_push_ws(cg, we, False), hdr, ""]
+    return [wn, http_push_ws(cg, we, False), hdr, "", "0"]
 
 # `registerHttpHandlersExpr`: statik ad değilse kapanış değeri `nox_http_handler_ctx_new` ile bir `HandlerCtx`e paketlenir.
 # Dönüş: [sarmalayıcı, ws sarmalayıcı, başlık bayrağı, ctx metni, refcounted "1"/"0"].
@@ -13093,9 +13117,17 @@ def gen_http_serve_generic(cg: Cg, c: int, fd: bool, tls: bool, ws: bool) -> Val
         idx = idx + 1
     ct: str = ""
     kt: str = ""
+    cte: int = -1
+    kte: int = -1
+    ctv: Val = val_s("0", QT_L)
+    ktv: Val = val_s("0", QT_L)
     if tls:
-        ct = http_arg_l(cg, stmt_at(a, args, idx))
-        kt = http_arg_l(cg, stmt_at(a, args, idx + 1))
+        cte = stmt_at(a, args, idx)
+        kte = stmt_at(a, args, idx + 1)
+        ctv = http_arg_keep(cg, cte)
+        ktv = http_arg_keep(cg, kte)
+        ct = convert(cg, ctv, QT_L).text
+        kt = convert(cg, ktv, QT_L).text
         idx = idx + 2
     mc: str = "0"
     if pky(args) > idx:
@@ -13105,6 +13137,8 @@ def gen_http_serve_generic(cg: Cg, c: int, fd: bool, tls: bool, ws: bool) -> Val
         if tls:
             srv: str = new_temp(cg)
             call(cg, srv, QT_L, "$nox_http_server_from_fd_tls_owned", [QT_L, QT_L, QT_L, QT_L], ["%rt", first, ct, kt])
+            http_arg_release(cg, cte, ctv)
+            http_arg_release(cg, kte, ktv)
             emit_serve_close_ctx(cg, srv, h[0], mc, h[1], h[2] == "1", "0", h[3], h[4] == "1")
         else:
             emit_fd_serve_tail(cg, first, h, mc)
@@ -13112,6 +13146,8 @@ def gen_http_serve_generic(cg: Cg, c: int, fd: bool, tls: bool, ws: bool) -> Val
     srv2: str = new_temp(cg)
     if tls:
         call(cg, srv2, QT_L, "$nox_http_server_listen_tls", [QT_L, QT_L, QT_L, QT_L], ["%rt", first, ct, kt])
+        http_arg_release(cg, cte, ctv)
+        http_arg_release(cg, kte, ktv)
     else:
         call(cg, srv2, QT_L, "$nox_http_server_listen", [QT_L, QT_L], ["%rt", first])
     h2: list[str] = http_register_expr(cg, he, we)
@@ -13142,9 +13178,17 @@ def gen_http_multicore(cg: Cg, c: int, tls: bool, ws: bool) -> Val:
         idx = idx + 1
     ct: str = ""
     kt: str = ""
+    cte: int = -1
+    kte: int = -1
+    ctv: Val = val_s("0", QT_L)
+    ktv: Val = val_s("0", QT_L)
     if tls:
-        ct = http_arg_l(cg, stmt_at(a, args, idx))
-        kt = http_arg_l(cg, stmt_at(a, args, idx + 1))
+        cte = stmt_at(a, args, idx)
+        kte = stmt_at(a, args, idx + 1)
+        ctv = http_arg_keep(cg, cte)
+        ktv = http_arg_keep(cg, kte)
+        ct = convert(cg, ctv, QT_L).text
+        kt = convert(cg, ktv, QT_L).text
         idx = idx + 2
     mct: str = "0"
     bnd: bool = False
@@ -13158,6 +13202,8 @@ def gen_http_multicore(cg: Cg, c: int, tls: bool, ws: bool) -> Val:
     if tls:
         tctx = new_temp(cg)
         call(cg, tctx, QT_L, "$nox_http_build_tls_ctx", [QT_L, QT_L], [ct, kt])
+        http_arg_release(cg, cte, ctv)
+        http_arg_release(cg, kte, ktv)
     budget: str = "0"
     payload: str = pv
     if bnd:
@@ -13179,6 +13225,7 @@ def gen_http_multicore(cg: Cg, c: int, tls: bool, ws: bool) -> Val:
     cg.mcw_hdr.append(h[2] == "1")
     cg.mcw_bnd.append(bnd)
     cg.mcw_ff.append(h[3])
+    cg.mcw_fcfg.append(h[4] == "1")
     cg.mcw_tls.append(tls)
     cg.mcw_ws.append(h[1])
     cg.mc_n = cg.mc_n + 1
@@ -13224,7 +13271,7 @@ def gen_http_multicore(cg: Cg, c: int, tls: bool, ws: bool) -> Val:
     jmp(cg, cl)
     label(cg, el)
     # `emitListenServeTailFactory`: çağıranın kendi `SO_REUSEPORT` soketi + `emitServeAndCloseCtx`.
-    emit_listen_serve_tail(cg, pv, h[0], mct, tctx, h[1], h[2] == "1", budget, h[3])
+    emit_listen_serve_tail(cg, pv, h[0], mct, tctx, h[1], h[2] == "1", budget, h[3], h[4] == "1")
     jsl: str = new_temp(cg)
     alloc(cg, jsl, 8, 8)
     store_imm_l(cg, 1, jsl)
@@ -13275,6 +13322,7 @@ def gen_http_mc_workers(cg: Cg) -> None:
         hdr: bool = cg.mcw_hdr[best]
         bnd: bool = cg.mcw_bnd[best]
         ffn: str = cg.mcw_ff[best]
+        fcfg: bool = cg.mcw_fcfg[best]
         tls: bool = cg.mcw_tls[best]
         wsw: str = cg.mcw_ws[best]
         cg.mcw_n.pop(best)
@@ -13283,6 +13331,7 @@ def gen_http_mc_workers(cg: Cg) -> None:
         cg.mcw_hdr.pop(best)
         cg.mcw_bnd.pop(best)
         cg.mcw_ff.pop(best)
+        cg.mcw_fcfg.pop(best)
         cg.mcw_tls.pop(best)
         cg.mcw_ws.pop(best)
         cg.tc = 0
@@ -13321,12 +13370,12 @@ def gen_http_mc_workers(cg: Cg) -> None:
             pt2: str = new_temp(cg)
             load_l(cg, pt2, pa)
             port = pt2
-        emit_listen_serve_tail(cg, port, wrap, mct, tctx, wsw, hdr, sb, ffn)
+        emit_listen_serve_tail(cg, port, wrap, mct, tctx, wsw, hdr, sb, ffn, fcfg)
         ret(cg, True, "0")
         func_end(cg)
 
 # `emitListenServeTailFactory`: `nox_http_server_listen_multicore_worker(_tls)`; fabrika varsa `emitFactoryCtx` + `emitServeAndCloseCtx(refcounted)`.
-def emit_listen_serve_tail(cg: Cg, port: str, wrap: str, mct: str, tctx: str, wsw: str, hdr: bool, sb: str, ffn: str) -> None:
+def emit_listen_serve_tail(cg: Cg, port: str, wrap: str, mct: str, tctx: str, wsw: str, hdr: bool, sb: str, ffn: str, fcfg: bool) -> None:
     srv: str = new_temp(cg)
     if tctx != "":
         call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker_tls", [QT_L, QT_L, QT_L], ["%rt", port, tctx])
@@ -13334,7 +13383,14 @@ def emit_listen_serve_tail(cg: Cg, port: str, wrap: str, mct: str, tctx: str, ws
         call(cg, srv, QT_L, "$nox_http_server_listen_multicore_worker", [QT_L, QT_L], ["%rt", port])
     if ffn != "":
         clo: str = new_temp(cg)
-        call(cg, clo, QT_L, "$" + ffn, [QT_L], ["%rt"])
+        if fcfg:
+            # v2.9.0 (E4.1): `configure(handler_config=...)` dizesinin bu worker'ın RuntimeState'indeki kopyası (+1) fabrikaya geçer, sonra bırakılır.
+            cfgs: str = new_temp(cg)
+            call(cg, cfgs, QT_L, "$nox_http_handler_config_get", [QT_L], ["%rt"])
+            call(cg, clo, QT_L, "$" + ffn, [QT_L, QT_L], ["%rt", cfgs])
+            release_value_if_set(cg, cfgs, TI(QT_L, HK_STR))
+        else:
+            call(cg, clo, QT_L, "$" + ffn, [QT_L], ["%rt"])
         ctx: str = new_temp(cg)
         call(cg, ctx, QT_L, "$nox_http_handler_ctx_new", [QT_L, QT_L], ["%rt", clo])
         release_value_if_set(cg, clo, TI(QT_L, HK_CLOSURE))
@@ -18536,13 +18592,16 @@ def gen_main_async(cg: Cg, loose: list[int], wmp: bool) -> None:
     func_header_end(cg)
     pool: bool = mn(cg) and (not is_wasm(cg) or is_wasm_threads(cg))
     if pool:
-        wt: str = "0"
-        if wmp:
-            wt = "1"
-        elif cg.agk == 2:
-            wt = "2"
+        # v2.9.0 (E4.2): taban kip (0/2/3) + `serve_multicore*` bayrağı 0x10 (eski "1" = 0x10|0). Bayrak başlangıç işçi sayısını değiştirmez:
+        # havuz `serve_multicore(num_threads)` çağrıldığında büyür (ölü dal havuzu büyütmez).
+        base: int = 0
+        if cg.agk == 2:
+            base = 2
         elif cg.agk == 1:
-            wt = "3"
+            base = 3
+        if wmp:
+            base = base | 16
+        wt: str = str(base)
         call(cg, "%rt", QT_L, "$nox_pool_main_init", [QT_W], [wt])
     else:
         # `runtimeInitSymbol`: freestanding profilinde `nox_runtime_init_freestanding`.
@@ -21975,6 +22034,8 @@ def parse_cg_input(cg: Cg, body: int) -> None:
             got_g = True
         elif f[0] == "T" and len(f) == 2:
             cg.triple = f[1]
+        elif f[0] == "W" and len(f) == 2:
+            collect_wasm_exports(cg, body, int(f[1]))
         else:
             raise unsup(cg, "cg:input")
     if cg.habi and not got_h:
@@ -22643,6 +22704,176 @@ def gen_host_class_stubs(cg: Cg, cn: str) -> None:
     ret(cg, True, r2)
     func_end(cg)
 
+# ---- v2.9.0 (E4.4): `--reactor` — tarayıcı WASM `@export` sarmalayıcıları (çalışma zamanı: `runtime/wasm_reactor.zig`) ----
+# ABI: int -> i64, float -> f64, bool -> i32, str parametresi -> (i32 işaretçi, i32 uzunluk) UTF-8, str dönüşü -> i32 `[u32 uzunluk][bayt]` tamponu, None -> dönüşsüz.
+# İstisnada sıfır değer döner ve `nox_reactor_error()` metni verir. Desteklenmeyen tip/async/generic `@export` derleme hatasıdır.
+def wasm_kind_name(cg: Cg, t: int) -> str:
+    return ty_str(cg.ck, t)
+
+def collect_wasm_exports(cg: Cg, body: int, user_n: int) -> None:
+    a: Ast = cg.a
+    lo: int = pky(body) - user_n
+    if lo < 0:
+        raise unsup(cg, "reactor:user-range")
+    for si in range(lo, pky(body)):
+        kn: int = a.n[stmt_at(a, body, si) + {{O:Stmt.kind}}]
+        if a.n[kn] != {{T:StmtKind.func_def}}:
+            continue
+        fd: int = a.n[kn + 1]
+        decs: int = sl_at(a, fd, {{O:FuncDef.decorators}})
+        is_exp: bool = False
+        for d in range(pky(decs)):
+            if ast_name(cg, stmt_at(a, decs, d), {{O:Decorator.name}}) == "export":
+                is_exp = True
+        if not is_exp:
+            continue
+        nm: str = fd_name(cg, fd)
+        if a.n[fd + {{O:FuncDef.is_async}}] != 0:
+            raise unsup(cg, "!--reactor: '@export async def " + nm + "' is not supported (exported functions run synchronously)\n")
+        if pky(sl_at(a, fd, {{O:FuncDef.type_params}})) > 0:
+            raise unsup(cg, "!--reactor: '@export def " + nm + "' cannot be generic\n")
+        sps: list[int] = []
+        sret: int = host_sig(cg, nm, sps)
+        if sret < 0:
+            continue
+        fps: int = sl_at(a, fd, {{O:FuncDef.params}})
+        x: HX = HX(nm)
+        for i in range(len(sps)):
+            kp: int = host_kind_of(cg, sps[i], False)
+            if kp != HOK_INT and kp != HOK_FLOAT and kp != HOK_BOOL and kp != HOK_STR:
+                raise unsup(cg, "!--reactor: '@export def " + nm + "': parameter '" + fd_param_name(cg, fps, i) + "' has type '" + wasm_kind_name(cg, sps[i]) + "' which cannot cross the WebAssembly export ABI (supported: int, float, bool, str)\n")
+            x.params.append(kp)
+        rk: int = host_kind_of(cg, sret, True)
+        if rk != HOK_INT and rk != HOK_FLOAT and rk != HOK_BOOL and rk != HOK_STR and rk != HOK_NONE:
+            raise unsup(cg, "!--reactor: '@export def " + nm + "': return type '" + wasm_kind_name(cg, sret) + "' cannot cross the WebAssembly export ABI (supported: int, float, bool, str, None)\n")
+        x.ret = rk
+        for j in range(len(cg.wx)):
+            if cg.wx[j].name == nm:
+                raise unsup(cg, "!--reactor: '" + nm + "' is exported twice\n")
+        cg.wx.append(x)
+
+def wasm_ret_qt(k: int) -> int:
+    if k == HOK_FLOAT:
+        return QT_D
+    if k == HOK_BOOL or k == HOK_STR:
+        return QT_W
+    if k == HOK_NONE:
+        return QT_NONE
+    return QT_L
+
+def wasm_zero(k: int) -> str:
+    if k == HOK_FLOAT:
+        return "d_0"
+    return "0"
+
+def wasm_export_return_zero(cg: Cg, x: HX) -> None:
+    if x.ret == HOK_NONE:
+        ret(cg, False, "")
+    else:
+        ret(cg, True, wasm_zero(x.ret))
+
+def gen_wasm_export(cg: Cg, x: HX) -> None:
+    host_reset(cg)
+    cg.fn_attr = "\"wasm-export-name\"=\"" + x.name + "\""
+    func_header_start(cg, wasm_ret_qt(x.ret), "$nox_wexp_" + x.name)
+    first: bool = True
+    for i in range(len(x.params)):
+        k: int = x.params[i]
+        if k == HOK_STR:
+            func_param(cg, QT_W, "%p" + str(i), first)
+            func_param(cg, QT_W, "%n" + str(i), False)
+        else:
+            q: int = QT_L
+            if k == HOK_FLOAT:
+                q = QT_D
+            elif k == HOK_BOOL:
+                q = QT_W
+            func_param(cg, q, "%a" + str(i), first)
+        first = False
+    func_header_end(cg)
+    rt: str = new_temp(cg)
+    call(cg, rt, QT_L, "$nox_reactor_enter", [], [])
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "ceql", rt, 0)
+    bad: str = new_label(cg, "wexp_noinit")
+    go: str = new_label(cg, "wexp_go")
+    jnz(cg, nz, bad, go)
+    label(cg, bad)
+    wasm_export_return_zero(cg, x)
+    label(cg, go)
+    aq: list[int] = [QT_L]
+    at: list[str] = [rt]
+    owned: list[str] = []
+    for i in range(len(x.params)):
+        k2: int = x.params[i]
+        if k2 == HOK_STR:
+            sv: str = new_temp(cg)
+            call(cg, sv, QT_L, "$nox_reactor_str_in", [QT_L, QT_W, QT_W], [rt, "%p" + str(i), "%n" + str(i)])
+            sz: str = new_temp(cg)
+            op2imm(cg, sz, QT_W, "ceql", sv, 0)
+            sbad: str = new_label(cg, "wexp_strbad")
+            sok: str = new_label(cg, "wexp_strok")
+            jnz(cg, sz, sbad, sok)
+            label(cg, sbad)
+            for j in range(len(owned)):
+                call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, owned[j]])
+            wasm_export_return_zero(cg, x)
+            label(cg, sok)
+            owned.append(sv)
+            aq.append(QT_L)
+            at.append(sv)
+        elif k2 == HOK_BOOL:
+            mk: str = new_temp(cg)
+            op2imm(cg, mk, QT_W, "and", "%a" + str(i), 255)
+            nb: str = new_temp(cg)
+            op2imm(cg, nb, QT_W, "cnew", mk, 0)
+            aq.append(QT_W)
+            at.append(nb)
+        elif k2 == HOK_FLOAT:
+            aq.append(QT_D)
+            at.append("%a" + str(i))
+        else:
+            aq.append(QT_L)
+            at.append("%a" + str(i))
+    rq: int = host_qt(x.ret)
+    res: str = ""
+    if rq != QT_NONE:
+        res = new_temp(cg)
+    call(cg, res, rq, "$" + user_fn_name(cg, x.name), aq, at)
+    for j in range(len(owned)):
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, owned[j]])
+    fl: str = new_temp(cg)
+    call(cg, fl, QT_W, "$nox_reactor_fail", [QT_L], [rt])
+    fbad: str = new_label(cg, "wexp_exc")
+    fok: str = new_label(cg, "wexp_ok")
+    jnz(cg, fl, fbad, fok)
+    label(cg, fbad)
+    if x.ret == HOK_STR:
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], [rt, res])
+    wasm_export_return_zero(cg, x)
+    label(cg, fok)
+    if x.ret == HOK_NONE:
+        ret(cg, False, "")
+    elif x.ret == HOK_STR:
+        out: str = new_temp(cg)
+        call(cg, out, QT_W, "$nox_reactor_str_out", [QT_L, QT_L], [rt, res])
+        ret(cg, True, out)
+    else:
+        ret(cg, True, res)
+    func_end(cg)
+
+def gen_wasm_exports(cg: Cg) -> None:
+    for i in range(len(cg.wx)):
+        gen_wasm_export(cg, cg.wx[i])
+    # `wasm_libc.zig`nin `_start`ı `main`e başvurur; reaktörde `_start` dışa açılmaz, saplama yalnız bağlamayı tamamlar.
+    host_reset(cg)
+    func_header_start(cg, QT_W, "$main")
+    func_param(cg, QT_W, "%argc", True)
+    func_param(cg, QT_L, "%argv", False)
+    func_header_end(cg)
+    ret(cg, True, "0")
+    func_end(cg)
+
 def gen_host_abi(cg: Cg) -> None:
     gen_host_module_entry(cg, cg.hx_mod)
     for i in range(len(cg.hx_cls)):
@@ -22655,6 +22886,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     cg.lib_mode = (flags & 2) != 0
     cg.lib_split = (flags & 4) != 0
     cg.habi = (flags & 8) != 0
+    cg.wreact = (flags & 32) != 0
     cg.dbg = (flags & 1) != 0
     parse_cg_input(cg, body)
     # 4.10c: mobil hedefler (iOS/Android) kod üretecinde yalnız LLVM üçlüsüyle ayrışır (denetleyici yapılandırması `cfg_mobile` kurallarını uygular).
@@ -22699,6 +22931,8 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
     gen_cb_trampolines(cg)
     if cg.habi:
         gen_host_abi(cg)
+    if cg.wreact:
+        gen_wasm_exports(cg)
     gen_clo_trampolines(cg)
     gen_class_items(cg, body)
     # 4.6b: globals sentetikleri (Zig onları işlevlerden önce üretir).

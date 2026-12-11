@@ -419,6 +419,100 @@ def _():
        "True False\nFalse False\nTrue True\nwaiting for the host\nTrue False\nexit 0\ndeliver SIGINT -> 0\ndeliver SIGTERM -> 1\n", "signal")
 
 
+REACTOR = '''counter: int = 0
+names: list[str] = []
+print("init ran")
+
+@export
+def add(a: int, b: int) -> int:
+    return a + b
+
+@export
+def bump() -> int:
+    global counter
+    counter = counter + 1
+    return counter
+
+@export
+def greet(name: str, excited: bool) -> str:
+    names.append(name)
+    if excited:
+        return "Merhaba, " + name + "!"
+    return "Merhaba, " + name
+
+@export
+def seen() -> int:
+    return len(names)
+
+@export
+def half(x: float) -> float:
+    return x / 2.0
+
+@export
+def is_even(n: int) -> bool:
+    return n % 2 == 0
+
+@export
+def check(n: int) -> None:
+    if n < 0:
+        raise ValueError("negative: " + str(n))
+'''
+
+
+def build_flags(target, source, flags):
+    d = fresh_dir()
+    src = os.path.join(d, "prog.nox")
+    with open(src, "w") as f:
+        f.write(source)
+    out = os.path.join(d, "prog.wasm")
+    r = subprocess.run([CTX["noxc"], "build", "--target", target, *flags, src, "-o", out], capture_output=True, text=True)
+    if r.returncode != 0:
+        if tool_missing(r.stderr):
+            raise Skip("wasm araç zinciri eksik")
+        raise AssertionError("[%s %s] wasm derlemesi başarısız:\n%s" % (target, " ".join(flags), r.stderr))
+    return out, r.stderr
+
+
+@test("reactor_exports")
+def _():
+    node()
+    wasm, _err = build_flags(FS, REACTOR, ["--reactor"])
+    r = subprocess.run([node(), "--no-warnings", "tests/golden/wasm_reactor_driver.mjs", HOST, wasm], capture_output=True, text=True, timeout=300)
+    eq(r.returncode, 0, "exit\n" + r.stderr)
+    eq(r.stdout,
+       "raw before init: 0n RuntimeError: call _initialize() before calling an exported function\nraw error cleared: 0\n"
+       'init output: "init ran\\n"\nadd 42n -2n\nbump 1n 2n 3n\ngreet Merhaba, Dünya 🌙! Merhaba, \nseen 2n\nhalf 2.5 even true false\n'
+       "error true ValueError negative: -3\nafter error bump 4n\nbad utf8 0 x\nbad utf8 error true\nloop ok 20002n error loop stable true\n", "reactor")
+
+
+@test("reactor_rejects")
+def _():
+    for flags, needle in ((["--reactor", "--asyncify"], "--reactor needs --target wasm32-freestanding"),):
+        r = subprocess.run([CTX["noxc"], "build", "--target", FS, *flags, "x.nox"], capture_output=True, text=True)
+        assert r.returncode != 0 and needle in r.stderr, r.stderr
+    for src, needle in (("@export\ndef f(xs: list[int]) -> int:\n    return 0\n", "cannot cross the WebAssembly export ABI"),
+                        ("@export\nasync def f() -> int:\n    return 0\n", "is not supported")):
+        d = fresh_dir()
+        p = os.path.join(d, "prog.nox")
+        with open(p, "w") as f:
+            f.write(src)
+        r = subprocess.run([CTX["noxc"], "build", "--target", FS, "--reactor", p, "-o", os.path.join(d, "p.wasm")], capture_output=True, text=True)
+        if tool_missing(r.stderr):
+            raise Skip("wasm araç zinciri eksik")
+        assert r.returncode != 0 and needle in r.stderr, r.stderr
+
+
+@test("sleep_host_timer")
+def _():
+    node()
+    src = ("import nox.time\n\nasync def job(n: int) -> int:\n    nox.time.sleep_ms(250)\n    return n * 2\n\n"
+           "async def run() -> None:\n    a: Task[int] = spawn job(1)\n    b: Task[int] = spawn job(2)\n    print(await a + await b)\n\n"
+           "print(\"start\")\nnox.time.sleep_ms(1)\nawait run()\n")
+    wasm, _err = build_flags(FS, src, ["--asyncify"])
+    r = subprocess.run([node(), "--no-warnings", "tests/golden/wasm_sleep_driver.mjs", HOST, wasm], capture_output=True, text=True, timeout=300)
+    eq(r.stdout, "start\n6\nexit 0 slept true event loop ran true\n", "sleep\n" + r.stderr)
+
+
 @test("c_pthreads_wasi_sdk")
 def _():
     sdk = os.environ.get("WASI_SDK_PATH")

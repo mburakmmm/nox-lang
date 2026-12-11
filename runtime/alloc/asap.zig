@@ -728,6 +728,9 @@ pub const PoolExtension = struct {
     /// v2.1.142: işçi başına ilerleme damgaları (bkz. `slot_stat.zig`) ve izleyicinin durdurma bayrağı.
     pool_slot_stats: [MAX_POOL_WORKERS]slot_stat.SlotStat = @splat(.{}),
     pool_monitor_stop: std.atomic.Value(bool) = .init(false),
+    /// v2.9.0 (E4.2): izleyicinin (takılı işçi devri) büyütebileceği en çok işçi sayısı. Kapasite (`workers.len`) bundan büyük olabilir:
+    /// aradaki pay yalnız AÇIK istekle (`nox.tasks.set_pool_workers`, `serve_multicore(num_threads)`) başlatılır.
+    pool_auto_cap: usize = 0,
     pool_monitor_thread: ?thread_spawn.Thread = null,
     pool_monitor_ctx: ?*anyopaque = null,
     /// Faz [YENİ] (bkz. plan dosyası "STW bariyeri kilitlenmesi düzeltmesi"

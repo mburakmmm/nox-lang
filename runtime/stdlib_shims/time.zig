@@ -35,6 +35,24 @@ const builtin = @import("builtin");
 /// üst-düzey fonksiyon KOŞULSUZ derlenir" kuralı YÜZÜNDEN, linker'ın BU
 /// sembolleri ÇÖZEBİLMESİ GEREKİR (çağrılmasalar bile).
 const is_freestanding = builtin.os.tag == .freestanding or builtin.os.tag == .other;
+/// v2.9.0 (E4.4, Studio NOX-003): `wasm32-freestanding --asyncify` (iş parçacıksız) — `sleep_ms` host zamanlayıcısıyla (`CAP_TIMER`, istek türü 16) programı host'a askıya alır.
+/// Tarayıcının ana iş parçacığı bloklayamadığından (`Atomics.wait` yok) eski `nox_host.sleep_ms` uykusu orada hiç beklemiyordu; artık JS olay döngüsü uyku boyunca çalışır,
+/// fiber içindeyse yalnız çağıran fiber bekler. Host bu biti vermezse (eski host) eski bloklayan uykuya düşülür.
+const wasm_time_opts = if (builtin.cpu.arch.isWasm()) @import("wasm_options") else struct {
+    pub const asyncify = false;
+    pub const threads = false;
+};
+const wasm_host_timer = builtin.cpu.arch.isWasm() and builtin.os.tag == .freestanding and wasm_time_opts.asyncify and !wasm_time_opts.threads;
+const timer_fetch = if (wasm_host_timer) @import("http_fetch.zig") else struct {};
+
+fn hostTimerSleep(ms: i64) bool {
+    if (comptime !wasm_host_timer) return false;
+    if (!timer_fetch.timerAvailable()) return false;
+    const req = timer_fetch.submit(.{ .kind = .sleep, .timeout_ms = if (ms < 1) 1 else ms }, false) orelse return false;
+    const resp = timer_fetch.waitFor(req) orelse return true;
+    timer_fetch.responseFree(resp);
+    return true;
+}
 
 /// Ember NL-002: fiber içindeki `sleep_ms` zamanlayıcı iş parçacığını BLOKE ETMEZ — yalnız çağıran fiber askıya alınır, diğer fiber'lar
 /// ilerler (`fiber_net.sleepCooperative`, hiç yazılmayan bir boru + reaktör zaman aşımı). Fiber dışında (ya da freestanding/wasm/Windows'ta)
@@ -153,7 +171,7 @@ export fn nox_time_boot_ms_raw() callconv(.c) i64 {
 
 export fn nox_time_sleep_ms_raw(ms: i64) callconv(.c) void {
     if (comptime wasm_host.is_freestanding_wasm) {
-        if (ms > 0) wasm_host.sleep_ms(ms);
+        if (ms > 0 and !hostTimerSleep(ms)) wasm_host.sleep_ms(ms);
         return;
     }
     if (comptime is_freestanding) return;

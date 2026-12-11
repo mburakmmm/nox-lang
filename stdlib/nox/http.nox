@@ -179,6 +179,10 @@ extern def nox_http_response_free(h: ptr) -> None from "zig-out/lib/noxrt.o"
 #   max_connections   aynı anda en çok açık bağlantı (varsayılan 4096; aşan bağlantı reddedilir)
 #   drain_timeout_ms  shutdown'da uçuştaki isteklerin bitmesi için en uzun bekleme (varsayılan 10000)
 #   ip_family         dinleyici ailesi (v2.1.32 `serve_multicore*`; v2.8.2'den beri tek işçili `listen`/`serve`/`serve_tls`/`serve_ws` de): 0 = IPv4 (varsayılan), 1 = IPv6 dual-stack (`::`, IPv4 istemciler de bağlanır), 2 = yalnızca IPv6
+#   handler_config    (v2.9.0) `serve_multicore*` fabrikası `def make_handler(config: str) -> (HttpRequest) -> HttpResponse` biçimindeyse her worker onu bu dizeyle çağırır
+#                     (en çok 64 KiB; worker başına ayrı kopya). Parametresiz fabrika bu ayarı görmez. `""` = değiştirme.
+#   too_large_body    (v2.9.0) `max_body_bytes` aşılınca handler ÇAĞRILMADAN yazılan 413 yanıtının gövdesi (HTTP/1.1, HTTP/2, HTTP/3; en çok 16 KiB). `""` = düz metin "Payload Too Large".
+#   too_large_content_type  bu gövdenin `Content-Type`ı (varsayılan `text/plain; charset=utf-8`; ör. `application/json`). CR/LF/denetim karakteri `HttpError`dır.
 # `shutdown()` graceful kapanış başlatır (SIGTERM/SIGINT de aynısını yapar): yeni bağlantı alınmaz, uçuştaki istekler biter, boştaki keep-alive bağlantılar kapanır ve `serve*` DÖNER;
 # çağıran sonrasında temizlik kodunu çalıştırabilir. İkinci sinyal hemen çıkar.
 # v2.0.120 — AYNI adlı birden çok yanıt başlığı (Set-Cookie, Link, Vary ...): `HttpResponse.headers` bir `dict[str, str]` olduğundan değerler `\n` ile birleştirilir ve sunucu HER parçayı
@@ -201,6 +205,8 @@ extern def nox_http_respstream_trailers_raw(conn: int, headers: dict[str, str]) 
 extern def nox_http_request_trailer_raw(conn: int, name: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_request_read_raw(conn: int, max: int) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_http_config_set_bind_raw(addr: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_http_config_set_handler_config_raw(config: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_http_config_set_too_large_raw(body: str, content_type: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_respstream_send_raw(conn: int, data: str) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_respstream_end_raw(conn: int) -> int from "zig-out/lib/noxrt.o"
 extern def nox_http_respstream_open_raw(conn: int) -> int from "zig-out/lib/noxrt.o"
@@ -209,10 +215,19 @@ extern def nox_http_respstream_sleep_raw(ms: int) -> None from "zig-out/lib/noxr
 # `bind_address` (v2.1.195): sunucunun dinleyeceği TEK arayüz — bir IPv4/IPv6 literal'i (`"127.0.0.1"`, `"::1"`, `"10.0.0.5"`). Verilmezse (`""`) tüm arayüzler (`0.0.0.0`) dinlenir (eski davranış). Yalnızca-loopback
 # bir metrik/yönetim uç noktası için `configure(bind_address="127.0.0.1")` yeterlidir. Geçersiz bir adres `HttpError` fırlatır (tüm arayüzlere sessizce AÇILMAZ); adres/aile çelişkisi (IPv4 adresi + `ip_family`
 # IPv6) `serve*`ta dinleyici kurulamaması olarak görünür. `serve*`/`listen*`ten ÖNCE çağrılmalıdır; HTTP/3 UDP dinleyicisi de aynı adrese bağlanır.
-def configure(max_body_bytes: int = 0, max_header_bytes: int = 0, read_timeout_ms: int = 0, max_connections: int = 0, drain_timeout_ms: int = 0, ip_family: int = 0, bind_address: str = "") -> None:
+def configure(max_body_bytes: int = 0, max_header_bytes: int = 0, read_timeout_ms: int = 0, max_connections: int = 0, drain_timeout_ms: int = 0, ip_family: int = 0, bind_address: str = "", handler_config: str = "", too_large_body: str = "", too_large_content_type: str = "") -> None:
     if len(bind_address) > 0:
         if nox_http_config_set_bind_raw(bind_address) == 0:
             raise HttpError("invalid bind_address (expected an IPv4 or IPv6 literal): " + bind_address)
+    if len(handler_config) > 0:
+        if nox_http_config_set_handler_config_raw(handler_config) == 0:
+            raise HttpError("handler_config is too long (at most 65536 bytes)")
+    if len(too_large_body) > 0 or len(too_large_content_type) > 0:
+        tl: int = nox_http_config_set_too_large_raw(too_large_body, too_large_content_type)
+        if tl == 0:
+            raise HttpError("too_large_body is too long (at most 16384 bytes)")
+        if tl == 2:
+            raise HttpError("invalid too_large_content_type (at most 255 bytes, no control characters): " + too_large_content_type)
     nox_http_config_set_raw(1, max_body_bytes)
     nox_http_config_set_raw(2, max_header_bytes)
     nox_http_config_set_raw(3, read_timeout_ms)

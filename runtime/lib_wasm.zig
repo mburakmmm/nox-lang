@@ -76,6 +76,8 @@ pub const sqlite_shim = @import("stdlib_shims/sqlite.zig");
 
 /// İş parçacıklı kipte yerel M:N havuzu (`nox_pool_*`): `pool_bridge` aracılığıyla `worker_pool`/`scheduler` zamanlayıcıları.
 pub const pool_bridge = if (wasm_options.threads) @import("async_rt/pool_bridge.zig") else struct {};
+/// v2.9.0 (E4.2): havuzsuz kipte `nox_pool_set_workers`/`nox_pool_workers` saplamaları.
+pub const pool_size_stub = if (wasm_options.threads) struct {} else @import("async_rt/pool_size_stub.zig");
 /// İş parçacıklı kipte `printf` kilitli ve kendi biçimleyicimizle (wasi-libc stdio'su iş parçacığı güvenli değildir).
 pub const threads_libc = if (wasm_options.threads) @import("wasm_threads_libc.zig") else struct {};
 
@@ -88,6 +90,7 @@ comptime {
         _ = threads_libc;
     }
     _ = wasm_entry;
+    _ = pool_size_stub;
     _ = asap;
     _ = arc;
     _ = dispatch_registry;

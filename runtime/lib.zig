@@ -81,6 +81,7 @@ pub const shared_obj = @import("alloc/shared_obj.zig");
 pub const http_client = @import("stdlib_shims/http_client.zig");
 pub const http_stream = @import("stdlib_shims/http_stream.zig");
 pub const http_server = @import("stdlib_shims/http_server.zig");
+pub const http_serve_text = @import("stdlib_shims/http_serve_text.zig");
 pub const strings_shim = @import("stdlib_shims/strings.zig");
 pub const math_shim = @import("stdlib_shims/math.zig");
 pub const os_shim = @import("stdlib_shims/os.zig");
@@ -187,6 +188,7 @@ comptime {
     _ = @import("stdlib_shims/tcp_native.zig");
     _ = http_stream;
     _ = http_server;
+    _ = http_serve_text;
     _ = strings_shim;
     _ = math_shim;
     _ = os_shim;

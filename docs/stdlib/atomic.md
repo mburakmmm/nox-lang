@@ -69,6 +69,31 @@ False True True
 42
 ```
 
+## `Event` (2.9.0)
+
+A light signal between workers and threads: a flag plus a counter that grows on every `set()` and `pulse()`. Create it with `nox.atomic.new_event()`, pass `handle`
+like the other cells (`from_event_handle(h)` on the other side; free once).
+
+| Member | Description |
+|---|---|
+| `set()` / `clear()` / `is_set()` | raise, lower and read the flag; use it for a lasting state ("draining started") |
+| `wait(timeout_ms)` | waits until the flag is set or the time is up and returns the flag |
+| `pulse()` | grows the counter without touching the flag and returns the new generation: "something changed, read it again" (e.g. a new `AtomicRef` snapshot) |
+| `generation()` / `wait_generation(g, timeout_ms)` | read the counter / wait until it differs from `g`; `True` if it did |
+
+Waiting is cooperative: the waiting task sleeps (checking every 1 to 5 ms) and its worker runs other tasks meanwhile; there is no kernel wait, so a waiter notices a
+change within about 5 ms. An event carries no message (keep data in an `AtomicRef` or `AtomicInt`), and two quick `pulse()` calls are seen as one change. It works
+between the workers and threads of one process; across processes use `nox.sharedmem`.
+
+```text
+ev: Event = nox.atomic.new_event()
+nox.http.configure(handler_config=str(ev.handle))     # every serve_multicore worker gets the handle
+
+def make_handler(cfg: str) -> (HttpRequest) -> HttpResponse:
+    ev: Event = nox.atomic.from_event_handle(int(cfg))
+    ...
+```
+
 ## Sharing a cell with workers
 
 Create the cell once, pass `cell.handle` (an `int`) to each worker as an argument, and rebuild a wrapper there with `from_int_handle`. Free the cell **once**, after every worker has finished — there is no

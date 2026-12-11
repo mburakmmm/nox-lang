@@ -72,6 +72,11 @@ export fn nox_http_config_set_bind_raw(addr: ?[*:0]const u8) callconv(.c) i64 {
 
 export fn nox_http_shutdown_raw() callconv(.c) void {}
 
+// v2.9.0 (E4.1/E4.3): `configure(handler_config=, too_large_body=, too_large_content_type=)` aynı doğrulamayla kabul edilir (wasm'da dinleyici yok).
+comptime {
+    _ = @import("http_serve_text.zig");
+}
+
 export fn nox_http_client_pool_set_raw(max_idle: i64) callconv(.c) void {
     _ = max_idle;
 }

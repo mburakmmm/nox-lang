@@ -43,7 +43,10 @@ finally:
 
 ## Notes
 
-- Windows, WebAssembly and freestanding targets have no terminal control: `is_tty` is `False`, `enable_raw_mode`/`set_echo` raise `TerminalError`, and
+- Windows (since 2.9.0) uses the console API with the same contract: raw mode turns off line input, echo and Ctrl+C processing, arrow keys arrive as
+  ESC sequences like on POSIX, input is UTF-8, and `get_size` reads the console window. If stdin is not a console (a pipe, or mintty/MSYS terminals),
+  `is_tty` is `False` and `enable_raw_mode` raises `TerminalError`. `poll_input` waits on the calling thread on Windows (it does not suspend just the fiber).
+- WebAssembly and freestanding targets have no terminal control: `is_tty` is `False`, `enable_raw_mode`/`set_echo` raise `TerminalError`, and
   `get_size` uses the environment fallbacks. `write_raw` and `flush` still work on Windows, including when stdout is redirected to a file or pipe.
 - The terminal belongs to the whole process, so raw-mode state is process-wide. Always restore it (`finally`) — a program that exits in raw mode leaves the
   user's shell without echo.

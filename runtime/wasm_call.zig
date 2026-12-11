@@ -6,7 +6,6 @@ const std = @import("std");
 const asap = @import("alloc/asap.zig");
 const wasm_bridge = @import("wasm_bridge");
 
-
 /// Doğrudan libc bağlamaları: bu dosya `std.Io`yu kullanmaz; runtime sistem `cc`siyle bağlandığı için bu semboller her zaman mevcuttur (yalnızca bir dosyayı baştan sona okumak için).
 const libc = struct {
     extern "c" fn fopen(filename: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
@@ -15,7 +14,6 @@ const libc = struct {
     extern "c" fn fseek(stream: *anyopaque, offset: c_long, whence: c_int) c_int;
     extern "c" fn ftell(stream: *anyopaque) c_long;
 };
-
 
 fn readFileAll(allocator: std.mem.Allocator, path: [*:0]const u8) ![]u8 {
     const f = libc.fopen(path, "rb") orelse return error.FileNotFound;

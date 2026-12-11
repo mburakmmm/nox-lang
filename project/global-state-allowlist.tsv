@@ -170,3 +170,13 @@ runtime/async_rt/stack_guard.zig	g_old_bus	process	v2.3.0 yığın koruması: bi
 runtime/async_rt/stack_guard.zig	tls_fiber	tl-sched	iş parçacığında koşan büyüyebilen fiber yığını bölgesi (sinyal işleyicisi okur); fiber geçişinde ayarlanır/geri yüklenir (§3.648)
 runtime/async_rt/stack_guard.zig	tls_thread_lo	tl-sched	iş parçacığı yığınının alt sınırı (taşma ayrımı için sinyal işleyicisi okur; §3.648)
 runtime/async_rt/stack_guard.zig	tls_altstack	tl-sched	iş parçacığının sinyal yığını eşlemesi (yalnız işaretçi; büyük TLS yok, bkz. runtime/lib.zig signal_stack_size; §3.648)
+runtime/stdlib_shims/http_serve_text.zig	g_handler_config	shared-io	nox.http.configure(handler_config=...) dizesi (E4.1): süreç-geneli, kilitli sabit tampon; serve_multicore worker açılışında kendi RuntimeState'ine kopyalar
+runtime/stdlib_shims/http_serve_text.zig	g_too_large_body	shared-io	nox.http.configure(too_large_body=...) 413 gövdesi (E4.3): süreç-geneli, kilitli sabit tampon; HTTP/1.1, HTTP/2 ve HTTP/3 sunucuları okur
+runtime/stdlib_shims/http_serve_text.zig	g_too_large_type	shared-io	nox.http.configure(too_large_content_type=...) 413 Content-Type değeri (E4.3): süreç-geneli, kilitli sabit tampon
+runtime/stdlib_shims/tls_server.zig	g_ctx_paths	shared-io	serve_multicore_tls paylaşılan SSL_CTX'inin PEM yolları (E4.6): worker'ların HTTP/3 QUIC dinleyicileri aynı dosyalardan bağlam kurar; kilitli sabit tablo, nox_tls_ctx_free siler
+runtime/stdlib_shims/tls_server.zig	g_ctx_paths_lock	shared-io	g_ctx_paths kilidi (E4.6)
+runtime/stdlib_shims/terminal.zig	g_win_orig_in	process	Windows konsol girdi kipinin ham mod öncesi değeri (E4.7): konsol süreç-geneli bir OS kaynağı; ham moddan çıkışta/kurtarmada geri yüklenir
+runtime/stdlib_shims/terminal.zig	g_win_orig_out	process	Windows konsol çıktı kipinin ham mod öncesi değeri (E4.7): ham moddan çıkışta geri yüklenir
+runtime/wasm_reactor.zig	g_rt	wasm-host	--reactor modülünün tek çalışma zamanı (E4.4): _initialize kurar, @export sarmalayıcıları nox_reactor_enter ile alır; bir WASM modülü = bir host
+runtime/wasm_reactor.zig	g_err	wasm-host	--reactor son hata metni (E4.4): host nox_reactor_error ile okur ve temizler
+runtime/wasm_reactor.zig	g_argv0	wasm-host	--reactor argv'si (["nox"]): nox_os_init'e verilir, wasm_libc.zig'in _start argv'siyle aynı

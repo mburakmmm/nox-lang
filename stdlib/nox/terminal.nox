@@ -14,8 +14,10 @@
 #
 # Ham girdi `str` olarak döner ve bayt-güvenlidir (gömülü NUL ve geçersiz UTF-8 aynen korunur); tuş dizilerini (ESC [ A, ...) çağıran ayrıştırır.
 # Ham mod iç içe çağrılara karşı sayaçlıdır: her `enable_raw_mode` bir `disable_raw_mode` ile eşleşmelidir; `restore_state` sayaçtan bağımsız olarak özgün
-# terminal ayarlarını geri yükler (hata/`finally` kurtarması). Windows, wasm ve freestanding'de terminal denetimi yoktur: `is_tty` False,
-# `enable_raw_mode` `TerminalError`, boyut ortam/varsayılandan gelir.
+# terminal ayarlarını geri yükler (hata/`finally` kurtarması). Windows'ta (v2.9.0) konsol API'siyle aynı sözleşme: ham mod satır/echo/Ctrl+C
+# işlemeyi kapatır, ok tuşları POSIX'teki gibi ESC dizileri gelir, girdi UTF-8'dir; stdin konsol değilse (boru, mintty) `is_tty` False ve
+# `enable_raw_mode` `TerminalError`. wasm ve freestanding'de terminal denetimi yoktur: `is_tty` False, `enable_raw_mode` `TerminalError`,
+# boyut ortam/varsayılandan gelir.
 import nox.os
 from nox.os import OsError
 

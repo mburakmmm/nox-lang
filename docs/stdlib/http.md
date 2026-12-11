@@ -353,7 +353,8 @@ Things to know:
 ### Configuration and graceful shutdown
 
 ```text
-nox.http.configure(max_body_bytes=0, max_header_bytes=0, read_timeout_ms=0, max_connections=0, drain_timeout_ms=0, ip_family=0)
+nox.http.configure(max_body_bytes=0, max_header_bytes=0, read_timeout_ms=0, max_connections=0, drain_timeout_ms=0, ip_family=0,
+                   bind_address="", handler_config="", too_large_body="", too_large_content_type="")
 nox.http.shutdown()
 ```
 
@@ -368,6 +369,8 @@ nox.http.shutdown()
 | `drain_timeout_ms` | 10000 | how long a graceful shutdown waits for requests that are still being handled |
 | `ip_family` | 0 | listening family of every listener (`serve`, `serve_tls`, `serve_ws`, `listen*`, `serve_multicore*`; single-worker servers since v2.8.2): `0` IPv4, `1` IPv6 dual-stack (`::`, IPv4 clients still connect), `2` IPv6 only (on Windows the workers share one listening socket) |
 | `bind_address` | `""` | listen on **one** interface: an IPv4 or IPv6 literal (`"127.0.0.1"`, `"::1"`). Empty = all interfaces (`0.0.0.0`). An invalid value raises `HttpError` and never falls back to all interfaces; an IPv4 address combined with `ip_family` IPv6 makes the listener fail to start instead of widening it. The HTTP/3 UDP listener binds the same address. Call it before `serve*`/`listen*`; `nox.http.clear_bind_address()` goes back to all interfaces |
+| `handler_config` | `""` | (2.9.0) the text a `serve_multicore*` factory with one `str` parameter receives in every worker (see below) |
+| `too_large_body`, `too_large_content_type` | `""` | (2.9.0) body and `Content-Type` of the `413` answer when a request body is over `max_body_bytes` (HTTP/1.1, HTTP/2 and HTTP/3); empty keeps the built-in text |
 
 **Graceful shutdown.** `SIGTERM` or `SIGINT` — on Windows Ctrl+C, Ctrl+Break and console close/logoff/shutdown events — (and `nox.http.shutdown()`, which you may call from a handler) stops the server cleanly: new connections are no longer accepted, requests that are already being handled finish and are answered with `Connection: close`, idle keep-alive connections are closed, and **`serve*` returns** — so the code after it (closing a database, flushing logs) runs and the program exits normally. A second signal exits immediately. After `drain_timeout_ms` the server stops waiting and also returns. On Windows only `nox.http.shutdown()` is available (there is no signal handler). A WebSocket connection already upgraded is not closed by a shutdown: close it from its handler, or rely on `drain_timeout_ms`.
 
@@ -389,6 +392,11 @@ Malformed or hostile requests no longer drop the connection silently: `400` (bad
   ```
 
   A closure *value* from the main runtime is still rejected, because the workers use separate runtimes; the factory runs inside each worker, so its closure belongs to that worker. The `_tls`, `_ws` and `_ws_tls` forms accept a factory too.
+
+  Since 2.9.0 the factory may live in another module (`nox.http.serve_multicore(8080, app.make_handler, 4)`) and may take **one `str` parameter**. Its value is what you
+  passed to `configure(handler_config=...)`; use it for settings that differ per deployment, or to hand every worker the handle of a shared `nox.atomic` cell
+  (`str(event.handle)`, parsed back with `int(...)` in the factory). A program that uses `serve_multicore*` starts the task pool with one worker and grows it
+  to `num_threads` when the server starts; [`nox.tasks.set_pool_workers`](tasks.md#pool-size-290) sets it earlier.
 
   **How connections reach the workers.** On Linux every worker owns a `SO_REUSEPORT` listening socket and the kernel spreads new connections across them. On macOS (BSD) and Windows `SO_REUSEPORT` does **not** balance load, so the workers share **one** listening socket instead and take connections from it in turn. A keep-alive connection stays on the worker that accepted it. More workers help when handlers cost real CPU or wait on I/O; a handler that does almost nothing (a ping answered in a few microseconds) is limited by the accept path and the network stack, and one worker may already be the fastest configuration. Measure with your real handler (`wrk -t4 -c40`), not with an empty route.
 - **`_tls`** — pass paths to a PEM certificate chain and private key; clients that offer `h2` get [HTTP/2](#http2). Behind a reverse proxy that terminates TLS, plain `serve` is usually what you want.
@@ -447,7 +455,8 @@ Try it with `curl --http2 -k https://localhost:8443/` (TLS) or `curl --http2-pri
 | Requires | OpenSSL 3.5 or newer (loaded at run time, like the TLS server); on macOS the Homebrew `openssl@3` package, on Linux a distribution that ships OpenSSL 3.5+. Without it, or when the UDP port cannot be opened, the server prints one line and keeps serving HTTP/1.1 and HTTP/2; the client simply stays on TCP |
 | Platforms | macOS, Linux and (since v2.1.146) Windows (needs `libssl-3-x64.dll`/`libcrypto-3-x64.dll` from OpenSSL 3.5+ on the `PATH`); not WebAssembly or freestanding |
 | Request bodies | buffered up to `max_body_bytes` (`413` beyond it); headers beyond `max_header_bytes` answer `431` |
-| `req.peer_addr` | empty on HTTP/3: OpenSSL 3.5 has no API that reports the peer address of a QUIC connection |
+| `req.peer_addr` | the client's `ip:port` on HTTP/3 too (since 2.9.0) when the loaded OpenSSL is 4.0 or newer (`SSL_get_peer_addr`; point `NOX_OPENSSL_LIB` at `libssl.4`); empty with OpenSSL 3.5/3.6, which have no API for it |
+| `serve_multicore_tls` | since 2.9.0 every worker runs its own HTTP/3 listener on the shared UDP port (`SO_REUSEPORT`). Linux spreads clients over the workers by address; macOS hands all datagrams to one worker; on Windows the first worker serves HTTP/3. A client that changes address (NAT rebinding, migration) may land on another worker and reconnect |
 | Not supported, by design | WebSocket and `CONNECT` over HTTP/3 ([RFC 9220](https://www.rfc-editor.org/rfc/rfc9220); no browser uses it), server push (deprecated, as on HTTP/2), 0-RTT (OpenSSL 3.5 QUIC does not offer it), HTTP/3 through proxies (MASQUE) |
 
 ```nox

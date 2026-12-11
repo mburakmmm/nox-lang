@@ -1,0 +1,12 @@
+# v2.9.0 (E4.1): `serve_multicore*` fabrikası tek `str` parametre alabilir (`configure(handler_config=...)` dizesi her worker'da verilir).
+import nox.http
+from nox.http import HttpRequest, HttpResponse
+
+def make_handler(config: str) -> (HttpRequest) -> HttpResponse:
+    def handle(req: HttpRequest) -> HttpResponse:
+        return HttpResponse(200, config, {})
+    return handle
+
+nox.http.configure(handler_config="x")
+if False:
+    nox.http.serve_multicore(8080, make_handler, 2)

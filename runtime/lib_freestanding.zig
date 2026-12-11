@@ -547,6 +547,7 @@ comptime {
     _ = defer_stack;
     _ = errors;
     _ = async_bridge;
+    _ = @import("async_rt/pool_size_stub.zig"); // v2.9.0 (E4.2): havuz yok
     _ = task_local;
     _ = chase_lev_deque;
     _ = str;

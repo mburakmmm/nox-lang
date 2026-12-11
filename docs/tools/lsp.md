@@ -21,6 +21,10 @@
 
 Diagnostics come from the same front end as `noxc check`, so editor and command line always agree. Cross-file navigation opens the target file on its own; the compiler's merged module is not used, because that merge shifts spans away from the bytes in the editor.
 
+Positions (since 2.9.0): the server answers `initialize` with a `positionEncoding`. If the client lists `"utf-8"` in `capabilities.general.positionEncodings`, the
+server picks UTF-8 and `character` counts bytes. Otherwise it uses the LSP default, UTF-16: `character` counts UTF-16 code units, so a line with `ğ` or `🌙` before a
+name still puts hover, rename and highlighting on the right characters. Earlier versions always sent byte columns.
+
 ## Using it
 
 Any LSP client works: configure it to run `noxlsp` for `*.nox` files. The VS Code extension does this for you ([Editors](../install/editors.md)); set `nox.languageServerPath` if `noxlsp` is not on `PATH`.

@@ -6134,7 +6134,10 @@ def is_http_handler_factory(ck: Ck, nsym: int) -> bool:
     if fi < 0:
         return False
     sid: int = ck.fmap.vv[fi]
-    if ck.fpn[sid] != 0:
+    # v2.9.0 (E4.1): fabrika parametresiz ya da TEK `str` parametreli (`configure(handler_config=...)` dizesi her worker'da verilir).
+    if ck.fpn[sid] > 1:
+        return False
+    if ck.fpn[sid] == 1 and ck.fpar[ck.fps[sid]] != 3:
         return False
     rt: int = ck.fret[sid]
     tt: TT = ck.tt
@@ -6184,10 +6187,17 @@ def validate_http_handler(ck: Ck, a: Ast, fx: Fx, fn_label: str, he: int, allow_
                 return
             validate_named_http_handler(ck, fn_label, hsym)
             return
+    # v2.9.0 (E4.1): başka modülden `app.make_handler` / `app.handle` (somut ada yeniden yazılır).
+    qsym: int = qualified_module_fn(ck, a, fx, he)
+    if qsym >= 0:
+        if not allow_closure and is_http_handler_factory(ck, qsym):
+            return
+        validate_named_http_handler(ck, fn_label, qsym)
+        return
     if not allow_closure:
         mp(ck, "'")
         mp(ck, fn_label)
-        mp(ck, "': 'handle' must be a plain function name (a closure handler is NOT supported in this variant: in the default build the multicore workers use a SEPARATE RuntimeState, so a closure from the main runtime cannot be passed to them; pass a FACTORY instead: a top-level function with no parameters that returns the handler closure, called once per worker)")
+        mp(ck, "': 'handle' must be a plain function name (a closure handler is NOT supported in this variant: in the default build the multicore workers use a SEPARATE RuntimeState, so a closure from the main runtime cannot be passed to them; pass a FACTORY instead: a top-level function (in this module or an imported one, e.g. 'app.make_handler') with no parameters or one 'str' parameter (the 'nox.http.configure(handler_config=...)' string) that returns the handler closure, called once per worker)")
         raise mk_fail(ck, "NotCallable")
     t: int = check_expr(ck, a, fx, he)
     tt: TT = ck.tt
@@ -6214,13 +6224,15 @@ def validate_http_handler(ck: Ck, a: Ast, fx: Fx, fn_label: str, he: int, allow_
         mp(ck, "': 'handle' must return an 'HttpResponse'")
         raise mk_fail(ck, "TypeMismatch")
 
-def validate_ws_handler(ck: Ck, a: Ast, fn_label: str, he: int) -> None:
-    if a.n[he] != {{T:Expr.identifier}}:
-        mp(ck, "'")
-        mp(ck, fn_label)
-        mp(ck, "': 'ws_handle' must be a plain function name (methods/lambdas are not supported yet)")
-        raise mk_fail(ck, "NotCallable")
-    hsym: int = sym_of(ck, a, pk(a.n[he + 1], a.n[he + 2]))
+def validate_ws_handler(ck: Ck, a: Ast, fx: Fx, fn_label: str, he: int) -> None:
+    hsym: int = qualified_module_fn(ck, a, fx, he)
+    if hsym < 0:
+        if a.n[he] != {{T:Expr.identifier}}:
+            mp(ck, "'")
+            mp(ck, fn_label)
+            mp(ck, "': 'ws_handle' must be a plain function name or 'module.function' (methods/lambdas are not supported yet)")
+            raise mk_fail(ck, "NotCallable")
+        hsym = sym_of(ck, a, pk(a.n[he + 1], a.n[he + 2]))
     if m2_get(ck.afn, 0, hsym) >= 0:
         mp(ck, "'")
         mp(ck, fn_label)
@@ -6365,7 +6377,7 @@ def check_http_serve_generic(ck: Ck, a: Ast, fx: Fx, c: int, name: str, is_multi
             raise mk_fail(ck, "TypeMismatch")
     validate_http_handler(ck, a, fx, fn_label, stmt_at(a, cargs, 1), not is_multicore)
     if ws_idx >= 0:
-        validate_ws_handler(ck, a, fn_label, stmt_at(a, cargs, ws_idx))
+        validate_ws_handler(ck, a, fx, fn_label, stmt_at(a, cargs, ws_idx))
     return 4
 
 def check_thread_start(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
@@ -8647,6 +8659,29 @@ def qualified_module_var(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
     idn: int = mk_ident_node(a, sym_to_str(ck, ms))
     m2_put(ck.rw_expr, 0, at, idn)
     return check_expr(ck, a, fx, idn)
+
+# v2.9.0 (Faz E4.1, Aether 1.3): `serve*`/`serve_multicore*` işleyicisi ya da fabrikası olarak `mod.f` (içe aktarılan modülün üst düzey,
+# `async` olmayan işlevi). Düğüm somut ada (`mod_f`) yeniden yazılır ve sembolü döner; modül-nitelikli işlev değilse -1.
+def qualified_module_fn(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
+    if a.n[at] != {{T:Expr.attribute}} or len(ck.imod.k1) == 0:
+        return -1
+    p: int = a.n[at + 1]
+    raw: list[int] = []
+    if not flatten_dotted(ck, a, a.n[p + {{O:Attribute.obj}}], raw):
+        return -1
+    raw.append(sym_of(ck, a, pk(a.n[p + {{O:Attribute.attr}}], a.n[p + {{O:Attribute.attr}} + 1])))
+    if is_variable_in_scope(ck, fx, raw[0]):
+        return -1
+    segs: list[int] = subst_alias(ck, raw)
+    n: int = len(segs)
+    if m2_get(ck.imod, 0, join_syms(ck, segs, n - 1, 46)) < 0:
+        return -1
+    ms: int = reexport_target(ck, join_syms(ck, segs, n, 95))
+    if m2_get(ck.fmap, 0, ms) < 0:
+        return -1
+    require_public(ck, join_syms(ck, segs, n - 1, 46), segs[n - 1])
+    m2_put(ck.rw_expr, 0, p, mk_ident_node(a, sym_to_str(ck, ms)))
+    return ms
 
 def check_attribute(ck: Ck, a: Ast, fx: Fx, at: int) -> int:
     qmv: int = qualified_module_var(ck, a, fx, at)

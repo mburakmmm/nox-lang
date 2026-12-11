@@ -37,6 +37,8 @@ class BuildOpts:
     emit_asm: bool
     emit: int
     host_abi: bool
+    # v2.9.0 (E4.4): `--reactor` — wasm32-freestanding reaktör modülü (`_initialize` + `@export` dışa aktarımları).
+    reactor: bool
     module_name: str
     has_module_name: bool
     export_public: bool
@@ -66,6 +68,7 @@ class BuildOpts:
         self.emit_asm = False
         self.emit = EMIT_EXE
         self.host_abi = False
+        self.reactor = False
         self.module_name = ""
         self.has_module_name = False
         self.export_public = False
@@ -87,7 +90,7 @@ def set_emit(o: BuildOpts, kind: int) -> None:
 
 
 # `parse_build_opts`un tanıdığı bayraklar (öneri adayları; yeni bayrak eklenince buraya da).
-BUILD_FLAGS: list[str] = ["--dump", "-v", "-g", "--strict-spawn-shared", "--release", "--backend", "-o", "--profile", "--target", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi", "--module-name", "--export-public", "--strict-export", "--export-modules", "--export-select", "--specialize"]
+BUILD_FLAGS: list[str] = ["--dump", "-v", "-g", "--strict-spawn-shared", "--release", "--backend", "-o", "--profile", "--target", "--asyncify", "--threads", "--emit-asm", "--emit-obj", "--emit-static-lib", "--emit-shared-lib", "--selfhost-obj", "--host-abi", "--reactor", "--module-name", "--export-public", "--strict-export", "--export-modules", "--export-select", "--specialize"]
 
 
 def parse_build_opts(args: list[str]) -> BuildOpts:
@@ -150,6 +153,8 @@ def parse_build_opts(args: list[str]) -> BuildOpts:
             set_emit(o, EMIT_HOST_OBJ)
         elif arg == "--host-abi":
             o.host_abi = True
+        elif arg == "--reactor":
+            o.reactor = True
         elif arg == "--module-name":
             i = i + 1
             if i < n:
@@ -182,6 +187,9 @@ def parse_build_opts(args: list[str]) -> BuildOpts:
             o.path = arg
             o.has_path = True
         i = i + 1
+    if o.reactor:
+        if o.target != "wasm32-freestanding" or threads or asyncify:
+            clio.fail("--reactor needs --target wasm32-freestanding (without --asyncify or --threads)\n")
     if threads:
         t: str = o.target
         if t == "wasm32-wasi":

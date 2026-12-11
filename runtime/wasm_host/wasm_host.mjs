@@ -1,6 +1,6 @@
 // Nox WASM çalıştırıcısı (Faz 10, ADR-012/ADR-013). Tek dosya, bağımlılıksız:
 //   * Node'da CLI:        node wasm_host.mjs prog.wasm [argümanlar...]
-//   * Kütüphane (Node/tarayıcı): import { createHost, runNox, runNoxThreads } from './wasm_host.mjs'
+//   * Kütüphane (Node/tarayıcı): import { createHost, runNox, runNoxThreads, loadNoxReactor } from './wasm_host.mjs'
 //
 // İki modül türünü çalıştırır:
 //   - `wasm32-wasi`        → Node'un `node:wasi`si (preview1); dosya, saat, rastgelelik, argv/env.
@@ -1074,6 +1074,106 @@ export async function runNox(wasmBytes, io, opts = {}) {
     if (vfs && vfs.onSave) await vfs.onSave(vfsSnapshot(instance));
   }
   return code;
+}
+
+// ---- Reaktör modülü (v2.9.0, E4.4) ---------------------------------------------------------------------------------------------------------
+
+/** Nox istisnası (reaktör dışa aktarımından): `name` Nox sınıf adıdır (`ValueError` ...), `message` ileti. */
+export class NoxError extends Error {
+  constructor(text) {
+    const i = text.indexOf(': ');
+    super(i >= 0 ? text.slice(i + 2) : text);
+    this.name = i >= 0 ? text.slice(0, i) : 'Exception';
+  }
+}
+
+const REACTOR_KINDS = new Set(['int', 'float', 'bool', 'str', 'none']);
+
+/**
+ * `noxc build --target wasm32-freestanding --reactor` modülünü yükler: üst düzey kod (`_initialize`) bir kez çalışır, modül durumu çağrılar arasında korunur.
+ * `io` `createHost` ile aynıdır (verilmezse çıktı `console`a gider). Dönen nesne:
+ *   bind(name, params, ret) -> JS işlevi; tipler 'int' (BigInt ya da tamsayı Number; sonuç BigInt), 'float', 'bool', 'str', 'none' (yalnız dönüş).
+ *     Nox istisnası `NoxError` olarak fırlatılır. `str` argümanları UTF-8'e çevrilip modül belleğine kopyalanır ve çağrıdan sonra bırakılır.
+ *   exports: ham dışa aktarımlar (ABI: `runtime/wasm_reactor.zig`).
+ */
+export async function loadNoxReactor(wasmBytes, io = null) {
+  const dec = new TextDecoder();
+  const enc = new TextEncoder();
+  const lines = ['', ''];
+  const consoleIo = {
+    write: (fd, b) => {
+      lines[fd === 2 ? 1 : 0] += dec.decode(b, { stream: true });
+      const k = fd === 2 ? 1 : 0;
+      let nl;
+      while ((nl = lines[k].indexOf('\n')) >= 0) {
+        (k === 1 ? console.error : console.log)(lines[k].slice(0, nl));
+        lines[k] = lines[k].slice(nl + 1);
+      }
+      return b.length;
+    },
+    read: () => 0,
+    clockMs: (kind) => (kind === 0 ? Date.now() : performance.now()),
+    randomFill: (b) => globalThis.crypto.getRandomValues(b),
+    sleepMs: () => {},
+  };
+  const host = createHost(io || consoleIo);
+  const { instance } = await WebAssembly.instantiate(wasmBytes, host.imports);
+  host.bind(instance);
+  const x = instance.exports;
+  if (typeof x._initialize !== 'function' || typeof x.nox_reactor_alloc !== 'function') {
+    throw new Error('not a Nox reactor module (build it with: noxc build --target wasm32-freestanding --reactor)');
+  }
+  const takeStr = (p) => {
+    if (!p) return null;
+    const n = new DataView(x.memory.buffer).getUint32(p, true);
+    const s = dec.decode(new Uint8Array(x.memory.buffer, p + 4, n).slice());
+    x.nox_reactor_free(p);
+    return s;
+  };
+  const check = () => {
+    const e = takeStr(x.nox_reactor_error());
+    if (e !== null) throw new NoxError(e);
+  };
+  x._initialize();
+  check();
+  return {
+    instance,
+    exports: x,
+    bind(name, params, ret = 'none') {
+      const fn = x[name];
+      if (typeof fn !== 'function') throw new Error(`the module does not export '${name}'`);
+      for (const k of [...params, ret]) if (!REACTOR_KINDS.has(k) || (k === 'none' && params.includes(k))) throw new Error(`unknown export type '${k}'`);
+      return (...args) => {
+        if (args.length !== params.length) throw new TypeError(`${name}() takes ${params.length} argument(s), got ${args.length}`);
+        const raw = [];
+        const owned = [];
+        try {
+          params.forEach((k, i) => {
+            const v = args[i];
+            if (k === 'int') raw.push(BigInt.asIntN(64, BigInt(v)));
+            else if (k === 'float') raw.push(Number(v));
+            else if (k === 'bool') raw.push(v ? 1 : 0);
+            else {
+              const b = enc.encode(String(v));
+              const p = x.nox_reactor_alloc(b.length);
+              if (!p && b.length) throw new Error('out of memory in the Nox module');
+              new Uint8Array(x.memory.buffer, p, b.length).set(b);
+              owned.push(p);
+              raw.push(p, b.length);
+            }
+          });
+          const r = fn(...raw);
+          check();
+          if (ret === 'str') return takeStr(r);
+          if (ret === 'bool') return r !== 0;
+          if (ret === 'none') return undefined;
+          return r;
+        } finally {
+          for (const p of owned) x.nox_reactor_free(p);
+        }
+      };
+    },
+  };
 }
 
 // ---- Node CLI ----------------------------------------------------------------------------------------------------------------------------

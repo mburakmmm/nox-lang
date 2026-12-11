@@ -694,7 +694,7 @@ def has(ir: str, needle: str) -> bool:
 
 
 # Zig `wasm_link.plan`: bağlayıcı bayrakları (sürücüden bağımsız).
-def wasm_ld_flags(info: HostedTargetInfo, ir: str) -> list[str]:
+def wasm_ld_flags(info: HostedTargetInfo, ir: str, reactor: bool) -> list[str]:
     flags: list[str] = ["-Wl,-z,stack-size=8388608"]
     if not info.wasm_asyncify and not info.wasm_threads:
         flags.append("-Wl,--strip-debug")
@@ -703,13 +703,17 @@ def wasm_ld_flags(info: HostedTargetInfo, ir: str) -> list[str]:
             flags.append(f)
         if not info.wasm_freestanding:
             flags.append("-Wl,--export=wasi_thread_start")
-    if info.wasm_freestanding:
+    if info.wasm_freestanding and reactor:
+        # v2.9.0 (E4.4): reaktör — `_start` yok; `@export` sarmalayıcıları `"wasm-export-name"` özniteliğiyle kendiliğinden dışa açılır.
+        for fr in ["-Wl,--no-entry", "-Wl,--export=_initialize", "-Wl,--export=nox_reactor_alloc", "-Wl,--export=nox_reactor_free", "-Wl,--export=nox_reactor_error", "-Wl,--export=nox_host_abi_version"]:
+            flags.append(fr)
+    elif info.wasm_freestanding:
         for f2 in ["-Wl,--no-entry", "-Wl,--export=_start", "-Wl,--export=nox_host_abi_version"]:
             flags.append(f2)
     if info.wasm_freestanding and info.wasm_threads:
         flags.append("-Wl,--export=nox_host_thread_start")
     hostfx: bool = info.wasm_freestanding and info.wasm_asyncify and not info.wasm_threads
-    if hostfx and (has(ir, "nox_http_") or has(ir, "nox_ws_") or has(ir, "nox_tls_") or has(ir, "nox_smtp_") or has(ir, "nox_pg_") or has(ir, "nox_mysql_") or has(ir, "nox_process_") or has(ir, "nox_grpc_") or has(ir, "nox_redis_") or has(ir, "nox_dns_") or has(ir, "nox_signal_")):
+    if hostfx and (has(ir, "nox_http_") or has(ir, "nox_ws_") or has(ir, "nox_tls_") or has(ir, "nox_smtp_") or has(ir, "nox_pg_") or has(ir, "nox_mysql_") or has(ir, "nox_process_") or has(ir, "nox_grpc_") or has(ir, "nox_redis_") or has(ir, "nox_dns_") or has(ir, "nox_signal_") or has(ir, "nox_time_sleep_ms_raw")):
         for f3 in ["-Wl,--export=nox_host_caps_set", "-Wl,--export=nox_host_alloc", "-Wl,--export=nox_host_free", "-Wl,--export=nox_host_fetch_pending", "-Wl,--export=nox_host_fetch_complete", "-Wl,--export=nox_host_status", "-Wl,--export=nox_host_resume"]:
             flags.append(f3)
     if hostfx and has(ir, "nox_signal_"):
@@ -723,7 +727,7 @@ def wasm_ld_flags(info: HostedTargetInfo, ir: str) -> list[str]:
     return flags
 
 
-def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override: str, has_out: bool, froms: list[str], extern_root: str) -> str:
+def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override: str, has_out: bool, froms: list[str], extern_root: str, reactor: bool) -> str:
     base: str = stem
     if has_out:
         base = out_override
@@ -748,7 +752,7 @@ def link_wasm(env: Env, stem: str, ir: str, info: HostedTargetInfo, out_override
         inputs.append(sqlite_path)
     # `-Wl,a,b` (clang sürücü biçimi) → `wasm-ld` argümanları `a b`.
     extra: list[str] = []
-    for f in wasm_ld_flags(info, ir):
+    for f in wasm_ld_flags(info, ir, reactor):
         if f.startswith("-Wl,"):
             for p in f[4:len(f)].split(","):
                 extra.append(p)
@@ -848,6 +852,10 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     if o.host_abi:
         fl = fl | 12
         inp = inp + "H\t" + hmod + "\t" + str(um.body_len) + "\n"
+    if o.reactor:
+        # v2.9.0 (E4.4): kitaplık kipi (`nox_lib_init`, globaller korunur) + `@export` sarmalayıcıları.
+        fl = fl | 38
+        inp = inp + "W\t" + str(um.body_len) + "\n"
     st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, fl, inp)
     if st == 2 and codegen.cg_why().startswith("!"):
         w: str = codegen.cg_why()
@@ -881,7 +889,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if lk.found and lk.info.is_mobile():
             return link_mobile(env, stem, ir, lk.info, o.emit, out_override, has_out)
         if lk.found and lk.info.wasm:
-            return link_wasm(env, stem, ir, lk.info, out_override, has_out, froms, extern_root)
+            return link_wasm(env, stem, ir, lk.info, out_override, has_out, froms, extern_root, o.reactor)
         if o.emit != EMIT_EXE:
             dl: TargetLookup = TargetLookup(False, lk.info)
             if lk.found and lk.info.is_desktop():
@@ -1834,6 +1842,8 @@ def cmd_run(env: Env, args: list[str], vfs_dir: str) -> None:
                 path_seen = True
         ai = ai + 1
     o: BuildOpts = buildopts.parse_build_opts(kept)
+    if o.reactor:
+        clio.fail("--reactor builds a library module for JavaScript (no _start); use: noxc build --target wasm32-freestanding --reactor\n")
     wasm_run: bool = is_wasm_target(o.profile, o.has_target, o.target)
     if (w_allow_process or w_allow_serve) and not wasm_run:
         clio.fail("noxc run: --allow-process/--allow-serve only apply to --target wasm32-freestanding-asyncify\n")

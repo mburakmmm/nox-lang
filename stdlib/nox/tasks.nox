@@ -21,6 +21,22 @@
 import nox.time
 
 extern def nox_task_check_cancelled() -> i32 from "zig-out/lib/noxrt.o" with_rt
+extern def nox_pool_set_workers(n: int) -> int from "zig-out/lib/noxrt.o" with_rt
+extern def nox_pool_workers() -> int from "zig-out/lib/noxrt.o" with_rt
+
+# v2.9.0 (Faz E4.2, Aether 2.3): M:N görev havuzunu en az `n` işçiye büyütür (en çok 64) ve başlatılmış işçi sayısını döner. `NOX_POOL_WORKERS` ortam
+# değişkeninin süreç içi karşılığıdır: `spawn`/`serve*` öncesinde çağrılır. Havuz küçültülmez (çalışan işçi durdurulmaz; daha küçük `n` etkisizdir).
+# `serve_multicore*` içeren program tek işçiyle başlar ve `serve_multicore(num_threads)` havuzu kendiliğinden o sayıya büyütür; ayrıca çağırmak gerekmez.
+# Havuz yoksa (M:N dışı derleme, iş parçacıksız wasm, freestanding) 0 döner. Paylaşılan değişken modül durumu olan (`serve_multicore` içermeyen)
+# programlar güvenlik için tek işçide kalır: orada havuz büyümez ve 1 döner (her işçi modül globallerinin kendi kopyasını görürdü).
+def set_pool_workers(n: int) -> int:
+    if n < 1:
+        raise ValueError("set_pool_workers: n must be >= 1")
+    return nox_pool_set_workers(n)
+
+# Başlatılmış havuz işçisi sayısı (havuz yoksa 0).
+def pool_workers() -> int:
+    return nox_pool_workers()
 
 # CPU-bound çalışmayı iptal edilebilir yapar (Ember NL-004): iptal İSTENMİŞSE (`Task.cancel()` ya da `ThreadHandle.cancel()`) `CancelledError` fırlatır. CPU döngüsünün
 # içine konur; iptal kooperatiftir (ucuz bir bayrak okuması), çalışan kod zorla durdurulmaz — bu yüzden kaynak sızıntısı/ARC bozulması olmaz:

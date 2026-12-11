@@ -207,44 +207,108 @@ fn poolWorkersOverride() ?usize {
     return std.fmt.parseInt(usize, std.mem.span(s), 10) catch null;
 }
 
-fn pickMainWorkerCount(mode: i32) usize {
-    // Kaçış kapısı — küçük/gecikme-duyarlı `--release` betikleri İçİn
-    // `NOX_POOL_WORKERS=1` TAM opt-out sağlar. `std.process`nin YENİ
-    // `Environ` API'si `main`in KENDİ ortam-bloğunu GEREKTİRDİĞİNDEN
-    // (BURADA, `main`in DIŞINDA, YOK) süreç ortamı doğrudan okunur.
+/// v2.9.0 (E4.2): `$main` havuz kipi. Düşük 4 bit taban kip (0 = varsayılan, 2 = tek işçi, 3 = paylaşılan globals); `MODE_MULTICORE` (0x10)
+/// programda `serve_multicore*` geçtiğini bildirir. Eski `1` = `MODE_MULTICORE | 0`. Çok çekirdekli bayrak artık başlangıç işçi sayısını
+/// DEĞİŞTİRMEZ (ölü dalda `serve_multicore` havuzu CPU sayısına çekiyordu); `serve_multicore` çağrıldığında havuz `num_threads`e büyür.
+const MODE_MULTICORE: i32 = 0x10;
+
+fn modeBase(mode: i32) i32 {
+    return if (mode == 1) 0 else mode & 0x0f;
+}
+
+fn modeMulticore(mode: i32) bool {
+    return mode == 1 or (mode & MODE_MULTICORE) != 0;
+}
+
+fn cpuWorkerDefault() usize {
+    const cpu = if (comptime builtin.cpu.arch.isWasm()) WASM_DEFAULT_WORKERS else (std.Thread.getCpuCount() catch 1);
+    return std.math.clamp(cpu, @as(usize, 1), asap.MAX_POOL_WORKERS);
+}
+
+fn pickMainWorkerCount(mode_in: i32) usize {
+    const mode = modeBase(mode_in);
+    // Kaçış kapısı — küçük/gecikme-duyarlı `--release` betikleri İçİn `NOX_POOL_WORKERS=1` TAM opt-out sağlar (süreç ortamı doğrudan okunur:
+    // `std.process`nin `Environ` API'si `main`in ortam bloğunu ister).
     if (poolWorkersOverride()) |n| {
         return std.math.clamp(n, @as(usize, 1), asap.MAX_POOL_WORKERS);
     }
+    // v2.9.0 (E4.2): `serve_multicore*` içeren program (hosted) TEK işçiyle başlar; `serve_multicore(num_threads)` havuzu o sayıya,
+    // `nox.tasks.set_pool_workers(n)` n'ye büyütür. Böylece hiç çalışmayan bir daldaki `serve_multicore` havuzu CPU sayısına çekmez.
+    if (modeMulticore(mode_in) and !builtin.cpu.arch.isWasm() and !is_wasm_freestanding) return 1;
     // v2.1.120: mod 3 = paylaşılan tek globals bloğu (çok işçi); işçi sayısı mod 0 gibi (küçük varsayılan, `NOX_POOL_WORKERS` ile ölçeklenir).
     // v2.1.117: mod 2 = TEK işçi. Her işçi modül globals'ının KENDİ kopyasını taşıdığından, paylaşılan DEĞİŞKEN modül durumu olan (liste/sözlük/sınıf/kanal/görev ya da yeniden atanan
     // bir modül değişkeni) ve `serve_multicore`/`pool_run` kullanmayan programlarda çalınan bir görev başka işçinin tutarsız kopyasını okuyabilirdi; bu programlar tek işçide çalışır.
     if (mode == 2) return 1;
     // v2.1.142: varsayılan artık CPU sayısıdır (ölçüm: 1 → 10 işçide başlangıç maliyeti ≈ aynı, ~4 ms); `NOX_POOL_WORKERS` yine kaçış kapısıdır.
-    const cpu = if (comptime builtin.cpu.arch.isWasm()) WASM_DEFAULT_WORKERS else (std.Thread.getCpuCount() catch 1);
-    return std.math.clamp(cpu, @as(usize, 1), asap.MAX_POOL_WORKERS);
+    return cpuWorkerDefault();
 }
 
 /// wasm32: işlemci sayısı sorgulanamaz; havuz sabit sayıda işçiyle kurulur (`NOX_POOL_WORKERS` yoksa).
 const WASM_DEFAULT_WORKERS: usize = 4;
 
-pub export fn nox_pool_main_init(mode: i32) callconv(.c) ?*anyopaque {
-    const initial = pickMainWorkerCount(mode);
-    // v2.1.142: `$main` havuzu (mod 0/3) takılan işçiler için ek işçi başlatabilir (en çok 2x). Kullanıcı `NOX_POOL_WORKERS` verdiyse sayı kesindir; tek-işçi (mod 2), çok-çekirdekli sunucu (mod 1) ve wasm büyümez.
+pub export fn nox_pool_main_init(mode_in: i32) callconv(.c) ?*anyopaque {
+    const mode = modeBase(mode_in);
+    const multicore = modeMulticore(mode_in);
+    const initial = pickMainWorkerCount(mode_in);
+    const hosted = !is_wasm_freestanding and !builtin.cpu.arch.isWasm();
+    // v2.1.142: `$main` havuzu (mod 0/3) takılan işçiler için ek işçi başlatabilir (en çok 2x). Kullanıcı `NOX_POOL_WORKERS` verdiyse sayı kesindir; tek-işçi (mod 2) ve wasm
+    // kendiliğinden büyümez.
     const max_override = poolMaxWorkersOverride();
-    const cap_wanted: usize = if (max_override) |m| m else if (poolWorkersOverride() == null) initial * 2 else initial;
-    const cap = std.math.clamp(cap_wanted, initial, asap.MAX_POOL_WORKERS);
-    const grows = !is_wasm_freestanding and !builtin.cpu.arch.isWasm() and (mode == 0 or mode == 3) and cap > initial;
+    // Çok çekirdekli programın otomatik (takılı işçi devri) sınırı CPU sayısıdır: başlangıç tek işçi olduğundan `initial * 2` bloklayan çağrılara yetmez.
+    const auto_base: usize = if (multicore) cpuWorkerDefault() else initial * 2;
+    const auto_wanted: usize = if (max_override) |m| m else if (poolWorkersOverride() == null) auto_base else initial;
+    const auto_cap = std.math.clamp(auto_wanted, initial, asap.MAX_POOL_WORKERS);
+    const auto_grows = hosted and (mode == 0 or mode == 3 or multicore) and auto_cap > initial;
+    // v2.9.0 (E4.2): açık büyütme (`set_pool_workers`, `serve_multicore(num_threads)`) için kapasite MAX'tır — tek işçili (mod 2) bir programda yalnız
+    // `serve_multicore` geçiyorsa (işçiler kendi globals kopyasıyla çalışır). İşçi başına ek maliyet boş bir kuyruk yuvasıdır.
+    const explicit_grows = hosted and (mode == 0 or mode == 3 or multicore);
+    const cap: usize = if (explicit_grows) asap.MAX_POOL_WORKERS else if (auto_grows) auto_cap else initial;
     const pool = worker_pool_mod.WorkerPool.createWithCapacity(std.heap.page_allocator, initial, cap) catch @panic("OOM: $main pool");
-    if (mode == 3) {
-        const state: *asap.RuntimeState = @ptrCast(@alignCast(pool.rt));
-        state.globals_shared = true;
-    }
-    {
-        const state: *asap.RuntimeState = @ptrCast(@alignCast(pool.rt));
-        // Büyüyebilen havuzda sözlük/liste kilitleri başlangıçta tek işçi görünse bile işçi sonradan eklenebilir: karşılaştırma (`> 1`) hep doğru kalsın.
-        state.main_pool_workers = if (grows) @max(initial, 2) else pool.workers.len;
-    }
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(pool.rt));
+    if (mode == 3) state.globals_shared = true;
+    state.pool_ext.?.pool_auto_cap = if (auto_grows) auto_cap else initial;
+    // Büyüyebilen havuzda sözlük/liste kilitleri başlangıçta tek işçi görünse bile işçi sonradan eklenebilir: karşılaştırma (`> 1`) hep doğru kalsın.
+    state.main_pool_workers = if (cap > initial) @max(initial, 2) else pool.workers.len;
     return pool.rt;
+}
+
+/// v2.9.0 (E4.2): `$main` havuzunu en az `want` başlatılmış işçiye büyütür (kapasiteye kadar). Döner: başlatılmış işçi sayısı. Küçültme yoktur
+/// (çalışan işçi durdurulmaz). Havuz yoksa (M:N dışı derleme, freestanding) 0. STW turu sürerken `growOne` reddeder: tur kapanana dek yeniden denenir.
+fn growMainPool(rt: ?*anyopaque, want_in: usize) usize {
+    const rt_ptr = rt orelse return 0;
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt_ptr));
+    const pool_any = state.worker_pool orelse return 0;
+    const pool: *worker_pool_mod.WorkerPool = @ptrCast(@alignCast(pool_any));
+    const ctx_any = state.main_pool_ctx orelse return pool.pool_started_workers.load(.acquire);
+    const ctx: *PoolRunCtx = @ptrCast(@alignCast(ctx_any));
+    const want = @min(want_in, pool.workers.len);
+    var tries: usize = 0;
+    while (pool.pool_started_workers.load(.acquire) < want) {
+        if (!pool.growOne(*PoolRunCtx, poolWorkerMain, ctx)) {
+            tries += 1;
+            if (tries > 2000) break; // iş parçacığı başlatılamıyor: eldeki işçilerle devam
+            sleepOneMs();
+        }
+    }
+    return pool.pool_started_workers.load(.acquire);
+}
+
+/// `nox.tasks.set_pool_workers(n)`: havuzu en az `n` işçiye büyütür; döner: başlatılmış işçi sayısı (havuz yoksa 0).
+pub export fn nox_pool_set_workers(rt: ?*anyopaque, n: i64) callconv(.c) i64 {
+    if (n < 1) return @intCast(poolStarted(rt));
+    return @intCast(growMainPool(rt, @intCast(@min(n, asap.MAX_POOL_WORKERS))));
+}
+
+/// `nox.tasks.pool_workers()`: başlatılmış işçi sayısı (havuz yoksa 0).
+pub export fn nox_pool_workers(rt: ?*anyopaque) callconv(.c) i64 {
+    return @intCast(poolStarted(rt));
+}
+
+fn poolStarted(rt: ?*anyopaque) usize {
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return 0));
+    const pool_any = state.worker_pool orelse return 0;
+    const pool: *worker_pool_mod.WorkerPool = @ptrCast(@alignCast(pool_any));
+    return pool.pool_started_workers.load(.acquire);
 }
 
 /// `genMainAsync`nin `$main_body`yi (slot 0'ın GÖREVİ olarak) spawn
@@ -268,8 +332,8 @@ pub export fn nox_pool_main_spawn_workers(
     ctx.* = .{ .entry_fn = undefined, .globals_init_fn = globals_init_fn, .globals_deinit_fn = globals_deinit_fn };
     state.main_pool_ctx = ctx;
     pool.spawnWorkers(*PoolRunCtx, poolWorkerMain, ctx) catch @panic("OOM: $main pool workers");
-    // v2.1.142: kapasite başlatılmış işçi sayısından büyükse izleyici iş parçacığı başlar (bkz. `poolMonitorMain`).
-    if (pool.workers.len > pool.pool_started_workers.load(.monotonic)) {
+    // v2.1.142: otomatik büyüme sınırı başlatılmış işçi sayısından büyükse izleyici iş parçacığı başlar (bkz. `poolMonitorMain`).
+    if (state.pool_ext.?.pool_auto_cap > pool.pool_started_workers.load(.monotonic)) {
         const ext = state.pool_ext.?;
         const mctx = std.heap.page_allocator.create(MonitorCtx) catch @panic("OOM: pool monitor");
         mctx.* = .{ .pool = pool, .ctx = ctx };
@@ -320,6 +384,7 @@ fn poolMonitorMain(m: *MonitorCtx) void {
         }
         if (!pending) continue;
         if (ext.pool_idle_workers.load(.monotonic) > 0) continue;
+        if (n >= ext.pool_auto_cap) continue; // v2.9.0: kapasitenin geri kalanı yalnız açık büyütme içindir
         _ = pool.growOne(*PoolRunCtx, poolWorkerMain, m.ctx);
     }
 }
@@ -722,7 +787,10 @@ fn poolServeFlattened(rt_ptr: *anyopaque, num_workers: i64, entry_fn: *const fn 
     // İNMEZ, SÜREÇ ASLA ÇIKMAZ (GERÇEKTEN, `lldb`nin TÜM worker
     // iş parçacıklarının `kevent`de bloke olduğunu gösteren bir
     // backtrace'İYLE doğrulandı).
-    const n: usize = @min(@as(usize, @intCast(num_workers)), pool.workers.len);
+    // v2.9.0 (E4.2): havuz `num_workers`e büyütülür (kapasiteye kadar; ölü dalda `serve_multicore` artık havuzu başlangıçta büyütmez). Yalnız
+    // BAŞLATILMIŞ işçilere yayın yapılır: başlamamış yuvanın zamanlayıcı işaretçisi hiç dolmaz.
+    _ = growMainPool(rt_ptr, @intCast(num_workers));
+    const n: usize = @min(@as(usize, @intCast(num_workers)), pool.pool_started_workers.load(.acquire));
 
     const closure = std.heap.page_allocator.create(PoolServeClosure) catch return 1;
     defer std.heap.page_allocator.destroy(closure);
@@ -878,11 +946,16 @@ fn setTestEnv(name: [*:0]const u8, value: ?[*:0]const u8) void {
     }
 }
 
-test "pickMainWorkerCount: multicore-olmayan $main küçük sabit worker sayısı kullanır, multicore CPU sayısını kullanmaya devam eder" {
+test "pickMainWorkerCount: varsayılan CPU sayısı; serve_multicore içeren program tek işçiyle başlar (v2.9.0, E4.2)" {
     setTestEnv("NOX_POOL_WORKERS", null);
     const cpu = std.Thread.getCpuCount() catch 1;
     try std.testing.expectEqual(std.math.clamp(cpu, @as(usize, 1), asap.MAX_POOL_WORKERS), pickMainWorkerCount(0));
-    try std.testing.expectEqual(std.math.clamp(cpu, @as(usize, 1), asap.MAX_POOL_WORKERS), pickMainWorkerCount(1));
+    try std.testing.expectEqual(std.math.clamp(cpu, @as(usize, 1), asap.MAX_POOL_WORKERS), pickMainWorkerCount(3));
+    try std.testing.expectEqual(@as(usize, 1), pickMainWorkerCount(1));
+    try std.testing.expectEqual(@as(usize, 1), pickMainWorkerCount(MODE_MULTICORE | 2));
+    try std.testing.expectEqual(@as(usize, 1), pickMainWorkerCount(MODE_MULTICORE | 3));
+    try std.testing.expect(modeMulticore(1) and modeMulticore(0x13) and !modeMulticore(3));
+    try std.testing.expectEqual(@as(i32, 3), modeBase(0x13));
 }
 
 test "pickMainWorkerCount: mod 2 (paylaşılan değişken modül durumu) TEK işçi kullanır" {

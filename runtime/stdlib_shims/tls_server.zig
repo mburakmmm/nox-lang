@@ -448,7 +448,69 @@ pub fn ctxReleaseExtraRef(ctx: *anyopaque) void {
 /// döndüğünde DİĞERLERİ HÂLÂ `SSL_new(ctx)` ÇAĞIRIYORKEN bir kullanım-
 /// sonrası-serbest-bırakma YARIŞI oluşurdu.
 export fn nox_tls_ctx_free(ctx: ?*anyopaque) callconv(.c) void {
-    if (ctx) |c| freeServerCtx(c);
+    if (ctx) |c| {
+        forgetCtxPaths(c);
+        freeServerCtx(c);
+    }
+}
+
+// ---- v2.9.0 (E4.6): paylaşılan bağlamın PEM yolları ---------------------------------------------------------------------------------------------------------
+// `serve_multicore_tls` worker'ları paylaşılan `SSL_CTX*`yi ödünç alır; her worker'ın HTTP/3 (QUIC) dinleyicisi kendi QUIC bağlamını aynı
+// sertifika/anahtar DOSYALARINDAN kurar. Yollar `nox_http_build_tls_ctx`te bağlam işaretçisiyle kaydedilir, `nox_tls_ctx_free` siler.
+
+const CTX_PATHS_SLOTS = 8;
+const CTX_PATH_MAX = 1024;
+
+const CtxPathSlot = struct {
+    ctx: ?*anyopaque = null,
+    cert: [CTX_PATH_MAX:0]u8 = @splat(0),
+    key: [CTX_PATH_MAX:0]u8 = @splat(0),
+};
+
+var g_ctx_paths: [CTX_PATHS_SLOTS]CtxPathSlot = @splat(.{});
+var g_ctx_paths_lock: asap.SpinLock = .{};
+
+/// Bağlamın yollarını kaydeder (yol çok uzunsa ya da yuva yoksa sessizce atlanır: yalnız HTTP/3 o worker'larda kapalı kalır).
+pub fn rememberCtxPaths(ctx: *anyopaque, cert: []const u8, key: []const u8) void {
+    if (cert.len >= CTX_PATH_MAX or key.len >= CTX_PATH_MAX) return;
+    g_ctx_paths_lock.lock();
+    defer g_ctx_paths_lock.unlock();
+    for (&g_ctx_paths) |*slot| {
+        if (slot.ctx == null) {
+            slot.ctx = ctx;
+            @memcpy(slot.cert[0..cert.len], cert);
+            slot.cert[cert.len] = 0;
+            @memcpy(slot.key[0..key.len], key);
+            slot.key[key.len] = 0;
+            return;
+        }
+    }
+}
+
+fn forgetCtxPaths(ctx: *anyopaque) void {
+    g_ctx_paths_lock.lock();
+    defer g_ctx_paths_lock.unlock();
+    for (&g_ctx_paths) |*slot| {
+        if (slot.ctx == ctx) slot.ctx = null;
+    }
+}
+
+/// Kayıtlı yolları `gpa` ile kopyalar (`ServerHandle.tls_cert`/`tls_key` sahipliği); yoksa false.
+pub fn dupeCtxPaths(gpa: std.mem.Allocator, ctx: *anyopaque, cert_out: *?[:0]u8, key_out: *?[:0]u8) bool {
+    g_ctx_paths_lock.lock();
+    defer g_ctx_paths_lock.unlock();
+    for (&g_ctx_paths) |*slot| {
+        if (slot.ctx != ctx) continue;
+        const c = gpa.dupeZ(u8, std.mem.sliceTo(&slot.cert, 0)) catch return false;
+        const k = gpa.dupeZ(u8, std.mem.sliceTo(&slot.key, 0)) catch {
+            gpa.free(c);
+            return false;
+        };
+        cert_out.* = c;
+        key_out.* = k;
+        return true;
+    }
+    return false;
 }
 
 // ---- Ham soket G/Ç (http_server.zig'in `rawRead`/`rawWriteAll`ıyla AYNI

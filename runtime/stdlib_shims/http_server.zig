@@ -57,6 +57,7 @@ const fiber_net = @import("fiber_net.zig");
 const quic = @import("quic.zig");
 const h3srv = @import("h3_server.zig");
 const h3_client = @import("h3_client.zig");
+const serve_text = @import("http_serve_text.zig");
 
 /// Faz HH.7 (bkz. nox-teknik-spesifikasyon.md §3.68): okuma zaman aşımı —
 /// bir bağlantı BAŞLIK/GÖVDE göndermeden bu süreden UZUN askıda kalırsa
@@ -391,6 +392,9 @@ const ServerHandle = struct {
     /// HTTP/3 için PEM yolları (yalnızca bağlamı yöntemin kendisi kuran `listen_tls`/`from_fd_tls_owned`); `gpa` ile ayrılmış, `nox_http_server_close` bırakır.
     tls_cert: ?[:0]u8 = null,
     tls_key: ?[:0]u8 = null,
+    /// v2.9.0 (E4.6): `serve_multicore_tls` worker'ı — HTTP/3 UDP dinleyicisi aynı porta `SO_REUSEPORT` ile bağlanır (her worker kendi QUIC
+    /// motorunu çalıştırır; Linux datagramları 4'lü özetle worker'lara dağıtır).
+    h3_shared: bool = false,
 };
 
 /// `nox_http_server_listen`in socket/bind/listen mantığı — Faz DD.1'de
@@ -771,6 +775,8 @@ export fn nox_http_build_tls_ctx(cert_path: ?[*:0]const u8, key_path: ?[*:0]cons
         logTlsCtxFailure(ctx_err);
         return null;
     };
+    // v2.9.0 (E4.6): worker'ların HTTP/3 dinleyicileri aynı PEM dosyalarından QUIC bağlamı kurar.
+    tls_server.rememberCtxPaths(ctx, std.mem.span(cp), std.mem.span(kp));
     return ctx;
 }
 
@@ -796,6 +802,18 @@ export fn nox_http_make_port_tls_payload(rt: ?*anyopaque, port: i64, tls_ctx: ?*
 /// KENDİSİ, TÜM worker'lar bittikten SONRA serbest bırakır, `nox_http_
 /// listen_fd_tls`nin PAYLAŞILAN-bağlam disipliniyle TUTARLI).
 export fn nox_http_server_listen_multicore_worker_tls(rt: ?*anyopaque, port: i64, tls_ctx: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const raw = listenMulticoreWorkerTls(rt, port, tls_ctx) orelse return null;
+    // v2.9.0 (E4.6): HTTP/3 açıksa her worker kendi UDP/QUIC dinleyicisini (`SO_REUSEPORT`) açabilsin diye PEM yolları tutamaca kopyalanır.
+    const h: *ServerHandle = @ptrCast(@alignCast(raw));
+    const state: *asap.RuntimeState = @ptrCast(@alignCast(rt.?));
+    if (tls_ctx) |c| {
+        if (g_serve_config.http3.load(.monotonic) == 1) _ = tls_server.dupeCtxPaths(state.allocator(), c, &h.tls_cert, &h.tls_key);
+    }
+    h.h3_shared = true;
+    return raw;
+}
+
+fn listenMulticoreWorkerTls(rt: ?*anyopaque, port: i64, tls_ctx: ?*anyopaque) ?*anyopaque {
     const state: *asap.RuntimeState = @ptrCast(@alignCast(rt orelse return null));
     if (shared_listen_platform) {
         windows_listen_cache_lock.lock();
@@ -1718,6 +1736,20 @@ fn validateRequestHead(head_buffer: []const u8, is_http11: bool) HeadVerdict {
 }
 
 /// `Transfer-Encoding: chunked` istek gövdesinin sonucu (bkz. `readChunkedBody`).
+/// 413 (`max_body_bytes` aşıldı): `configure(too_large_body=, too_large_content_type=)` ayarlıysa o gövde/tür, değilse düz metin (v2.9.0, E4.3).
+fn respondTooLarge(request: *std.http.Server.Request, gpa: std.mem.Allocator) void {
+    if (serve_text.tooLarge(gpa)) |tl| {
+        defer tl.free(gpa);
+        request.respond(tl.body, .{
+            .status = .payload_too_large,
+            .keep_alive = false,
+            .extra_headers = &.{.{ .name = "content-type", .value = tl.contentType() }},
+        }) catch {};
+        return;
+    }
+    request.respond("Payload Too Large", .{ .status = .payload_too_large, .keep_alive = false }) catch {};
+}
+
 const ChunkedResult = enum { ok, too_large, invalid, closed };
 
 /// RFC 9112 §7.1 chunked gövdesini KENDİ çözücümüzle okur. Zig std'nin `http.Reader` chunked çözücüsü `FFFFFFFFFFFFFFFF` gibi bir parça boyutunda `chunk_len + 2` toplamında tamsayı
@@ -1845,7 +1877,8 @@ fn h3Serve(user: *anyopaque, gpa: std.mem.Allocator, req: *const h3srv.Request, 
     defer str_mod.nox_str_release(rt, method_str);
     const target_str = http_client.dupeToNoxStr(rt, req.path) orelse return false;
     defer str_mod.nox_str_release(rt, target_str);
-    const peer_addr_str = http_client.dupeToNoxStr(rt, "") orelse return false;
+    // v2.9.0 (E4.6, Aether 2.1): QUIC bağlantısının karşı uç adresi (önceden hep boştu).
+    const peer_addr_str = http_client.dupeToNoxStr(rt, req.peer_addr) orelse return false;
     defer str_mod.nox_str_release(rt, peer_addr_str);
 
     var headers_list: std.ArrayListUnmanaged(std.http.Header) = .empty;
@@ -1948,14 +1981,17 @@ fn startH3(rt: ?*anyopaque, gpa: std.mem.Allocator, h: *ServerHandle, handler: H
         std.debug.print("nox.http: HTTP/3 disabled: QUIC context failed ({t})\n", .{e});
         return null;
     };
+    // v2.9.0 (E4.6): `serve_multicore_tls` worker'ları aynı UDP portunu `SO_REUSEPORT` ile paylaşır (POSIX). Windows'ta paylaşım yoktur:
+    // ilk worker bağlanır, diğerleri HTTP/3'ü sessizce atlar (istekler o worker'a gelir).
+    const shared = h.h3_shared;
     const bound: quic.Error!quic.Listener = if (configuredBind4()) |a|
-        quic.Listener.open(&qctx, .{ .v4 = @bitCast(a) }, port)
+        quic.Listener.openOpts(&qctx, .{ .v4 = @bitCast(a) }, port, shared)
     else if (configuredBind6()) |a|
-        quic.Listener.open(&qctx, .{ .v6 = a }, port)
+        quic.Listener.openOpts(&qctx, .{ .v6 = a }, port, shared)
     else
-        quic.Listener.openAnyAddr(&qctx, port);
+        quic.Listener.openAnyAddrOpts(&qctx, port, shared);
     const listener = bound catch |e| {
-        std.debug.print("nox.http: HTTP/3 disabled: UDP port {d} could not be opened ({t})\n", .{ port, e });
+        if (!(shared and builtin.os.tag == .windows)) std.debug.print("nox.http: HTTP/3 disabled: UDP port {d} could not be opened ({t})\n", .{ port, e });
         qctx.deinit();
         return null;
     };
@@ -2419,7 +2455,7 @@ fn connectionEntry(arg: *anyopaque) void {
             switch (readChunkedBody(reader_ptr, &body_out.writer, conn.max_body_bytes, &trailer_blob, gpa)) {
                 .ok => server.reader.state = .ready,
                 .too_large => {
-                    request.respond("Payload Too Large", .{ .status = .payload_too_large, .keep_alive = false }) catch {};
+                    respondTooLarge(&request, gpa);
                     break;
                 },
                 .invalid => {
@@ -2437,10 +2473,7 @@ fn connectionEntry(arg: *anyopaque) void {
             };
             if (n == 0) break;
             if (body_out.written().len > conn.max_body_bytes) {
-                request.respond("Payload Too Large", .{
-                    .status = .payload_too_large,
-                    .keep_alive = false,
-                }) catch {};
+                respondTooLarge(&request, gpa);
                 body_too_large = true;
                 break;
             }
@@ -3046,10 +3079,18 @@ var test_header_loop_iterations: usize = 0;
 const TestHandlerLog = struct {
     var log: std.ArrayListUnmanaged([]const u8) = .empty;
     var rt_ptr: ?*anyopaque = null;
+    /// v2.9.0 (E4.6): son isteğin `peer_addr`ı (HTTP/3 testinde doğrulanır).
+    var last_peer: [64]u8 = undefined;
+    var last_peer_len: usize = 0;
 
     fn handle(_: ?*anyopaque, req: ?*anyopaque) callconv(.c) ?*anyopaque {
         const r: *ServerRequest = @ptrCast(@alignCast(req.?));
         const target = std.mem.span(r.target.?);
+        if (r.peer_addr) |pa| {
+            const ps = str_mod.nox_str_slice(pa);
+            last_peer_len = @min(ps.len, last_peer.len);
+            @memcpy(last_peer[0..last_peer_len], ps[0..last_peer_len]);
+        } else last_peer_len = 0;
         log.append(std.heap.page_allocator, if (std.mem.eql(u8, target, "/slow")) "slow tamamlandi" else "fast tamamlandi") catch unreachable;
         // Faz HH.3: `nox_http_response_new` ARTIK `body`nin GERÇEK bir ARC
         // `str` (8 baytlık görünmez başlığı OLAN) OLDUĞUNU varsayıp `retain`
@@ -3370,6 +3411,14 @@ test "HTTP/3: serve_tls + set_http3 aynı handler'ı QUIC (UDP) üzerinden çağ
     try std.testing.expectEqualStrings("200", Client.status[0..Client.status_len]);
     try std.testing.expectEqualStrings("hi", Client.body[0..Client.body_len]);
     try std.testing.expectEqual(@as(usize, 1), TestHandlerLog.log.items.len);
+    // v2.9.0 (E4.6): HTTP/3 isteğinde `peer_addr` QUIC bağlantısının karşı ucudur (IPv4-eşlemeli adres IPv4 biçimine normalleşir). OpenSSL
+    // 3.5/3.6 `SSL_get_peer_addr` sağlamaz: orada boş kalır.
+    const peer = TestHandlerLog.last_peer[0..TestHandlerLog.last_peer_len];
+    if (quic.peerAddrSupported()) {
+        try std.testing.expect(std.mem.startsWith(u8, peer, "127.0.0.1:"));
+    } else {
+        try std.testing.expectEqualStrings("", peer);
+    }
 }
 
 test "HTTP/3: h3_client.request sunucuya GET/POST yapar, yanıt başlıkları ve gövde gelir (alt-svc önbelleği ve geri düşme dahil)" {

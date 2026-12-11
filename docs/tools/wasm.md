@@ -91,6 +91,64 @@ node examples/wasm-browser/serve.mjs      # http://127.0.0.1:8123/examples/wasm-
 
 Verified in Chromium: the default, `--asyncify` and `--threads` modes (including the 200-thread `thread_spawn_stress` and the shared atomic counter) give the same output as native. Firefox and Safari were not tried for threads. `wasm32-wasi` modules need a WASI shim in a browser (WASI imports instead of `nox_host`); `wasm_host.mjs` provides WASI only on Node.
 
+### Calling Nox from JavaScript: reactor modules (`--reactor`)
+
+Since 2.9.0 a `wasm32-freestanding` module can also be a *library* for a page. Build it with `--reactor`: instead of running `main` and exiting, the module exports
+`_initialize` (runs the top-level code once) and one WebAssembly function per top-level `@export def`. Module state (globals, objects) lives on between calls.
+
+```nox
+counter: int = 0
+
+@export
+def bump(step: int) -> int:
+    global counter
+    counter = counter + step
+    return counter
+
+@export
+def greet(name: str) -> str:
+    return "Hello, " + name
+```
+
+```bash
+noxc build --target wasm32-freestanding --reactor lib.nox -o lib.wasm
+```
+
+```js
+import { loadNoxReactor, NoxError } from './wasm_host.mjs';
+const nox = await loadNoxReactor(await (await fetch('lib.wasm')).arrayBuffer());  // calls _initialize
+const bump = nox.bind('bump', ['int'], 'int');
+const greet = nox.bind('greet', ['str'], 'str');
+bump(2);              // 2n
+greet('Ayşe');        // "Hello, Ayşe"
+```
+
+| Nox type | WebAssembly | `bind` type |
+|---|---|---|
+| `int` | `i64` (a JavaScript `BigInt`; `bind` also accepts integer numbers) | `'int'` |
+| `float` | `f64` | `'float'` |
+| `bool` | `i32` (0 or 1) | `'bool'` |
+| `str` parameter | two `i32`: pointer and byte length of UTF-8 text in the module's memory | `'str'` |
+| `str` result | `i32` pointer to `[u32 length, little-endian][UTF-8 bytes]`; the caller frees it | `'str'` |
+| `None` result | no result | `'none'` |
+
+Other types (lists, dicts, classes), `async def` and generic functions cannot be exported; the compiler says which parameter is the problem. Without the helper, the raw ABI
+is: allocate argument text with `nox_reactor_alloc(n)` and free it with `nox_reactor_free(ptr)` after the call (the module copies it); free `str` results the same way.
+An exception raised by an export makes it return a zero value; `nox_reactor_error()` then returns the text `"ClassName: message"` (same buffer format, or 0 when there was
+no error; reading clears it) and `bind` throws it as a `NoxError` whose `name` is the Nox class. Text that is not valid UTF-8 is rejected with `ValueError`. An exception
+in the top-level code is reported the same way after `_initialize`. Calling an export before `_initialize` reports a `RuntimeError`.
+
+Exports run synchronously, so `--reactor` is for the default mode only (not `--asyncify` or `--threads`): `spawn`/`await` inside an export complete with the nested-run
+simulation, and host capabilities that suspend the module (network, host timers) are not available there. The allocator is called `nox_reactor_alloc`/`nox_reactor_free`
+because `nox_alloc`/`nox_free` are the runtime's own internal allocator.
+
+### Sleeping without blocking the page
+
+A browser page cannot block its main thread, so on `wasm32-freestanding` the host's `sleep_ms` cannot really wait there. Since 2.9.0 an `--asyncify` module's
+`nox.time.sleep_ms` suspends the program to the host instead (the host timer capability, which `runNox` always grants): the JavaScript event loop keeps running while
+the program sleeps, and inside a task only that task waits (`spawn`ed sleepers run concurrently). No other capability (such as `process`) is needed. Without `--asyncify`
+(or with an older host) `sleep_ms` keeps calling the host's `sleep_ms`.
+
 ### Other engines
 
 `wasm32-wasi` and `wasm32-wasi-asyncify` modules also run under `wasmtime` (`noxc run` prefers it): the whole fixture corpus passes with zero differences through `scripts/wasm_corpus.py --target wasm32-wasi --engine wasmtime`. Threaded modules do not run under wasmtime or wasmer (wasi-threads was removed); they need `wasm_host.mjs` or a host that implements the `thread_spawn` contract.

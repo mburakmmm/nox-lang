@@ -1,0 +1,12 @@
+import nox.http
+import nox.tasks
+import nox.atomic
+import app
+
+ev: nox.atomic.Event = nox.atomic.new_event()
+# `serve_multicore` içeren program tek işçiyle başlar (ölü dal da havuzu büyütmez); serve_multicore(4) havuzu 4'e büyütür.
+print("pool", nox.tasks.pool_workers())
+nox.http.configure(max_body_bytes=16, handler_config=str(ev.handle), too_large_body="{\"error\":{\"code\":\"too_large\"}}", too_large_content_type="application/json")
+if nox.tasks.pool_workers() == -1:
+    nox.http.serve_multicore(1, app.make_handler, 2)
+nox.http.serve_multicore(@PORT@, app.make_handler, 4)

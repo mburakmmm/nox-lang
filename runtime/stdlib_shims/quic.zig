@@ -98,6 +98,12 @@ const Funcs = struct {
     ERR_get_error: *const fn () callconv(.c) c_ulong,
     ERR_error_string_n: *const fn (e: c_ulong, buf: [*]u8, len: usize) callconv(.c) void,
     OpenSSL_version_num: *const fn () callconv(.c) c_ulong,
+    /// v2.9.0 (E4.6): sunucu tarafı QUIC bağlantısının karşı uç adresi (`req.peer_addr`). İSTEĞE BAĞLI: yoksa yükleme başarısız sayılmaz,
+    /// HTTP/3 çalışır ve `peer_addr` boş kalır.
+    SSL_get_peer_addr: ?*const fn (s: Opaque, a: Opaque) callconv(.c) c_int,
+    BIO_ADDR_family: ?*const fn (a: Opaque) callconv(.c) c_int,
+    BIO_ADDR_rawaddress: ?*const fn (a: Opaque, p: ?*anyopaque, l: *usize) callconv(.c) c_int,
+    BIO_ADDR_rawport: ?*const fn (a: Opaque) callconv(.c) c_ushort,
 };
 
 const SSL_FILETYPE_PEM: c_int = 1;
@@ -146,8 +152,12 @@ fn loadAllWindows() bool {
     const hc = win.loadLibrary("libcrypto-3-x64.dll") orelse win.loadLibrary("libcrypto-4-x64.dll");
     var f: Funcs = undefined;
     inline for (@typeInfo(Funcs).@"struct".fields) |fld| {
-        const addr = win.procAddress(h, fld.name) orelse (if (hc != null) win.procAddress(hc, fld.name) else null) orelse return false;
-        @field(f, fld.name) = @ptrCast(addr);
+        const found = win.procAddress(h, fld.name) orelse (if (hc != null) win.procAddress(hc, fld.name) else null);
+        if (comptime @typeInfo(fld.type) == .optional) {
+            @field(f, fld.name) = if (found) |a| @ptrCast(a) else null;
+        } else {
+            @field(f, fld.name) = @ptrCast(found orelse return false);
+        }
     }
     g_lib = h;
     g_funcs = f;
@@ -168,11 +178,15 @@ fn loadAll() bool {
     };
     var f: Funcs = undefined;
     inline for (@typeInfo(Funcs).@"struct".fields) |fld| {
-        // Sembol yoksa (OpenSSL < 3.5) sessizce başarısız: h3 yalnızca "kullanılamıyor" der.
-        @field(f, fld.name) = lib.lookup(fld.type, fld.name) orelse {
-            lib.close();
-            return false;
-        };
+        if (comptime @typeInfo(fld.type) == .optional) {
+            @field(f, fld.name) = lib.lookup(@typeInfo(fld.type).optional.child, fld.name);
+        } else {
+            // Sembol yoksa (OpenSSL < 3.5) sessizce başarısız: h3 yalnızca "kullanılamıyor" der.
+            @field(f, fld.name) = lib.lookup(fld.type, fld.name) orelse {
+                lib.close();
+                return false;
+            };
+        }
     }
     g_lib = lib;
     g_funcs = f;
@@ -200,6 +214,11 @@ pub fn lastError(buf: []u8) []const u8 {
     if (code == 0) return "";
     g_funcs.ERR_error_string_n(code, buf.ptr, buf.len);
     return std.mem.sliceTo(buf, 0);
+}
+
+/// v2.9.0 (E4.6): yüklenen OpenSSL QUIC bağlantısının karşı uç adresini verebiliyor mu (`SSL_get_peer_addr`, OpenSSL >= 4.0)?
+pub fn peerAddrSupported() bool {
+    return ensureLoaded() and g_funcs.SSL_get_peer_addr != null;
 }
 
 /// OpenSSL >= 3.5 (QUIC sunucu + istemci) bu makinede yüklenebiliyor mu?
@@ -309,6 +328,12 @@ pub const Addr = union(enum) {
     v6: [16]u8,
 };
 
+/// v2.9.0 (E4.6): karşı uç adresi + bağlantı noktası (ağ sırası).
+pub const PeerAddr = struct {
+    addr: Addr,
+    port_be: u16,
+};
+
 // ---- UDP soketi -----------------------------------------------------------------------------------------------------------------------------------------------
 
 fn setNonBlocking(fd: posix.fd_t) void {
@@ -345,6 +370,13 @@ pub const Listener = struct {
 
     /// `bind_addr` üzerinde UDP `port`u dinler. `port == 0` ise çekirdek bir port seçer (`self.port` gerçek değeri tutar).
     pub fn open(ctx: *const Ctx, bind_addr: Addr, port: u16) Error!Listener {
+        return openOpts(ctx, bind_addr, port, false);
+    }
+
+    /// v2.9.0 (E4.6): `reuse_port` (POSIX): aynı porta birden çok dinleyici (`serve_multicore_tls` worker'ları) `SO_REUSEPORT` ile bağlanır.
+    /// Linux gelen datagramları kaynak 4'lüsünün özetiyle soketlere dağıtır (bir istemcinin akışı aynı worker'da kalır; adres değiştiren
+    /// istemcinin — NAT yeniden bağlama/göç — bağlantısı başka worker'a düşüp yeniden kurulur). Windows'ta etkisiz.
+    pub fn openOpts(ctx: *const Ctx, bind_addr: Addr, port: u16, reuse_port: bool) Error!Listener {
         if (!ensureLoaded()) return error.LibraryUnavailable;
         const family: c_int = switch (bind_addr) {
             .v4 => AF4,
@@ -352,6 +384,12 @@ pub const Listener = struct {
         };
         const fd = try udpSocket(family);
         errdefer closeSock(fd);
+        if (comptime !is_win) {
+            if (reuse_port) {
+                var one: c_int = 1;
+                _ = std.c.setsockopt(fd, std.c.SOL.SOCKET, std.c.SO.REUSEPORT, &one, @sizeOf(c_int));
+            }
+        }
         var real_port: u16 = 0;
         if (comptime is_win) switch (bind_addr) {
             .v4 => |a| real_port = win.bind4(fd, a, port) orelse return error.ListenFailed,
@@ -396,7 +434,11 @@ pub const Listener = struct {
 
     /// Önce çift yığınlı (`::`) dinler; IPv6 yoksa IPv4 `0.0.0.0`a düşer.
     pub fn openAnyAddr(ctx: *const Ctx, port: u16) Error!Listener {
-        return open(ctx, .{ .v6 = [_]u8{0} ** 16 }, port) catch open(ctx, .{ .v4 = .{ 0, 0, 0, 0 } }, port);
+        return openAnyAddrOpts(ctx, port, false);
+    }
+
+    pub fn openAnyAddrOpts(ctx: *const Ctx, port: u16, reuse_port: bool) Error!Listener {
+        return openOpts(ctx, .{ .v6 = [_]u8{0} ** 16 }, port, reuse_port) catch openOpts(ctx, .{ .v4 = .{ 0, 0, 0, 0 } }, port, reuse_port);
     }
 
     pub fn deinit(self: *Listener) void {
@@ -437,6 +479,26 @@ pub const Listener = struct {
 
 pub const Conn = struct {
     ssl: Opaque,
+
+    /// v2.9.0 (E4.6): sunucu tarafında kabul edilen bağlantının karşı uç adresi (`SSL_get_peer_addr`, OpenSSL >= 4.0). Yüklenen OpenSSL
+    /// bunu sağlamıyorsa (3.5/3.6) null: `req.peer_addr` boş kalır.
+    pub fn peerAddr(self: Conn) ?PeerAddr {
+        const get = g_funcs.SSL_get_peer_addr orelse return null;
+        const fam = g_funcs.BIO_ADDR_family orelse return null;
+        const raw = g_funcs.BIO_ADDR_rawaddress orelse return null;
+        const rport = g_funcs.BIO_ADDR_rawport orelse return null;
+        const ba = g_funcs.BIO_ADDR_new() orelse return null;
+        defer g_funcs.BIO_ADDR_free(ba);
+        if (get(self.ssl, ba) != 1) return null;
+        const family = fam(ba);
+        var buf: [16]u8 = undefined;
+        var len: usize = buf.len;
+        if (raw(ba, &buf, &len) != 1) return null;
+        const port_be: u16 = rport(ba);
+        if (family == AF4 and len == 4) return .{ .addr = .{ .v4 = buf[0..4].* }, .port_be = port_be };
+        if (family == AF6 and len == 16) return .{ .addr = .{ .v6 = buf }, .port_be = port_be };
+        return null;
+    }
 
     /// `addr:port`a QUIC istemci bağlantısı kurar (ALPN `h3`), el sıkışma bitene dek (en çok `timeout_ms`) bekler. `sni`: sunucu adı (TLS SNI + sertifika konak adı doğrulaması).
     pub fn connect(ctx: *const Ctx, addr: Addr, port: u16, sni: [:0]const u8, timeout_ms: u32) Error!Conn {

@@ -1,0 +1,23 @@
+# v2.9.0 (E4.5): nox.atomic.Event — bayrak (set/clear/is_set/wait) ve kuşak yayını (pulse/generation/wait_generation); tutamaçtan yeniden bağlanma.
+import nox.atomic
+
+async def setter(h: int) -> int:
+    e: nox.atomic.Event = nox.atomic.from_event_handle(h)
+    e.set()
+    return 1
+
+async def run() -> None:
+    ev: nox.atomic.Event = nox.atomic.new_event()
+    print(ev.is_set(), ev.generation(), ev.wait(5))
+    g: int = ev.generation()
+    print(ev.pulse(), ev.is_set(), ev.wait_generation(g, 5), ev.wait_generation(ev.generation(), 5))
+    t: Task[int] = spawn setter(ev.handle)
+    print(ev.wait(2000), await t)
+    ev.set()
+    print(ev.generation())
+    ev.clear()
+    ev.clear()
+    print(ev.is_set(), ev.generation())
+    ev.free()
+
+await run()

@@ -76,8 +76,7 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 - [x] E-2b — **v2.8.3**: CI/Release onarımı (amd64 QBE yükleyici, wasm-threads atomik, runtime yükleme yarışı).
 - [x] E-2c — **v2.8.4**: Windows Release onarımı (stage3 `noxc.exe` kaynak kökü, duman testi yolu).
 - [x] E-2d — **v2.8.5**: Windows CI araç zinciri onarımı (stage1 LLVM ile).
-- [ ] E-3 — 2.8.6: E4.1–3, E4.5–7.
-- [ ] E-4 — 2.9.0: E4.4, E3.3, faz kapanışı.
+- [x] E-3 — **v2.9.0**: E4.1–E4.7 + E3.3 tek partide, faz kapanışı (2.8.6 ayrı yayımlanmadı).
 
 ## Faz F — Performans turu (belge bekleniyor; `benchmarks/` perf suite tekrarlı ölçüm + darboğaz listesi)
 ## Faz G — Concurrent Bacon–Rajan döngü toplayıcı (belge bekleniyor)

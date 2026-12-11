@@ -16,6 +16,7 @@ const Allocator = std.mem.Allocator;
 const h2 = @import("http2.zig");
 const fiber_net = @import("fiber_net.zig");
 const http_client = @import("http_client.zig");
+const serve_text = @import("http_serve_text.zig");
 const asap = @import("../alloc/asap.zig");
 const io_reactor = @import("../async_rt/io_reactor.zig");
 
@@ -506,7 +507,14 @@ fn streamEntry(arg: *anyopaque) void {
     const s: *Stream = @ptrCast(@alignCast(arg));
     const c = s.conn;
     if (s.early_status != 0) {
-        respond(s, s.early_status, &.{.{ .name = "content-type", .value = "text/plain; charset=utf-8" }}, statusText(s.early_status));
+        // v2.9.0 (E4.3): `configure(too_large_body=...)` ayarlıysa 413 o gövde/türle yazılır.
+        const tl = if (s.early_status == 413) serve_text.tooLarge(c.gpa) else null;
+        if (tl) |t| {
+            defer t.free(c.gpa);
+            respond(s, 413, &.{.{ .name = "content-type", .value = t.contentType() }}, t.body);
+        } else {
+            respond(s, s.early_status, &.{.{ .name = "content-type", .value = "text/plain; charset=utf-8" }}, statusText(s.early_status));
+        }
     } else {
         c.hooks.serveStream(c.hooks.user, s);
         ensureFinished(s);

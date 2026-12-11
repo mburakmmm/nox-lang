@@ -21,6 +21,10 @@ pub const os = if (wasm_options.threads) struct {
     };
 } else struct {};
 pub const pool_bridge = if (wasm_options.threads) @import("async_rt/pool_bridge.zig") else struct {};
+/// v2.9.0 (E4.2): havuzsuz kipte `nox_pool_set_workers`/`nox_pool_workers` saplamaları.
+pub const pool_size_stub = if (wasm_options.threads) struct {} else @import("async_rt/pool_size_stub.zig");
+/// v2.9.0 (E4.4): `--reactor` modülünün `_initialize`/`nox_alloc`/`nox_free`/`nox_error` dışa aktarımları ve sarmalayıcı ilkelleri (yalnız varsayılan kip).
+pub const wasm_reactor = if (wasm_options.threads or wasm_options.asyncify) struct {} else @import("wasm_reactor.zig");
 
 pub const asap = @import("alloc/asap.zig");
 pub const arc = @import("alloc/arc.zig");
@@ -83,6 +87,8 @@ export const nox_rt_abi_stamp: [@import("abi_layout").ABI_STAMP.len:0]u8 = @impo
 
 comptime {
     if (wasm_options.threads) _ = pool_bridge;
+    if (!wasm_options.threads) _ = pool_size_stub;
+    if (!wasm_options.threads and !wasm_options.asyncify) _ = wasm_reactor;
     _ = asap;
     _ = arc;
     _ = dispatch_registry;

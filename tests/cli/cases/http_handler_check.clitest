@@ -50,14 +50,14 @@ nox.http.serve_multicore(8080, make_handler, 2)
 run noxc check main.nox
 exit 0
 
-=== serve_multicore: parametreli fabrika reddedilir (fabrika sıfır parametre alır)
+=== serve_multicore: str dışı parametreli fabrika reddedilir (fabrika sıfır ya da tek str parametre alır, v2.9.0)
 file main.nox
 <<<
 import nox.http
 
-def make_handler(tag: str) -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
+def make_handler(tag: int) -> (nox_http_HttpRequest) -> nox_http_HttpResponse:
     def handle(req: nox_http_HttpRequest) -> nox_http_HttpResponse:
-        return nox_http_HttpResponse(200, tag, {"x": "y"})
+        return nox_http_HttpResponse(200, str(tag), {"x": "y"})
     return handle
 
 nox.http.serve_multicore(8080, make_handler, 2)

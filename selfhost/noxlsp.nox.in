@@ -914,11 +914,14 @@ def semantic_tokens(nv: Nav) -> list[int]:
         elif sk == SK_PARAMETER:
             kind = 2
         line0: int = tk_line(nv, i) - 1
-        char0: int = tk_col(nv, i) - 1
+        bchar0: int = tk_col(nv, i) - 1
         ec: int = tk_end_col(nv, i)
-        length: int = 1
+        blen: int = 1
         if ec >= tk_col(nv, i):
-            length = ec - tk_col(nv, i) + 1
+            blen = ec - tk_col(nv, i) + 1
+        # E3.3: başlangıç ve uzunluk seçilen kodlamanın birimiyle.
+        char0: int = pos_out(line0, bchar0)
+        length: int = pos_out(line0, bchar0 + blen) - char0
         dline: int = line0
         if not first:
             dline = line0 - prev_line
@@ -1057,8 +1060,89 @@ def jbool(b: bool) -> str:
     return "true" if b else "false"
 
 
+# ---- v2.9.0 (E3.3, Studio NOX-002): konum kodlaması (LSP 3.17 `positionEncoding`) ----
+# Derleyici sütunları UTF-8 BAYT sütunlarıdır. İstemci `capabilities.general.positionEncodings` içinde "utf-8" sunarsa sunucu UTF-8'i seçer (dönüşüm yok); sunmazsa
+# LSP varsayılanı UTF-16'dır: `character` değerleri sınırda belgenin satır metniyle bayt <-> UTF-16 kod birimi arasında çevrilir (`jpos` çıkış, `nav_query` giriş;
+# anlamsal tokenların başlangıç/uzunluğu da). Etkin belge `pos_doc` ile seçilir (açık belge metni ya da diskteki dosya); `store_doc` önbelleği geçersiz kılar.
+POS_UTF16: bool = True
+POS_URI: str = "\u0000"
+POS_LINES: list[str] = []
+POS_DOCS: dict[str, str] = {}
+
+
+def pos_doc(uri: str) -> None:
+    global POS_URI
+    global POS_LINES
+    if not POS_UTF16 or uri == POS_URI:
+        return
+    POS_URI = uri
+    POS_LINES = []
+    if uri == "\u0000":
+        return
+    text: str = ""
+    if uri in POS_DOCS:
+        text = POS_DOCS[uri]
+    else:
+        p: str = uri_to_path(uri)
+        if p != "":
+            try:
+                text = nox.fs.read_to_string(p)
+            except nox.fs.FsError as e:
+                text = ""
+    POS_LINES = text.split("\n")
+
+
+def pos_forget() -> None:
+    global POS_URI
+    POS_URI = "\u0000"
+
+
+def utf8_seq_len(c: int) -> int:
+    if c >= 240:
+        return 4
+    if c >= 224:
+        return 3
+    if c >= 192:
+        return 2
+    return 1
+
+
+# Bayt sütunu (0 tabanlı) -> UTF-16 kod birimi. Satır sonunun ötesi aynen eklenir (ör. "satırın sonu" için büyük değerler).
+def pos_out(line0: int, b: int) -> int:
+    if not POS_UTF16 or POS_URI == "\u0000" or line0 < 0 or line0 >= len(POS_LINES) or b <= 0:
+        return b
+    ln: str = POS_LINES[line0]
+    n: int = nox.strings.byte_len(ln)
+    i: int = 0
+    units: int = 0
+    while i < n and i < b:
+        k: int = utf8_seq_len(nox.strings.byte_at(ln, i))
+        units = units + (2 if k == 4 else 1)
+        i = i + k
+    if b > i:
+        units = units + (b - i)
+    return units
+
+
+# UTF-16 kod birimi (0 tabanlı) -> bayt sütunu.
+def pos_in(line0: int, u: int) -> int:
+    if not POS_UTF16 or POS_URI == "\u0000" or line0 < 0 or line0 >= len(POS_LINES) or u <= 0:
+        return u
+    ln: str = POS_LINES[line0]
+    n: int = nox.strings.byte_len(ln)
+    i: int = 0
+    units: int = 0
+    while i < n and units < u:
+        k: int = utf8_seq_len(nox.strings.byte_at(ln, i))
+        units = units + (2 if k == 4 else 1)
+        i = i + k
+    if u > units:
+        i = i + (u - units)
+    return i
+
+
 def jpos(line: int, ch: int) -> str:
-    return "{\"line\":" + str(line) + ",\"character\":" + str(ch) + "}"
+    return "{\"line\":" + str(line) + ",\"character\":" + str(pos_out(line, ch)) + "}"
 
 
 def jrange(sl: int, sc: int, el: int, ec: int) -> str:
@@ -1073,7 +1157,11 @@ def span_range(s: Sp) -> str:
 
 
 def jloc(uri: str, s: Sp) -> str:
-    return "{\"uri\":" + jstr(uri) + ",\"range\":" + span_range(s) + "}"
+    prev: str = POS_URI
+    pos_doc(uri)
+    r: str = "{\"uri\":" + jstr(uri) + ",\"range\":" + span_range(s) + "}"
+    pos_doc(prev)
+    return r
 
 
 # İstek `id`'sinin aynen yankısı (Zig `std.json.Value` yazımı: tamsayı, dize, null, bool; diğerleri `nox.json` dökümüyle).
@@ -1180,13 +1268,18 @@ class Srv:
 
 
 def store_doc(s: Srv, uri: str, text: str) -> None:
+    pos_forget()
     if not (uri in s.docs):
         s.order.append(uri)
     s.docs[uri] = text
+    POS_DOCS[uri] = text
     cached_nav(s, uri, text)
 
 
 def remove_doc(s: Srv, uri: str) -> None:
+    pos_forget()
+    if uri in POS_DOCS:
+        del POS_DOCS[uri]
     if uri in s.docs:
         del s.docs[uri]
         keep: list[str] = []
@@ -1589,10 +1682,36 @@ def send_publish(uri: str, d: Diags) -> None:
 def publish_diagnostics(s: Srv, uri: str) -> None:
     if not (uri in s.docs):
         return
+    pos_doc(uri)
     send_publish(uri, compute_diagnostics(s, s.docs[uri], uri_to_dir(uri)))
 
 
-INIT_RESULT: str = "{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{},\"definitionProvider\":true,\"hoverProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"inlayHintProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"function\",\"class\",\"parameter\",\"variable\"],\"tokenModifiers\":[]},\"full\":true}},\"serverInfo\":{\"name\":\"noxlsp\",\"version\":\"0.1.0\"}}"
+INIT_RESULT: str = "{\"capabilities\":{\"positionEncoding\":\"@ENC@\",\"textDocumentSync\":1,\"completionProvider\":{},\"definitionProvider\":true,\"hoverProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"referencesProvider\":true,\"renameProvider\":true,\"codeActionProvider\":true,\"inlayHintProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"function\",\"class\",\"parameter\",\"variable\"],\"tokenModifiers\":[]},\"full\":true}},\"serverInfo\":{\"name\":\"noxlsp\",\"version\":\"0.1.0\"}}"
+
+
+# E3.3: istemci `capabilities.general.positionEncodings` içinde "utf-8" sunarsa UTF-8 (sütunlar aynen), yoksa UTF-16 (LSP varsayılanı).
+def negotiate_position_encoding(params: JsonValue) -> None:
+    global POS_UTF16
+    POS_UTF16 = True
+    pos_forget()
+    if not has_obj(params, "capabilities"):
+        return
+    caps: JsonValue = field(params, "capabilities")
+    if not has_obj(caps, "general"):
+        return
+    gen: JsonValue = field(caps, "general")
+    if not has_arr(gen, "positionEncodings"):
+        return
+    arr: JsonValue = field(gen, "positionEncodings")
+    for i in range(nox.json.array_len(arr)):
+        e: JsonValue = nox.json.array_get(arr, i)
+        if nox.json.is_string(e) and nox.json.as_string(e) == "utf-8":
+            POS_UTF16 = False
+            return
+
+
+def init_result() -> str:
+    return INIT_RESULT.replace("@ENC@", "utf-16" if POS_UTF16 else "utf-8")
 
 
 # ---------------------------------------------------------------- işleyiciler
@@ -1629,7 +1748,8 @@ def nav_query(params: JsonValue) -> Q:
     c0: int = int_field(pos, "character")
     if l0 < 0 or c0 < 0:
         return Q(False, "", 0, 0)
-    return Q(True, uri, l0 + 1, c0 + 1)
+    pos_doc(uri)
+    return Q(True, uri, l0 + 1, pos_in(l0, c0) + 1)
 
 
 def handle_did_open(s: Srv, params: JsonValue) -> None:
@@ -2347,6 +2467,7 @@ def handle_rename(s: Srv, params: JsonValue, idv: JsonValue) -> None:
         if not (u in edits):
             keys.append(u)
             edits[u] = []
+        pos_doc(u)
         edits[u].append(jedit(span_range(h.spans[i]), new_name))
     parts: list[str] = []
     for k in keys:
@@ -2410,8 +2531,9 @@ def handle_message(s: Srv, body: str) -> None:
         if has_str(params, "rootUri"):
             s.root_uri = str_field(params, "rootUri")
             s.has_root = True
+        negotiate_position_encoding(params)
         if has_id:
-            respond(idv, INIT_RESULT)
+            respond(idv, init_result())
     elif method == "shutdown":
         if has_id:
             respond(idv, "null")
