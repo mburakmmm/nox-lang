@@ -1,0 +1,70 @@
+# v2.9.2 (F0.5): jeneratör gövdesinde `x is not None` / `x != None` daraltması (yerel hücreye taşındığında da) dal içine ulaşır.
+class Col:
+    t: int
+    def __init__(self, t: int) -> None:
+        self.t = t
+
+class Box[T]:
+    v: T
+    def __init__(self, v: T) -> None:
+        self.v = v
+
+class S:
+    cols: dict[str, Col]
+    def __init__(self) -> None:
+        self.cols = {"id": Col(1), "name": Col(2)}
+
+    def stream[T](self, b: Box[T], k: str) -> Iterator[T]:
+        c: Col | None = self.cols.get(k)
+        if c is not None:
+            if c.t == 1:
+                yield b.v
+            yield b.v
+        n: int | None = None
+        if k == "id":
+            n = 2
+        if n != None and n > 0:
+            i: int = 0
+            while i < n:
+                yield b.v
+                i = i + 1
+
+def plain_gen(d: dict[str, int], k: str) -> Iterator[int]:
+    m: int | None = d.get(k)
+    acc: int = 0
+    if m is not None:
+        acc = m * 10
+    yield acc
+    if m != None:
+        yield m + 1
+
+def gen2[T](b: Box[T], d: dict[str, int], k: str) -> Iterator[T]:
+    m: int | None = d.get(k)
+    if m is not None:
+        j: int = 0
+        while j < m:
+            yield b.v
+            j = j + 1
+
+def collect_str(it: Iterator[str]) -> list[str]:
+    out: list[str] = []
+    for s in it:
+        out.append(s)
+    return out
+
+s: S = S()
+print(collect_str(s.stream(Box[str]("a"), "id")))
+print(collect_str(s.stream(Box[str]("b"), "name")))
+print(collect_str(s.stream(Box[str]("c"), "nope")))
+pv: list[int] = []
+for x in plain_gen({"a": 4}, "a"):
+    pv.append(x)
+for x in plain_gen({"a": 4}, "z"):
+    pv.append(x)
+print(pv)
+t: int = 0
+for y in gen2(Box[int](3), {"a": 2}, "a"):
+    t = t + y
+for y in gen2(Box[int](3), {"a": 2}, "b"):
+    t = t + y
+print(t)

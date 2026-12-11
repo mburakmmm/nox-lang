@@ -30907,6 +30907,40 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.661 v2.9.2 — Faz F0: gerilemeler, jeneratör daraltması, facade jenerikleri (2026-12-11)
+
+**Gerileme incelemesi.** Perf paketinin 2.2.204 ve 2.9.0 tabanları tek seferlik ölçümlerdi. 2.2.204 yayın arşivi ile güncel
+derleyici aynı makinede iç içe ≥7 koşuyla karşılaştırıldı (`benchmarks/faz_f/compare.py`):
+- `enum_flat_match_10m` (5.6 → 7.7-8.8 ms) gerçekti, ama kod üretiminden değil: üretilen IR ve makine kodu komut komut aynıydı, yalnız
+  bağlama yerleşimi farklıydı ve sıcak döngünün başlığı 64 baytlık sınırı aşıyordu. Nox IR'ini derleyen her `clang` çağrısı (yerel,
+  `-target`li çapraz, mobil, kütüphane) artık `-falign-loops=32` alır. Sonuç 5.5 ms; `03_abstractions` geometrik ortalaması %1.7
+  iyileşir, gerileyen vaka yoktur. QBE yolu etkilenmez (QBE döngü hizalamasını kendisi yapmaz; F7'de değerlendirilir).
+- `chan_fanout_fanin_200k`, `mn_shared_dict_*`, `mn_shared_list_obj_*`, `dict_iter_keys_500k`: kod üretiminde gerileme yoktur. Tek
+  iş parçacıklı dict okuma 2.2.204'e göre 2.1-2.7× hızlıdır; M:N `w1` farkları iş parçacığının performans/verimlilik çekirdeğine
+  yerleşiminden gelir (aynı ikili bir koşuda %33 yavaş, diğerinde %35 hızlı).
+
+**`noxc explain`.** Skaler değer tipli (`int`, `float`, `bool`, yükü olmayan enum; `TI.heap == HK_NONE`) yereller
+`allocation: none (scalar value)` olarak raporlanır (önceden "ARC"). Derleyici geçicileri (`__match_N`, `__enum_v`, `__nox_*`) listelenmez.
+
+**Jeneratörde optional daraltma.** Jeneratör gövdesi durum makinesine indirgenirken yereller hücreye taşınır (`cell[0]`,
+`cell[0].v`); denetleyicinin `if x is not None:` daraltması bu okumalara uygulanamıyordu ve `OptionalNotNarrowed`/`TypeMismatch`
+veriyordu (jenerik olsun olmasın, `!= None` dahil). İndirgeme (`gd_*`) artık koşulu yeniden adlandırmadan ÖNCE daraltılan hücre
+bağlamalarını toplar (`gd_cond_narrows`: `x != None` / `x is not None` ve bunların `and` zinciri); then dalında o yerele atama
+yoksa daldaki okumalar `__nox_unwrap(...)` ile sarılır. Aynı kural `and`in sağ işlenenine de uygulanır (`x != None and x > 0`).
+Hem sade `if` hem `yield` içeren (iki aşamaya bölünen) `if` kapsanır. Bağlama yığın indeksiyle tutulduğundan dal içinde aynı adı
+gölgeleyen bir bağlama sarılmaz. `__nox_unwrap` beklenmedik `None`da `ValueError` fırlatır (tanımsız davranış yok).
+Golden: `generators_optional_narrow`.
+
+**Facade'dan jenerik yeniden dışa aktarım.** `from m import Model` içeren bir facade'dan `from facade import Model`,
+`from facade import Model as M2`, `facade.Model[int]` (tip ve yapıcı) ve `facade.ident(...)` artık çözülür. Yeniden dışa aktarım
+zinciri düzeltmesi (`resolve_reexport` → `name_resolves`) ve `reexport_target` jenerik sınıf/işlev tablolarına (`gcls`/`gfn`)
+bakmıyordu; nitelikli jenerik çağrı (`try_qual_generic_call`), `lookup_generic_class/func` ve codegen `resolve_type` yükleyicinin
+`facade_Model` takma adını gerçek mangled ada çevirir. CLI: `loader_fidelity` B3 (v2.9.2), iki backend.
+
+**Düzeltme (CI).** `scripts/patch_qbe.py` yamayı uyguladıktan sonra Türkçe bir iletiyi Windows'un cp1252 konsoluna basarken
+`UnicodeEncodeError` ile çıkıyordu; v2.9.1'in CI/Release/Runtime Windows QBE adımı bu yüzden düştü. İletiler ASCII'dir, akışlar
+kodlanamayan karakteri kaçışlar.
+
 ### 3.660 v2.9.1 — QBE `phicopyref` hatası: kök neden, yama ve `noxc` denetimi (2026-12-11)
 
 **Belirti.** v2.8.1'den beri Linux x86-64 QBE ile derlenen `noxc`, tek parçalı yerel içe aktarmaları (`import clio`) kaybediyordu. Aynı IR arm64'te ve LLVM'de doğruydu. v2.8.3'te `load_recursive`ten içe aktarma çözümü ayrı işleve taşınarak belirti gizlenmişti, kök neden bilinmiyordu.

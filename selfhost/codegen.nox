@@ -14463,9 +14463,16 @@ def resolve_type_rest(cg: Cg, te: int) -> TI:
                 if ci_find(cg, cand2) >= 0:
                     return class_ti(cg, cand2)
             if has_dot(gn):
-                cand3: str = mangle_generic_class(cg, qualified_generic_base(cg, gn), gargs)
+                qb: str = qualified_generic_base(cg, gn)
+                cand3: str = mangle_generic_class(cg, qb, gargs)
                 if ci_find(cg, cand3) >= 0:
                     return class_ti(cg, cand3)
+                # v2.9.2 (F0.5): `facade.Model[int]` — `facade_Model` yükleyicinin yeniden dışa aktarım takma adıdır (`from m import Model as facade_Model`).
+                rb: str = from_import_of(cg, qb)
+                if rb != "":
+                    cand4: str = mangle_generic_class(cg, rb, gargs)
+                    if ci_find(cg, cand4) >= 0:
+                        return class_ti(cg, cand4)
             raise unsup(cg, "type:generic-class")
         if na != 1:
             raise unsup(cg, "type:generic-arity")
@@ -25279,6 +25286,18 @@ def explain_var_decl(cg: Cg, le: LE, body: int, i: int, vd: int, running: list[i
     name: str = ast_name(cg, vd, 0)
     ve: int = a.n[vd + 3]
     rs: list[str] = []
+    # v2.9.2 (F0): derleyicinin ürettiği geçiciler (`__match_N`, `__enum_v`, `__nox_*`) kullanıcı yereli değildir; raporlanmaz.
+    if name.startswith("__match_") or name.startswith("__nox_") or name == "__enum_v":
+        return
+    # v2.9.2 (F0): skaler değer tipli yerel (int/float/bool/payload'sız enum) hiç tahsis edilmez; ARC diye raporlanması yanıltıcıydı.
+    te: int = a.n[vd + 2]
+    if te >= 0 and resolve_type(cg, te).heap == HK_NONE:
+        line0: int = a.n[stmt_at(a, body, i) + 1]
+        out.append("<file>:" + str(line0) + "  " + name + "\n")
+        out.append("  allocation: none (scalar value)\n")
+        out.append("  reasons:\n")
+        out.append("    - scalar value type: kept in a register or stack slot, never heap-allocated or reference-counted\n")
+        return
     if a.n[ve] == 11:
         el: int = pk(a.n[ve + 1], a.n[ve + 2])
         qt: int = simple_literal_qt(cg, el)

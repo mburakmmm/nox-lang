@@ -60,10 +60,10 @@ def apply(src):
             continue  # zaten yamalı
         n = s.count(needle)
         if n != 1:
-            sys.exit("patch_qbe: %s içinde beklenen satır %d kez geçiyor (1 olmalı; upstream değişmiş olabilir): %r" % (rel, n, needle))
+            sys.exit("patch_qbe: expected line occurs %d times in %s (must be 1; upstream may have changed): %r" % (n, rel, needle))
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(s.replace(needle, repl))
-    print("patch_qbe: %d yama uygulandı: %s" % (len(PATCHES), src))
+    print("patch_qbe: %d patches applied: %s" % (len(PATCHES), src))
 
 
 def selftest(qbe):
@@ -73,14 +73,19 @@ def selftest(qbe):
             f.write(SELFTEST_SSA)
         r = subprocess.run([qbe, "-d", "C", p], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     if r.returncode != 0:
-        sys.exit("patch_qbe --selftest: qbe çalışmadı (çıkış %d): %s" % (r.returncode, r.stderr[-400:]))
+        sys.exit("patch_qbe --selftest: qbe failed (exit %d): %s" % (r.returncode, r.stderr[-400:]))
     lines = [ln.strip() for ln in r.stderr.splitlines() if "ceql" in ln]
     if not lines or any("ceql %c" in ln for ln in lines) or not all("ceql %p" in ln for ln in lines):
-        sys.exit("patch_qbe --selftest: qbe phicopyref yamasız görünüyor (l phi bir w değerle değiştirildi): %s" % lines)
-    print("patch_qbe --selftest: tamam (%s)" % qbe)
+        sys.exit("patch_qbe --selftest: qbe looks unpatched for phicopyref (an l phi was replaced by a w value): %s" % lines)
+    print("patch_qbe --selftest: ok (%s)" % qbe)
 
 
 def main(argv):
+    # v2.9.2: Windows CI konsolu cp1252'dir; kodlanamayan karakter (Türkçe docstring) betiği yama SONRASI çökertiyordu.
+    # İletiler ASCII'dir; yine de ileti basmak hiçbir zaman çıkış kodunu değiştirmemeli.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     if len(argv) == 3 and argv[1] == "--selftest":
         selftest(argv[2])
     elif len(argv) == 2 and not argv[1].startswith("-"):

@@ -86,3 +86,37 @@ exit 0
 stdout-starts $T/prog.nox:1  xs\n
 stdout-count 1 prog.nox:
 stdout-not core.nox
+
+=== skaler değer tipli yereller (int/float/bool/payload'sız enum) ARC değil "none (scalar value)" raporlanır (v2.9.2)
+file prog.nox
+<<<
+enum Color:
+    Red
+    Green
+
+def seed() -> int:
+    return 7
+
+def compute() -> int:
+    n: int = 0
+    f: float = 1.5
+    ok: bool = True
+    c: Color = Color.Green
+    s: int = seed()
+    if ok and f > 1.0:
+        n = n + s
+    match c:
+        case Color.Red:
+            return n
+        case Color.Green:
+            return n + 1
+
+print(compute())
+>>>
+run noxc explain $T/prog.nox
+exit 0
+stdout-count 5 allocation: none (scalar value)
+stdout-not allocation: ARC
+stdout-not unknown call target
+stdout-not __match_
+stdout-not __enum_v

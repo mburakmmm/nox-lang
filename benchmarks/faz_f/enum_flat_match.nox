@@ -1,0 +1,29 @@
+# Faz F0.1 probu: yükü olmayan enum üzerinde `match` + liste indeksleme (perf paketi `enum_flat_match_10m`).
+# 2.2.204 → 2.9.0 arasında görülen %38-57 gerileme döngü başlığının 64 bayt sınırını aşmasından geliyordu (`-falign-loops=32`, v2.9.2).
+import nox.time
+
+enum Color:
+    Red
+    Green
+    Blue
+    Yellow
+
+def run() -> None:
+    cs: list[Color] = [Color.Red, Color.Green, Color.Blue, Color.Yellow]
+    t0: int = nox.time.monotonic_ns()
+    acc: int = 0
+    i: int = 0
+    while i < 10000000:
+        match cs[i & 3]:
+            case Color.Red:
+                acc = (acc + 1) & 0x3FFFFFFF
+            case Color.Green:
+                acc = (acc + 2) & 0x3FFFFFFF
+            case Color.Blue:
+                acc = (acc + 3) & 0x3FFFFFFF
+            case Color.Yellow:
+                acc = (acc + 4) & 0x3FFFFFFF
+        i = i + 1
+    print("BENCH\tenum_flat_match_10m\t" + str(float(nox.time.monotonic_ns() - t0) / 1000000.0) + "\t" + str(acc))
+
+run()

@@ -53,14 +53,26 @@ Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kab
 - [x] QBE 1.3 `phicopyref` hatası (`l` phi → `w` jnz argümanı; amd64'te sessiz yanlış koşul): kök neden, yama (`scripts/patch_qbe.py`), tüm QBE derlemeleri tek yoldan, `noxc` yamasız QBE'yi reddeder. Spesifikasyon §3.660.
 - [ ] QBE arm64 uzun koşullu dal: ~1 MB'ı aşan fonksiyonda `b.cond` menzil dışı (assembler hatası, sessiz değil). F7'de ya QBE yaması (ters koşul + `b`) ya da codegen'de fonksiyon boyutu sınırı.
 
-## F0 — gerilemeler ve doğruluk (2.9.2)
+## F0 — gerilemeler ve doğruluk (2.9.2) ✅
 
-- [ ] F0.1 `enum_flat_match_10m` 5.6 → 7.7 ms (+%38); `enum_flat_match` / C 1.27.
-- [ ] F0.2 `chan_fanout_fanin_200k` 5.3 → 8.1 ms (Go 4.87).
-- [ ] F0.3 `mn_shared_dict_read_w1` 214 → 272 ms, `_write_w1/w2/w4/w8` +%15-22, `mn_shared_list_obj_w1` 83 → 98 ms, `dict_iter_keys_500k` 0.81 → 1.00 ms (ortak neden: paylaşılan durum kilidi/denetimi şüphesi; bisect).
-- [ ] F0.4 `noxc explain`: skaler yereller `stack/register (scalar)` olarak raporlanır, ARC sayımına girmez.
-- [ ] F0.5 Jenerik sınıf/işlevin `__all__` ile yeniden dışa aktarımı; jenerik generator'da optional daraltma.
-- [ ] F0.6 Ölçüm altyapısı: perf paketinin önce/sonra karşılaştırma betiği (sürüm bağımsız `compare_versions.py`), bu fazın mikro-probları (`benchmarks/faz_f/`).
+Yöntem: 2.2.204 yayın arşivi (sha256 doğrulandı) ile güncel derleyici aynı makinede, iç içe sıralı ≥7 koşu, medyan
+(`benchmarks/faz_f/compare.py`). Taban JSON'larındaki tek koşuluk farkların çoğu ölçüm gürültüsüydü.
+
+- [x] F0.1 `enum_flat_match_10m` 5.6 → 7.7-8.8 ms: IR ve makine kodu komut komut aynıydı; döngü başlığı 64 baytlık sınırı aşıyordu
+  (bağlama yerleşimi). Nox IR'ini derleyen her `clang` çağrısı `-falign-loops=32` alır → 5.5 ms (2.2.204 ile eşit). `03_abstractions`
+  geometrik ortalaması %1.7 iyileşti, gerileyen vaka yok.
+- [x] F0.2 `chan_fanout_fanin_200k`: gerileme YOK (15 koşu medyanı 6.39 → 5.36 ms, %16 daha hızlı); taban ölçümündeki 7.4-8.1 ms gürültü.
+- [x] F0.3 `mn_shared_*`: kod üretiminde gerileme YOK. Tek iş parçacıklı eşi (`benchmarks/faz_f/dict_ro.nox`) 2.2.204'e göre global dict
+  2.1×, yerel dict 2.7× hızlı. M:N `w1` farkları P/E çekirdek yerleşimi (aynı ikili w1'de %33 yavaş, w2'de %35 hızlı ölçüldü);
+  `dict_iter_keys_500k` 1.04 → 1.01 ms. Kalan iş (F2/F5): `d[k]` iki arama yapıyor (`contains` + `get`), M:N ölçümü çekirdek
+  yerleşimine duyarlı.
+- [x] F0.4 `noxc explain`: skaler değer tipli yereller `allocation: none (scalar value)`; derleyici geçicileri (`__match_N`,
+  `__enum_v`, `__nox_*`) listelenmez.
+- [x] F0.5 Jenerik sınıf/işlevin facade'dan yeniden dışa aktarımı (`from facade import Model`, `facade.Model[int](...)`, takma adlar);
+  jeneratörde (jenerik olsun olmasın) `x is not None` / `x != None` daraltması dal gövdesine ve `and`in sağ işlenenine ulaşır.
+  Sorun jenerik değil, jeneratör hücre dönüşümüydü.
+- [x] F0.6 `benchmarks/faz_f/compare.py` (iki noxc + C eşi, iç içe koşu, medyan, checksum denetimi) + problar.
+- [x] Ek: `scripts/patch_qbe.py` Windows (cp1252) konsolunda Türkçe iletiyle çöküyordu → v2.9.1 CI/Release Windows QBE adımı düştü.
 
 ## F1 — dizeler (2.9.3)
 

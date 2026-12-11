@@ -383,12 +383,12 @@ def link_mobile(env: Env, stem: str, ir: str, info: HostedTargetInfo, emit: int,
     ndk: str = ""
     if len(info.apple_sdk) > 0:
         sdk: str = apple_sdk_path(info.apple_sdk)
-        run_tool(["clang", "-c", "-O2", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-isysroot", sdk, "-o", obj_path, ll_path])
+        run_tool(["clang", "-c", "-O2", "-falign-loops=32", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-isysroot", sdk, "-o", obj_path, ll_path])
     else:
         ndk = find_ndk_clang()
         if ndk == "":
             clio.fail("Android target '" + info.llvm_triple_or_zig() + "' needs the NDK clang (set ANDROID_NDK_HOME)\n")
-        run_tool([ndk, "-c", "-O2", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-o", obj_path, ll_path])
+        run_tool([ndk, "-c", "-O2", "-falign-loops=32", "-Wno-override-module", "-fPIC", "-target", info.llvm_triple_or_zig(), "-o", obj_path, ll_path])
     if emit == EMIT_OBJ:
         return obj_path
     rt_path: str = env.install_root + "/lib/" + info.runtime_object_name + ".o"
@@ -511,7 +511,7 @@ def run_llvm_tool(argv: list[str]) -> None:
 
 # `clang -c -O2` ile çapraz nesne (`src`: `.ll` ya da `.s`).
 def cross_compile(targs: list[str], extra: list[str], obj: str, src: str) -> None:
-    argv: list[str] = [llvm_tool("clang"), "-c", "-O2", "-Wno-override-module"]
+    argv: list[str] = [llvm_tool("clang"), "-c", "-O2", "-falign-loops=32", "-Wno-override-module"]
     for t in targs:
         argv.append(t)
     for x in extra:
@@ -567,8 +567,11 @@ def append_mac_compiler_rt(argv: list[str], install_root: str, variant: str) -> 
         argv.append(p)
 
 
+# v2.9.2 (Faz F0.1): Nox IR'i derleyen her clang çağrısı `-falign-loops=32` alır. Hizasız bir döngü başlığı 64 baytlık sınırı aşınca aynı makine
+# kodu %40'a varan oranda yavaşlıyordu (perf paketi `enum_flat_match_10m` 2.2.204'te 5.6 ms, 2.9.0'da 7.7-8.8 ms; IR ve komutlar birebir aynı,
+# yalnız bağlama yerleşimi farklı). 03_abstractions geometrik ortalaması %1.3 iyileşir, gerileyen vaka yok.
 def cc_prefix() -> list[str]:
-    cc: list[str] = ["clang", "-O2", "-Wno-override-module"]
+    cc: list[str] = ["clang", "-O2", "-falign-loops=32", "-Wno-override-module"]
     if host_os() == "windows":
         cc.append("-target")
         cc.append("x86_64-w64-windows-gnu")
@@ -600,7 +603,7 @@ def link_desktop_lib(env: Env, stem: str, ir: str, lk: TargetLookup, emit: int, 
         obj_path = out_override
     cc: list[str] = cc_prefix()
     if mac_native:
-        cc = ["clang", "-O2", "-Wno-override-module", "-target", info.llvm_triple_or_zig()]
+        cc = ["clang", "-O2", "-falign-loops=32", "-Wno-override-module", "-target", info.llvm_triple_or_zig()]
     if not target_win:
         cc.append("-fPIC")
     if cross:
@@ -951,7 +954,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
             append_extern_link_args(lextra, froms, extern_root, clibs_archive_path(env, lk))
             cross_link(env.install_root, lk.info.runtime_object_name, "exe", bin_path, xin, lextra)
             return bin_path
-        argv: list[str] = ["clang", "-O2", "-Wno-override-module"]
+        argv: list[str] = ["clang", "-O2", "-falign-loops=32", "-Wno-override-module"]
         if tsan:
             argv.append("-fsanitize=thread")
             argv.append("-g")

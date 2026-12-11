@@ -1,0 +1,32 @@
+# Faz F0.3 probu: tek iş parçacıklı global ve yerel dict okuma (perf paketi `mn_shared_dict_read`in gürültüsüz eşi).
+# M:N ölçümündeki w1 farkı P/E çekirdek yerleşimiydi; kod üretimi 2.2.204e göre 2-2.7x hızlı. C eşi düz dizi (alt sınır).
+import nox.time
+d: dict[int, int] = {}
+items: list[int] = []
+def run() -> None:
+    k: int = 0
+    while k < 1024:
+        d[k] = k * 3 + 1
+        k = k + 1
+    t0: int = nox.time.monotonic_ns()
+    acc: int = 0
+    i: int = 0
+    while i < 20000000:
+        kk: int = (i * 31 + 1) & 1023
+        acc = (acc + d[kk]) & 0x3FFFFFFF
+        i = i + 1
+    print("BENCH\tdict_ro_global\t" + str(float(nox.time.monotonic_ns() - t0) / 1000000.0) + "\t" + str(acc))
+    ld: dict[int, int] = {}
+    k = 0
+    while k < 1024:
+        ld[k] = k * 3 + 1
+        k = k + 1
+    t0 = nox.time.monotonic_ns()
+    acc = 0
+    i = 0
+    while i < 20000000:
+        kk2: int = (i * 31 + 1) & 1023
+        acc = (acc + ld[kk2]) & 0x3FFFFFFF
+        i = i + 1
+    print("BENCH\tdict_ro_local\t" + str(float(nox.time.monotonic_ns() - t0) / 1000000.0) + "\t" + str(acc))
+run()

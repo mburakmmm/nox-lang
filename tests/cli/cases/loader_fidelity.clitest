@@ -164,3 +164,56 @@ print(facade.nope())
 run noxc run main.nox
 exit 1
 stderr-has type error
+
+=== B3 (v2.9.2): jenerik sınıf/işlev facade'dan yeniden dışa aktarılır (from-import, takma ad, nitelikli tip ve yapıcı)
+file nox.json
+<<<
+{"name":"q","version":"0.1.0","entry":"main.nox"}
+>>>
+file model.nox
+<<<
+class Model[T]:
+    val: T
+    def __init__(self, v: T) -> None:
+        self.val = v
+    def get(self) -> T:
+        return self.val
+
+def ident[T](x: T) -> T:
+    return x
+>>>
+file facade.nox
+<<<
+from model import Model, ident
+__all__: list[str] = ["Model", "ident"]
+>>>
+file main.nox
+<<<
+from facade import Model, ident
+from facade import Model as M2
+import facade
+import facade as fc
+a: Model[int] = Model[int](5)
+b: M2[str] = M2[str]("x")
+c: facade.Model[int] = facade.Model[int](3)
+d: list[fc.Model[int]] = [fc.Model[int](4)]
+print(a.get() + ident(2))
+print(b.get() + str(facade.ident(1)))
+print(c.get() + d[0].get())
+>>>
+run noxc run main.nox
+exit 0
+stdout-eq
+<<<
+7
+x1
+7
+>>>
+run noxc run --backend qbe main.nox
+exit 0
+stdout-eq
+<<<
+7
+x1
+7
+>>>

@@ -3634,7 +3634,8 @@ def try_qual_generic_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     if m2_get(ck.imod, 0, mod) < 0:
         return -1
     require_public(ck, mod, segs[n - 1])
-    mangled: int = join_syms(ck, segs, n, 95)
+    # v2.9.2 (F0.5): `facade.Model[int](...)` — facade'ın yeniden dışa aktarım takma adı gerçek mangled ada çözülür.
+    mangled: int = reexport_target(ck, join_syms(ck, segs, n, 95))
     ge: int = m2_get(ck.gcls, 0, mangled)
     gfe: int = m2_get(ck.gfn, 0, mangled)
     if ge < 0 and gfe < 0:
@@ -5973,8 +5974,9 @@ def module_declares_var(ck: Ck, a: Ast, body: int, ms: int) -> bool:
                 return True
     return False
 
+# v2.9.2 (F0.5): jenerik sınıf/işlev (`gcls`/`gfn`) de bir tanımdır; aksi halde facade'dan yeniden dışa aktarılan `Model[T]` zinciri düzeltilmez.
 def name_resolves(ck: Ck, a: Ast, body: int, ms: int) -> bool:
-    return class_idx(ck, ms) >= 0 or m2_get(ck.fmap, 0, ms) >= 0 or module_declares_var(ck, a, body, ms)
+    return class_idx(ck, ms) >= 0 or m2_get(ck.fmap, 0, ms) >= 0 or m2_get(ck.gcls, 0, ms) >= 0 or m2_get(ck.gfn, 0, ms) >= 0 or module_declares_var(ck, a, body, ms)
 
 # Zig `resolveReExportChains` (idempotent; `registerSignatures`ten önce ve sonra): geçersiz `from_imports` girdilerini, aynı adı gerçekten tanımlayan başka bir `from` deyiminin mangled adıyla düzeltir.
 def resolve_reexport(ck: Ck, a: Ast, body: int) -> None:
@@ -6494,7 +6496,7 @@ def qualified_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
 # v2.6.0 (3.0 yol haritası B3): `facade.h` — `facade_h` bir tanım değilse yükleyicinin yeniden dışa aktarım takma adına (`from m import h as
 # facade_h`, `emit_reexports`) bakılır ve gerçek tanımın mangled adı (`m_h`) döner; yoksa ad aynen döner (bulunamadı iletisi değişmez).
 def reexport_target(ck: Ck, ms: int) -> int:
-    if m2_get(ck.fmap, 0, ms) >= 0 or class_idx(ck, ms) >= 0 or m2_get(ck.globs, 0, ms) >= 0:
+    if m2_get(ck.fmap, 0, ms) >= 0 or class_idx(ck, ms) >= 0 or m2_get(ck.globs, 0, ms) >= 0 or m2_get(ck.gcls, 0, ms) >= 0 or m2_get(ck.gfn, 0, ms) >= 0:
         return ms
     fe: int = m2_get(ck.fimp, 0, ms)
     if fe < 0:
@@ -7065,7 +7067,7 @@ def lookup_generic_class(ck: Ck, a: Ast, gn: int) -> int:
             return ck.gcls.vv[ge2]
     qsym: int = qualified_generic_base(ck, a, gn)
     if qsym >= 0:
-        ge3: int = m2_get(ck.gcls, 0, qsym)
+        ge3: int = m2_get(ck.gcls, 0, reexport_target(ck, qsym))
         if ge3 >= 0:
             return ck.gcls.vv[ge3]
     return -1
@@ -7339,7 +7341,7 @@ def lookup_generic_func(ck: Ck, a: Ast, gn: int) -> int:
             return ck.gfn.vv[ge2]
     qsym: int = qualified_generic_base(ck, a, gn)
     if qsym >= 0:
-        ge3: int = m2_get(ck.gfn, 0, qsym)
+        ge3: int = m2_get(ck.gfn, 0, reexport_target(ck, qsym))
         if ge3 >= 0:
             return ck.gfn.vv[ge3]
     return -1
@@ -13484,6 +13486,7 @@ class GdPass:
     sc_flag: list[int]
     rst_cell: list[str]
     rst_kind: list[int]
+    nar: list[int]
 
     def __init__(self) -> None:
         self.uid = 0
@@ -13509,6 +13512,7 @@ class GdPass:
         self.sc_flag = []
         self.rst_cell = []
         self.rst_kind = []
+        self.nar = []
 
 def gd_fail(g: GdPass, ck: Ck, msg: str) -> None:
     ck.cur_line = g.line
@@ -13796,6 +13800,40 @@ def gd_write_target(a: Ast, cell: str, flag: int) -> int:
         return mk_Expr_attribute(a, mk_Attribute(a, gd_idx0(a, cell), pkx(vsr), pky(vsr)))
     return gd_idx0(a, cell)
 
+# v2.9.2 (F0.5): jeneratör yerelleri hücreye taşındığı için denetleyicinin `if x is not None:` daraltması dal gövdesine ulaşmaz (okuma
+# `cell[0]` / `cell[0].v` olur). Koşulun (yeniden adlandırılmadan ÖNCE) daralttığı hücre bağlamaları toplanır; dalda o yerele atama yoksa
+# dal içindeki okumaları `__nox_unwrap(...)` ile sarılır. Yalnız `x is not None` / `x != None` ve bunların `and` zinciri (then dalı).
+def gd_cond_narrows(g: GdPass, ck: Ck, a: Ast, cond: int, out: list[int]) -> None:
+    if cond < 0 or a.n[cond] != {{T:Expr.binary}}:
+        return
+    bp: int = a.n[cond + 1]
+    op: int = a.n[bp + {{O:Binary.op}}]
+    left: int = a.n[bp + {{O:Binary.left}}]
+    right: int = a.n[bp + {{O:Binary.right}}]
+    if op == {{E:BinaryOp.and_}}:
+        gd_cond_narrows(g, ck, a, left, out)
+        gd_cond_narrows(g, ck, a, right, out)
+        return
+    if op != {{E:BinaryOp.ne}}:
+        return
+    te: int = -1
+    if a.n[right] == {{T:Expr.none_lit}}:
+        te = left
+    elif a.n[left] == {{T:Expr.none_lit}}:
+        te = right
+    if te < 0 or a.n[te] != {{T:Expr.identifier}}:
+        return
+    bi: int = gd_lookup(g, sym_of(ck, a, pk(a.n[te + 1], a.n[te + 2])))
+    if bi >= 0 and (g.sc_flag[bi] == 1 or g.sc_flag[bi] == 3):
+        out.append(bi)
+
+def gd_branch_narrows(g: GdPass, ck: Ck, a: Ast, cands: list[int], bsl: int) -> list[int]:
+    out: list[int] = []
+    for bi in cands:
+        if not gd_assigns_name(ck, a, bsl, g.sc_sym[bi]):
+            out.append(bi)
+    return out
+
 def gd_rename(g: GdPass, ck: Ck, a: Ast, e: int) -> None:
     if e < 0:
         return
@@ -13804,6 +13842,8 @@ def gd_rename(g: GdPass, ck: Ck, a: Ast, e: int) -> None:
         bi: int = gd_lookup(g, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])))
         if bi >= 0:
             rep: int = gd_read_of(a, g.sc_cell[bi], g.sc_flag[bi])
+            if bi in g.nar:
+                rep = gd_call1(a, "__nox_unwrap", rep)
             a.n[e] = a.n[rep]
             a.n[e + 1] = a.n[rep + 1]
         return
@@ -13821,6 +13861,20 @@ def gd_rename(g: GdPass, ck: Ck, a: Ast, e: int) -> None:
         return
     if tag == {{T:Expr.binary}}:
         b: int = a.n[e + 1]
+        if a.n[b + {{O:Binary.op}}] == {{E:BinaryOp.and_}}:
+            # `x != None and x > 0`: sağ işlenen sol işlenenin daraltmasını görür (yeniden adlandırmadan ÖNCE toplanır).
+            an: list[int] = []
+            gd_cond_narrows(g, ck, a, a.n[b + {{O:Binary.left}}], an)
+            gd_rename(g, ck, a, a.n[b + {{O:Binary.left}}])
+            an_mark: int = len(g.nar)
+            for ab in an:
+                g.nar.append(ab)
+            try:
+                gd_rename(g, ck, a, a.n[b + {{O:Binary.right}}])
+            finally:
+                while len(g.nar) > an_mark:
+                    g.nar.pop()
+            return
         gd_rename(g, ck, a, a.n[b + {{O:Binary.left}}])
         gd_rename(g, ck, a, a.n[b + {{O:Binary.right}}])
         return
@@ -13978,8 +14032,19 @@ def gd_plain_stmt(g: GdPass, ck: Ck, a: Ast, st: int, top: bool, loop_d: int, ou
             gd_rename(g, ck, a, atg)
         gd_rename(g, ck, a, a.n[pay + {{O:Assign.value}}])
     elif tag == {{T:StmtKind.if_stmt}}:
+        pn_c: list[int] = []
+        gd_cond_narrows(g, ck, a, a.n[pay + {{O:IfStmt.cond}}], pn_c)
+        pn: list[int] = gd_branch_narrows(g, ck, a, pn_c, sl_at(a, pay, {{O:IfStmt.then_body}}))
         gd_rename(g, ck, a, a.n[pay + {{O:IfStmt.cond}}])
-        ntb: int = gd_plain_block(g, ck, a, sl_at(a, pay, {{O:IfStmt.then_body}}), top, loop_d)
+        pn_mark: int = len(g.nar)
+        for pb in pn:
+            g.nar.append(pb)
+        ntb: int = -1
+        try:
+            ntb = gd_plain_block(g, ck, a, sl_at(a, pay, {{O:IfStmt.then_body}}), top, loop_d)
+        finally:
+            while len(g.nar) > pn_mark:
+                g.nar.pop()
         a.n[pay + {{O:IfStmt.then_body}}] = pkx(ntb)
         a.n[pay + {{O:IfStmt.then_body}} + 1] = pky(ntb)
         ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
@@ -14181,6 +14246,9 @@ def gd_emit_if(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
     gd_reg_reset(g, sel, 0)
     out: list[int] = []
     cond0: int = a.n[s + {{O:IfStmt.cond}}]
+    en_c: list[int] = []
+    gd_cond_narrows(g, ck, a, cond0, en_c)
+    en: list[int] = gd_branch_narrows(g, ck, a, en_c, sl_at(a, s, {{O:IfStmt.then_body}}))
     gd_rename(g, ck, a, cond0)
     tb0: int = ast_stmt_list(a, [gd_set_cell(g, a, sel, 1)])
     ecs: int = sl_at(a, s, {{O:IfStmt.elif_clauses}})
@@ -14202,7 +14270,14 @@ def gd_emit_if(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
     fresh: int = gd_bin(a, {{E:BinaryOp.eq}}, gd_idx0(a, sel), mk_Expr_int_lit(a, 0))
     fr_sl: int = ast_stmt_list(a, [pick_st])
     out.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, fresh, pkx(fr_sl), pky(fr_sl), 0, 0, {{NONE}}, 0, 0, -1, 0)), a.n[st + {{O:Stmt.line}}], -1))
-    out.append(gd_branch(g, ck, a, sel, 1, sl_at(a, s, {{O:IfStmt.then_body}})))
+    en_mark: int = len(g.nar)
+    for eb in en:
+        g.nar.append(eb)
+    try:
+        out.append(gd_branch(g, ck, a, sel, 1, sl_at(a, s, {{O:IfStmt.then_body}})))
+    finally:
+        while len(g.nar) > en_mark:
+            g.nar.pop()
     for k2 in range(pky(ecs)):
         out.append(gd_branch(g, ck, a, sel, k2 + 2, sl_at(a, stmt_at(a, ecs, k2), {{O:ElifClause.body}})))
     if a.n[s + {{O:IfStmt.else_body}}] != {{NONE}}:

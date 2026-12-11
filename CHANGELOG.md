@@ -11,6 +11,22 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.2] - 2026-12-11
+
+Faz F0: gerilemeler ve doğruluk. Spesifikasyon §3.661.
+
+### Düzeltildi
+- **Performans:** LLVM backend'iyle derlenen programlarda sıcak döngüler 32 bayta hizalanır (`-falign-loops=32`). Bağlama yerleşimine bağlı olarak bir döngünün %40'a varan oranda yavaşlaması önlenir (perf paketi `enum_flat_match_10m` 8.8 → 5.5 ms).
+- **Jeneratörler:** `if x is not None:` / `if x != None:` daraltması jeneratör gövdesinde de çalışır (`yield` dalın içinde ya da dışında, jenerik ya da değil); `x != None and x > 0` gibi `and` zincirleri dahil. Önceden `OptionalNotNarrowed` veriyordu.
+- **Modüller:** jenerik bir sınıf ya da işlev bir facade modülünden yeniden dışa aktarılabilir: `from facade import Model`, `facade.Model[int](...)`, takma adlar (önceden `unknown generic type: Model`).
+- **CI/Release (Windows):** QBE yama betiği Windows konsolunda Türkçe bir ileti basarken çöküyordu; 2.9.1'in Windows QBE derleme adımları bu yüzden başarısızdı.
+
+### Değişti
+- **`noxc explain`:** `int`/`float`/`bool`/yükü olmayan enum yerelleri `allocation: none (scalar value)` olarak gösterilir (önceden yanlışlıkla ARC); derleyicinin ürettiği geçiciler listelenmez.
+
+### Eklendi
+- `benchmarks/faz_f/compare.py`: iki `noxc` sürümünü (ve varsa C eşini) aynı makinede iç içe koşularla karşılaştırır; checksum uyuşmazlığında hata verir.
+
 ## [2.9.1] - 2026-12-11
 
 Faz F öncesi: QBE amd64 yanlış derleme hatasının kök nedeni bulundu ve kapatıldı. Spesifikasyon §3.660.

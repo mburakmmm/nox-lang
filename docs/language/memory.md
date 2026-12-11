@@ -44,7 +44,8 @@ mm1.nox:19  h
 ```
 
 A small literal list that does not escape is kept on the stack; a class instance returned from a function, stored in a field or captured
-by a closure is reference counted. You do not need to act on this — it is a tool for understanding performance, never a requirement.
+by a closure is reference counted. A local of a scalar value type (`int`, `float`, `bool`, an enum without payloads) is never allocated
+and is reported as `allocation: none (scalar value)`; compiler-generated temporaries are not listed. You do not need to act on this — it is a tool for understanding performance, never a requirement.
 `noxc explain --release` shows the decisions for the LLVM backend.
 
 ## Reference counting and concurrency
