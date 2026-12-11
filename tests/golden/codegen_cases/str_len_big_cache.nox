@@ -1,0 +1,16 @@
+# v2.9.4 (F1.1): büyük (>= 512 bayt) dizede `len` çalışma zamanı dizin önbelleğinden O(1) gelir; küçük/ASCII/karışık dizelerde aynı sonuç.
+def total(s: str, n: int) -> int:
+    t: int = 0
+    for i in range(n):
+        t = t + len(s)
+    return t
+
+big_utf8: str = "é" * 600
+big_ascii: str = "a" * 700
+mixed: str = "ab" * 300 + "🙂" * 5 + "ç"
+small: str = "çağrı"
+print(len(big_utf8), len(big_ascii), len(mixed), len(small), len(""))
+print(total(big_utf8, 1000), total(mixed, 3), total(small, 4))
+grown: str = big_utf8
+grown = grown + "ş"
+print(len(grown), len(big_utf8), big_utf8[599], grown[600])

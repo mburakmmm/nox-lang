@@ -1,0 +1,42 @@
+# v2.9.4 (F1.5): dize değişmeziyle ilklenip yeniden bağlanmayan yerel sabitlenir (retain/release yok); yeniden atanan, kapsülde
+# saklanan, döndürülen ve iç içe kopyalanan yerellerin davranışı değişmez.
+def lit() -> list[str]:
+    out: list[str] = []
+    a: str = "alpha"
+    b: str = a
+    keep: list[str] = []
+    for i in range(3):
+        c: str = b
+        keep.append(c)
+        out.append(c + str(i))
+    d: str = "x"
+    if len(keep) > 2:
+        d = "y"
+    out.append(d)
+    try:
+        e: str = "eee"
+        raise ValueError(e)
+    except ValueError as err:
+        out.append(str(err))
+    return out + keep
+
+def ret_pinned() -> str:
+    s: str = "returned"
+    return s
+
+def captured() -> str:
+    s: str = "cap"
+    t: str = s
+    xs: list[str] = [t, s]
+    return xs[0] + xs[1]
+
+def loop_pass(n: int) -> int:
+    sm: str = "hello_nox"
+    acc: int = 0
+    for i in range(n):
+        c: str = sm
+        acc = acc + len(c)
+    return acc
+
+print(lit())
+print(ret_pinned(), captured(), loop_pass(1000))

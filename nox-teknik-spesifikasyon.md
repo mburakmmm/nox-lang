@@ -30907,6 +30907,28 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.663 v2.9.4 — Faz F1 devamı: `len` önbelleği, sabitlenmiş dize yerelleri, bayt tarama yardımcıları (2026-12-11)
+
+**`len(s)` (F1.1, kullanıcı kararı: başlık alanı yerine mevcut önbellek, ABI değişmez).** Kod üreteci `len(s)`yi
+`nox_str_len_rt(rt, s)`ye indirir. 512 bayttan kısa dizede eski yol (`nox_str_char_count`: ASCII durumu önbellekli, değilse sayım ve
+UTF-8 işareti) aynen korunur. 512 bayt ve üstünde ASCII ise bayt uzunluğu, değilse çalışma zamanının büyük dize dizin önbelleği
+(`utf8Info`, 4 yuvalı; `s[i]`/dilimlemeyle ortak) kod noktası sayısını verir: aynı dizede tekrar eden `len` O(1)dir (40 KB "é" dizesinde
+50 bin çağrı 816 → 0.7 ms). Geçersiz UTF-8 ve iş parçacığı havuzu etkin durumlar sayımda önceki sonuçla aynıdır (birim testi
+`nox_str_len_rt`). Golden: `str_len_big_cache`.
+
+**Sabitlenmiş dize yerelleri (F1.5).** `mark_pinned_str_locals` (işlev girişinde, yereller toplandıktan sonra): parametre olmayan,
+arenaya ait olmayan bir `str` yereli işlev gövdesinde tam bir kez (`var_decl`) bağlanıyor ve ilk değeri dize değişmezi ya da önceden
+sabitlenmiş bir yerelse `lv_pin` olur. Sabitlenmiş yerele/yerelden kopyada retain, bildirimde/çıkışta release üretilmez (değişmezin rc'si
+sabitleme eşiğinin üstündedir; davranış aynıdır). Tutucu: yeniden atama, `for`/`with`/`except` bağlaması, `del`, yeniden yazılmış deyim,
+iç içe işlev ya da `-g` varsa sabitlenmez. `str_small_arc_pass_5m` 3.72 → 2.52 ms (C 2.49). Golden: `str_pinned_local`.
+
+**`nox.strings` bayt tarama yardımcıları (F1.6).** `byte_slice(s, start, end)` (uçlar `[0, byte_len]`e kırpılır), `index_of_byte(s, b,
+start)` (`b` 0..255 dışında -1), `index_of_any_byte(s, chars, start)` (boş `chars` -1), `has_ctl(s)` (0x00-0x1F, 0x7F; 32 baytlık
+SIMD), `is_ascii_token(s)` (RFC 9110 `tchar`, boş değil). Konumlar bayt ofsetidir. Golden: `strings_byte_scan`.
+
+F1 kapanış ölçümü (Nox LLVM / en iyi derlenen): iter_ascii 1.27, iter_utf8 0.50, index_ascii 1.30 (Go), concat_plus 1.81,
+ops_large_text 1.00, small_arc_pass 1.01, bytes_buffer 2.77. Açık kalan dize payı F4'e (iç içe satır içi açma, kapasite denetimi) taşındı.
+
 ### 3.662 v2.9.3 — Faz F1: dizeler (yineleme, ekleme, `raise` yardımcısı, alt dize arama) (2026-12-11)
 
 Ölçüm: `benchmarks/faz_f` dize mikro-probları (C/Go/Rust eşleri, 9 koşu medyanı, Apple M4, LLVM backend).

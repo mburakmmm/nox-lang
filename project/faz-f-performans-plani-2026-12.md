@@ -76,22 +76,22 @@ Yöntem: 2.2.204 yayın arşivi (sha256 doğrulandı) ile güncel derleyici ayn�
 - [x] F0.6 `benchmarks/faz_f/compare.py` (iki noxc + C eşi, iç içe koşu, medyan, checksum denetimi) + problar.
 - [x] Ek: `scripts/patch_qbe.py` Windows (cp1252) konsolunda Türkçe iletiyle çöküyordu → v2.9.1 CI/Release Windows QBE adımı düştü.
 
-## F1 — dizeler (2.9.3: birinci kısım ✅; devamı sonraki patch)
+## F1 — dizeler (2.9.3 + 2.9.4) ✅
 
 Vakalar: `str_iter_utf8_500k` 5.06, `str_iter_ascii_2m` 4.33, `str_index_ascii_2m` 3.65, `str_concat_plus_1m` 5.14, `str_small_arc_pass_5m` 1.57, `str_ops_large_text` 1.74, `bytes_buffer_ops_2m` 4.03; `macro_log_aggregator` 4.77 ve `macro_inverted_index` 5.48'in dize payı.
 Problar: `benchmarks/faz_f/strings/` (C/Go/Rust eşleri). 2.9.3 sonrası Nox / en iyi: iter_ascii 1.26, iter_utf8 0.50, index_ascii 1.30 (Go'ya; C sabit bölen 2.48),
 concat_plus 1.84, ops_large_text 1.00, small_arc_pass 1.50, bytes_buffer 3.00.
 
-- [ ] F1.1 `len(s)` O(1): dize başlığında karakter sayısı önbelleği (ASCII durumu yanında; çok baytlı dizede ilk `len`de doldurulur). Kullanıcı kararı: başlık alanı, SSO yok. → F1 devamı.
+- [x] F1.1 `len(s)` O(1) (2.9.4): büyük dize dizin önbelleği, ABI değişmez (kullanıcı kararı B; 40 KB dizede 50 bin `len` 816 → 0.7 ms).
 - [x] F1.2 Alan üzerinde ekleme: `o.f = o.f + ...` alanın referansı `nox_str_append`e devredilir (200k ekleme 1645 → 2 ms).
 - [x] F1.3 `for ch in s`: ASCII bayt yolu + UTF-8 ileri imleç, `ch == "x"` tamsayı karşılaştırması, `ch` ölü ise karakter listesi yok. `s[i]`: negatif olmama kanıtıyla normalleştirme elenir.
 - [x] F1.4 `s = s + "lit"` döngüde başlık/kapasite gölgesi (0.55 ms; kalan fark: her eklemede kapasite denetimi + NUL yazımı). `a + b + c` zinciri zaten `concat_n` (literal içeren).
-- [ ] F1.5 Kısa dize ARC trafiği (`str_small_arc_pass`): değişmeze bağlı, yeniden atanmayan yerel sabitlenmiş sayılmalı (rc yüklemesi döngüde kalıyor). → F1 devamı.
-  Yapılan: `raise Yerleşik("sabit")` soğuk yardımcıya + C8b satır içi açmada kabul (`Span.get` açılıyor; 3.5 → 3.0 ms). Kalan: iç içe açma (`Span.get` → `Buffer.get`), `buf.len()` bölen kanıtı.
-- [ ] F1.6 `nox.strings.byte_slice`, tek geçişli tarama yardımcıları (`index_of_byte`, `index_of_any_byte`, `is_ascii_token`/`has_ctl`), `memchr`/SIMD. → F1 devamı.
+- [x] F1.5 Kısa dize ARC trafiği (2.9.4): değişmeze bağlı, yeniden bağlanmayan yerel sabitlenir (`str_small_arc_pass` 1.50 → 1.01).
+  Yapılan: `raise Yerleşik("sabit")` soğuk yardımcıya + C8b satır içi açmada kabul (`Span.get` açılıyor; 3.5 → 3.0 ms). Kalan (F4'e): iç içe açma (`Span.get` → `Buffer.get`), `buf.len()` bölen kanıtı; `concat_plus` 1.81 (ekleme başına kapasite denetimi + NUL).
+- [x] F1.6 (2.9.4) `nox.strings.byte_slice`, `index_of_byte`, `index_of_any_byte`, `has_ctl`, `is_ascii_token` (`memchr`/SIMD; 1.95 MB satır sayımı 5.9 → 0.4 ms).
   Yapılan: `fastIndexOf` ilk+son bayt SIMD süzgeci (`replace` 5 → 0.9 ms), `upper`/`lower` ASCII işareti.
 
-## F2 — koleksiyonlar (2.9.4)
+## F2 — koleksiyonlar (2.9.5)
 
 Vakalar: `dict_int_hot_cache_2m` 2.29, `dict_int_random_2m` 1.55, `dict_int_miss_heavy_2m` 1.41, `list_append_int_5m` 1.81, `list_index_rw_10m` 1.54, `list_sort_int_500k` 1.33, `arc_tax_dict_obj_lookup_5m` 3.83; Python'dan yavaş: `set_union_inter_50k_x5` 2.46×Py, `list_pop0_20k` ≈ Py.
 
@@ -101,7 +101,7 @@ Vakalar: `dict_int_hot_cache_2m` 2.29, `dict_int_random_2m` 1.55, `dict_int_miss
 - [ ] F2.4 Liste indeksleme döngüsünde sınır denetimi elenmesi (F3.1 ile ortak), sıralama için tip-özel karşılaştırıcı.
 - [ ] F2.5 `Set` birleşim/kesişim toplu yol; `list.swap_remove`, `list.retain`; `Deque` sıcak yolu.
 
-## F3 — sayısal kod üretimi (2.9.5)
+## F3 — sayısal kod üretimi (2.9.6)
 
 Vakalar: `simd_u8_buffer_xor_1m` 6.82, `matmul_2d_128` 2.40, `nbody_500k` 2.25, `simd_saxpy_f64_1m` 1.63, `sieve_4m` 1.53, `simd_dot_f64_1m` 1.36, `quicksort_500k` 1.28, `loop_signed_mod_div` 1.26, `matmul_1d_128` 1.22, `simd_vec_add_f64_1m` 1.17.
 
@@ -112,7 +112,7 @@ Vakalar: `simd_u8_buffer_xor_1m` 6.82, `matmul_2d_128` 2.40, `nbody_500k` 2.25, 
 - [ ] F3.5 Bit intrinsikleri `popcount`, `ctz`, `clz` (yerleşik ya da `nox.bits`); işaretli `%`/`//`'in sabit bölende hızlı yolu.
 - [ ] F3.6 2D liste (`list[list[float]]`) erişiminde satır işaretçisi döngü dışına.
 
-## F4 — ARC, sahiplik ve soyutlamalar (2.9.6)
+## F4 — ARC, sahiplik ve soyutlamalar (2.9.7)
 
 Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payload_match_5m` 5.25, `closure_nonlocal_3m` 4.46, `linked_list_churn` 3.84, `lambda_higher_order_5m` 2.87, `arc_escape_list_churn` 2.81, `enum_guard_match_3m` 2.43, `alloc_frag_mixed_10r` 2.20, `arc_tax_param_chain_10m` 2.15 (QBE 4.99), `heap_alloc_100k` 1.64, `inherit_megamorphic_5m` 1.61, `lowlevel_arena_100k` 1.58, `protocol_hetero_fatptr_5m` 1.58, `arc_tax_drop_cascade_200k` 1.51, `arc_alias_pass_5m` 1.50, `asap_local_obj_churn` 1.42.
 
@@ -122,8 +122,9 @@ Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payl
 - [ ] F4.4 Tahsis: küçük nesne slab/iş parçacığı yerel önbellek; `drop_cascade` için yinelemeli serbest bırakma; `lowlevel` arena sıcak yolu.
 - [ ] F4.5 Kapanış ve lambda: `nonlocal` hücresi, sabit hedefli kapanış çağrısında doğrudan çağrı/satır içi; heterojen protokol ve çok biçimli çağrıda vtable yükünün döngü dışına alınması.
 - [ ] F4.6 Değişmeyen modül sabitleri ve boş koleksiyonlar için ölümsüz (immortal) referans sayacı.
+- [ ] F4.7 F1'den devreden dize payı: iç içe satır içi açma (`Span.get` → `Buffer.get`, `bytes_buffer` 2.77), `s = s + "lit"` ekleme başına kapasite denetimi + NUL yazımı (`concat_plus` 1.81).
 
-## F5 — eşzamanlılık ve hata yolu (2.9.7)
+## F5 — eşzamanlılık ve hata yolu (2.9.8)
 
 Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `ffi_callback_10m` 2.43, `mn_atomic_inc_w2/w4/w8` 2.11/1.63/1.38, `deep_raise_propagate_200k` 1.91, `chan_fanout_fanin_200k` 1.52.
 
@@ -132,7 +133,7 @@ Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `f
 - [ ] F5.3 `nox.atomic`: `load_acquire`/`store_release`; artırmada çekişme; `Event`/kanal uyandırma gecikmesi.
 - [ ] F5.4 FFI geri çağrı trampolini maliyeti.
 
-## F6 — stdlib (2.9.8)
+## F6 — stdlib (2.9.9)
 
 Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, `sqlite_point_query_20k` 1.77×Py, `bigint_factorial_3000` 1.75×Py, `unicode_norm_nfd_50k` 1.66×Py, `sqlite_bulk_insert_50k` 1.57×Py, `regex_words_findall` 1.54×Py, `zlib_crc32_4mb_x10` 1.53×Py, `gzip_decompress_4mb` 1.42×Py, `base64_encode_4mb` 1.17×Py, `sqlite_range_query_50k` 1.14×Py, `template_blocks/render` 1.13/1.03×Py, `crypto_sha256` 1.08×Py, `regex_replace_digits` 1.07×Py, `bigint_mul_add` 1.06×Py; Rust'a göre `macro_inverted_index_20k` 5.48, `macro_log_aggregator_100k` 4.77, `macro_dijkstra_20k` 2.31.
 
@@ -171,7 +172,7 @@ Her yeni özellik AGENTS §7 sırasıyla (gramer → tip denetimi → sahiplik e
 - [ ] FD3.3 Zamanlayıcı kancaları: `nox.tasks.poll_ready_until(max_tasks, budget_us)` ve dış uyandırıcı kaydı (OS olay döngüsü entegrasyonu).
 
 ### Dize temsili (kullanıcı kararı)
-- F1.1 dize başlığına karakter sayısı önbelleği ile yapılır (ABI düzeni manifesti güncellenir); kısa dize optimizasyonu (SSO) YOK.
+- F1.1 başlık alanı yerine mevcut büyük dize dizin önbelleğiyle yapıldı (kullanıcı kararı B, ABI değişmez); kısa dize optimizasyonu (SSO) YOK.
 
 ### Hâlâ açık (sorulacak)
 - Yerel-yığın FFI / iş parçacığına sabitlenmiş yürütücü (Vela 1): ayrı bir FFI 2.0 tasarımı gerektirir; FD3 bittikten sonra kapsamı sorulur.

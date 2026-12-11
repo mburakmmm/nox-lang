@@ -6248,7 +6248,7 @@ export function l $nox_http_Pool_request(l %rt, l %p_self, l %p_method, l %p_url
     storel %t138, %t131
     jmp @strlen_done56
 @strlen_slow55
-    %t139 =l call $nox_str_char_count(l %t129)
+    %t139 =l call $nox_str_len_rt(l %rt, l %t129)
     storel %t139, %t131
     jmp @strlen_done56
 @strlen_done56
@@ -9704,7 +9704,7 @@ export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
     storel %t29, %t22
     jmp @strlen_done17
 @strlen_slow16
-    %t30 =l call $nox_str_char_count(l %t20)
+    %t30 =l call $nox_str_len_rt(l %rt, l %t20)
     storel %t30, %t22
     jmp @strlen_done17
 @strlen_done17
@@ -9854,7 +9854,7 @@ export function l $nox_strings_pad_right(l %rt, l %p_s, l %p_width, l %p_ch) {
     storel %t32, %t25
     jmp @strlen_done17
 @strlen_slow16
-    %t33 =l call $nox_str_char_count(l %t23)
+    %t33 =l call $nox_str_len_rt(l %rt, l %t23)
     storel %t33, %t25
     jmp @strlen_done17
 @strlen_done17
@@ -9913,6 +9913,81 @@ export function l $nox_strings_zfill(l %rt, l %p_s, l %p_width) {
     %t4 =l add $str63, 16
     %t5 =l call $nox_strings_pad_left(l %rt, l %t2, l %t3, l %t4)
     ret %t5
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_byte_slice(l %rt, l %p_s, l %p_start, l %p_end) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_start, %t1
+    storel %p_end, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_byte_slice_raw(l %rt, l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_index_of_byte(l %rt, l %p_s, l %p_b, l %p_start) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_b, %t1
+    storel %p_start, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_index_of_byte_raw(l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_index_of_any_byte(l %rt, l %p_s, l %p_chars, l %p_start) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_chars, %t1
+    storel %p_start, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_index_of_any_byte_raw(l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_strings_has_ctl(l %rt, l %p_s) {
+@start
+    %t0 =l alloc8 8
+    storel %p_s, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_strings_has_ctl_raw(l %t1)
+    %t3 =w cnel %t2, 0
+    ret %t3
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_strings_is_ascii_token(l %rt, l %p_s) {
+@start
+    %t0 =l alloc8 8
+    storel %p_s, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_strings_is_ascii_token_raw(l %t1)
+    %t3 =w cnel %t2, 0
+    ret %t3
 @after_return0
 @fn_end1
     ret 0
@@ -10217,7 +10292,7 @@ export function $nox_http_configure(l %rt, l %p_max_body_bytes, l %p_max_header_
     storel %t20, %t13
     jmp @strlen_done4
 @strlen_slow3
-    %t21 =l call $nox_str_char_count(l %t11)
+    %t21 =l call $nox_str_len_rt(l %rt, l %t11)
     storel %t21, %t13
     jmp @strlen_done4
 @strlen_done4
@@ -10336,7 +10411,7 @@ export function $nox_http_configure(l %rt, l %p_max_body_bytes, l %p_max_header_
     storel %t74, %t67
     jmp @strlen_done31
 @strlen_slow30
-    %t75 =l call $nox_str_char_count(l %t65)
+    %t75 =l call $nox_str_len_rt(l %rt, l %t65)
     storel %t75, %t67
     jmp @strlen_done31
 @strlen_done31
@@ -10453,7 +10528,7 @@ export function $nox_http_configure(l %rt, l %p_max_body_bytes, l %p_max_header_
     storel %t126, %t119
     jmp @strlen_done58
 @strlen_slow57
-    %t127 =l call $nox_str_char_count(l %t117)
+    %t127 =l call $nox_str_len_rt(l %rt, l %t117)
     storel %t127, %t119
     jmp @strlen_done58
 @strlen_done58
@@ -10478,7 +10553,7 @@ export function $nox_http_configure(l %rt, l %p_max_body_bytes, l %p_max_header_
     storel %t139, %t132
     jmp @strlen_done65
 @strlen_slow64
-    %t140 =l call $nox_str_char_count(l %t130)
+    %t140 =l call $nox_str_len_rt(l %rt, l %t130)
     storel %t140, %t132
     jmp @strlen_done65
 @strlen_done65
@@ -12139,7 +12214,7 @@ export function l $nox_http__dispatch_request(l %rt, l %p_method, l %p_url, l %p
     storel %t17, %t10
     jmp @strlen_done4
 @strlen_slow3
-    %t18 =l call $nox_str_char_count(l %t8)
+    %t18 =l call $nox_str_len_rt(l %rt, l %t8)
     storel %t18, %t10
     jmp @strlen_done4
 @strlen_done4
@@ -12164,7 +12239,7 @@ export function l $nox_http__dispatch_request(l %rt, l %p_method, l %p_url, l %p
     storel %t30, %t23
     jmp @strlen_done11
 @strlen_slow10
-    %t31 =l call $nox_str_char_count(l %t21)
+    %t31 =l call $nox_str_len_rt(l %rt, l %t21)
     storel %t31, %t23
     jmp @strlen_done11
 @strlen_done11
@@ -12381,7 +12456,7 @@ export function l $nox_http_request(l %rt, l %p_method, l %p_url, l %p_body, l %
     storel %t94, %t87
     jmp @strlen_done35
 @strlen_slow34
-    %t95 =l call $nox_str_char_count(l %t85)
+    %t95 =l call $nox_str_len_rt(l %rt, l %t85)
     storel %t95, %t87
     jmp @strlen_done35
 @strlen_done35
@@ -12432,7 +12507,7 @@ export function l $nox_http_request(l %rt, l %p_method, l %p_url, l %p_body, l %
     storel %t116, %t109
     jmp @strlen_done44
 @strlen_slow43
-    %t117 =l call $nox_str_char_count(l %t107)
+    %t117 =l call $nox_str_len_rt(l %rt, l %t107)
     storel %t117, %t109
     jmp @strlen_done44
 @strlen_done44
@@ -12457,7 +12532,7 @@ export function l $nox_http_request(l %rt, l %p_method, l %p_url, l %p_body, l %
     storel %t129, %t122
     jmp @strlen_done51
 @strlen_slow50
-    %t130 =l call $nox_str_char_count(l %t120)
+    %t130 =l call $nox_str_len_rt(l %rt, l %t120)
     storel %t130, %t122
     jmp @strlen_done51
 @strlen_done51
@@ -12672,7 +12747,7 @@ export function l $nox_http__has_body(l %rt, l %p_method, l %p_body) {
     storel %t73, %t66
     jmp @strlen_done34
 @strlen_slow33
-    %t74 =l call $nox_str_char_count(l %t64)
+    %t74 =l call $nox_str_len_rt(l %rt, l %t64)
     storel %t74, %t66
     jmp @strlen_done34
 @strlen_done34
@@ -13983,7 +14058,7 @@ export function l $nox_http__stream_handle(l %rt, l %p_method, l %p_url, l %p_bo
     storel %t18, %t11
     jmp @strlen_done4
 @strlen_slow3
-    %t19 =l call $nox_str_char_count(l %t9)
+    %t19 =l call $nox_str_len_rt(l %rt, l %t9)
     storel %t19, %t11
     jmp @strlen_done4
 @strlen_done4
@@ -14008,7 +14083,7 @@ export function l $nox_http__stream_handle(l %rt, l %p_method, l %p_url, l %p_bo
     storel %t31, %t24
     jmp @strlen_done11
 @strlen_slow10
-    %t32 =l call $nox_str_char_count(l %t22)
+    %t32 =l call $nox_str_len_rt(l %rt, l %t22)
     storel %t32, %t24
     jmp @strlen_done11
 @strlen_done11
@@ -14123,7 +14198,7 @@ export function l $nox_http__open_stream(l %rt, l %p_method, l %p_url, l %p_body
     storel %t39, %t32
     jmp @strlen_done5
 @strlen_slow4
-    %t40 =l call $nox_str_char_count(l %t30)
+    %t40 =l call $nox_str_len_rt(l %rt, l %t30)
     storel %t40, %t32
     jmp @strlen_done5
 @strlen_done5
@@ -14148,7 +14223,7 @@ export function l $nox_http__open_stream(l %rt, l %p_method, l %p_url, l %p_body
     storel %t52, %t45
     jmp @strlen_done12
 @strlen_slow11
-    %t53 =l call $nox_str_char_count(l %t43)
+    %t53 =l call $nox_str_len_rt(l %rt, l %t43)
     storel %t53, %t45
     jmp @strlen_done12
 @strlen_done12

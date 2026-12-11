@@ -31,6 +31,11 @@ import nox.strings        # then: nox.strings.upper(s)
 | `byte_at(s, idx)` | the byte value (0–255) at byte offset `idx` |
 | `char_from_byte(b)` | a one-byte string from a byte value |
 | `byte_len(s)` | length in **bytes** (`len(s)` counts code points) |
+| `byte_slice(s, start, end)` | the bytes `[start, end)` as a new string; both ends are clamped to `[0, byte_len(s)]`, `end <= start` gives `""` |
+| `index_of_byte(s, b, start)` | byte offset of the first byte `b` (0–255) at or after `start`, or `-1` |
+| `index_of_any_byte(s, chars, start)` | byte offset of the first byte at or after `start` that occurs in `chars`, or `-1` |
+| `has_ctl(s)` | `True` if `s` contains an ASCII control byte (0x00–0x1F or 0x7F) |
+| `is_ascii_token(s)` | `True` if `s` is a non-empty RFC 9110 token (letters, digits, ``!#$%&'*+-.^_`|~``), e.g. an HTTP method or header name |
 
 ```nox
 import nox.strings
@@ -56,9 +61,28 @@ ababab True
 007 7.. 007
 ```
 
+The byte scanners run at `memchr`/SIMD speed, so a parser can find the next delimiter in one call instead of looping over `byte_at`:
+
+```nox
+import nox.strings
+
+line: str = "GET /a/b?x=1 HTTP/1.1"
+sp: int = nox.strings.index_of_byte(line, 32, 0)
+sp2: int = nox.strings.index_of_byte(line, 32, sp + 1)
+target: str = nox.strings.byte_slice(line, sp + 1, sp2)
+print(nox.strings.byte_slice(line, 0, sp), target, nox.strings.index_of_any_byte(target, "?#", 0))
+print(nox.strings.is_ascii_token("Content-Type"), nox.strings.is_ascii_token("a b"), nox.strings.has_ctl("ok"), nox.strings.has_ctl("bad\r\n"))
+```
+
+```output
+GET /a/b?x=1 4
+True False False True
+```
+
 ## Notes
 
-- Positions returned by `index_of` and taken by `byte_at` are **byte** offsets; the `str` methods `find`/`index` and `s[i]` use **code points**. For
-  ASCII text they agree.
+- Positions returned by `index_of`/`index_of_byte`/`index_of_any_byte` and taken by `byte_at`/`byte_slice` are **byte** offsets; the `str` methods `find`/`index` and `s[i]` use **code points**. For
+  ASCII text they agree. `byte_slice` can cut a multi-byte UTF-8 character in half; slice at offsets returned by the scanners (which
+  find ASCII delimiters) to stay on character boundaries.
 - Case conversion and whitespace trimming follow ASCII rules; non-ASCII letters are left unchanged.
 - For everyday work prefer the string methods: they are available without an import and cover more (`capitalize`, `partition`, `splitlines`, …).

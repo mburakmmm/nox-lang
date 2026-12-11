@@ -4395,63 +4395,11 @@ export function l $make_temp_arg(l %rt) {
     %t0 =l alloc8 8
     storel 0, %t0
     %t1 =l add $str7, 16
-    %t2 =l loadl %t0
-    %t3 =w ceql %t2, 0
-    jnz %t3, @release_skip1, @release0
-@release0
-    %t4 =l sub %t2, 16
-    %t5 =l loadl %t4
-    %t6 =w csgel %t5, 536870912
-    jnz %t6, @str_free_done5, @str_rel_atomic6
-@str_rel_atomic6
-    %t7 =l sub %t2, 16
-    %t8 =l loadl %t7
-    %t9 =l sub %t8, 1
-    storel %t9, %t7
-    %t10 =w cslel %t9, 0
-    jnz %t10, @str_free3, @str_free_skip4
-@str_free3
-    call $nox_str_free_now(l %rt, l %t2)
-    jmp @str_free_done5
-@str_free_skip4
-    jmp @str_free_done5
-@str_free_done5
-    jmp @release_done2
-@release_skip1
-    jmp @release_done2
-@release_done2
-    storel 0, %t0
     storel %t1, %t0
-    %t11 =l loadl %t0
-    ret %t11
-@after_return7
-    %t12 =l loadl %t0
-    %t13 =w ceql %t12, 0
-    jnz %t13, @release_skip9, @release8
-@release8
-    %t14 =l sub %t12, 16
-    %t15 =l loadl %t14
-    %t16 =w csgel %t15, 536870912
-    jnz %t16, @str_free_done13, @str_rel_atomic14
-@str_rel_atomic14
-    %t17 =l sub %t12, 16
-    %t18 =l loadl %t17
-    %t19 =l sub %t18, 1
-    storel %t19, %t17
-    %t20 =w cslel %t19, 0
-    jnz %t20, @str_free11, @str_free_skip12
-@str_free11
-    call $nox_str_free_now(l %rt, l %t12)
-    jmp @str_free_done13
-@str_free_skip12
-    jmp @str_free_done13
-@str_free_done13
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    storel 0, %t0
-@fn_end15
+    %t2 =l loadl %t0
+    ret %t2
+@after_return0
+@fn_end1
     ret 0
 }
 export function l $boom_free(l %rt, l %p_x) {
@@ -5773,7 +5721,7 @@ export function w $main(w %argc, l %argv) {
     jmp @inline_done318
 @inline_done318
     %t424 =l loadl %t23
-    %t425 =l call $nox_str_char_count(l %t424)
+    %t425 =l call $nox_str_len_rt(l %rt, l %t424)
     %t426 =w cugel 99, %t425
     jnz %t426, @str_idx_err320, @str_idx_ok321
 @str_idx_ok321

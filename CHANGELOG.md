@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.4] - 2026-12-11
+
+Faz F1 (dizeler), devamı ve kapanışı. Spesifikasyon §3.663.
+
+### Değişti
+- **Performans — `len(s)`:** 512 bayt ve üzeri ASCII olmayan dizede kod noktası sayısı çalışma zamanının büyük dize dizin önbelleğinden gelir; aynı dizede tekrar eden `len` artık her seferinde UTF-8 doğrulaması yapmaz (40 KB dizede 50 bin `len`: 816 → 0.7 ms). Dize başlığı/ABI değişmedi.
+- **Performans — değişmeze bağlı yerel:** dize değişmeziyle (ya da böyle bir yerelden) ilklenen ve işlevde başka yerde bağlanmayan `str` yereli için retain/release üretilmez (`str_small_arc_pass_5m` 3.72 → 2.52 ms, C ile eşit).
+
+### Eklendi
+- **`nox.strings` bayt tarama yardımcıları:** `byte_slice(s, start, end)`, `index_of_byte(s, b, start)`, `index_of_any_byte(s, chars, start)`, `has_ctl(s)`, `is_ascii_token(s)` (`memchr`/SIMD; 1.95 MB'ta satır sonu sayımı `byte_at` döngüsüyle 5.9 ms, `index_of_byte` ile 0.4 ms).
+- Golden: `str_len_big_cache`, `str_pinned_local`, `strings_byte_scan` (iki backend).
+
 ## [2.9.3] - 2026-12-11
 
 Faz F1 (dizeler), birinci kısım. Spesifikasyon §3.662.

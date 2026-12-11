@@ -466,6 +466,154 @@ export fn nox_strings_ends_with_raw(s: ?[*:0]const u8, suffix: ?[*:0]const u8) c
     return if (std.mem.endsWith(u8, s_slice, suffix_slice)) 1 else 0;
 }
 
+// v2.9.4 (Faz F1.6): tek geçişli bayt tarama yardımcıları. Konumlar `index_of`/`byte_at` gibi BAYT ofsetidir.
+// Ayrıştırıcıların (HTTP başlığı, URL, CSV) karakter karakter `byte_at` döngüsü yerine `memchr`/SIMD hızında taramasına yarar.
+
+fn clampPos(v: i64, len: usize) usize {
+    if (v <= 0) return 0;
+    const u: u64 = @intCast(v);
+    return if (u > len) len else @intCast(u);
+}
+
+/// `s[start:end]` BAYT aralığının kopyası; uçlar `[0, byte_len]`e kırpılır, `end <= start` boş dize verir.
+/// Çok baytlı bir UTF-8 karakterinin ortasından kesmek geçersiz UTF-8 bayt dizisi üretir (dize yine geçerli bir Nox `str`dir).
+export fn nox_strings_byte_slice_raw(rt: ?*anyopaque, s: ?[*:0]const u8, start: i64, end: i64) callconv(.c) ?[*:0]u8 {
+    const bytes = str_mod.nox_str_slice(s orelse return null);
+    const lo = clampPos(start, bytes.len);
+    const hi = clampPos(end, bytes.len);
+    if (hi <= lo) return dupeToNoxStr(rt, "");
+    return dupeToNoxStr(rt, bytes[lo..hi]);
+}
+
+/// `start`tan (kırpılır) itibaren `b` baytının ilk ofseti, yoksa (ya da `b` 0..255 dışında) `-1`.
+export fn nox_strings_index_of_byte_raw(s: ?[*:0]const u8, b: i64, start: i64) callconv(.c) i64 {
+    const bytes = str_mod.nox_str_slice(s orelse return -1);
+    if (b < 0 or b > 255) return -1;
+    const idx = std.mem.indexOfScalarPos(u8, bytes, clampPos(start, bytes.len), @intCast(b)) orelse return -1;
+    return @intCast(idx);
+}
+
+/// `start`tan itibaren `set`in baytlarından HERHANGİ birinin ilk ofseti, yoksa `-1` (boş `set` → `-1`).
+export fn nox_strings_index_of_any_byte_raw(s: ?[*:0]const u8, set: ?[*:0]const u8, start: i64) callconv(.c) i64 {
+    const bytes = str_mod.nox_str_slice(s orelse return -1);
+    const set_bytes = str_mod.nox_str_slice(set orelse return -1);
+    const from = clampPos(start, bytes.len);
+    if (set_bytes.len == 0) return -1;
+    if (set_bytes.len == 1) {
+        const idx = std.mem.indexOfScalarPos(u8, bytes, from, set_bytes[0]) orelse return -1;
+        return @intCast(idx);
+    }
+    var table = std.StaticBitSet(256).initEmpty();
+    for (set_bytes) |c| table.set(c);
+    var i = from;
+    while (i < bytes.len) : (i += 1) {
+        if (table.isSet(bytes[i])) return @intCast(i);
+    }
+    return -1;
+}
+
+fn isCtl(c: u8) bool {
+    return c < 0x20 or c == 0x7f;
+}
+
+/// ASCII denetim baytı (0x00-0x1F ya da 0x7F) içeriyorsa 1. 32 baytlık SIMD blok + skaler kuyruk.
+export fn nox_strings_has_ctl_raw(s: ?[*:0]const u8) callconv(.c) i64 {
+    const bytes = str_mod.nox_str_slice(s orelse return 0);
+    var i: usize = 0;
+    const lo: AsciiVec = @splat(0x20);
+    const del: AsciiVec = @splat(0x7f);
+    while (i + 32 <= bytes.len) : (i += 32) {
+        const v: AsciiVec = bytes[i..][0..32].*;
+        if (@reduce(.Or, v < lo) or @reduce(.Or, v == del)) return 1;
+    }
+    while (i < bytes.len) : (i += 1) {
+        if (isCtl(bytes[i])) return 1;
+    }
+    return 0;
+}
+
+fn isTchar(c: u8) bool {
+    return switch (c) {
+        'a'...'z', 'A'...'Z', '0'...'9', '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' => true,
+        else => false,
+    };
+}
+
+/// RFC 9110 `token` (boş değil, her bayt `tchar`: harf, rakam, ``!#$%&'*+-.^_`|~``) ise 1 — HTTP yöntem/başlık adı denetimi.
+export fn nox_strings_is_ascii_token_raw(s: ?[*:0]const u8) callconv(.c) i64 {
+    const bytes = str_mod.nox_str_slice(s orelse return 0);
+    if (bytes.len == 0) return 0;
+    for (bytes) |c| {
+        if (!isTchar(c)) return 0;
+    }
+    return 1;
+}
+
+test "nox_strings_byte_slice/index_of_byte/index_of_any_byte/has_ctl/is_ascii_token" {
+    const asap = @import("../alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+
+    const s = makeTestStr(rt, "GET /a?b=c HTTP/1.1\r\n");
+    defer str_mod.nox_str_release(rt, s);
+    const cases = [_]struct { lo: i64, hi: i64, want: []const u8 }{
+        .{ .lo = 0, .hi = 3, .want = "GET" },
+        .{ .lo = -5, .hi = 3, .want = "GET" },
+        .{ .lo = 11, .hi = 1000, .want = "HTTP/1.1\r\n" },
+        .{ .lo = 5, .hi = 5, .want = "" },
+        .{ .lo = 7, .hi = 2, .want = "" },
+    };
+    for (cases) |c| {
+        const r = nox_strings_byte_slice_raw(rt, s, c.lo, c.hi) orelse return error.Alloc;
+        defer str_mod.nox_str_release(rt, r);
+        try std.testing.expectEqualStrings(c.want, str_mod.nox_str_slice(r));
+    }
+
+    try std.testing.expectEqual(@as(i64, 3), nox_strings_index_of_byte_raw(s, ' ', 0));
+    try std.testing.expectEqual(@as(i64, 10), nox_strings_index_of_byte_raw(s, ' ', 4));
+    try std.testing.expectEqual(@as(i64, -1), nox_strings_index_of_byte_raw(s, 'Z', 0));
+    try std.testing.expectEqual(@as(i64, -1), nox_strings_index_of_byte_raw(s, 300, 0));
+    try std.testing.expectEqual(@as(i64, -1), nox_strings_index_of_byte_raw(s, 'G', 1000));
+
+    const q = makeTestStr(rt, "?=&");
+    defer str_mod.nox_str_release(rt, q);
+    const one = makeTestStr(rt, "=");
+    defer str_mod.nox_str_release(rt, one);
+    const none = makeTestStr(rt, "");
+    defer str_mod.nox_str_release(rt, none);
+    try std.testing.expectEqual(@as(i64, 6), nox_strings_index_of_any_byte_raw(s, q, 0));
+    try std.testing.expectEqual(@as(i64, 8), nox_strings_index_of_any_byte_raw(s, q, 7));
+    try std.testing.expectEqual(@as(i64, 8), nox_strings_index_of_any_byte_raw(s, one, 0));
+    try std.testing.expectEqual(@as(i64, -1), nox_strings_index_of_any_byte_raw(s, none, 0));
+    try std.testing.expectEqual(@as(i64, -1), nox_strings_index_of_any_byte_raw(s, q, 9));
+
+    // has_ctl: her uzunlukta (SIMD blok + kuyruk) skaler referansla aynı.
+    var buf: [100]u8 = undefined;
+    var pos: usize = 0;
+    while (pos <= buf.len) : (pos += 1) {
+        for ([_]u8{ 0x00, 0x1f, 0x7f, 0x20 }) |bad| {
+            @memset(&buf, 'x');
+            if (pos < buf.len) buf[pos] = bad;
+            const t = makeTestStr(rt, &buf);
+            defer str_mod.nox_str_release(rt, t);
+            const want: i64 = if (pos < buf.len and isCtl(bad)) 1 else 0;
+            try std.testing.expectEqual(want, nox_strings_has_ctl_raw(t));
+        }
+    }
+    try std.testing.expectEqual(@as(i64, 1), nox_strings_has_ctl_raw(s));
+
+    const tok = makeTestStr(rt, "Content-Type");
+    defer str_mod.nox_str_release(rt, tok);
+    const bad_tok = makeTestStr(rt, "Content Type");
+    defer str_mod.nox_str_release(rt, bad_tok);
+    const utf = makeTestStr(rt, "çay");
+    defer str_mod.nox_str_release(rt, utf);
+    try std.testing.expectEqual(@as(i64, 1), nox_strings_is_ascii_token_raw(tok));
+    try std.testing.expectEqual(@as(i64, 0), nox_strings_is_ascii_token_raw(bad_tok));
+    try std.testing.expectEqual(@as(i64, 0), nox_strings_is_ascii_token_raw(utf));
+    try std.testing.expectEqual(@as(i64, 0), nox_strings_is_ascii_token_raw(none));
+}
+
 // `nox_strings_*_raw` (DIŞA açılan C-ABI sarmalayıcıları) `str_mod.nox_str_
 // slice`i ÇAĞIRIYOR — GEÇERLİ bir Nox `str` başlığı (ARC+STR_HEADER) BEKLER.
 // Çıplak Zig string LİTERALLERİNİ DOĞRUDAN bu fonksiyonlara geçirmek

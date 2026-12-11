@@ -8050,7 +8050,7 @@ def gen_dict_get(cg: Cg, oe: int, obj: Val, ke: int) -> Val:
     return dict_value_value(cg, obj.di, cv.text, cv.qt)
 
 # ---- 4.4b-2d-3b str `len`/indeks (`calls.emitStrLen`, `expr.genStrIndexImpl`/`tryGenStrIndexEqChar`, `optimizations.enterStrLenCacheScope`) ----
-# `emitStrLen`: başlık ASCII ise uzunluk alanı (alt 52 bit), değilse/boşsa `nox_str_char_count`.
+# `emitStrLen`: başlık ASCII ise uzunluk alanı (alt 52 bit), değilse/boşsa `nox_str_len_rt` (v2.9.4: büyük Unicode dizede kod noktası sayısı önbellekten).
 def emit_str_len(cg: Cg, e: int, v: Val) -> Val:
     slot: str = new_temp(cg)
     alloc(cg, slot, 8, 8)
@@ -8080,7 +8080,7 @@ def emit_str_len(cg: Cg, e: int, v: Val) -> Val:
     jmp(cg, sdn)
     label(cg, slow)
     sr: str = new_temp(cg)
-    call(cg, sr, QT_L, "$nox_str_char_count", [QT_L], [v.text])
+    call(cg, sr, QT_L, "$nox_str_len_rt", [QT_L, QT_L], ["%rt", v.text])
     store_l(cg, sr, slot)
     jmp(cg, sdn)
     label(cg, sdn)
@@ -8126,7 +8126,7 @@ def enter_str_cache(cg: Cg, body: int, loop_var: str) -> int:
         vt: str = new_temp(cg)
         load(cg, vt, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
         lt: str = new_temp(cg)
-        call(cg, lt, QT_L, "$nox_str_char_count", [QT_L], [vt])
+        call(cg, lt, QT_L, "$nox_str_len_rt", [QT_L, QT_L], ["%rt", vt])
         at: str = new_temp(cg)
         call(cg, at, QT_L, "$nox_str_is_ascii", [QT_L], [vt])
         cg.sl_name.append(add[i])
@@ -8604,7 +8604,7 @@ def gen_str_index(cg: Cg, oe: int, ie: int, obj: Val, cop: int, ch: int) -> Val:
             lt = cg.sl_len[ci]
         else:
             lt = new_temp(cg)
-            call(cg, lt, QT_L, "$nox_str_char_count", [QT_L], [obj.text])
+            call(cg, lt, QT_L, "$nox_str_len_rt", [QT_L, QT_L], ["%rt", obj.text])
         it = normalize_neg_index(cg, ie, it, lt)
         sob: str = new_temp(cg)
         op2(cg, sob, QT_W, "cugel", it, lt)
@@ -11772,6 +11772,114 @@ def lv_add(cg: Cg, name: str, qt: int, heap: int) -> None:
     cg.lv_loop.append(False)
     cg.lv_bf.append(False)
 
+# v2.9.4 (F1.5): dize değişmeziyle (ya da önceden sabitlenmiş bir yerelle) ilklenen ve gövdede başka hiçbir yerde bağlanmayan `str`
+# yereli sabitlenmiş sayılır (`lv_pin`): yuvası her zaman sabitlenmiş bir değişmez tutar, retain/release (rc yükle-karşılaştır) atlanır.
+# Tutucu: iç içe işlev/sınıf, `lowlevel`, yeniden yazılmış deyim, tanınmayan hedef ya da deyim türü varsa hiçbir yerel sabitlenmez.
+def mark_pinned_str_locals(cg: Cg, body: int) -> None:
+    if cg.dbg or has_nested_fd(cg, body):
+        return
+    for rnd in range(2):
+        for li in range(len(cg.lv_name)):
+            if cg.lv_pin[li] or cg.lv_param[li] or cg.lv_heap[li] != HK_STR or cg.lv_ga[li] != "":
+                continue
+            nm: str = cg.lv_name[li]
+            if lv_find(cg, nm) != li:
+                continue
+            init: list[int] = []
+            if pin_binds(cg, body, nm, init) != 1 or len(init) != 1:
+                continue
+            ie: int = init[0]
+            if cg.a.n[ie] == {{T:Expr.string_lit}}:
+                cg.lv_pin[li] = True
+            elif cg.a.n[ie] == {{T:Expr.identifier}}:
+                src: int = lv_find(cg, ast_name(cg, ie, 1))
+                if src >= 0 and src != li and cg.lv_pin[src]:
+                    cg.lv_pin[li] = True
+
+# `nm`yi bağlayan deyim sayısı (-1: tanınmayan/güvensiz yapı). `var_decl` ilk değeri `init`e eklenir (yeniden yazılmamışsa).
+def pin_binds(cg: Cg, s: int, nm: str, init: list[int]) -> int:
+    a: Ast = cg.a
+    n: int = 0
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        if stmt_rewritten(cg.ck, st):
+            return -1
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        pay: int = a.n[kn + 1]
+        r: int = 0
+        if tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.return_stmt}} or tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.defer_stmt}}:
+            r = 0
+        elif tag == {{T:StmtKind.del_stmt}}:
+            if a.n[pay] == {{T:Expr.identifier}} and ast_name(cg, pay, 1) == nm:
+                return -1
+        elif tag == {{T:StmtKind.var_decl}}:
+            if ast_name(cg, pay, {{O:VarDecl.name}}) == nm:
+                r = 1
+                ve: int = a.n[pay + {{O:VarDecl.value}}]
+                if ve < 0 or expr_rewritten(cg.ck, ve):
+                    return -1
+                init.append(ve)
+        elif tag == {{T:StmtKind.assign}}:
+            tg: int = a.n[pay + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}}:
+                if ast_name(cg, tg, 1) == nm:
+                    r = 1
+            elif a.n[tg] != {{T:Expr.attribute}} and a.n[tg] != {{T:Expr.index}}:
+                return -1
+        elif tag == {{T:StmtKind.if_stmt}}:
+            r = pin_binds(cg, sl_at(a, pay, {{O:IfStmt.then_body}}), nm, init)
+            if r < 0:
+                return -1
+            ecs: int = sl_at(a, pay, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                r2: int = pin_binds(cg, sl_at(a, stmt_at(a, ecs, j), {{O:ElifClause.body}}), nm, init)
+                if r2 < 0:
+                    return -1
+                r = r + r2
+            if a.n[pay + {{O:IfStmt.else_body}}] != {{NONE}}:
+                r3: int = pin_binds(cg, sl_at(a, pay, {{O:IfStmt.else_body}}), nm, init)
+                if r3 < 0:
+                    return -1
+                r = r + r3
+        elif tag == {{T:StmtKind.while_stmt}}:
+            r = pin_binds(cg, sl_at(a, pay, {{O:WhileStmt.body}}), nm, init)
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if ast_name(cg, pay, {{O:ForStmt.var_name}}) == nm:
+                return -1
+            r = pin_binds(cg, sl_at(a, pay, {{O:ForStmt.body}}), nm, init)
+        elif tag == {{T:StmtKind.try_stmt}}:
+            r = pin_binds(cg, sl_at(a, pay, {{O:TryStmt.try_body}}), nm, init)
+            if r < 0:
+                return -1
+            ecl: int = sl_at(a, pay, {{O:TryStmt.except_clauses}})
+            for j in range(pky(ecl)):
+                ec: int = stmt_at(a, ecl, j)
+                bn: int = a.n[ec + {{O:ExceptClause.bind_name}}]
+                if bn != {{NONE}} and ast_name(cg, ec, {{O:ExceptClause.bind_name}}) == nm:
+                    return -1
+                r4: int = pin_binds(cg, sl_at(a, ec, {{O:ExceptClause.body}}), nm, init)
+                if r4 < 0:
+                    return -1
+                r = r + r4
+            if a.n[pay + {{O:TryStmt.finally_body}}] != {{NONE}}:
+                r5: int = pin_binds(cg, sl_at(a, pay, {{O:TryStmt.finally_body}}), nm, init)
+                if r5 < 0:
+                    return -1
+                r = r + r5
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[pay + {{O:WithStmt.binding}}] != {{NONE}} and ast_name(cg, pay, {{O:WithStmt.binding}}) == nm:
+                return -1
+            r = pin_binds(cg, sl_at(a, pay, {{O:WithStmt.body}}), nm, init)
+        else:
+            return -1
+        if r < 0:
+            return -1
+        n = n + r
+    return n
+
 # `releaseAllLocals` (4.4b): `vars` eklenme sıralıdır (v2.2.128) — her ad İLK bildirim konumunda, değeri (yuvası) SON bildirimin; yığın yönetimli
 # (param/arena/yığın-yereli/ödünç alan değil) yerellerin yuvası bırakılır.
 def release_all_locals(cg: Cg) -> None:
@@ -11803,6 +11911,9 @@ def release_slot_ti(cg: Cg, slot: str, t: TI) -> None:
 
 # Yerelin yuvası (`releaseSlotIfSet(entry)`: sınıf yerelinde `$Sınıf_release`).
 def release_local_slot(cg: Cg, li: int) -> None:
+    # v2.9.4 (F1.5): sabitlenmiş dize yereli (yuvası yalnız değişmez tutar) hiç bırakılmaz.
+    if cg.lv_pin[li]:
+        return
     release_slot_ti(cg, cg.lv_slot[li], cg.lv_ti[li])
 
 # `ownership.emitInlineRetain` (str: sabitlenmiş eşik üstünde artış atlanır).
@@ -19878,6 +19989,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         stmts.append(stmt_at(a, body, i))
     for i in range(len(stmts)):
         collect_local_stmt(cg, stmts[i])
+    mark_pinned_str_locals(cg, body)
     if cls != "":
         mark_borrowed_field(cg, body, body)
     if j >= 0 and cg.ca.ro[j] and not has_nested_fd(cg, body):

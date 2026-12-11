@@ -39,6 +39,11 @@ extern def nox_strings_splitn_raw(s: str, sep: str, n: int) -> list[str] from "z
 extern def nox_strings_rsplit_raw(s: str, sep: str) -> list[str] from "zig-out/lib/noxrt.o" with_rt
 extern def nox_strings_repeat_raw(s: str, n: int) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_strings_eq_ignore_case_raw(a: str, b: str) -> i32 from "zig-out/lib/noxrt.o"
+extern def nox_strings_byte_slice_raw(s: str, start: int, end: int) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_strings_index_of_byte_raw(s: str, b: int, start: int) -> int from "zig-out/lib/noxrt.o"
+extern def nox_strings_index_of_any_byte_raw(s: str, chars: str, start: int) -> int from "zig-out/lib/noxrt.o"
+extern def nox_strings_has_ctl_raw(s: str) -> int from "zig-out/lib/noxrt.o"
+extern def nox_strings_is_ascii_token_raw(s: str) -> int from "zig-out/lib/noxrt.o"
 
 def split(s: str, sep: str) -> list[str]:
     return nox_strings_split_raw(s, sep)
@@ -138,3 +143,24 @@ def pad_right(s: str, width: int, ch: str) -> str:
 # İçİn KISA yol.
 def zfill(s: str, width: int) -> str:
     return pad_left(s, width, "0")
+
+# v2.9.4 (Faz F1.6): tek geçişli BAYT tarama yardımcıları (`memchr`/SIMD hızında; konumlar `index_of`/`byte_at` gibi bayt ofsetidir).
+# `s[start:end]` bayt aralığı; uçlar `[0, byte_len(s)]`e kırpılır, `end <= start` boş dize verir.
+def byte_slice(s: str, start: int, end: int) -> str:
+    return nox_strings_byte_slice_raw(s, start, end)
+
+# `start`tan itibaren `b` (0..255) baytının ilk ofseti, yoksa -1.
+def index_of_byte(s: str, b: int, start: int) -> int:
+    return nox_strings_index_of_byte_raw(s, b, start)
+
+# `start`tan itibaren `chars`taki baytlardan herhangi birinin ilk ofseti, yoksa -1.
+def index_of_any_byte(s: str, chars: str, start: int) -> int:
+    return nox_strings_index_of_any_byte_raw(s, chars, start)
+
+# ASCII denetim baytı (0x00-0x1F, 0x7F) var mı.
+def has_ctl(s: str) -> bool:
+    return nox_strings_has_ctl_raw(s) != 0
+
+# RFC 9110 `token`: boş değil ve her bayt harf/rakam ya da ``!#$%&'*+-.^_`|~``.
+def is_ascii_token(s: str) -> bool:
+    return nox_strings_is_ascii_token_raw(s) != 0

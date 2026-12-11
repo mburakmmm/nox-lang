@@ -3819,14 +3819,14 @@ export function w $nox_csv__field_needs_quoting(l %rt, l %p_field) {
     storel %t13, %t6
     jmp @strlen_done3
 @strlen_slow2
-    %t14 =l call $nox_str_char_count(l %t4)
+    %t14 =l call $nox_str_len_rt(l %rt, l %t4)
     storel %t14, %t6
     jmp @strlen_done3
 @strlen_done3
     %t15 =l loadl %t6
     storel %t15, %t2
     %t16 =l loadl %t0
-    %t17 =l call $nox_str_char_count(l %t16)
+    %t17 =l call $nox_str_len_rt(l %rt, l %t16)
     %t18 =l call $nox_str_is_ascii(l %t16)
     jmp @while_cond4
 @while_cond4
@@ -4164,7 +4164,7 @@ export function l $nox_csv__quote_field(l %rt, l %p_field) {
     storel %t24, %t17
     jmp @strlen_done10
 @strlen_slow9
-    %t25 =l call $nox_str_char_count(l %t15)
+    %t25 =l call $nox_str_len_rt(l %rt, l %t15)
     storel %t25, %t17
     jmp @strlen_done10
 @strlen_done10
@@ -4174,7 +4174,7 @@ export function l $nox_csv__quote_field(l %rt, l %p_field) {
     storel 0, %t28
     storel 0, %t29
     %t30 =l loadl %t0
-    %t31 =l call $nox_str_char_count(l %t30)
+    %t31 =l call $nox_str_len_rt(l %rt, l %t30)
     %t32 =l call $nox_str_is_ascii(l %t30)
     jmp @while_cond11
 @while_cond11
@@ -6778,7 +6778,7 @@ export function l $nox_strings_pad_left(l %rt, l %p_s, l %p_width, l %p_ch) {
     storel %t29, %t22
     jmp @strlen_done17
 @strlen_slow16
-    %t30 =l call $nox_str_char_count(l %t20)
+    %t30 =l call $nox_str_len_rt(l %rt, l %t20)
     storel %t30, %t22
     jmp @strlen_done17
 @strlen_done17
@@ -6928,7 +6928,7 @@ export function l $nox_strings_pad_right(l %rt, l %p_s, l %p_width, l %p_ch) {
     storel %t32, %t25
     jmp @strlen_done17
 @strlen_slow16
-    %t33 =l call $nox_str_char_count(l %t23)
+    %t33 =l call $nox_str_len_rt(l %rt, l %t23)
     storel %t33, %t25
     jmp @strlen_done17
 @strlen_done17
@@ -6987,6 +6987,81 @@ export function l $nox_strings_zfill(l %rt, l %p_s, l %p_width) {
     %t4 =l add $str18, 16
     %t5 =l call $nox_strings_pad_left(l %rt, l %t2, l %t3, l %t4)
     ret %t5
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_byte_slice(l %rt, l %p_s, l %p_start, l %p_end) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_start, %t1
+    storel %p_end, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_byte_slice_raw(l %rt, l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_index_of_byte(l %rt, l %p_s, l %p_b, l %p_start) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_b, %t1
+    storel %p_start, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_index_of_byte_raw(l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_strings_index_of_any_byte(l %rt, l %p_s, l %p_chars, l %p_start) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    storel %p_s, %t0
+    storel %p_chars, %t1
+    storel %p_start, %t2
+    %t3 =l loadl %t0
+    %t4 =l loadl %t1
+    %t5 =l loadl %t2
+    %t6 =l call $nox_strings_index_of_any_byte_raw(l %t3, l %t4, l %t5)
+    ret %t6
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_strings_has_ctl(l %rt, l %p_s) {
+@start
+    %t0 =l alloc8 8
+    storel %p_s, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_strings_has_ctl_raw(l %t1)
+    %t3 =w cnel %t2, 0
+    ret %t3
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_strings_is_ascii_token(l %rt, l %p_s) {
+@start
+    %t0 =l alloc8 8
+    storel %p_s, %t0
+    %t1 =l loadl %t0
+    %t2 =l call $nox_strings_is_ascii_token_raw(l %t1)
+    %t3 =w cnel %t2, 0
+    ret %t3
 @after_return0
 @fn_end1
     ret 0

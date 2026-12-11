@@ -1226,6 +1226,36 @@ pub export fn nox_str_char_count(s: ?[*:0]const u8) i64 {
     return @intCast(countCodepointsValid(bytes));
 }
 
+/// v2.9.4 (F1.1): derleyicinin `len(s)` yavaş yolu (başlık ascii değil/bilinmiyor). `nox_str_char_count`tan farkı `rt`:
+/// `STR_INDEX_MIN_BYTES` ve üstü geçerli UTF-8 dizede kod noktası sayısı `utf8Info` önbelleğinden gelir (ilk çağrı tek SIMD
+/// geçişi + indeks, sonrakiler O(1)); havuz kipinde dize `ASCII_FALSE_UTF8` işaretlenir (doğrulama bir kez, sayım SIMD).
+/// Önceden büyük bir Unicode dizede her `len` UTF-8 doğrulamasını yeniliyordu (40 KB: 16 µs/çağrı).
+pub export fn nox_str_len_rt(rt: ?*anyopaque, s: ?[*:0]const u8) i64 {
+    const p = s orelse return 0;
+    const bytes = nox_str_slice(p);
+    if (bytes.len < STR_INDEX_MIN_BYTES) return nox_str_char_count(p);
+    if (ensureAsciiResolved(p)) return @intCast(bytes.len);
+    const info = utf8Info(rt, p);
+    return @intCast(info.count);
+}
+
+test "nox_str_len_rt: büyük/küçük, ascii/UTF-8/geçersiz dizelerde nox_str_char_count ile aynı; önbellekten tekrar" {
+    const asap = @import("alloc/asap.zig");
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const cases = [_][]const u8{ "", "abc", "çağrı", "\xff\xfe", "é" ** 600, "a" ** 700, "é" ** 300 ++ "\xff", "🚀x" ** 200 };
+    for (cases) |c| {
+        const s = allocStr(rt, c, ASCII_UNKNOWN) orelse return error.AllocFailed;
+        defer nox_str_release(rt, s);
+        const want = blk: {
+            break :blk if (std.unicode.utf8ValidateSlice(c)) std.unicode.utf8CountCodepoints(c) catch unreachable else c.len;
+        };
+        try std.testing.expectEqual(@as(i64, @intCast(want)), nox_str_len_rt(rt, s));
+        try std.testing.expectEqual(@as(i64, @intCast(want)), nox_str_len_rt(rt, s));
+        try std.testing.expectEqual(@as(i64, @intCast(want)), nox_str_char_count(s));
+    }
+}
+
 /// `compiler/codegen_qbe/optimizations.zig`nin `enterStrLenCacheScope`si
 /// BU fonksiyonu döngüye girmeden HEMEN ÖNCE BİR KEZ çağırıp sonucu
 /// önbelleğe alır — artık `ensureAsciiResolved` ÜZERİNDEN O(1) (İLK

@@ -1,0 +1,28 @@
+import nox.strings
+
+# v2.9.4 (F1.6): bayt tarama yardımcıları — HTTP istek satırını tek geçişte ayrıştırma.
+def parse_line(line: str) -> list[str]:
+    out: list[str] = []
+    sp: int = nox.strings.index_of_byte(line, 32, 0)
+    if sp < 0:
+        return out
+    out.append(nox.strings.byte_slice(line, 0, sp))
+    sp2: int = nox.strings.index_of_byte(line, 32, sp + 1)
+    target: str = nox.strings.byte_slice(line, sp + 1, sp2)
+    q: int = nox.strings.index_of_any_byte(target, "?#", 0)
+    if q >= 0:
+        out.append(nox.strings.byte_slice(target, 0, q))
+        out.append(nox.strings.byte_slice(target, q + 1, nox.strings.byte_len(target)))
+    else:
+        out.append(target)
+    return out
+
+print(parse_line("GET /a/b?x=1&y=2 HTTP/1.1"))
+print(parse_line("POST /submit HTTP/1.1"))
+print(parse_line("bozuk"))
+s: str = "héllo wörld"
+print(nox.strings.byte_slice(s, 0, 3), nox.strings.byte_slice(s, -4, 1), "[" + nox.strings.byte_slice(s, 9, 3) + "]", nox.strings.byte_slice(s, 7, 999))
+print(nox.strings.index_of_byte(s, 111, 0), nox.strings.index_of_byte(s, 111, 6), nox.strings.index_of_byte(s, 999, 0), nox.strings.index_of_byte(s, 104, 50))
+print(nox.strings.index_of_any_byte(s, "wl", 0), nox.strings.index_of_any_byte(s, "wd", 4), nox.strings.index_of_any_byte(s, "", 0), nox.strings.index_of_any_byte(s, "z", 0))
+print(nox.strings.has_ctl("ok text"), nox.strings.has_ctl("bad\r\n"), nox.strings.has_ctl("tab\there"), nox.strings.has_ctl("x" * 40 + "\x7f"))
+print(nox.strings.is_ascii_token("Content-Type"), nox.strings.is_ascii_token("X_Custom.1~"), nox.strings.is_ascii_token("has space"), nox.strings.is_ascii_token(""), nox.strings.is_ascii_token("çay"))
