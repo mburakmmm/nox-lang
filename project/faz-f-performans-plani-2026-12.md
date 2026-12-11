@@ -7,7 +7,9 @@ Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süi
 Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
 QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
 
-Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Parti akışı (kullanıcı, 2026-12-11): sürüm gönderildikten sonra CI BEKLENMEZ. Sonraki partide test-fast'ten ÖNCE bir önceki sürümün CI/Release
+sonucu kontrol edilir; kırmızı varsa önce o düzeltilir, sonra test-fast → precheck → sürüm.
 Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
 
 ## Taban çizgisi (v2.9.0, 2026-12-11, Apple M4, 5 tekrar medyan; `nox-perf-suite/results/raw_results_2.9.0.json`)
@@ -74,16 +76,20 @@ Yöntem: 2.2.204 yayın arşivi (sha256 doğrulandı) ile güncel derleyici ayn�
 - [x] F0.6 `benchmarks/faz_f/compare.py` (iki noxc + C eşi, iç içe koşu, medyan, checksum denetimi) + problar.
 - [x] Ek: `scripts/patch_qbe.py` Windows (cp1252) konsolunda Türkçe iletiyle çöküyordu → v2.9.1 CI/Release Windows QBE adımı düştü.
 
-## F1 — dizeler (2.9.3)
+## F1 — dizeler (2.9.3: birinci kısım ✅; devamı sonraki patch)
 
 Vakalar: `str_iter_utf8_500k` 5.06, `str_iter_ascii_2m` 4.33, `str_index_ascii_2m` 3.65, `str_concat_plus_1m` 5.14, `str_small_arc_pass_5m` 1.57, `str_ops_large_text` 1.74, `bytes_buffer_ops_2m` 4.03; `macro_log_aggregator` 4.77 ve `macro_inverted_index` 5.48'in dize payı.
+Problar: `benchmarks/faz_f/strings/` (C/Go/Rust eşleri). 2.9.3 sonrası Nox / en iyi: iter_ascii 1.26, iter_utf8 0.50, index_ascii 1.30 (Go'ya; C sabit bölen 2.48),
+concat_plus 1.84, ops_large_text 1.00, small_arc_pass 1.50, bytes_buffer 3.00.
 
-- [ ] F1.1 `len(s)` O(1): dize başlığında karakter sayısı önbelleği (ASCII durumu yanında; çok baytlı dizede ilk `len`de doldurulur). Kullanıcı kararı: başlık alanı, SSO yok.
-- [ ] F1.2 Alan üzerinde ekleme: `self.f = self.f + x` yerel ekleme gibi yerinde/amortize (tek sahiplik denetimiyle).
-- [ ] F1.3 Dize yineleme ve indeksleme: `for ch in s` ve `s[i]` ASCII'de baytı doğrudan; UTF-8'de ileri imleç (her adımda baştan yürüme yok); döngüde sınır denetimi elenir.
-- [ ] F1.4 `a + b + c + ...` zinciri tek tahsisli `concat_n`.
-- [ ] F1.5 Kısa dize geçişinde ARC trafiği (`str_small_arc_pass`): ödünç parametre.
-- [ ] F1.6 `nox.strings.byte_slice`, tek geçişli tarama yardımcıları (`index_of_byte`, `index_of_any_byte`, `is_ascii_token`/`has_ctl`), `memchr`/SIMD.
+- [ ] F1.1 `len(s)` O(1): dize başlığında karakter sayısı önbelleği (ASCII durumu yanında; çok baytlı dizede ilk `len`de doldurulur). Kullanıcı kararı: başlık alanı, SSO yok. → F1 devamı.
+- [x] F1.2 Alan üzerinde ekleme: `o.f = o.f + ...` alanın referansı `nox_str_append`e devredilir (200k ekleme 1645 → 2 ms).
+- [x] F1.3 `for ch in s`: ASCII bayt yolu + UTF-8 ileri imleç, `ch == "x"` tamsayı karşılaştırması, `ch` ölü ise karakter listesi yok. `s[i]`: negatif olmama kanıtıyla normalleştirme elenir.
+- [x] F1.4 `s = s + "lit"` döngüde başlık/kapasite gölgesi (0.55 ms; kalan fark: her eklemede kapasite denetimi + NUL yazımı). `a + b + c` zinciri zaten `concat_n` (literal içeren).
+- [ ] F1.5 Kısa dize ARC trafiği (`str_small_arc_pass`): değişmeze bağlı, yeniden atanmayan yerel sabitlenmiş sayılmalı (rc yüklemesi döngüde kalıyor). → F1 devamı.
+  Yapılan: `raise Yerleşik("sabit")` soğuk yardımcıya + C8b satır içi açmada kabul (`Span.get` açılıyor; 3.5 → 3.0 ms). Kalan: iç içe açma (`Span.get` → `Buffer.get`), `buf.len()` bölen kanıtı.
+- [ ] F1.6 `nox.strings.byte_slice`, tek geçişli tarama yardımcıları (`index_of_byte`, `index_of_any_byte`, `is_ascii_token`/`has_ctl`), `memchr`/SIMD. → F1 devamı.
+  Yapılan: `fastIndexOf` ilk+son bayt SIMD süzgeci (`replace` 5 → 0.9 ms), `upper`/`lower` ASCII işareti.
 
 ## F2 — koleksiyonlar (2.9.4)
 

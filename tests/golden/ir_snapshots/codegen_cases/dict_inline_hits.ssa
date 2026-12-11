@@ -3375,7 +3375,6 @@ export function l $ord(l %rt, l %p_s) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
-    %t8 =l alloc8 8
     storel %p_s, %t0
     %t2 =l loadl %t0
     %t3 =l call $nox_ord_raw(l %t2)
@@ -3384,97 +3383,30 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str4, 16
-    %t9 =l sub %rt, 24
-    %t10 =l loadl %t9
-    %t11 =w ceql %t10, 0
-    jnz %t11, @calloc_slow2, @calloc_chk3
-@calloc_chk3
-    %t12 =l sub %rt, 32
-    %t13 =l loadl %t12
-    %t14 =l add %t13, 16
-    %t15 =l loadl %t14
-    %t16 =w cnel %t15, 0
-    jnz %t16, @calloc_pop4, @calloc_slow2
-@calloc_pop4
-    %t17 =l loadl %t15
-    storel %t17, %t14
-    storel 1, %t15
-    %t18 =l add %t15, 8
-    storel %t18, %t8
-    jmp @calloc_done5
-@calloc_slow2
-    %t19 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t19, %t8
-    jmp @calloc_done5
-@calloc_done5
-    %t20 =l loadl %t8
-    storel 11, %t20
-    %t21 =l add %t20, 8
-    storel $ValueError_vtable, %t21
-    %t22 =l add %t20, 16
-    storel 0, %t22
-    %t23 =l add %t20, 24
-    storel 0, %t23
-    %t24 =l add %t20, 32
-    storel 0, %t24
-    call $Exception___init__(l %rt, l %t20, l %t6)
-    %t25 =w call $nox_exception_pending(l %rt)
-    jnz %t25, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t26 =w ceql %t20, 0
-    jnz %t26, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t20)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t27 =l sub %rt, 48
-    %t28 =w loadub %t27
-    %t29 =l sub %rt, 64
-    %t30 =l loadl %t29
-    jnz %t28, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t31 =w cnel %t30, 0
-    jmp @exc_done13
-@exc_slow11
-    %t32 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t33 =w phi @exc_fast12 %t31, @exc_slow11 %t32
-    jnz %t33, @exc_propagate14, @exc_continue15
-@exc_propagate14
+    call $__nox_braise_0(l %rt, l 497)
+    %t6 =l sub %rt, 48
+    %t7 =w loadub %t6
+    %t8 =l sub %rt, 64
+    %t9 =l loadl %t8
+    jnz %t7, @exc_slow2, @exc_fast3
+@exc_fast3
+    %t10 =w cnel %t9, 0
+    jmp @exc_done4
+@exc_slow2
+    %t11 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done4
+@exc_done4
+    %t12 =w phi @exc_fast3 %t10, @exc_slow2 %t11
+    jnz %t12, @exc_propagate5, @exc_continue6
+@exc_propagate5
     ret 0
-@exc_continue15
-    %t34 =l add %t20, 24
-    storel 497, %t34
-    call $nox_raise(l %rt, l %t20, l 497)
-    %t35 =l sub %rt, 48
-    %t36 =w loadub %t35
-    %t37 =l sub %rt, 64
-    %t38 =l loadl %t37
-    jnz %t36, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t39 =w cnel %t38, 0
-    jmp @exc_done18
-@exc_slow16
-    %t40 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t41 =w phi @exc_fast17 %t39, @exc_slow16 %t40
-    jnz %t41, @exc_propagate19, @exc_continue20
-@exc_propagate19
-    ret 0
-@exc_continue20
+@exc_continue6
     jmp @if_end0
 @if_end0
-    %t42 =l loadl %t1
-    ret %t42
-@after_return21
-@fn_end22
+    %t13 =l loadl %t1
+    ret %t13
+@after_return7
+@fn_end8
     ret 0
 }
 export function w $any(l %rt, l %p_xs) {
@@ -3889,7 +3821,7 @@ export function l $run_int(l %rt) {
     %t84 =w phi @dict_hit27 1, @dixc_join42 %t144
     jnz %t84, @dict_get_ok46, @dict_get_err45
 @dict_get_err45
-    call $__nox_braise_0(l %rt, l 9)
+    call $__nox_braise_1(l %rt, l 9)
     %t145 =l loadl %t0
     %t146 =w ceql %t145, 0
     jnz %t146, @release_skip48, @release47
@@ -4158,7 +4090,7 @@ export function l $run_int(l %rt) {
     %t224 =w phi @dict_hit81 1, @dixc_join96 %t284
     jnz %t224, @dict_get_ok100, @dict_get_err99
 @dict_get_err99
-    call $__nox_braise_0(l %rt, l 14)
+    call $__nox_braise_1(l %rt, l 14)
     %t285 =l loadl %t0
     %t286 =w ceql %t285, 0
     jnz %t286, @release_skip102, @release101
@@ -4331,7 +4263,7 @@ export function l $run_int(l %rt) {
     %t315 =w phi @dict_hit115 1, @dixc_join130 %t375
     jnz %t315, @dict_found133, @dict_pop_err136
 @dict_pop_err136
-    call $__nox_braise_0(l %rt, l 15)
+    call $__nox_braise_1(l %rt, l 15)
     %t376 =l loadl %t0
     %t377 =w ceql %t376, 0
     jnz %t377, @release_skip138, @release137
@@ -4817,7 +4749,7 @@ export function l $run_int(l %rt) {
     %t589 =w phi @dict_hit211 1, @dixc_join226 %t649
     jnz %t589, @dict_get_ok230, @dict_get_err229
 @dict_get_err229
-    call $__nox_braise_0(l %rt, l 18)
+    call $__nox_braise_1(l %rt, l 18)
     %t650 =l loadl %t0
     %t651 =w ceql %t650, 0
     jnz %t651, @release_skip232, @release231
@@ -5425,7 +5357,7 @@ export function $run_float_bool(l %rt) {
     %t138 =w phi @dict_hit45 1, @dixc_join60 %t198
     jnz %t138, @dict_get_ok64, @dict_get_err63
 @dict_get_err63
-    call $__nox_braise_0(l %rt, l 31)
+    call $__nox_braise_1(l %rt, l 31)
     %t199 =l loadl %t0
     %t200 =w ceql %t199, 0
     jnz %t200, @release_skip66, @release65
@@ -5577,7 +5509,7 @@ export function $run_float_bool(l %rt) {
     %t221 =w phi @dict_hit76 1, @dixc_join91 %t281
     jnz %t221, @dict_get_ok95, @dict_get_err94
 @dict_get_err94
-    call $__nox_braise_0(l %rt, l 31)
+    call $__nox_braise_1(l %rt, l 31)
     %t282 =l loadl %t0
     %t283 =w ceql %t282, 0
     jnz %t283, @release_skip97, @release96
@@ -5741,7 +5673,7 @@ export function $run_float_bool(l %rt) {
     %t308 =w phi @dict_hit107 1, @dixc_join122 %t368
     jnz %t308, @dict_get_ok126, @dict_get_err125
 @dict_get_err125
-    call $__nox_braise_0(l %rt, l 32)
+    call $__nox_braise_1(l %rt, l 32)
     %t369 =l loadl %t0
     %t370 =w ceql %t369, 0
     jnz %t370, @release_skip128, @release127
@@ -5893,7 +5825,7 @@ export function $run_float_bool(l %rt) {
     %t391 =w phi @dict_hit138 1, @dixc_join153 %t451
     jnz %t391, @dict_get_ok157, @dict_get_err156
 @dict_get_err156
-    call $__nox_braise_0(l %rt, l 32)
+    call $__nox_braise_1(l %rt, l 32)
     %t452 =l loadl %t0
     %t453 =w ceql %t452, 0
     jnz %t453, @release_skip159, @release158
@@ -6045,7 +5977,7 @@ export function $run_float_bool(l %rt) {
     %t474 =w phi @dict_hit169 1, @dixc_join184 %t534
     jnz %t474, @dict_get_ok188, @dict_get_err187
 @dict_get_err187
-    call $__nox_braise_0(l %rt, l 32)
+    call $__nox_braise_1(l %rt, l 32)
     %t535 =l loadl %t0
     %t536 =w ceql %t535, 0
     jnz %t536, @release_skip190, @release189
@@ -6171,12 +6103,12 @@ export function $run_str_keys(l %rt) {
 @release_done2
     storel 0, %t0
     storel %t5, %t0
-    %t8 =l add $str5, 16
-    %t9 =l add $str6, 16
-    %t10 =l add $str7, 16
-    %t11 =l add $str8, 16
-    %t12 =l add $str9, 16
-    %t13 =l add $str10, 16
+    %t8 =l add $str4, 16
+    %t9 =l add $str5, 16
+    %t10 =l add $str6, 16
+    %t11 =l add $str7, 16
+    %t12 =l add $str8, 16
+    %t13 =l add $str9, 16
     %t14 =l call $nox_rc_alloc(l %rt, l 72)
     storel 6, %t14
     %t15 =l add %t14, 8
@@ -6279,7 +6211,7 @@ export function $run_str_keys(l %rt) {
     %t54 =w phi @dict_hit18 1, @dict_slow19 %t67
     jnz %t54, @dict_get_ok24, @dict_get_err23
 @dict_get_err23
-    call $__nox_braise_0(l %rt, l 39)
+    call $__nox_braise_1(l %rt, l 39)
     %t68 =l loadl %t0
     %t69 =w ceql %t68, 0
     jnz %t69, @release_skip26, @release25
@@ -6386,7 +6318,7 @@ export function $run_str_keys(l %rt) {
     jmp @forlist_cond6
 @forlist_end8
     %t108 =l loadl %t0
-    %t109 =l add $str11, 16
+    %t109 =l add $str10, 16
     %t111 =l add %t108, 106
     %t112 =w loadub %t111
     jnz %t112, @dict_slow48, @dict_chk49
@@ -6413,7 +6345,7 @@ export function $run_str_keys(l %rt) {
     %t110 =w phi @dict_hit47 1, @dict_slow48 %t123
     jnz %t110, @dict_get_ok53, @dict_get_err52
 @dict_get_err52
-    call $__nox_braise_0(l %rt, l 42)
+    call $__nox_braise_1(l %rt, l 42)
     %t124 =l loadl %t0
     %t125 =w ceql %t124, 0
     jnz %t125, @release_skip55, @release54
@@ -6473,7 +6405,7 @@ export function $run_str_keys(l %rt) {
 @dict_done67
     %t130 =l phi @dict_hit63 %t144, @dict_slow64 %t145
     %t146 =l loadl %t0
-    %t147 =l add $str12, 16
+    %t147 =l add $str11, 16
     %t149 =l add %t146, 106
     %t150 =w loadub %t149
     jnz %t150, @dict_slow69, @dict_chk70
@@ -6500,7 +6432,7 @@ export function $run_str_keys(l %rt) {
     %t148 =w phi @dict_hit68 1, @dict_slow69 %t161
     jnz %t148, @dict_get_ok74, @dict_get_err73
 @dict_get_err73
-    call $__nox_braise_0(l %rt, l 42)
+    call $__nox_braise_1(l %rt, l 42)
     %t162 =l loadl %t0
     %t163 =w ceql %t162, 0
     jnz %t163, @release_skip76, @release75
@@ -6560,7 +6492,7 @@ export function $run_str_keys(l %rt) {
 @dict_done88
     %t168 =l phi @dict_hit84 %t182, @dict_slow85 %t183
     %t184 =l loadl %t0
-    %t185 =l add $str13, 16
+    %t185 =l add $str12, 16
     %t187 =l add %t184, 106
     %t188 =w loadub %t187
     jnz %t188, @dict_slow90, @dict_chk91
@@ -6587,7 +6519,7 @@ export function $run_str_keys(l %rt) {
     %t186 =w phi @dict_hit89 1, @dict_slow90 %t199
     jnz %t186, @dict_get_ok95, @dict_get_err94
 @dict_get_err94
-    call $__nox_braise_0(l %rt, l 42)
+    call $__nox_braise_1(l %rt, l 42)
     %t200 =l loadl %t0
     %t201 =w ceql %t200, 0
     jnz %t201, @release_skip97, @release96
@@ -6656,8 +6588,8 @@ export function $run_str_keys(l %rt) {
     call $printf(l $fmt_lit10)
     call $printf(l $fmt_int_frag, ..., l %t223)
     call $printf(l $fmt_lit11)
-    %t224 =l add $str14, 16
-    %t225 =l add $str15, 16
+    %t224 =l add $str13, 16
+    %t225 =l add $str14, 16
     %t226 =l call $nox_dict_new(l %rt, w 1)
     call $nox_dict_set(l %rt, l %t226, w 1, w 1, w 0, l %t224, l %t225)
     %t227 =l loadl %t4
@@ -6672,11 +6604,11 @@ export function $run_str_keys(l %rt) {
     storel 0, %t4
     storel %t226, %t4
     %t229 =l loadl %t4
-    %t230 =l add $str16, 16
-    %t231 =l add $str17, 16
+    %t230 =l add $str15, 16
+    %t231 =l add $str16, 16
     call $nox_dict_set(l %rt, l %t229, w 1, w 1, w 0, l %t231, l %t230)
     %t232 =l loadl %t4
-    %t233 =l add $str18, 16
+    %t233 =l add $str17, 16
     %t235 =l add %t232, 106
     %t236 =w loadub %t235
     jnz %t236, @dict_slow114, @dict_chk115
@@ -6703,7 +6635,7 @@ export function $run_str_keys(l %rt) {
     %t234 =w phi @dict_hit113 1, @dict_slow114 %t247
     jnz %t234, @dict_get_ok119, @dict_get_err118
 @dict_get_err118
-    call $__nox_braise_0(l %rt, l 45)
+    call $__nox_braise_1(l %rt, l 45)
     %t248 =l loadl %t0
     %t249 =w ceql %t248, 0
     jnz %t249, @release_skip121, @release120
@@ -6763,7 +6695,7 @@ export function $run_str_keys(l %rt) {
 @dict_done133
     %t254 =l phi @dict_hit129 %t268, @dict_slow130 %t269
     %t270 =l loadl %t4
-    %t271 =l add $str19, 16
+    %t271 =l add $str18, 16
     %t273 =l add %t270, 106
     %t274 =w loadub %t273
     jnz %t274, @dict_slow135, @dict_chk136
@@ -6789,7 +6721,7 @@ export function $run_str_keys(l %rt) {
 @dict_done138
     %t272 =w phi @dict_hit134 1, @dict_slow135 %t285
     %t286 =l loadl %t4
-    %t287 =l add $str20, 16
+    %t287 =l add $str19, 16
     %t289 =l add %t286, 106
     %t290 =w loadub %t289
     jnz %t290, @dict_slow140, @dict_chk141
@@ -6990,7 +6922,7 @@ export function $run_negative_and_missing(l %rt) {
     %t7 =w phi @dict_hit3 1, @dixc_join18 %t67
     jnz %t7, @dict_get_ok22, @dict_get_err21
 @dict_get_err21
-    call $__nox_braise_0(l %rt, l 49)
+    call $__nox_braise_1(l %rt, l 49)
     %t68 =l loadl %t0
     %t69 =w ceql %t68, 0
     jnz %t69, @release_skip24, @release23
@@ -7131,7 +7063,7 @@ export function $run_negative_and_missing(l %rt) {
     %t87 =w phi @dict_hit31 1, @dixc_join46 %t147
     jnz %t87, @dict_get_ok50, @dict_get_err49
 @dict_get_err49
-    call $__nox_braise_0(l %rt, l 49)
+    call $__nox_braise_1(l %rt, l 49)
     %t148 =l loadl %t0
     %t149 =w ceql %t148, 0
     jnz %t149, @release_skip52, @release51
@@ -7272,7 +7204,7 @@ export function $run_negative_and_missing(l %rt) {
     %t167 =w phi @dict_hit59 1, @dixc_join74 %t227
     jnz %t167, @dict_get_ok78, @dict_get_err77
 @dict_get_err77
-    call $__nox_braise_0(l %rt, l 49)
+    call $__nox_braise_1(l %rt, l 49)
     %t228 =l loadl %t0
     %t229 =w ceql %t228, 0
     jnz %t229, @release_skip80, @release79
@@ -7421,7 +7353,7 @@ export function $run_negative_and_missing(l %rt) {
     %t249 =w phi @dict_hit87 1, @dixc_join102 %t309
     jnz %t249, @dict_get_ok106, @dict_get_err105
 @dict_get_err105
-    call $__nox_braise_0(l %rt, l 50)
+    call $__nox_braise_1(l %rt, l 50)
     %t310 =l loadl %t0
     %t311 =w ceql %t310, 0
     jnz %t311, @release_skip108, @release107
@@ -7562,7 +7494,7 @@ export function $run_negative_and_missing(l %rt) {
     %t329 =w phi @dict_hit115 1, @dixc_join130 %t389
     jnz %t329, @dict_get_ok134, @dict_get_err133
 @dict_get_err133
-    call $__nox_braise_0(l %rt, l 50)
+    call $__nox_braise_1(l %rt, l 50)
     %t390 =l loadl %t0
     %t391 =w ceql %t390, 0
     jnz %t391, @release_skip136, @release135
@@ -7731,7 +7663,7 @@ export function $run_negative_and_missing(l %rt) {
     %t425 =w phi @dict_hit148 1, @dixc_join163 %t485
     jnz %t425, @dict_get_ok167, @dict_get_err166
 @dict_get_err166
-    call $__nox_braise_0(l %rt, l 51)
+    call $__nox_braise_1(l %rt, l 51)
     %t486 =l loadl %t0
     %t487 =w ceql %t486, 0
     jnz %t487, @release_skip169, @release168
@@ -7984,7 +7916,7 @@ export function $run_negative_and_missing(l %rt) {
     %t568 =w phi @dict_hit200 1, @dixc_join215 %t628
     jnz %t568, @dict_get_ok219, @dict_get_err218
 @dict_get_err218
-    call $__nox_braise_0(l %rt, l 53)
+    call $__nox_braise_1(l %rt, l 53)
     jmp @try_dispatch197
 @dict_get_ok219
     %t630 =l add %t567, 106
@@ -8024,7 +7956,7 @@ export function $run_negative_and_missing(l %rt) {
     jnz %t647, @except_body226, @except_reraise227
 @except_body226
     call $nox_rc_release_enqueue_dynamic(l %rt, l %t645)
-    %t648 =l add $str21, 16
+    %t648 =l add $str20, 16
     %t649 =w ceql %t648, 0
     jnz %t649, @print_none228, @print_some229
 @print_none228
@@ -8370,7 +8302,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str22, 16
+    %t17 =l add $str21, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -8446,7 +8378,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str23, 16
+    %t9 =l add $str22, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -8561,7 +8493,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str24, 16
+    %t9 =l add $str23, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -8576,7 +8508,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str25, 16
+    %t20 =l add $str24, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -8600,6 +8532,79 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
     ret 0
 }
 function $__nox_braise_0(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str25, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 11, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_1(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
     %t0 =l add $str26, 16
@@ -8676,28 +8681,28 @@ data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str3 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str4 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str5 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
-data $str6 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
-data $str7 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
-data $str8 = { l 1073741824, l 2305843009213693955, b "ccc", b 0 }
-data $str9 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
+data $str4 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
+data $str5 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
+data $str6 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
+data $str7 = { l 1073741824, l 2305843009213693955, b "ccc", b 0 }
+data $str8 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
+data $str9 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
-data $str11 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
-data $str12 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
-data $str13 = { l 1073741824, l 2305843009213693955, b "ccc", b 0 }
-data $str14 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
-data $str15 = { l 1073741824, l 2305843009213693953, b "1", b 0 }
-data $str16 = { l 1073741824, l 2305843009213693953, b "2", b 0 }
+data $str11 = { l 1073741824, l 2305843009213693954, b "bb", b 0 }
+data $str12 = { l 1073741824, l 2305843009213693955, b "ccc", b 0 }
+data $str13 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
+data $str14 = { l 1073741824, l 2305843009213693953, b "1", b 0 }
+data $str15 = { l 1073741824, l 2305843009213693953, b "2", b 0 }
+data $str16 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
 data $str17 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
 data $str18 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
-data $str19 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
-data $str20 = { l 1073741824, l 2305843009213693953, b "y", b 0 }
-data $str21 = { l 1073741824, l 2305843009213693959, b "missing", b 0 }
+data $str19 = { l 1073741824, l 2305843009213693953, b "y", b 0 }
+data $str20 = { l 1073741824, l 2305843009213693959, b "missing", b 0 }
+data $str21 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str22 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str23 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str24 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str25 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str25 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
 data $str26 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
 data $fmt_lit0 = { b " ", b 0 }
 data $fmt_lit1 = { b "\n", b 0 }

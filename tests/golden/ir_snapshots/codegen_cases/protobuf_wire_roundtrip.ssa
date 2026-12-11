@@ -2652,7 +2652,6 @@ export function $nox_buffer_Span___init__(l %rt, l %p_self, l %p_buf, l %p_start
     %t3 =l alloc8 8
     %t4 =l alloc8 8
     %t5 =l alloc8 8
-    %t23 =l alloc8 8
     storel %p_self, %t0
     storel %p_buf, %t1
     storel %p_start, %t2
@@ -2692,128 +2691,61 @@ export function $nox_buffer_Span___init__(l %rt, l %p_self, l %p_buf, l %p_start
     %t20 =w phi @logic_short5 1, @inline_done7 %t19
     jnz %t20, @if_then9, @if_end0
 @if_then9
-    %t21 =l add $str1, 16
-    %t24 =l sub %rt, 24
-    %t25 =l loadl %t24
-    %t26 =w ceql %t25, 0
-    jnz %t26, @calloc_slow10, @calloc_chk11
-@calloc_chk11
-    %t27 =l sub %rt, 32
-    %t28 =l loadl %t27
-    %t29 =l add %t28, 16
-    %t30 =l loadl %t29
-    %t31 =w cnel %t30, 0
-    jnz %t31, @calloc_pop12, @calloc_slow10
-@calloc_pop12
-    %t32 =l loadl %t30
-    storel %t32, %t29
-    storel 1, %t30
-    %t33 =l add %t30, 8
-    storel %t33, %t23
-    jmp @calloc_done13
-@calloc_slow10
-    %t34 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t34, %t23
-    jmp @calloc_done13
-@calloc_done13
-    %t35 =l loadl %t23
-    storel 16, %t35
-    %t36 =l add %t35, 8
-    storel $IndexError_vtable, %t36
-    %t37 =l add %t35, 16
-    storel 0, %t37
-    %t38 =l add %t35, 24
-    storel 0, %t38
-    %t39 =l add %t35, 32
-    storel 0, %t39
-    call $Exception___init__(l %rt, l %t35, l %t21)
-    %t40 =w call $nox_exception_pending(l %rt)
-    jnz %t40, @ctor_init_failed14, @ctor_init_cont15
-@ctor_init_failed14
-    %t41 =w ceql %t35, 0
-    jnz %t41, @release_skip17, @release16
-@release16
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t35)
-    jmp @release_done18
-@release_skip17
-    jmp @release_done18
-@release_done18
-    jmp @ctor_init_cont15
-@ctor_init_cont15
-    %t42 =l sub %rt, 48
-    %t43 =w loadub %t42
-    %t44 =l sub %rt, 64
-    %t45 =l loadl %t44
-    jnz %t43, @exc_slow19, @exc_fast20
-@exc_fast20
-    %t46 =w cnel %t45, 0
-    jmp @exc_done21
-@exc_slow19
-    %t47 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done21
-@exc_done21
-    %t48 =w phi @exc_fast20 %t46, @exc_slow19 %t47
-    jnz %t48, @exc_propagate22, @exc_continue23
-@exc_propagate22
+    call $__nox_braise_0(l %rt, l 59)
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow10, @exc_fast11
+@exc_fast11
+    %t25 =w cnel %t24, 0
+    jmp @exc_done12
+@exc_slow10
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done12
+@exc_done12
+    %t27 =w phi @exc_fast11 %t25, @exc_slow10 %t26
+    jnz %t27, @exc_propagate13, @exc_continue14
+@exc_propagate13
     ret
-@exc_continue23
-    %t49 =l add %t35, 24
-    storel 59, %t49
-    call $nox_raise(l %rt, l %t35, l 59)
-    %t50 =l sub %rt, 48
-    %t51 =w loadub %t50
-    %t52 =l sub %rt, 64
-    %t53 =l loadl %t52
-    jnz %t51, @exc_slow24, @exc_fast25
-@exc_fast25
-    %t54 =w cnel %t53, 0
-    jmp @exc_done26
-@exc_slow24
-    %t55 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done26
-@exc_done26
-    %t56 =w phi @exc_fast25 %t54, @exc_slow24 %t55
-    jnz %t56, @exc_propagate27, @exc_continue28
-@exc_propagate27
-    ret
-@exc_continue28
+@exc_continue14
     jmp @if_end0
 @if_end0
-    %t57 =l loadl %t0
-    %t58 =l loadl %t1
-    %t59 =w ceql %t58, 0
-    jnz %t59, @retain_skip30, @retain29
-@retain29
-    %t60 =l sub %t58, 8
-    %t61 =l loadl %t60
-    %t62 =l add %t61, 1
-    storel %t62, %t60
-    jmp @retain_done31
-@retain_skip30
-    jmp @retain_done31
-@retain_done31
-    %t63 =l add %t57, 8
-    %t64 =l loadl %t63
-    storel %t58, %t63
-    %t65 =w ceql %t64, 0
-    jnz %t65, @release_skip33, @release32
-@release32
-    call $nox_buffer_Buffer_release(l %rt, l %t64)
-    jmp @release_done34
-@release_skip33
-    jmp @release_done34
-@release_done34
-    %t66 =l loadl %t0
-    %t67 =l loadl %t2
-    %t68 =l add %t66, 16
-    storel %t67, %t68
-    %t69 =l loadl %t0
-    %t70 =l loadl %t3
-    %t71 =l loadl %t2
-    %t72 =l sub %t70, %t71
-    %t73 =l add %t69, 24
-    storel %t72, %t73
-@fn_end35
+    %t28 =l loadl %t0
+    %t29 =l loadl %t1
+    %t30 =w ceql %t29, 0
+    jnz %t30, @retain_skip16, @retain15
+@retain15
+    %t31 =l sub %t29, 8
+    %t32 =l loadl %t31
+    %t33 =l add %t32, 1
+    storel %t33, %t31
+    jmp @retain_done17
+@retain_skip16
+    jmp @retain_done17
+@retain_done17
+    %t34 =l add %t28, 8
+    %t35 =l loadl %t34
+    storel %t29, %t34
+    %t36 =w ceql %t35, 0
+    jnz %t36, @release_skip19, @release18
+@release18
+    call $nox_buffer_Buffer_release(l %rt, l %t35)
+    jmp @release_done20
+@release_skip19
+    jmp @release_done20
+@release_done20
+    %t37 =l loadl %t0
+    %t38 =l loadl %t2
+    %t39 =l add %t37, 16
+    storel %t38, %t39
+    %t40 =l loadl %t0
+    %t41 =l loadl %t3
+    %t42 =l loadl %t2
+    %t43 =l sub %t41, %t42
+    %t44 =l add %t40, 24
+    storel %t43, %t44
+@fn_end21
     ret
 }
 export function l $nox_buffer_Span_len(l %rt, l %p_self) {
@@ -2832,7 +2764,6 @@ export function w $nox_buffer_Span_get(l %rt, l %p_self, l %p_i) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
-    %t12 =l alloc8 8
     storel %p_self, %t0
     storel %p_i, %t1
     %t2 =l loadl %t1
@@ -2851,122 +2782,55 @@ export function w $nox_buffer_Span_get(l %rt, l %p_self, l %p_i) {
     %t9 =w phi @logic_short2 1, @logic_rhs1 %t8
     jnz %t9, @if_then4, @if_end0
 @if_then4
-    %t10 =l add $str2, 16
-    %t13 =l sub %rt, 24
-    %t14 =l loadl %t13
-    %t15 =w ceql %t14, 0
-    jnz %t15, @calloc_slow5, @calloc_chk6
-@calloc_chk6
-    %t16 =l sub %rt, 32
-    %t17 =l loadl %t16
-    %t18 =l add %t17, 16
-    %t19 =l loadl %t18
-    %t20 =w cnel %t19, 0
-    jnz %t20, @calloc_pop7, @calloc_slow5
-@calloc_pop7
-    %t21 =l loadl %t19
-    storel %t21, %t18
-    storel 1, %t19
-    %t22 =l add %t19, 8
-    storel %t22, %t12
-    jmp @calloc_done8
-@calloc_slow5
-    %t23 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t23, %t12
-    jmp @calloc_done8
-@calloc_done8
-    %t24 =l loadl %t12
-    storel 16, %t24
-    %t25 =l add %t24, 8
-    storel $IndexError_vtable, %t25
-    %t26 =l add %t24, 16
-    storel 0, %t26
-    %t27 =l add %t24, 24
-    storel 0, %t27
-    %t28 =l add %t24, 32
-    storel 0, %t28
-    call $Exception___init__(l %rt, l %t24, l %t10)
-    %t29 =w call $nox_exception_pending(l %rt)
-    jnz %t29, @ctor_init_failed9, @ctor_init_cont10
-@ctor_init_failed9
-    %t30 =w ceql %t24, 0
-    jnz %t30, @release_skip12, @release11
-@release11
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t24)
-    jmp @release_done13
-@release_skip12
-    jmp @release_done13
-@release_done13
-    jmp @ctor_init_cont10
-@ctor_init_cont10
-    %t31 =l sub %rt, 48
-    %t32 =w loadub %t31
-    %t33 =l sub %rt, 64
-    %t34 =l loadl %t33
-    jnz %t32, @exc_slow14, @exc_fast15
-@exc_fast15
-    %t35 =w cnel %t34, 0
-    jmp @exc_done16
-@exc_slow14
-    %t36 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done16
-@exc_done16
-    %t37 =w phi @exc_fast15 %t35, @exc_slow14 %t36
-    jnz %t37, @exc_propagate17, @exc_continue18
-@exc_propagate17
+    call $__nox_braise_1(l %rt, l 69)
+    %t10 =l sub %rt, 48
+    %t11 =w loadub %t10
+    %t12 =l sub %rt, 64
+    %t13 =l loadl %t12
+    jnz %t11, @exc_slow5, @exc_fast6
+@exc_fast6
+    %t14 =w cnel %t13, 0
+    jmp @exc_done7
+@exc_slow5
+    %t15 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done7
+@exc_done7
+    %t16 =w phi @exc_fast6 %t14, @exc_slow5 %t15
+    jnz %t16, @exc_propagate8, @exc_continue9
+@exc_propagate8
     ret 0
-@exc_continue18
-    %t38 =l add %t24, 24
-    storel 69, %t38
-    call $nox_raise(l %rt, l %t24, l 69)
-    %t39 =l sub %rt, 48
-    %t40 =w loadub %t39
-    %t41 =l sub %rt, 64
-    %t42 =l loadl %t41
-    jnz %t40, @exc_slow19, @exc_fast20
-@exc_fast20
-    %t43 =w cnel %t42, 0
-    jmp @exc_done21
-@exc_slow19
-    %t44 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done21
-@exc_done21
-    %t45 =w phi @exc_fast20 %t43, @exc_slow19 %t44
-    jnz %t45, @exc_propagate22, @exc_continue23
-@exc_propagate22
-    ret 0
-@exc_continue23
+@exc_continue9
     jmp @if_end0
 @if_end0
-    %t46 =l loadl %t0
-    %t47 =l add %t46, 8
-    %t48 =l loadl %t47
-    %t49 =l loadl %t0
-    %t50 =l add %t49, 16
-    %t51 =l loadl %t50
-    %t52 =l loadl %t1
-    %t53 =l add %t51, %t52
-    %t54 =w call $nox_buffer_Buffer_get(l %rt, l %t48, l %t53)
-    %t55 =l sub %rt, 48
-    %t56 =w loadub %t55
-    %t57 =l sub %rt, 64
-    %t58 =l loadl %t57
-    jnz %t56, @exc_slow24, @exc_fast25
-@exc_fast25
-    %t59 =w cnel %t58, 0
-    jmp @exc_done26
-@exc_slow24
-    %t60 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done26
-@exc_done26
-    %t61 =w phi @exc_fast25 %t59, @exc_slow24 %t60
-    jnz %t61, @exc_propagate27, @exc_continue28
-@exc_propagate27
+    %t17 =l loadl %t0
+    %t18 =l add %t17, 8
+    %t19 =l loadl %t18
+    %t20 =l loadl %t0
+    %t21 =l add %t20, 16
+    %t22 =l loadl %t21
+    %t23 =l loadl %t1
+    %t24 =l add %t22, %t23
+    %t25 =w call $nox_buffer_Buffer_get(l %rt, l %t19, l %t24)
+    %t26 =l sub %rt, 48
+    %t27 =w loadub %t26
+    %t28 =l sub %rt, 64
+    %t29 =l loadl %t28
+    jnz %t27, @exc_slow10, @exc_fast11
+@exc_fast11
+    %t30 =w cnel %t29, 0
+    jmp @exc_done12
+@exc_slow10
+    %t31 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done12
+@exc_done12
+    %t32 =w phi @exc_fast11 %t30, @exc_slow10 %t31
+    jnz %t32, @exc_propagate13, @exc_continue14
+@exc_propagate13
     ret 0
-@exc_continue28
-    ret %t54
-@after_return29
-@fn_end30
+@exc_continue14
+    ret %t25
+@after_return15
+@fn_end16
     ret 0
 }
 export function $nox_buffer_Span_set(l %rt, l %p_self, l %p_i, w %p_v) {
@@ -2974,7 +2838,6 @@ export function $nox_buffer_Span_set(l %rt, l %p_self, l %p_i, w %p_v) {
     %t0 =l alloc8 8
     %t1 =l alloc8 8
     %t2 =l alloc4 4
-    %t13 =l alloc8 8
     storel %p_self, %t0
     storel %p_i, %t1
     storew %p_v, %t2
@@ -2994,121 +2857,54 @@ export function $nox_buffer_Span_set(l %rt, l %p_self, l %p_i, w %p_v) {
     %t10 =w phi @logic_short2 1, @logic_rhs1 %t9
     jnz %t10, @if_then4, @if_end0
 @if_then4
-    %t11 =l add $str3, 16
-    %t14 =l sub %rt, 24
-    %t15 =l loadl %t14
-    %t16 =w ceql %t15, 0
-    jnz %t16, @calloc_slow5, @calloc_chk6
-@calloc_chk6
-    %t17 =l sub %rt, 32
-    %t18 =l loadl %t17
-    %t19 =l add %t18, 16
-    %t20 =l loadl %t19
-    %t21 =w cnel %t20, 0
-    jnz %t21, @calloc_pop7, @calloc_slow5
-@calloc_pop7
-    %t22 =l loadl %t20
-    storel %t22, %t19
-    storel 1, %t20
-    %t23 =l add %t20, 8
-    storel %t23, %t13
-    jmp @calloc_done8
-@calloc_slow5
-    %t24 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t24, %t13
-    jmp @calloc_done8
-@calloc_done8
-    %t25 =l loadl %t13
-    storel 16, %t25
-    %t26 =l add %t25, 8
-    storel $IndexError_vtable, %t26
-    %t27 =l add %t25, 16
-    storel 0, %t27
-    %t28 =l add %t25, 24
-    storel 0, %t28
-    %t29 =l add %t25, 32
-    storel 0, %t29
-    call $Exception___init__(l %rt, l %t25, l %t11)
-    %t30 =w call $nox_exception_pending(l %rt)
-    jnz %t30, @ctor_init_failed9, @ctor_init_cont10
-@ctor_init_failed9
-    %t31 =w ceql %t25, 0
-    jnz %t31, @release_skip12, @release11
-@release11
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t25)
-    jmp @release_done13
-@release_skip12
-    jmp @release_done13
-@release_done13
-    jmp @ctor_init_cont10
-@ctor_init_cont10
-    %t32 =l sub %rt, 48
-    %t33 =w loadub %t32
-    %t34 =l sub %rt, 64
-    %t35 =l loadl %t34
-    jnz %t33, @exc_slow14, @exc_fast15
-@exc_fast15
-    %t36 =w cnel %t35, 0
-    jmp @exc_done16
-@exc_slow14
-    %t37 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done16
-@exc_done16
-    %t38 =w phi @exc_fast15 %t36, @exc_slow14 %t37
-    jnz %t38, @exc_propagate17, @exc_continue18
-@exc_propagate17
+    call $__nox_braise_1(l %rt, l 74)
+    %t11 =l sub %rt, 48
+    %t12 =w loadub %t11
+    %t13 =l sub %rt, 64
+    %t14 =l loadl %t13
+    jnz %t12, @exc_slow5, @exc_fast6
+@exc_fast6
+    %t15 =w cnel %t14, 0
+    jmp @exc_done7
+@exc_slow5
+    %t16 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done7
+@exc_done7
+    %t17 =w phi @exc_fast6 %t15, @exc_slow5 %t16
+    jnz %t17, @exc_propagate8, @exc_continue9
+@exc_propagate8
     ret
-@exc_continue18
-    %t39 =l add %t25, 24
-    storel 74, %t39
-    call $nox_raise(l %rt, l %t25, l 74)
-    %t40 =l sub %rt, 48
-    %t41 =w loadub %t40
-    %t42 =l sub %rt, 64
-    %t43 =l loadl %t42
-    jnz %t41, @exc_slow19, @exc_fast20
-@exc_fast20
-    %t44 =w cnel %t43, 0
-    jmp @exc_done21
-@exc_slow19
-    %t45 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done21
-@exc_done21
-    %t46 =w phi @exc_fast20 %t44, @exc_slow19 %t45
-    jnz %t46, @exc_propagate22, @exc_continue23
-@exc_propagate22
-    ret
-@exc_continue23
+@exc_continue9
     jmp @if_end0
 @if_end0
-    %t47 =l loadl %t0
-    %t48 =l add %t47, 8
-    %t49 =l loadl %t48
-    %t50 =l loadl %t0
-    %t51 =l add %t50, 16
-    %t52 =l loadl %t51
-    %t53 =l loadl %t1
-    %t54 =l add %t52, %t53
-    %t55 =w loadw %t2
-    call $nox_buffer_Buffer_set(l %rt, l %t49, l %t54, w %t55)
-    %t56 =l sub %rt, 48
-    %t57 =w loadub %t56
-    %t58 =l sub %rt, 64
-    %t59 =l loadl %t58
-    jnz %t57, @exc_slow24, @exc_fast25
-@exc_fast25
-    %t60 =w cnel %t59, 0
-    jmp @exc_done26
-@exc_slow24
-    %t61 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done26
-@exc_done26
-    %t62 =w phi @exc_fast25 %t60, @exc_slow24 %t61
-    jnz %t62, @exc_propagate27, @exc_continue28
-@exc_propagate27
+    %t18 =l loadl %t0
+    %t19 =l add %t18, 8
+    %t20 =l loadl %t19
+    %t21 =l loadl %t0
+    %t22 =l add %t21, 16
+    %t23 =l loadl %t22
+    %t24 =l loadl %t1
+    %t25 =l add %t23, %t24
+    %t26 =w loadw %t2
+    call $nox_buffer_Buffer_set(l %rt, l %t20, l %t25, w %t26)
+    %t27 =l sub %rt, 48
+    %t28 =w loadub %t27
+    %t29 =l sub %rt, 64
+    %t30 =l loadl %t29
+    jnz %t28, @exc_slow10, @exc_fast11
+@exc_fast11
+    %t31 =w cnel %t30, 0
+    jmp @exc_done12
+@exc_slow10
+    %t32 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done12
+@exc_done12
+    %t33 =w phi @exc_fast11 %t31, @exc_slow10 %t32
+    jnz %t33, @exc_propagate13, @exc_continue14
+@exc_propagate13
     ret
-@exc_continue28
-@fn_end29
+@exc_continue14
+@fn_end15
     ret
 }
 export function $nox_buffer_Span_release(l %rt, l %p) {
@@ -3376,7 +3172,7 @@ export function w $nox_buffer_Buffer_get(l %rt, l %p_self, l %p_i) {
 @fn_end3
     ret 0
 @list_idx_err0
-    call $__nox_braise_0(l %rt, l 92)
+    call $__nox_braise_2(l %rt, l 92)
     ret 0
 }
 export function $nox_buffer_Buffer_set(l %rt, l %p_self, l %p_i, w %p_v) {
@@ -3407,7 +3203,7 @@ export function $nox_buffer_Buffer_set(l %rt, l %p_self, l %p_i, w %p_v) {
 @fn_end2
     ret
 @list_assign_err0
-    call $__nox_braise_0(l %rt, l 95)
+    call $__nox_braise_2(l %rt, l 95)
     ret
 }
 export function $nox_buffer_Buffer_fill(l %rt, l %p_self, w %p_v) {
@@ -3453,7 +3249,7 @@ export function $nox_buffer_Buffer_fill(l %rt, l %p_self, w %p_v) {
 @fn_end5
     ret
 @list_assign_err3
-    call $__nox_braise_0(l %rt, l 101)
+    call $__nox_braise_2(l %rt, l 101)
     ret
 }
 export function $nox_buffer_Buffer_copy_from(l %rt, l %p_self, l %p_other) {
@@ -3512,6 +3308,7 @@ export function $nox_buffer_Buffer_copy_from(l %rt, l %p_self, l %p_other) {
     storel %t30, %t7
     %t31 =l loadl %t4
     storel %t31, %t8
+    storew 0, %t9
     %t32 =l loadl %t7
     %t33 =l add %t32, 8
     %t34 =l loadl %t33
@@ -3549,10 +3346,10 @@ export function $nox_buffer_Buffer_copy_from(l %rt, l %p_self, l %p_other) {
 @fn_end13
     ret
 @list_idx_err8
-    call $__nox_braise_0(l %rt, l 92)
+    call $__nox_braise_2(l %rt, l 92)
     ret
 @list_assign_err11
-    call $__nox_braise_0(l %rt, l 112)
+    call $__nox_braise_2(l %rt, l 112)
     ret
 }
 export function l $nox_buffer_Buffer_span(l %rt, l %p_self, l %p_start, l %p_end) {
@@ -4270,7 +4067,7 @@ export function $nox_protobuf_Writer__put_varint(l %rt, l %p_self, l %p_v) {
 @fn_end15
     ret
 @shift_err3
-    call $__nox_braise_1(l %rt, l 47)
+    call $__nox_braise_3(l %rt, l 47)
     ret
 @append_grow8
     %t27 =l call $nox_list_grow(l %rt, l %t22, l 8)
@@ -4300,7 +4097,7 @@ export function $nox_protobuf_Writer__put_tag(l %rt, l %p_self, l %p_field, l %p
     %t4 =w csltl %t3, 1
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str4, 16
+    %t5 =l add $str1, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -4418,7 +4215,7 @@ export function $nox_protobuf_Writer__put_tag(l %rt, l %p_self, l %p_field, l %p
 @fn_end28
     ret
 @shift_err21
-    call $__nox_braise_1(l %rt, l 57)
+    call $__nox_braise_3(l %rt, l 57)
     ret
 }
 export function $nox_protobuf_Writer__put_fixed(l %rt, l %p_self, l %p_v, l %p_nbytes) {
@@ -4475,7 +4272,7 @@ export function $nox_protobuf_Writer__put_fixed(l %rt, l %p_self, l %p_v, l %p_n
 @fn_end8
     ret
 @shift_err3
-    call $__nox_braise_1(l %rt, l 62)
+    call $__nox_braise_3(l %rt, l 62)
     ret
 @append_grow5
     %t25 =l call $nox_list_grow(l %rt, l %t20, l 8)
@@ -4758,10 +4555,10 @@ export function $nox_protobuf_Writer_sint(l %rt, l %p_self, l %p_field, l %p_v) 
 @fn_end14
     ret
 @shift_err5
-    call $__nox_braise_1(l %rt, l 85)
+    call $__nox_braise_3(l %rt, l 85)
     ret
 @shift_err7
-    call $__nox_braise_1(l %rt, l 85)
+    call $__nox_braise_3(l %rt, l 85)
     ret
 }
 export function $nox_protobuf_Writer_fixed64(l %rt, l %p_self, l %p_field, l %p_v) {
@@ -6017,7 +5814,7 @@ export function $nox_protobuf_Reader__need(l %rt, l %p_self, l %p_n) {
     %t13 =w phi @logic_short2 1, @logic_rhs1 %t12
     jnz %t13, @if_then4, @if_end0
 @if_then4
-    %t14 =l add $str5, 16
+    %t14 =l add $str2, 16
     %t17 =l sub %rt, 24
     %t18 =l loadl %t17
     %t19 =w ceql %t18, 0
@@ -6131,7 +5928,7 @@ export function l $nox_protobuf_Reader__varint(l %rt, l %p_self) {
     %t10 =w csgel %t6, %t9
     jnz %t10, @if_then4, @if_end3
 @if_then4
-    %t11 =l add $str6, 16
+    %t11 =l add $str3, 16
     %t14 =l sub %rt, 24
     %t15 =l loadl %t14
     %t16 =w ceql %t15, 0
@@ -6278,7 +6075,7 @@ export function l $nox_protobuf_Reader__varint(l %rt, l %p_self) {
     %t86 =w csgtl %t85, 63
     jnz %t86, @if_then34, @if_end33
 @if_then34
-    %t87 =l add $str7, 16
+    %t87 =l add $str4, 16
     %t90 =l sub %rt, 24
     %t91 =l loadl %t90
     %t92 =w ceql %t91, 0
@@ -6373,10 +6170,10 @@ export function l $nox_protobuf_Reader__varint(l %rt, l %p_self) {
 @fn_end55
     ret 0
 @list_idx_err24
-    call $__nox_braise_0(l %rt, l 182)
+    call $__nox_braise_2(l %rt, l 182)
     ret 0
 @shift_err28
-    call $__nox_braise_1(l %rt, l 185)
+    call $__nox_braise_3(l %rt, l 185)
     ret 0
 }
 export function l $nox_protobuf_Reader__fixed(l %rt, l %p_self, l %p_nbytes) {
@@ -6466,10 +6263,10 @@ export function l $nox_protobuf_Reader__fixed(l %rt, l %p_self, l %p_nbytes) {
 @fn_end13
     ret 0
 @list_idx_err8
-    call $__nox_braise_0(l %rt, l 198)
+    call $__nox_braise_2(l %rt, l 198)
     ret 0
 @shift_err10
-    call $__nox_braise_1(l %rt, l 198)
+    call $__nox_braise_3(l %rt, l 198)
     ret 0
 }
 export function $nox_protobuf_Reader__expect(l %rt, l %p_self, l %p_wire_type) {
@@ -6487,7 +6284,7 @@ export function $nox_protobuf_Reader__expect(l %rt, l %p_self, l %p_wire_type) {
     %t6 =w cnel %t4, %t5
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    %t8 =l add $str8, 16
+    %t8 =l add $str5, 16
     %t9 =l add %t7, 0
     storel 0, %t9
     %t10 =l add %t7, 8
@@ -6499,7 +6296,7 @@ export function $nox_protobuf_Reader__expect(l %rt, l %p_self, l %p_wire_type) {
     storel 1, %t14
     %t15 =l add %t7, 24
     storel %t13, %t15
-    %t16 =l add $str9, 16
+    %t16 =l add $str6, 16
     %t17 =l add %t7, 32
     storel 0, %t17
     %t18 =l add %t7, 40
@@ -6511,7 +6308,7 @@ export function $nox_protobuf_Reader__expect(l %rt, l %p_self, l %p_wire_type) {
     storel 1, %t22
     %t23 =l add %t7, 56
     storel %t21, %t23
-    %t24 =l add $str10, 16
+    %t24 =l add $str7, 16
     %t25 =l add %t7, 64
     storel 0, %t25
     %t26 =l add %t7, 72
@@ -6695,7 +6492,7 @@ export function w $nox_protobuf_Reader_next_field(l %rt, l %p_self) {
     %t32 =w ceql %t31, 0
     jnz %t32, @if_then11, @if_end10
 @if_then11
-    %t33 =l add $str11, 16
+    %t33 =l add $str8, 16
     %t36 =l sub %rt, 24
     %t37 =l loadl %t36
     %t38 =w ceql %t37, 0
@@ -6787,7 +6584,7 @@ export function w $nox_protobuf_Reader_next_field(l %rt, l %p_self) {
 @fn_end32
     ret 0
 @shift_err8
-    call $__nox_braise_1(l %rt, l 212)
+    call $__nox_braise_3(l %rt, l 212)
     ret 0
 }
 export function l $nox_protobuf_Reader_read_varint(l %rt, l %p_self) {
@@ -6845,6 +6642,7 @@ export function w $nox_protobuf_Reader_read_bool(l %rt, l %p_self) {
     storel %p_self, %t0
     %t3 =l loadl %t0
     storel %t3, %t1
+    storel 0, %t2
     %t4 =l loadl %t1
     call $nox_protobuf_Reader__expect(l %rt, l %t4, l 0)
     %t5 =l sub %rt, 48
@@ -6904,6 +6702,7 @@ export function l $nox_protobuf_Reader_read_sint(l %rt, l %p_self) {
     storel %p_self, %t0
     %t4 =l loadl %t0
     storel %t4, %t2
+    storel 0, %t3
     %t5 =l loadl %t2
     call $nox_protobuf_Reader__expect(l %rt, l %t5, l 0)
     %t6 =l sub %rt, 48
@@ -6966,7 +6765,7 @@ export function l $nox_protobuf_Reader_read_sint(l %rt, l %p_self) {
 @fn_end15
     ret 0
 @shift_err12
-    call $__nox_braise_1(l %rt, l 227)
+    call $__nox_braise_3(l %rt, l 227)
     ret 0
 }
 export function l $nox_protobuf_Reader_read_fixed64(l %rt, l %p_self) {
@@ -7072,6 +6871,7 @@ export function l $nox_protobuf_Reader_read_sfixed32(l %rt, l %p_self) {
     storel %p_self, %t0
     %t4 =l loadl %t0
     storel %t4, %t2
+    storel 0, %t3
     %t5 =l loadl %t2
     call $nox_protobuf_Reader__expect(l %rt, l %t5, l 5)
     %t6 =l sub %rt, 48
@@ -7141,6 +6941,7 @@ export function d $nox_protobuf_Reader_read_double(l %rt, l %p_self) {
     storel %p_self, %t0
     %t3 =l loadl %t0
     storel %t3, %t1
+    storel 0, %t2
     %t4 =l loadl %t1
     call $nox_protobuf_Reader__expect(l %rt, l %t4, l 1)
     %t5 =l sub %rt, 48
@@ -7199,6 +7000,7 @@ export function d $nox_protobuf_Reader_read_float32(l %rt, l %p_self) {
     storel %p_self, %t0
     %t3 =l loadl %t0
     storel %t3, %t1
+    storel 0, %t2
     %t4 =l loadl %t1
     call $nox_protobuf_Reader__expect(l %rt, l %t4, l 5)
     %t5 =l sub %rt, 48
@@ -7464,6 +7266,7 @@ export function l $nox_protobuf_Reader_read_string(l %rt, l %p_self) {
     storel %p_self, %t0
     %t5 =l loadl %t0
     storel %t5, %t1
+    storel 0, %t4
     %t6 =l loadl %t1
     call $nox_protobuf_Reader__expect(l %rt, l %t6, l 2)
     %t7 =l sub %rt, 48
@@ -7720,6 +7523,7 @@ export function l $nox_protobuf_Reader_read_message(l %rt, l %p_self) {
     storel %p_self, %t0
     %t6 =l loadl %t0
     storel %t6, %t2
+    storel 0, %t5
     %t7 =l loadl %t2
     call $nox_protobuf_Reader__expect(l %rt, l %t7, l 2)
     %t8 =l sub %rt, 48
@@ -8131,6 +7935,7 @@ export function l $nox_protobuf_Reader_read_packed_varints(l %rt, l %p_self) {
     storel %p_self, %t0
     %t6 =l loadl %t0
     storel %t6, %t3
+    storel 0, %t5
     %t7 =l loadl %t3
     %t8 =l call $nox_protobuf_Reader_read_bytes(l %rt, l %t7)
     %t9 =l sub %rt, 48
@@ -8529,6 +8334,7 @@ export function l $nox_protobuf_Reader__read_packed_fixed(l %rt, l %p_self, l %p
     storel %p_width, %t1
     %t7 =l loadl %t0
     storel %t7, %t4
+    storel 0, %t6
     %t8 =l loadl %t4
     %t9 =l call $nox_protobuf_Reader_read_bytes(l %rt, l %t8)
     %t10 =l sub %rt, 48
@@ -8768,7 +8574,7 @@ export function l $nox_protobuf_Reader__read_packed_fixed(l %rt, l %p_self, l %p
     %t115 =w cnel %t114, 0
     jnz %t115, @if_then62, @if_end50
 @if_then62
-    %t116 =l add $str12, 16
+    %t116 =l add $str9, 16
     %t117 =l loadl %t1
     %t118 =l call $nox_int_to_str(l %rt, l %t117)
     %t119 =l call $nox_str_concat(l %rt, l %t116, l %t118)
@@ -9127,7 +8933,7 @@ export function l $nox_protobuf_Reader__read_packed_fixed(l %rt, l %p_self, l %p
 @fn_end153
     ret 0
 @list_err51
-    call $__nox_braise_2(l %rt, l 278)
+    call $__nox_braise_4(l %rt, l 278)
     %t97 =l loadl %t2
     %t98 =w ceql %t97, 0
     jnz %t98, @release_skip54, @release53
@@ -9868,7 +9674,7 @@ export function $nox_protobuf_Reader_skip(l %rt, l %p_self) {
     storel %t78, %t79
     jmp @if_end0
 @if_else28
-    %t80 =l add $str13, 16
+    %t80 =l add $str10, 16
     %t81 =l loadl %t0
     %t82 =l add %t81, 40
     %t83 =l loadl %t82
@@ -10692,7 +10498,7 @@ export function l $__nox_format_int(l %rt, l %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str14, 16
+    %t5 =l add $str11, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -10801,7 +10607,7 @@ export function l $__nox_format_float(l %rt, d %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str15, 16
+    %t5 =l add $str12, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -10910,7 +10716,7 @@ export function l $__nox_format_str(l %rt, l %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str16, 16
+    %t5 =l add $str13, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -11022,7 +10828,6 @@ export function l $ord(l %rt, l %p_s) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
-    %t8 =l alloc8 8
     storel %p_s, %t0
     %t2 =l loadl %t0
     %t3 =l call $nox_ord_raw(l %t2)
@@ -11031,97 +10836,30 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str17, 16
-    %t9 =l sub %rt, 24
-    %t10 =l loadl %t9
-    %t11 =w ceql %t10, 0
-    jnz %t11, @calloc_slow2, @calloc_chk3
-@calloc_chk3
-    %t12 =l sub %rt, 32
-    %t13 =l loadl %t12
-    %t14 =l add %t13, 16
-    %t15 =l loadl %t14
-    %t16 =w cnel %t15, 0
-    jnz %t16, @calloc_pop4, @calloc_slow2
-@calloc_pop4
-    %t17 =l loadl %t15
-    storel %t17, %t14
-    storel 1, %t15
-    %t18 =l add %t15, 8
-    storel %t18, %t8
-    jmp @calloc_done5
-@calloc_slow2
-    %t19 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t19, %t8
-    jmp @calloc_done5
-@calloc_done5
-    %t20 =l loadl %t8
-    storel 17, %t20
-    %t21 =l add %t20, 8
-    storel $ValueError_vtable, %t21
-    %t22 =l add %t20, 16
-    storel 0, %t22
-    %t23 =l add %t20, 24
-    storel 0, %t23
-    %t24 =l add %t20, 32
-    storel 0, %t24
-    call $Exception___init__(l %rt, l %t20, l %t6)
-    %t25 =w call $nox_exception_pending(l %rt)
-    jnz %t25, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t26 =w ceql %t20, 0
-    jnz %t26, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t20)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t27 =l sub %rt, 48
-    %t28 =w loadub %t27
-    %t29 =l sub %rt, 64
-    %t30 =l loadl %t29
-    jnz %t28, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t31 =w cnel %t30, 0
-    jmp @exc_done13
-@exc_slow11
-    %t32 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t33 =w phi @exc_fast12 %t31, @exc_slow11 %t32
-    jnz %t33, @exc_propagate14, @exc_continue15
-@exc_propagate14
+    call $__nox_braise_5(l %rt, l 497)
+    %t6 =l sub %rt, 48
+    %t7 =w loadub %t6
+    %t8 =l sub %rt, 64
+    %t9 =l loadl %t8
+    jnz %t7, @exc_slow2, @exc_fast3
+@exc_fast3
+    %t10 =w cnel %t9, 0
+    jmp @exc_done4
+@exc_slow2
+    %t11 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done4
+@exc_done4
+    %t12 =w phi @exc_fast3 %t10, @exc_slow2 %t11
+    jnz %t12, @exc_propagate5, @exc_continue6
+@exc_propagate5
     ret 0
-@exc_continue15
-    %t34 =l add %t20, 24
-    storel 497, %t34
-    call $nox_raise(l %rt, l %t20, l 497)
-    %t35 =l sub %rt, 48
-    %t36 =w loadub %t35
-    %t37 =l sub %rt, 64
-    %t38 =l loadl %t37
-    jnz %t36, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t39 =w cnel %t38, 0
-    jmp @exc_done18
-@exc_slow16
-    %t40 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t41 =w phi @exc_fast17 %t39, @exc_slow16 %t40
-    jnz %t41, @exc_propagate19, @exc_continue20
-@exc_propagate19
-    ret 0
-@exc_continue20
+@exc_continue6
     jmp @if_end0
 @if_end0
-    %t42 =l loadl %t1
-    ret %t42
-@after_return21
-@fn_end22
+    %t13 =l loadl %t1
+    ret %t13
+@after_return7
+@fn_end8
     ret 0
 }
 export function w $any(l %rt, l %p_xs) {
@@ -11728,7 +11466,10 @@ export function l $nox_strings_pad_right(l %rt, l %p_s, l %p_width, l %p_ch) {
     %t1 =l alloc8 8
     %t2 =l alloc8 8
     %t3 =l alloc8 8
+    %t20 =l alloc8 8
+    %t21 =l alloc8 8
     %t22 =l alloc8 8
+    %t25 =l alloc8 8
     storel 0, %t3
     storel %p_s, %t0
     storel %p_width, %t1
@@ -11776,58 +11517,62 @@ export function l $nox_strings_pad_right(l %rt, l %p_s, l %p_width, l %p_ch) {
 @release_done6
     storel 0, %t3
     storel %t4, %t3
+    storel 0, %t20
+    storel 0, %t21
+    storel 0, %t22
     jmp @while_cond11
 @while_cond11
-    %t20 =l loadl %t3
-    %t23 =w ceql %t20, 0
-    jnz %t23, @strlen_slow16, @strlen_chk14
+    %t23 =l loadl %t3
+    %t26 =w ceql %t23, 0
+    jnz %t26, @strlen_slow16, @strlen_chk14
 @strlen_chk14
-    %t24 =l sub %t20, 8
-    %t25 =l loadl %t24
-    %t26 =l shr %t25, 61
-    %t27 =l and %t26, 3
-    %t28 =w ceql %t27, 1
-    jnz %t28, @strlen_fast15, @strlen_slow16
+    %t27 =l sub %t23, 8
+    %t28 =l loadl %t27
+    %t29 =l shr %t28, 61
+    %t30 =l and %t29, 3
+    %t31 =w ceql %t30, 1
+    jnz %t31, @strlen_fast15, @strlen_slow16
 @strlen_fast15
-    %t29 =l and %t25, 4503599627370495
-    storel %t29, %t22
+    %t32 =l and %t28, 4503599627370495
+    storel %t32, %t25
     jmp @strlen_done17
 @strlen_slow16
-    %t30 =l call $nox_str_char_count(l %t20)
-    storel %t30, %t22
+    %t33 =l call $nox_str_char_count(l %t23)
+    storel %t33, %t25
     jmp @strlen_done17
 @strlen_done17
-    %t31 =l loadl %t22
-    %t32 =l loadl %t1
-    %t33 =w csltl %t31, %t32
-    jnz %t33, @while_body12, @while_end13
+    %t34 =l loadl %t25
+    %t35 =l loadl %t1
+    %t36 =w csltl %t34, %t35
+    jnz %t36, @while_body12, @while_end13
 @while_body12
-    %t34 =l loadl %t2
-    %t35 =l loadl %t3
-    %t36 =l call $nox_str_append(l %rt, l %t35, l %t34)
-    storel %t36, %t3
+    %t37 =l loadl %t2
+    %t38 =l loadl %t3
+    %t39 =l call $nox_str_append(l %rt, l %t38, l %t37)
+    storel 0, %t20
+    storel %t39, %t3
     jmp @while_cond11
 @while_end13
-    %t37 =l loadl %t3
-    ret %t37
+    %t40 =l loadl %t3
+    ret %t40
 @after_return18
-    %t38 =l loadl %t3
-    %t39 =w ceql %t38, 0
-    jnz %t39, @release_skip20, @release19
+    %t41 =l loadl %t3
+    %t42 =w ceql %t41, 0
+    jnz %t42, @release_skip20, @release19
 @release19
-    %t40 =l sub %t38, 16
-    %t41 =l loadl %t40
-    %t42 =w csgel %t41, 536870912
-    jnz %t42, @str_free_done24, @str_rel_atomic25
-@str_rel_atomic25
-    %t43 =l sub %t38, 16
+    %t43 =l sub %t41, 16
     %t44 =l loadl %t43
-    %t45 =l sub %t44, 1
-    storel %t45, %t43
-    %t46 =w cslel %t45, 0
-    jnz %t46, @str_free22, @str_free_skip23
+    %t45 =w csgel %t44, 536870912
+    jnz %t45, @str_free_done24, @str_rel_atomic25
+@str_rel_atomic25
+    %t46 =l sub %t41, 16
+    %t47 =l loadl %t46
+    %t48 =l sub %t47, 1
+    storel %t48, %t46
+    %t49 =w cslel %t48, 0
+    jnz %t49, @str_free22, @str_free_skip23
 @str_free22
-    call $nox_str_free_now(l %rt, l %t38)
+    call $nox_str_free_now(l %rt, l %t41)
     jmp @str_free_done24
 @str_free_skip23
     jmp @str_free_done24
@@ -11848,7 +11593,7 @@ export function l $nox_strings_zfill(l %rt, l %p_s, l %p_width) {
     storel %p_width, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l add $str18, 16
+    %t4 =l add $str14, 16
     %t5 =l call $nox_strings_pad_left(l %rt, l %t2, l %t3, l %t4)
     ret %t5
 @after_return0
@@ -12046,7 +11791,7 @@ export function l $nox_bytes_from_str(l %rt, l %p_s) {
 @fn_end42
     ret 0
 @list_assign_err33
-    call $__nox_braise_0(l %rt, l 95)
+    call $__nox_braise_2(l %rt, l 95)
     %t71 =l loadl %t2
     %t72 =w ceql %t71, 0
     jnz %t72, @release_skip36, @release35
@@ -12099,7 +11844,7 @@ export function l $nox_bytes_str_from_list(l %rt, l %p_data) {
     %t14 =w ceql %t13, 0
     jnz %t14, @if_then8, @if_end7
 @if_then8
-    %t15 =l add $str19, 16
+    %t15 =l add $str15, 16
     %t18 =l sub %rt, 24
     %t19 =l loadl %t18
     %t20 =w ceql %t19, 0
@@ -12476,6 +12221,7 @@ export function l $nox_bytes_to_list(l %rt, l %p_b) {
     storel %t28, %t5
     %t29 =l loadl %t2
     storel %t29, %t6
+    storew 0, %t7
     %t30 =l loadl %t5
     %t31 =l add %t30, 8
     %t32 =l loadl %t31
@@ -12550,7 +12296,7 @@ export function l $nox_bytes_to_list(l %rt, l %p_b) {
 @fn_end33
     ret 0
 @list_idx_err12
-    call $__nox_braise_0(l %rt, l 92)
+    call $__nox_braise_2(l %rt, l 92)
     %t36 =l loadl %t1
     %t37 =w ceql %t36, 0
     jnz %t37, @release_skip15, @release14
@@ -12775,7 +12521,7 @@ export function l $nox_bytes_from_list(l %rt, l %p_data) {
     %t56 =w phi @logic_short25 1, @logic_rhs24 %t55
     jnz %t56, @if_then27, @if_end23
 @if_then27
-    %t57 =l add $str20, 16
+    %t57 =l add $str16, 16
     %t60 =l sub %rt, 24
     %t61 =l loadl %t60
     %t62 =w ceql %t61, 0
@@ -12940,7 +12686,7 @@ export function l $nox_bytes_from_list(l %rt, l %p_data) {
 @fn_end65
     ret 0
 @list_assign_err56
-    call $__nox_braise_0(l %rt, l 95)
+    call $__nox_braise_2(l %rt, l 95)
     %t117 =l loadl %t1
     %t118 =w ceql %t117, 0
     jnz %t118, @release_skip59, @release58
@@ -13191,7 +12937,7 @@ export function l $expect_str(l %rt, l %p_name, l %p_got, l %p_want) {
     %t6 =w ceqw %t5, 0
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    %t8 =l add $str21, 16
+    %t8 =l add $str17, 16
     %t9 =l add %t7, 0
     storel 0, %t9
     %t10 =l add %t7, 8
@@ -13201,7 +12947,7 @@ export function l $expect_str(l %rt, l %p_name, l %p_got, l %p_want) {
     storel 0, %t12
     %t13 =l add %t7, 24
     storel %t11, %t13
-    %t14 =l add $str22, 16
+    %t14 =l add $str18, 16
     %t15 =l add %t7, 32
     storel 0, %t15
     %t16 =l add %t7, 40
@@ -13211,7 +12957,7 @@ export function l $expect_str(l %rt, l %p_name, l %p_got, l %p_want) {
     storel 0, %t18
     %t19 =l add %t7, 56
     storel %t17, %t19
-    %t20 =l add $str23, 16
+    %t20 =l add $str19, 16
     %t21 =l add %t7, 64
     storel 0, %t21
     %t22 =l add %t7, 72
@@ -13280,7 +13026,7 @@ export function l $expect_int(l %rt, l %p_name, l %p_got, l %p_want) {
     %t5 =w cnel %t3, %t4
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t7 =l add $str24, 16
+    %t7 =l add $str20, 16
     %t8 =l add %t6, 0
     storel 0, %t8
     %t9 =l add %t6, 8
@@ -13290,7 +13036,7 @@ export function l $expect_int(l %rt, l %p_name, l %p_got, l %p_want) {
     storel 0, %t11
     %t12 =l add %t6, 24
     storel %t10, %t12
-    %t13 =l add $str25, 16
+    %t13 =l add $str21, 16
     %t14 =l add %t6, 32
     storel 0, %t14
     %t15 =l add %t6, 40
@@ -13300,7 +13046,7 @@ export function l $expect_int(l %rt, l %p_name, l %p_got, l %p_want) {
     storel 1, %t17
     %t18 =l add %t6, 56
     storel %t16, %t18
-    %t19 =l add $str26, 16
+    %t19 =l add $str22, 16
     %t20 =l add %t6, 64
     storel 0, %t20
     %t21 =l add %t6, 72
@@ -14833,22 +14579,22 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue13
     %t133 =l loadl %t0
-    %t134 =l add $str27, 16
+    %t134 =l add $str23, 16
     storel %t134, %t13
     %t135 =l loadl %t1
     %t136 =l call $nox_protobuf_Writer_to_bytes(l %rt, l %t135)
-    %t138 =l add $str28, 16
+    %t138 =l add $str24, 16
     storel %t138, %t137
     %t139 =w ceql %t136, 0
     jnz %t139, @print_none14, @print_some15
 @print_none14
-    %t140 =l add $str29, 16
+    %t140 =l add $str25, 16
     %t141 =l loadl %t137
     %t142 =l call $nox_str_append(l %rt, l %t141, l %t140)
     storel %t142, %t137
     jmp @print_opt_done16
 @print_some15
-    %t143 =l add $str30, 16
+    %t143 =l add $str26, 16
     %t144 =l loadl %t137
     %t145 =l call $nox_str_append(l %rt, l %t144, l %t143)
     storel %t145, %t137
@@ -14863,7 +14609,7 @@ export function w $main(w %argc, l %argv) {
     %t150 =w cnel %t148, 0
     jnz %t150, @printlist_comma20, @printlist_skipcomma21
 @printlist_comma20
-    %t151 =l add $str31, 16
+    %t151 =l add $str27, 16
     %t152 =l loadl %t137
     %t153 =l call $nox_str_append(l %rt, l %t152, l %t151)
     storel %t153, %t137
@@ -14883,7 +14629,7 @@ export function w $main(w %argc, l %argv) {
     storel %t162, %t147
     jmp @printlist_cond17
 @printlist_end19
-    %t163 =l add $str32, 16
+    %t163 =l add $str28, 16
     %t164 =l loadl %t137
     %t165 =l call $nox_str_append(l %rt, l %t164, l %t163)
     storel %t165, %t137
@@ -14911,7 +14657,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done24
 @release_done24
     storel %t166, %t14
-    %t173 =l add $str33, 16
+    %t173 =l add $str29, 16
     storel %t173, %t15
     %t174 =l loadl %t14
     %t175 =l loadl %t15
@@ -14919,7 +14665,7 @@ export function w $main(w %argc, l %argv) {
     %t177 =w ceqw %t176, 0
     jnz %t177, @if_then30, @if_end29
 @if_then30
-    %t179 =l add $str34, 16
+    %t179 =l add $str30, 16
     %t180 =l add %t178, 0
     storel 0, %t180
     %t181 =l add %t178, 8
@@ -14929,7 +14675,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t183
     %t184 =l add %t178, 24
     storel %t182, %t184
-    %t185 =l add $str35, 16
+    %t185 =l add $str31, 16
     %t186 =l add %t178, 32
     storel 0, %t186
     %t187 =l add %t178, 40
@@ -14939,7 +14685,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t189
     %t190 =l add %t178, 56
     storel %t188, %t190
-    %t191 =l add $str36, 16
+    %t191 =l add $str32, 16
     %t192 =l add %t178, 64
     storel 0, %t192
     %t193 =l add %t178, 72
@@ -15023,7 +14769,7 @@ export function w $main(w %argc, l %argv) {
     %t216 =l add %t133, %t215
     storel %t216, %t0
     %t217 =l loadl %t1
-    %t218 =l add $str37, 16
+    %t218 =l add $str33, 16
     call $nox_protobuf_Writer_string(l %rt, l %t217, l 2, l %t218)
     %t219 =l sub %rt, 48
     %t220 =w loadub %t219
@@ -15044,22 +14790,22 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue54
     %t226 =l loadl %t0
-    %t227 =l add $str38, 16
+    %t227 =l add $str34, 16
     storel %t227, %t17
     %t228 =l loadl %t1
     %t229 =l call $nox_protobuf_Writer_to_bytes(l %rt, l %t228)
-    %t231 =l add $str39, 16
+    %t231 =l add $str35, 16
     storel %t231, %t230
     %t232 =w ceql %t229, 0
     jnz %t232, @print_none55, @print_some56
 @print_none55
-    %t233 =l add $str40, 16
+    %t233 =l add $str36, 16
     %t234 =l loadl %t230
     %t235 =l call $nox_str_append(l %rt, l %t234, l %t233)
     storel %t235, %t230
     jmp @print_opt_done57
 @print_some56
-    %t236 =l add $str41, 16
+    %t236 =l add $str37, 16
     %t237 =l loadl %t230
     %t238 =l call $nox_str_append(l %rt, l %t237, l %t236)
     storel %t238, %t230
@@ -15074,7 +14820,7 @@ export function w $main(w %argc, l %argv) {
     %t243 =w cnel %t241, 0
     jnz %t243, @printlist_comma61, @printlist_skipcomma62
 @printlist_comma61
-    %t244 =l add $str42, 16
+    %t244 =l add $str38, 16
     %t245 =l loadl %t230
     %t246 =l call $nox_str_append(l %rt, l %t245, l %t244)
     storel %t246, %t230
@@ -15094,7 +14840,7 @@ export function w $main(w %argc, l %argv) {
     storel %t255, %t240
     jmp @printlist_cond58
 @printlist_end60
-    %t256 =l add $str43, 16
+    %t256 =l add $str39, 16
     %t257 =l loadl %t230
     %t258 =l call $nox_str_append(l %rt, l %t257, l %t256)
     storel %t258, %t230
@@ -15122,7 +14868,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done65
 @release_done65
     storel %t259, %t18
-    %t266 =l add $str44, 16
+    %t266 =l add $str40, 16
     storel %t266, %t19
     %t267 =l loadl %t18
     %t268 =l loadl %t19
@@ -15130,7 +14876,7 @@ export function w $main(w %argc, l %argv) {
     %t270 =w ceqw %t269, 0
     jnz %t270, @if_then71, @if_end70
 @if_then71
-    %t272 =l add $str45, 16
+    %t272 =l add $str41, 16
     %t273 =l add %t271, 0
     storel 0, %t273
     %t274 =l add %t271, 8
@@ -15140,7 +14886,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t276
     %t277 =l add %t271, 24
     storel %t275, %t277
-    %t278 =l add $str46, 16
+    %t278 =l add $str42, 16
     %t279 =l add %t271, 32
     storel 0, %t279
     %t280 =l add %t271, 40
@@ -15150,7 +14896,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t282
     %t283 =l add %t271, 56
     storel %t281, %t283
-    %t284 =l add $str47, 16
+    %t284 =l add $str43, 16
     %t285 =l add %t271, 64
     storel 0, %t285
     %t286 =l add %t271, 72
@@ -15332,22 +15078,22 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue110
     %t349 =l loadl %t0
-    %t350 =l add $str48, 16
+    %t350 =l add $str44, 16
     storel %t350, %t22
     %t351 =l loadl %t2
     %t352 =l call $nox_protobuf_Writer_to_bytes(l %rt, l %t351)
-    %t354 =l add $str49, 16
+    %t354 =l add $str45, 16
     storel %t354, %t353
     %t355 =w ceql %t352, 0
     jnz %t355, @print_none111, @print_some112
 @print_none111
-    %t356 =l add $str50, 16
+    %t356 =l add $str46, 16
     %t357 =l loadl %t353
     %t358 =l call $nox_str_append(l %rt, l %t357, l %t356)
     storel %t358, %t353
     jmp @print_opt_done113
 @print_some112
-    %t359 =l add $str51, 16
+    %t359 =l add $str47, 16
     %t360 =l loadl %t353
     %t361 =l call $nox_str_append(l %rt, l %t360, l %t359)
     storel %t361, %t353
@@ -15362,7 +15108,7 @@ export function w $main(w %argc, l %argv) {
     %t366 =w cnel %t364, 0
     jnz %t366, @printlist_comma117, @printlist_skipcomma118
 @printlist_comma117
-    %t367 =l add $str52, 16
+    %t367 =l add $str48, 16
     %t368 =l loadl %t353
     %t369 =l call $nox_str_append(l %rt, l %t368, l %t367)
     storel %t369, %t353
@@ -15382,7 +15128,7 @@ export function w $main(w %argc, l %argv) {
     storel %t378, %t363
     jmp @printlist_cond114
 @printlist_end116
-    %t379 =l add $str53, 16
+    %t379 =l add $str49, 16
     %t380 =l loadl %t353
     %t381 =l call $nox_str_append(l %rt, l %t380, l %t379)
     storel %t381, %t353
@@ -15410,7 +15156,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done121
 @release_done121
     storel %t382, %t23
-    %t389 =l add $str54, 16
+    %t389 =l add $str50, 16
     storel %t389, %t24
     %t390 =l loadl %t23
     %t391 =l loadl %t24
@@ -15418,7 +15164,7 @@ export function w $main(w %argc, l %argv) {
     %t393 =w ceqw %t392, 0
     jnz %t393, @if_then127, @if_end126
 @if_then127
-    %t395 =l add $str55, 16
+    %t395 =l add $str51, 16
     %t396 =l add %t394, 0
     storel 0, %t396
     %t397 =l add %t394, 8
@@ -15428,7 +15174,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t399
     %t400 =l add %t394, 24
     storel %t398, %t400
-    %t401 =l add $str56, 16
+    %t401 =l add $str52, 16
     %t402 =l add %t394, 32
     storel 0, %t402
     %t403 =l add %t394, 40
@@ -15438,7 +15184,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t405
     %t406 =l add %t394, 56
     storel %t404, %t406
-    %t407 =l add $str57, 16
+    %t407 =l add $str53, 16
     %t408 =l add %t394, 64
     storel 0, %t408
     %t409 =l add %t394, 72
@@ -15588,22 +15334,22 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue160
     %t460 =l loadl %t0
-    %t461 =l add $str58, 16
+    %t461 =l add $str54, 16
     storel %t461, %t27
     %t462 =l loadl %t3
     %t463 =l call $nox_protobuf_Writer_to_bytes(l %rt, l %t462)
-    %t465 =l add $str59, 16
+    %t465 =l add $str55, 16
     storel %t465, %t464
     %t466 =w ceql %t463, 0
     jnz %t466, @print_none161, @print_some162
 @print_none161
-    %t467 =l add $str60, 16
+    %t467 =l add $str56, 16
     %t468 =l loadl %t464
     %t469 =l call $nox_str_append(l %rt, l %t468, l %t467)
     storel %t469, %t464
     jmp @print_opt_done163
 @print_some162
-    %t470 =l add $str61, 16
+    %t470 =l add $str57, 16
     %t471 =l loadl %t464
     %t472 =l call $nox_str_append(l %rt, l %t471, l %t470)
     storel %t472, %t464
@@ -15618,7 +15364,7 @@ export function w $main(w %argc, l %argv) {
     %t477 =w cnel %t475, 0
     jnz %t477, @printlist_comma167, @printlist_skipcomma168
 @printlist_comma167
-    %t478 =l add $str62, 16
+    %t478 =l add $str58, 16
     %t479 =l loadl %t464
     %t480 =l call $nox_str_append(l %rt, l %t479, l %t478)
     storel %t480, %t464
@@ -15638,7 +15384,7 @@ export function w $main(w %argc, l %argv) {
     storel %t489, %t474
     jmp @printlist_cond164
 @printlist_end166
-    %t490 =l add $str63, 16
+    %t490 =l add $str59, 16
     %t491 =l loadl %t464
     %t492 =l call $nox_str_append(l %rt, l %t491, l %t490)
     storel %t492, %t464
@@ -15666,7 +15412,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done171
 @release_done171
     storel %t493, %t28
-    %t500 =l add $str64, 16
+    %t500 =l add $str60, 16
     storel %t500, %t29
     %t501 =l loadl %t28
     %t502 =l loadl %t29
@@ -15674,7 +15420,7 @@ export function w $main(w %argc, l %argv) {
     %t504 =w ceqw %t503, 0
     jnz %t504, @if_then177, @if_end176
 @if_then177
-    %t506 =l add $str65, 16
+    %t506 =l add $str61, 16
     %t507 =l add %t505, 0
     storel 0, %t507
     %t508 =l add %t505, 8
@@ -15684,7 +15430,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t510
     %t511 =l add %t505, 24
     storel %t509, %t511
-    %t512 =l add $str66, 16
+    %t512 =l add $str62, 16
     %t513 =l add %t505, 32
     storel 0, %t513
     %t514 =l add %t505, 40
@@ -15694,7 +15440,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t516
     %t517 =l add %t505, 56
     storel %t515, %t517
-    %t518 =l add $str67, 16
+    %t518 =l add $str63, 16
     %t519 =l add %t505, 64
     storel 0, %t519
     %t520 =l add %t505, 72
@@ -15844,7 +15590,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue210
     %t571 =l loadl %t4
-    %t572 =l add $str68, 16
+    %t572 =l add $str64, 16
     call $nox_protobuf_Writer_string(l %rt, l %t571, l 2, l %t572)
     %t573 =l sub %rt, 48
     %t574 =w loadub %t573
@@ -16053,7 +15799,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue259
     %t657 =l loadl %t5
-    %t658 =l add $str69, 16
+    %t658 =l add $str65, 16
     call $nox_protobuf_Writer_string(l %rt, l %t657, l 8, l %t658)
     %t659 =l sub %rt, 48
     %t660 =w loadub %t659
@@ -16377,7 +16123,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t790, @if_then329, @if_elif330
 @if_then329
     %t791 =l loadl %t0
-    %t792 =l add $str70, 16
+    %t792 =l add $str66, 16
     storel %t792, %t35
     %t793 =l loadl %t7
     %t794 =l call $nox_protobuf_Reader_read_varint(l %rt, l %t793)
@@ -16406,7 +16152,7 @@ export function w $main(w %argc, l %argv) {
     %t804 =w cnel %t802, %t803
     jnz %t804, @if_then338, @if_end337
 @if_then338
-    %t806 =l add $str71, 16
+    %t806 =l add $str67, 16
     %t807 =l add %t805, 0
     storel 0, %t807
     %t808 =l add %t805, 8
@@ -16416,7 +16162,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t810
     %t811 =l add %t805, 24
     storel %t809, %t811
-    %t812 =l add $str72, 16
+    %t812 =l add $str68, 16
     %t813 =l add %t805, 32
     storel 0, %t813
     %t814 =l add %t805, 40
@@ -16426,7 +16172,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t816
     %t817 =l add %t805, 56
     storel %t815, %t817
-    %t818 =l add $str73, 16
+    %t818 =l add $str69, 16
     %t819 =l add %t805, 64
     storel 0, %t819
     %t820 =l add %t805, 72
@@ -16492,7 +16238,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t837, @if_elif_body351, @if_elif352
 @if_elif_body351
     %t838 =l loadl %t0
-    %t839 =l add $str74, 16
+    %t839 =l add $str70, 16
     storel %t839, %t39
     %t840 =l loadl %t7
     %t841 =w call $nox_protobuf_Reader_read_bool(l %rt, l %t840)
@@ -16528,7 +16274,7 @@ export function w $main(w %argc, l %argv) {
     %t852 =w cnel %t850, %t851
     jnz %t852, @if_then363, @if_end362
 @if_then363
-    %t854 =l add $str75, 16
+    %t854 =l add $str71, 16
     %t855 =l add %t853, 0
     storel 0, %t855
     %t856 =l add %t853, 8
@@ -16538,7 +16284,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t858
     %t859 =l add %t853, 24
     storel %t857, %t859
-    %t860 =l add $str76, 16
+    %t860 =l add $str72, 16
     %t861 =l add %t853, 32
     storel 0, %t861
     %t862 =l add %t853, 40
@@ -16548,7 +16294,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t864
     %t865 =l add %t853, 56
     storel %t863, %t865
-    %t866 =l add $str77, 16
+    %t866 =l add $str73, 16
     %t867 =l add %t853, 64
     storel 0, %t867
     %t868 =l add %t853, 72
@@ -16614,7 +16360,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t885, @if_elif_body376, @if_elif377
 @if_elif_body376
     %t886 =l loadl %t0
-    %t887 =l add $str78, 16
+    %t887 =l add $str74, 16
     storel %t887, %t43
     %t888 =l loadl %t7
     %t889 =l call $nox_protobuf_Reader_read_sint(l %rt, l %t888)
@@ -16644,7 +16390,7 @@ export function w $main(w %argc, l %argv) {
     %t900 =w cnel %t898, %t899
     jnz %t900, @if_then385, @if_end384
 @if_then385
-    %t902 =l add $str79, 16
+    %t902 =l add $str75, 16
     %t903 =l add %t901, 0
     storel 0, %t903
     %t904 =l add %t901, 8
@@ -16654,7 +16400,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t906
     %t907 =l add %t901, 24
     storel %t905, %t907
-    %t908 =l add $str80, 16
+    %t908 =l add $str76, 16
     %t909 =l add %t901, 32
     storel 0, %t909
     %t910 =l add %t901, 40
@@ -16664,7 +16410,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t912
     %t913 =l add %t901, 56
     storel %t911, %t913
-    %t914 =l add $str81, 16
+    %t914 =l add $str77, 16
     %t915 =l add %t901, 64
     storel 0, %t915
     %t916 =l add %t901, 72
@@ -16730,7 +16476,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t933, @if_elif_body398, @if_elif399
 @if_elif_body398
     %t934 =l loadl %t0
-    %t935 =l add $str82, 16
+    %t935 =l add $str78, 16
     storel %t935, %t47
     %t936 =l loadl %t7
     %t937 =l call $nox_protobuf_Reader_read_fixed64(l %rt, l %t936)
@@ -16760,7 +16506,7 @@ export function w $main(w %argc, l %argv) {
     %t948 =w cnel %t946, %t947
     jnz %t948, @if_then407, @if_end406
 @if_then407
-    %t950 =l add $str83, 16
+    %t950 =l add $str79, 16
     %t951 =l add %t949, 0
     storel 0, %t951
     %t952 =l add %t949, 8
@@ -16770,7 +16516,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t954
     %t955 =l add %t949, 24
     storel %t953, %t955
-    %t956 =l add $str84, 16
+    %t956 =l add $str80, 16
     %t957 =l add %t949, 32
     storel 0, %t957
     %t958 =l add %t949, 40
@@ -16780,7 +16526,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t960
     %t961 =l add %t949, 56
     storel %t959, %t961
-    %t962 =l add $str85, 16
+    %t962 =l add $str81, 16
     %t963 =l add %t949, 64
     storel 0, %t963
     %t964 =l add %t949, 72
@@ -16846,7 +16592,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t981, @if_elif_body420, @if_elif421
 @if_elif_body420
     %t982 =l loadl %t0
-    %t983 =l add $str86, 16
+    %t983 =l add $str82, 16
     storel %t983, %t51
     %t984 =l loadl %t7
     %t985 =l call $nox_protobuf_Reader_read_fixed32(l %rt, l %t984)
@@ -16875,7 +16621,7 @@ export function w $main(w %argc, l %argv) {
     %t995 =w cnel %t993, %t994
     jnz %t995, @if_then429, @if_end428
 @if_then429
-    %t997 =l add $str87, 16
+    %t997 =l add $str83, 16
     %t998 =l add %t996, 0
     storel 0, %t998
     %t999 =l add %t996, 8
@@ -16885,7 +16631,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1001
     %t1002 =l add %t996, 24
     storel %t1000, %t1002
-    %t1003 =l add $str88, 16
+    %t1003 =l add $str84, 16
     %t1004 =l add %t996, 32
     storel 0, %t1004
     %t1005 =l add %t996, 40
@@ -16895,7 +16641,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1007
     %t1008 =l add %t996, 56
     storel %t1006, %t1008
-    %t1009 =l add $str89, 16
+    %t1009 =l add $str85, 16
     %t1010 =l add %t996, 64
     storel 0, %t1010
     %t1011 =l add %t996, 72
@@ -16961,7 +16707,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1028, @if_elif_body442, @if_elif443
 @if_elif_body442
     %t1029 =l loadl %t0
-    %t1030 =l add $str90, 16
+    %t1030 =l add $str86, 16
     storel %t1030, %t55
     %t1031 =l loadl %t7
     %t1032 =d call $nox_protobuf_Reader_read_double(l %rt, l %t1031)
@@ -16985,7 +16731,7 @@ export function w $main(w %argc, l %argv) {
 @exc_continue448
     %t1040 =l call $nox_float_to_str(l %rt, d %t1032)
     storel %t1040, %t56
-    %t1041 =l add $str91, 16
+    %t1041 =l add $str87, 16
     storel %t1041, %t57
     %t1042 =l loadl %t56
     %t1043 =l loadl %t57
@@ -16993,7 +16739,7 @@ export function w $main(w %argc, l %argv) {
     %t1045 =w ceqw %t1044, 0
     jnz %t1045, @if_then451, @if_end450
 @if_then451
-    %t1047 =l add $str92, 16
+    %t1047 =l add $str88, 16
     %t1048 =l add %t1046, 0
     storel 0, %t1048
     %t1049 =l add %t1046, 8
@@ -17003,7 +16749,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1051
     %t1052 =l add %t1046, 24
     storel %t1050, %t1052
-    %t1053 =l add $str93, 16
+    %t1053 =l add $str89, 16
     %t1054 =l add %t1046, 32
     storel 0, %t1054
     %t1055 =l add %t1046, 40
@@ -17013,7 +16759,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1057
     %t1058 =l add %t1046, 56
     storel %t1056, %t1058
-    %t1059 =l add $str94, 16
+    %t1059 =l add $str90, 16
     %t1060 =l add %t1046, 64
     storel 0, %t1060
     %t1061 =l add %t1046, 72
@@ -17103,7 +16849,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1086, @if_elif_body471, @if_elif472
 @if_elif_body471
     %t1087 =l loadl %t0
-    %t1088 =l add $str95, 16
+    %t1088 =l add $str91, 16
     storel %t1088, %t59
     %t1089 =l loadl %t7
     %t1090 =d call $nox_protobuf_Reader_read_float32(l %rt, l %t1089)
@@ -17127,7 +16873,7 @@ export function w $main(w %argc, l %argv) {
 @exc_continue477
     %t1098 =l call $nox_float_to_str(l %rt, d %t1090)
     storel %t1098, %t60
-    %t1099 =l add $str96, 16
+    %t1099 =l add $str92, 16
     storel %t1099, %t61
     %t1100 =l loadl %t60
     %t1101 =l loadl %t61
@@ -17135,7 +16881,7 @@ export function w $main(w %argc, l %argv) {
     %t1103 =w ceqw %t1102, 0
     jnz %t1103, @if_then480, @if_end479
 @if_then480
-    %t1105 =l add $str97, 16
+    %t1105 =l add $str93, 16
     %t1106 =l add %t1104, 0
     storel 0, %t1106
     %t1107 =l add %t1104, 8
@@ -17145,7 +16891,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1109
     %t1110 =l add %t1104, 24
     storel %t1108, %t1110
-    %t1111 =l add $str98, 16
+    %t1111 =l add $str94, 16
     %t1112 =l add %t1104, 32
     storel 0, %t1112
     %t1113 =l add %t1104, 40
@@ -17155,7 +16901,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1115
     %t1116 =l add %t1104, 56
     storel %t1114, %t1116
-    %t1117 =l add $str99, 16
+    %t1117 =l add $str95, 16
     %t1118 =l add %t1104, 64
     storel 0, %t1118
     %t1119 =l add %t1104, 72
@@ -17245,7 +16991,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1144, @if_elif_body500, @if_elif501
 @if_elif_body500
     %t1145 =l loadl %t0
-    %t1146 =l add $str100, 16
+    %t1146 =l add $str96, 16
     storel %t1146, %t63
     %t1147 =l loadl %t7
     %t1148 =l call $nox_protobuf_Reader_read_string(l %rt, l %t1147)
@@ -17268,7 +17014,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue506
     storel %t1148, %t64
-    %t1156 =l add $str101, 16
+    %t1156 =l add $str97, 16
     storel %t1156, %t65
     %t1157 =l loadl %t64
     %t1158 =l loadl %t65
@@ -17276,7 +17022,7 @@ export function w $main(w %argc, l %argv) {
     %t1160 =w ceqw %t1159, 0
     jnz %t1160, @if_then509, @if_end508
 @if_then509
-    %t1162 =l add $str102, 16
+    %t1162 =l add $str98, 16
     %t1163 =l add %t1161, 0
     storel 0, %t1163
     %t1164 =l add %t1161, 8
@@ -17286,7 +17032,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1166
     %t1167 =l add %t1161, 24
     storel %t1165, %t1167
-    %t1168 =l add $str103, 16
+    %t1168 =l add $str99, 16
     %t1169 =l add %t1161, 32
     storel 0, %t1169
     %t1170 =l add %t1161, 40
@@ -17296,7 +17042,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1172
     %t1173 =l add %t1161, 56
     storel %t1171, %t1173
-    %t1174 =l add $str104, 16
+    %t1174 =l add $str100, 16
     %t1175 =l add %t1161, 64
     storel 0, %t1175
     %t1176 =l add %t1161, 72
@@ -17386,7 +17132,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1201, @if_elif_body529, @if_elif530
 @if_elif_body529
     %t1202 =l loadl %t0
-    %t1203 =l add $str105, 16
+    %t1203 =l add $str101, 16
     storel %t1203, %t67
     %t1204 =l loadl %t7
     %t1205 =l call $nox_protobuf_Reader_read_bytes(l %rt, l %t1204)
@@ -17408,18 +17154,18 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue535
-    %t1214 =l add $str106, 16
+    %t1214 =l add $str102, 16
     storel %t1214, %t1213
     %t1215 =w ceql %t1205, 0
     jnz %t1215, @print_none536, @print_some537
 @print_none536
-    %t1216 =l add $str107, 16
+    %t1216 =l add $str103, 16
     %t1217 =l loadl %t1213
     %t1218 =l call $nox_str_append(l %rt, l %t1217, l %t1216)
     storel %t1218, %t1213
     jmp @print_opt_done538
 @print_some537
-    %t1219 =l add $str108, 16
+    %t1219 =l add $str104, 16
     %t1220 =l loadl %t1213
     %t1221 =l call $nox_str_append(l %rt, l %t1220, l %t1219)
     storel %t1221, %t1213
@@ -17434,7 +17180,7 @@ export function w $main(w %argc, l %argv) {
     %t1226 =w cnel %t1224, 0
     jnz %t1226, @printlist_comma542, @printlist_skipcomma543
 @printlist_comma542
-    %t1227 =l add $str109, 16
+    %t1227 =l add $str105, 16
     %t1228 =l loadl %t1213
     %t1229 =l call $nox_str_append(l %rt, l %t1228, l %t1227)
     storel %t1229, %t1213
@@ -17454,7 +17200,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1238, %t1223
     jmp @printlist_cond539
 @printlist_end541
-    %t1239 =l add $str110, 16
+    %t1239 =l add $str106, 16
     %t1240 =l loadl %t1213
     %t1241 =l call $nox_str_append(l %rt, l %t1240, l %t1239)
     storel %t1241, %t1213
@@ -17482,7 +17228,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done546
 @release_done546
     storel %t1242, %t68
-    %t1249 =l add $str111, 16
+    %t1249 =l add $str107, 16
     storel %t1249, %t69
     %t1250 =l loadl %t68
     %t1251 =l loadl %t69
@@ -17490,7 +17236,7 @@ export function w $main(w %argc, l %argv) {
     %t1253 =w ceqw %t1252, 0
     jnz %t1253, @if_then552, @if_end551
 @if_then552
-    %t1255 =l add $str112, 16
+    %t1255 =l add $str108, 16
     %t1256 =l add %t1254, 0
     storel 0, %t1256
     %t1257 =l add %t1254, 8
@@ -17500,7 +17246,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1259
     %t1260 =l add %t1254, 24
     storel %t1258, %t1260
-    %t1261 =l add $str113, 16
+    %t1261 =l add $str109, 16
     %t1262 =l add %t1254, 32
     storel 0, %t1262
     %t1263 =l add %t1254, 40
@@ -17510,7 +17256,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1265
     %t1266 =l add %t1254, 56
     storel %t1264, %t1266
-    %t1267 =l add $str114, 16
+    %t1267 =l add $str110, 16
     %t1268 =l add %t1254, 64
     storel 0, %t1268
     %t1269 =l add %t1254, 72
@@ -17661,7 +17407,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1318, @if_then591, @if_elif592
 @if_then591
     %t1319 =l loadl %t0
-    %t1320 =l add $str115, 16
+    %t1320 =l add $str111, 16
     storel %t1320, %t71
     %t1321 =l loadl %t9
     %t1322 =l call $nox_protobuf_Reader_read_sint(l %rt, l %t1321)
@@ -17691,7 +17437,7 @@ export function w $main(w %argc, l %argv) {
     %t1333 =w cnel %t1331, %t1332
     jnz %t1333, @if_then600, @if_end599
 @if_then600
-    %t1335 =l add $str116, 16
+    %t1335 =l add $str112, 16
     %t1336 =l add %t1334, 0
     storel 0, %t1336
     %t1337 =l add %t1334, 8
@@ -17701,7 +17447,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1339
     %t1340 =l add %t1334, 24
     storel %t1338, %t1340
-    %t1341 =l add $str117, 16
+    %t1341 =l add $str113, 16
     %t1342 =l add %t1334, 32
     storel 0, %t1342
     %t1343 =l add %t1334, 40
@@ -17711,7 +17457,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1345
     %t1346 =l add %t1334, 56
     storel %t1344, %t1346
-    %t1347 =l add $str118, 16
+    %t1347 =l add $str114, 16
     %t1348 =l add %t1334, 64
     storel 0, %t1348
     %t1349 =l add %t1334, 72
@@ -17779,7 +17525,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1368, @if_elif_body613, @if_else614
 @if_elif_body613
     %t1369 =l loadl %t0
-    %t1370 =l add $str119, 16
+    %t1370 =l add $str115, 16
     storel %t1370, %t75
     %t1371 =l loadl %t9
     %t1372 =l call $nox_protobuf_Reader_read_string(l %rt, l %t1371)
@@ -17802,7 +17548,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue619
     storel %t1372, %t76
-    %t1380 =l add $str120, 16
+    %t1380 =l add $str116, 16
     storel %t1380, %t77
     %t1381 =l loadl %t76
     %t1382 =l loadl %t77
@@ -17810,7 +17556,7 @@ export function w $main(w %argc, l %argv) {
     %t1384 =w ceqw %t1383, 0
     jnz %t1384, @if_then622, @if_end621
 @if_then622
-    %t1386 =l add $str121, 16
+    %t1386 =l add $str117, 16
     %t1387 =l add %t1385, 0
     storel 0, %t1387
     %t1388 =l add %t1385, 8
@@ -17820,7 +17566,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1390
     %t1391 =l add %t1385, 24
     storel %t1389, %t1391
-    %t1392 =l add $str122, 16
+    %t1392 =l add $str118, 16
     %t1393 =l add %t1385, 32
     storel 0, %t1393
     %t1394 =l add %t1385, 40
@@ -17830,7 +17576,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1396
     %t1397 =l add %t1385, 56
     storel %t1395, %t1397
-    %t1398 =l add $str123, 16
+    %t1398 =l add $str119, 16
     %t1399 =l add %t1385, 64
     storel 0, %t1399
     %t1400 =l add %t1385, 72
@@ -17946,7 +17692,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1433, @if_elif_body647, @if_else648
 @if_elif_body647
     %t1434 =l loadl %t0
-    %t1435 =l add $str124, 16
+    %t1435 =l add $str120, 16
     storel %t1435, %t79
     %t1436 =l loadl %t7
     %t1437 =l call $nox_protobuf_Reader_read_packed_varints(l %rt, l %t1436)
@@ -17968,18 +17714,18 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue653
-    %t1446 =l add $str125, 16
+    %t1446 =l add $str121, 16
     storel %t1446, %t1445
     %t1447 =w ceql %t1437, 0
     jnz %t1447, @print_none654, @print_some655
 @print_none654
-    %t1448 =l add $str126, 16
+    %t1448 =l add $str122, 16
     %t1449 =l loadl %t1445
     %t1450 =l call $nox_str_append(l %rt, l %t1449, l %t1448)
     storel %t1450, %t1445
     jmp @print_opt_done656
 @print_some655
-    %t1451 =l add $str127, 16
+    %t1451 =l add $str123, 16
     %t1452 =l loadl %t1445
     %t1453 =l call $nox_str_append(l %rt, l %t1452, l %t1451)
     storel %t1453, %t1445
@@ -17994,7 +17740,7 @@ export function w $main(w %argc, l %argv) {
     %t1458 =w cnel %t1456, 0
     jnz %t1458, @printlist_comma660, @printlist_skipcomma661
 @printlist_comma660
-    %t1459 =l add $str128, 16
+    %t1459 =l add $str124, 16
     %t1460 =l loadl %t1445
     %t1461 =l call $nox_str_append(l %rt, l %t1460, l %t1459)
     storel %t1461, %t1445
@@ -18014,7 +17760,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1470, %t1455
     jmp @printlist_cond657
 @printlist_end659
-    %t1471 =l add $str129, 16
+    %t1471 =l add $str125, 16
     %t1472 =l loadl %t1445
     %t1473 =l call $nox_str_append(l %rt, l %t1472, l %t1471)
     storel %t1473, %t1445
@@ -18042,7 +17788,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done664
 @release_done664
     storel %t1474, %t80
-    %t1481 =l add $str130, 16
+    %t1481 =l add $str126, 16
     storel %t1481, %t81
     %t1482 =l loadl %t80
     %t1483 =l loadl %t81
@@ -18050,7 +17796,7 @@ export function w $main(w %argc, l %argv) {
     %t1485 =w ceqw %t1484, 0
     jnz %t1485, @if_then670, @if_end669
 @if_then670
-    %t1487 =l add $str131, 16
+    %t1487 =l add $str127, 16
     %t1488 =l add %t1486, 0
     storel 0, %t1488
     %t1489 =l add %t1486, 8
@@ -18060,7 +17806,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1491
     %t1492 =l add %t1486, 24
     storel %t1490, %t1492
-    %t1493 =l add $str132, 16
+    %t1493 =l add $str128, 16
     %t1494 =l add %t1486, 32
     storel 0, %t1494
     %t1495 =l add %t1486, 40
@@ -18070,7 +17816,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1497
     %t1498 =l add %t1486, 56
     storel %t1496, %t1498
-    %t1499 =l add $str133, 16
+    %t1499 =l add $str129, 16
     %t1500 =l add %t1486, 64
     storel 0, %t1500
     %t1501 =l add %t1486, 72
@@ -18183,7 +17929,7 @@ export function w $main(w %argc, l %argv) {
     jmp @while_cond320
 @while_end322
     %t1535 =l loadl %t0
-    %t1536 =l add $str134, 16
+    %t1536 =l add $str130, 16
     storel %t1536, %t83
     %t1537 =l loadl %t6
     storel %t1537, %t84
@@ -18193,7 +17939,7 @@ export function w $main(w %argc, l %argv) {
     %t1540 =w cnel %t1538, %t1539
     jnz %t1540, @if_then697, @if_end696
 @if_then697
-    %t1542 =l add $str135, 16
+    %t1542 =l add $str131, 16
     %t1543 =l add %t1541, 0
     storel 0, %t1543
     %t1544 =l add %t1541, 8
@@ -18203,7 +17949,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1546
     %t1547 =l add %t1541, 24
     storel %t1545, %t1547
-    %t1548 =l add $str136, 16
+    %t1548 =l add $str132, 16
     %t1549 =l add %t1541, 32
     storel 0, %t1549
     %t1550 =l add %t1541, 40
@@ -18213,7 +17959,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1552
     %t1553 =l add %t1541, 56
     storel %t1551, %t1553
-    %t1554 =l add $str137, 16
+    %t1554 =l add $str133, 16
     %t1555 =l add %t1541, 64
     storel 0, %t1555
     %t1556 =l add %t1541, 72
@@ -18371,7 +18117,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue734
     %t1610 =l loadl %t0
-    %t1611 =l add $str138, 16
+    %t1611 =l add $str134, 16
     storel %t1611, %t87
     %t1612 =l loadl %t11
     %t1613 =l call $nox_protobuf_Reader_read_varint(l %rt, l %t1612)
@@ -18400,7 +18146,7 @@ export function w $main(w %argc, l %argv) {
     %t1623 =w cnel %t1621, %t1622
     jnz %t1623, @if_then742, @if_end741
 @if_then742
-    %t1625 =l add $str139, 16
+    %t1625 =l add $str135, 16
     %t1626 =l add %t1624, 0
     storel 0, %t1626
     %t1627 =l add %t1624, 8
@@ -18410,7 +18156,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1629
     %t1630 =l add %t1624, 24
     storel %t1628, %t1630
-    %t1631 =l add $str140, 16
+    %t1631 =l add $str136, 16
     %t1632 =l add %t1624, 32
     storel 0, %t1632
     %t1633 =l add %t1624, 40
@@ -18420,7 +18166,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1635
     %t1636 =l add %t1624, 56
     storel %t1634, %t1636
-    %t1637 =l add $str141, 16
+    %t1637 =l add $str137, 16
     %t1638 =l add %t1624, 64
     storel 0, %t1638
     %t1639 =l add %t1624, 72
@@ -18480,7 +18226,7 @@ export function w $main(w %argc, l %argv) {
     %t1654 =l add %t1610, %t1653
     storel %t1654, %t0
     %t1655 =l loadl %t0
-    %t1656 =l add $str142, 16
+    %t1656 =l add $str138, 16
     storel %t1656, %t91
     %t1657 =l call $raises_wire(l %rt)
     %t1658 =l sub %rt, 48
@@ -18508,7 +18254,7 @@ export function w $main(w %argc, l %argv) {
     %t1667 =w cnel %t1665, %t1666
     jnz %t1667, @if_then762, @if_end761
 @if_then762
-    %t1669 =l add $str143, 16
+    %t1669 =l add $str139, 16
     %t1670 =l add %t1668, 0
     storel 0, %t1670
     %t1671 =l add %t1668, 8
@@ -18518,7 +18264,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1673
     %t1674 =l add %t1668, 24
     storel %t1672, %t1674
-    %t1675 =l add $str144, 16
+    %t1675 =l add $str140, 16
     %t1676 =l add %t1668, 32
     storel 0, %t1676
     %t1677 =l add %t1668, 40
@@ -18528,7 +18274,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1679
     %t1680 =l add %t1668, 56
     storel %t1678, %t1680
-    %t1681 =l add $str145, 16
+    %t1681 =l add $str141, 16
     %t1682 =l add %t1668, 64
     storel 0, %t1682
     %t1683 =l add %t1668, 72
@@ -18588,7 +18334,7 @@ export function w $main(w %argc, l %argv) {
     %t1698 =l add %t1655, %t1697
     storel %t1698, %t0
     %t1699 =l loadl %t0
-    %t1700 =l add $str146, 16
+    %t1700 =l add $str142, 16
     storel %t1700, %t95
     %t1701 =l call $raises_truncated(l %rt)
     %t1702 =l sub %rt, 48
@@ -18616,7 +18362,7 @@ export function w $main(w %argc, l %argv) {
     %t1711 =w cnel %t1709, %t1710
     jnz %t1711, @if_then782, @if_end781
 @if_then782
-    %t1713 =l add $str147, 16
+    %t1713 =l add $str143, 16
     %t1714 =l add %t1712, 0
     storel 0, %t1714
     %t1715 =l add %t1712, 8
@@ -18626,7 +18372,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1717
     %t1718 =l add %t1712, 24
     storel %t1716, %t1718
-    %t1719 =l add $str148, 16
+    %t1719 =l add $str144, 16
     %t1720 =l add %t1712, 32
     storel 0, %t1720
     %t1721 =l add %t1712, 40
@@ -18636,7 +18382,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1723
     %t1724 =l add %t1712, 56
     storel %t1722, %t1724
-    %t1725 =l add $str149, 16
+    %t1725 =l add $str145, 16
     %t1726 =l add %t1712, 64
     storel 0, %t1726
     %t1727 =l add %t1712, 72
@@ -18696,7 +18442,7 @@ export function w $main(w %argc, l %argv) {
     %t1742 =l add %t1699, %t1741
     storel %t1742, %t0
     %t1743 =l loadl %t0
-    %t1744 =l add $str150, 16
+    %t1744 =l add $str146, 16
     storel %t1744, %t99
     %t1745 =l call $raises_varint(l %rt)
     %t1746 =l sub %rt, 48
@@ -18724,7 +18470,7 @@ export function w $main(w %argc, l %argv) {
     %t1755 =w cnel %t1753, %t1754
     jnz %t1755, @if_then802, @if_end801
 @if_then802
-    %t1757 =l add $str151, 16
+    %t1757 =l add $str147, 16
     %t1758 =l add %t1756, 0
     storel 0, %t1758
     %t1759 =l add %t1756, 8
@@ -18734,7 +18480,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1761
     %t1762 =l add %t1756, 24
     storel %t1760, %t1762
-    %t1763 =l add $str152, 16
+    %t1763 =l add $str148, 16
     %t1764 =l add %t1756, 32
     storel 0, %t1764
     %t1765 =l add %t1756, 40
@@ -18744,7 +18490,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1767
     %t1768 =l add %t1756, 56
     storel %t1766, %t1768
-    %t1769 =l add $str153, 16
+    %t1769 =l add $str149, 16
     %t1770 =l add %t1756, 64
     storel 0, %t1770
     %t1771 =l add %t1756, 72
@@ -18804,7 +18550,7 @@ export function w $main(w %argc, l %argv) {
     %t1786 =l add %t1743, %t1785
     storel %t1786, %t0
     %t1787 =l loadl %t0
-    %t1788 =l add $str154, 16
+    %t1788 =l add $str150, 16
     storel %t1788, %t103
     %t1789 =l call $raises_zero(l %rt)
     %t1790 =l sub %rt, 48
@@ -18832,7 +18578,7 @@ export function w $main(w %argc, l %argv) {
     %t1799 =w cnel %t1797, %t1798
     jnz %t1799, @if_then822, @if_end821
 @if_then822
-    %t1801 =l add $str155, 16
+    %t1801 =l add $str151, 16
     %t1802 =l add %t1800, 0
     storel 0, %t1802
     %t1803 =l add %t1800, 8
@@ -18842,7 +18588,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1805
     %t1806 =l add %t1800, 24
     storel %t1804, %t1806
-    %t1807 =l add $str156, 16
+    %t1807 =l add $str152, 16
     %t1808 =l add %t1800, 32
     storel 0, %t1808
     %t1809 =l add %t1800, 40
@@ -18852,7 +18598,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1811
     %t1812 =l add %t1800, 56
     storel %t1810, %t1812
-    %t1813 =l add $str157, 16
+    %t1813 =l add $str153, 16
     %t1814 =l add %t1800, 64
     storel 0, %t1814
     %t1815 =l add %t1800, 72
@@ -18911,7 +18657,7 @@ export function w $main(w %argc, l %argv) {
     %t1829 =l loadl %t106
     %t1830 =l add %t1787, %t1829
     storel %t1830, %t0
-    %t1831 =l add $str158, 16
+    %t1831 =l add $str154, 16
     %t1832 =l loadl %t0
     %t1833 =l call $nox_int_to_str(l %rt, l %t1832)
     %t1834 =l call $nox_str_concat(l %rt, l %t1831, l %t1833)
@@ -19354,7 +19100,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str159, 16
+    %t17 =l add $str155, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -19430,7 +19176,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str160, 16
+    %t9 =l add $str156, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -19545,7 +19291,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str161, 16
+    %t9 =l add $str157, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -19560,7 +19306,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str162, 16
+    %t20 =l add $str158, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -19586,7 +19332,7 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 function $__nox_braise_0(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str163, 16
+    %t0 =l add $str159, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -19659,6 +19405,298 @@ function $__nox_braise_0(l %rt, l %line) {
 function $__nox_braise_1(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
+    %t0 =l add $str160, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 16, %t14
+    %t15 =l add %t14, 8
+    storel $IndexError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_2(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str161, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 16, %t14
+    %t15 =l add %t14, 8
+    storel $IndexError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_3(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str162, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 17, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_4(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str163, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 13, %t14
+    %t15 =l add %t14, 8
+    storel $ZeroDivisionError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_5(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
     %t0 =l add $str164, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
@@ -19729,245 +19767,171 @@ function $__nox_braise_1(l %rt, l %line) {
     call $nox_raise(l %rt, l %t14, l %line)
     ret
 }
-function $__nox_braise_2(l %rt, l %line) {
-@start
-    %t2 =l alloc8 8
-    %t0 =l add $str165, 16
-    %t3 =l sub %rt, 24
-    %t4 =l loadl %t3
-    %t5 =w ceql %t4, 0
-    jnz %t5, @calloc_slow0, @calloc_chk1
-@calloc_chk1
-    %t6 =l sub %rt, 32
-    %t7 =l loadl %t6
-    %t8 =l add %t7, 16
-    %t9 =l loadl %t8
-    %t10 =w cnel %t9, 0
-    jnz %t10, @calloc_pop2, @calloc_slow0
-@calloc_pop2
-    %t11 =l loadl %t9
-    storel %t11, %t8
-    storel 1, %t9
-    %t12 =l add %t9, 8
-    storel %t12, %t2
-    jmp @calloc_done3
-@calloc_slow0
-    %t13 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t13, %t2
-    jmp @calloc_done3
-@calloc_done3
-    %t14 =l loadl %t2
-    storel 13, %t14
-    %t15 =l add %t14, 8
-    storel $ZeroDivisionError_vtable, %t15
-    %t16 =l add %t14, 16
-    storel 0, %t16
-    %t17 =l add %t14, 24
-    storel 0, %t17
-    %t18 =l add %t14, 32
-    storel 0, %t18
-    call $Exception___init__(l %rt, l %t14, l %t0)
-    %t19 =w call $nox_exception_pending(l %rt)
-    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
-@ctor_init_failed4
-    %t20 =w ceql %t14, 0
-    jnz %t20, @release_skip7, @release6
-@release6
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
-    jmp @release_done8
-@release_skip7
-    jmp @release_done8
-@release_done8
-    jmp @ctor_init_cont5
-@ctor_init_cont5
-    %t21 =l sub %rt, 48
-    %t22 =w loadub %t21
-    %t23 =l sub %rt, 64
-    %t24 =l loadl %t23
-    jnz %t22, @exc_slow9, @exc_fast10
-@exc_fast10
-    %t25 =w cnel %t24, 0
-    jmp @exc_done11
-@exc_slow9
-    %t26 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done11
-@exc_done11
-    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
-    jnz %t27, @exc_propagate12, @exc_continue13
-@exc_propagate12
-    ret
-@exc_continue13
-    %t28 =l add %t14, 24
-    storel %line, %t28
-    call $nox_raise(l %rt, l %t14, l %line)
-    ret
-}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str1 = { l 1073741824, l 2305843009213693991, b "Span range is outside the Buffer bounds", b 0 }
-data $str2 = { l 1073741824, l 2305843009213693976, b "Span index out of bounds", b 0 }
-data $str3 = { l 1073741824, l 2305843009213693976, b "Span index out of bounds", b 0 }
-data $str4 = { l 1073741824, l 2305843009213693977, b "field number must be >= 1", b 0 }
-data $str5 = { l 1073741824, l 2305843009213693969, b "truncated message", b 0 }
-data $str6 = { l 1073741824, l 2305843009213693968, b "truncated varint", b 0 }
-data $str7 = { l 1073741824, l 2305843009213693982, b "varint is longer than 10 bytes", b 0 }
-data $str8 = { l 1073741824, l 2305843009213693958, b "field ", b 0 }
-data $str9 = { l 1073741824, l 2305843009213693967, b " has wire type ", b 0 }
-data $str10 = { l 1073741824, l 2305843009213693963, b ", expected ", b 0 }
-data $str11 = { l 1073741824, l 2305843009213693974, b "invalid field number 0", b 0 }
-data $str12 = { l 1073741824, l 2305843009213693993, b "packed field length is not a multiple of ", b 0 }
-data $str13 = { l 1073741824, l 2305843009213693974, b "unsupported wire type ", b 0 }
-data $str14 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str15 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str16 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str17 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str18 = { l 1073741824, l 2305843009213693953, b "0", b 0 }
-data $str19 = { l 1073741824, l 2305843009213693993, b "byte list contains a value outside 0..255", b 0 }
-data $str20 = { l 1073741824, l 2305843009213693993, b "byte list contains a value outside 0..255", b 0 }
-data $str21 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str22 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str23 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str24 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str25 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str26 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str27 = { l 1073741824, l 2305843009213693962, b "varint 150", b 0 }
-data $str28 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str29 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str30 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str31 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str32 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str33 = { l 1073741824, l 2305843009213693963, b "[8, 150, 1]", b 0 }
-data $str34 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str35 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str36 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str37 = { l 1073741824, l 2305843009213693959, b "testing", b 0 }
-data $str38 = { l 1073741824, l 2305843009213693958, b "string", b 0 }
-data $str39 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str40 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str41 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str42 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str43 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str44 = { l 1073741824, l 2305843009213694005, b "[8, 150, 1, 18, 7, 116, 101, 115, 116, 105, 110, 103]", b 0 }
-data $str45 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str46 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str47 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str48 = { l 1073741824, l 2305843009213693958, b "packed", b 0 }
-data $str49 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str50 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str51 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str52 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str53 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str54 = { l 1073741824, l 2305843009213693983, b "[34, 6, 3, 142, 2, 158, 167, 5]", b 0 }
-data $str55 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str56 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str57 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str58 = { l 1073741824, l 2305843009213693978, b "negative int64 is 10 bytes", b 0 }
-data $str59 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str60 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str61 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str62 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str63 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str64 = { l 1073741824, l 2305843009213694003, b "[8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]", b 0 }
-data $str65 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str66 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str67 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str68 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
-data $str69 = { l 1073741824, l 4611686018427387910, b "héllo", b 0 }
-data $str70 = { l 1073741824, l 2305843009213693954, b "f1", b 0 }
+data $str1 = { l 1073741824, l 2305843009213693977, b "field number must be >= 1", b 0 }
+data $str2 = { l 1073741824, l 2305843009213693969, b "truncated message", b 0 }
+data $str3 = { l 1073741824, l 2305843009213693968, b "truncated varint", b 0 }
+data $str4 = { l 1073741824, l 2305843009213693982, b "varint is longer than 10 bytes", b 0 }
+data $str5 = { l 1073741824, l 2305843009213693958, b "field ", b 0 }
+data $str6 = { l 1073741824, l 2305843009213693967, b " has wire type ", b 0 }
+data $str7 = { l 1073741824, l 2305843009213693963, b ", expected ", b 0 }
+data $str8 = { l 1073741824, l 2305843009213693974, b "invalid field number 0", b 0 }
+data $str9 = { l 1073741824, l 2305843009213693993, b "packed field length is not a multiple of ", b 0 }
+data $str10 = { l 1073741824, l 2305843009213693974, b "unsupported wire type ", b 0 }
+data $str11 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str12 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str13 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str14 = { l 1073741824, l 2305843009213693953, b "0", b 0 }
+data $str15 = { l 1073741824, l 2305843009213693993, b "byte list contains a value outside 0..255", b 0 }
+data $str16 = { l 1073741824, l 2305843009213693993, b "byte list contains a value outside 0..255", b 0 }
+data $str17 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str18 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str19 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str20 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str21 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str22 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str23 = { l 1073741824, l 2305843009213693962, b "varint 150", b 0 }
+data $str24 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str25 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str26 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str27 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str28 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str29 = { l 1073741824, l 2305843009213693963, b "[8, 150, 1]", b 0 }
+data $str30 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str31 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str32 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str33 = { l 1073741824, l 2305843009213693959, b "testing", b 0 }
+data $str34 = { l 1073741824, l 2305843009213693958, b "string", b 0 }
+data $str35 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str36 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str37 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str38 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str39 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str40 = { l 1073741824, l 2305843009213694005, b "[8, 150, 1, 18, 7, 116, 101, 115, 116, 105, 110, 103]", b 0 }
+data $str41 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str42 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str43 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str44 = { l 1073741824, l 2305843009213693958, b "packed", b 0 }
+data $str45 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str46 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str47 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str48 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str49 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str50 = { l 1073741824, l 2305843009213693983, b "[34, 6, 3, 142, 2, 158, 167, 5]", b 0 }
+data $str51 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str52 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str53 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str54 = { l 1073741824, l 2305843009213693978, b "negative int64 is 10 bytes", b 0 }
+data $str55 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str56 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str57 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str58 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str59 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str60 = { l 1073741824, l 2305843009213694003, b "[8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]", b 0 }
+data $str61 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str62 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str63 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str64 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
+data $str65 = { l 1073741824, l 4611686018427387910, b "héllo", b 0 }
+data $str66 = { l 1073741824, l 2305843009213693954, b "f1", b 0 }
+data $str67 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str68 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str69 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str70 = { l 1073741824, l 2305843009213693954, b "f2", b 0 }
 data $str71 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str72 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str73 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str74 = { l 1073741824, l 2305843009213693954, b "f2", b 0 }
+data $str74 = { l 1073741824, l 2305843009213693954, b "f3", b 0 }
 data $str75 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str76 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str77 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str78 = { l 1073741824, l 2305843009213693954, b "f3", b 0 }
+data $str78 = { l 1073741824, l 2305843009213693954, b "f4", b 0 }
 data $str79 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str80 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str81 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str82 = { l 1073741824, l 2305843009213693954, b "f4", b 0 }
+data $str82 = { l 1073741824, l 2305843009213693954, b "f5", b 0 }
 data $str83 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str84 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str85 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str86 = { l 1073741824, l 2305843009213693954, b "f5", b 0 }
-data $str87 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str88 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str89 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str90 = { l 1073741824, l 2305843009213693954, b "f6", b 0 }
-data $str91 = { l 1073741824, l 2305843009213693956, b "-2.5", b 0 }
-data $str92 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str93 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str94 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str95 = { l 1073741824, l 2305843009213693954, b "f7", b 0 }
-data $str96 = { l 1073741824, l 2305843009213693955, b "0.5", b 0 }
-data $str97 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str98 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str99 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str100 = { l 1073741824, l 2305843009213693954, b "f8", b 0 }
-data $str101 = { l 1073741824, l 4611686018427387910, b "héllo", b 0 }
-data $str102 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str103 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str104 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str105 = { l 1073741824, l 2305843009213693954, b "f9", b 0 }
-data $str106 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str107 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str108 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str109 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str110 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str111 = { l 1073741824, l 2305843009213693966, b "[0, 1, 255, 0]", b 0 }
+data $str86 = { l 1073741824, l 2305843009213693954, b "f6", b 0 }
+data $str87 = { l 1073741824, l 2305843009213693956, b "-2.5", b 0 }
+data $str88 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str89 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str90 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str91 = { l 1073741824, l 2305843009213693954, b "f7", b 0 }
+data $str92 = { l 1073741824, l 2305843009213693955, b "0.5", b 0 }
+data $str93 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str94 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str95 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str96 = { l 1073741824, l 2305843009213693954, b "f8", b 0 }
+data $str97 = { l 1073741824, l 4611686018427387910, b "héllo", b 0 }
+data $str98 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str99 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str100 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str101 = { l 1073741824, l 2305843009213693954, b "f9", b 0 }
+data $str102 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str103 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str104 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str105 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str106 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str107 = { l 1073741824, l 2305843009213693966, b "[0, 1, 255, 0]", b 0 }
+data $str108 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str109 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str110 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str111 = { l 1073741824, l 2305843009213693963, b "nested sint", b 0 }
 data $str112 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str113 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str114 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str115 = { l 1073741824, l 2305843009213693963, b "nested sint", b 0 }
-data $str116 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str117 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str118 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str119 = { l 1073741824, l 2305843009213693965, b "nested string", b 0 }
-data $str120 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
-data $str121 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str122 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str123 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str124 = { l 1073741824, l 2305843009213693955, b "f11", b 0 }
-data $str125 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str126 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
-data $str127 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str128 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
-data $str129 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str130 = { l 1073741824, l 2305843009213693967, b "[1, 2, 3, 1000]", b 0 }
+data $str115 = { l 1073741824, l 2305843009213693965, b "nested string", b 0 }
+data $str116 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
+data $str117 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str118 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str119 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str120 = { l 1073741824, l 2305843009213693955, b "f11", b 0 }
+data $str121 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str122 = { l 1073741824, l 2305843009213693956, b "None", b 0 }
+data $str123 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str124 = { l 1073741824, l 2305843009213693954, b ", ", b 0 }
+data $str125 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str126 = { l 1073741824, l 2305843009213693967, b "[1, 2, 3, 1000]", b 0 }
+data $str127 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
+data $str128 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str129 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
+data $str130 = { l 1073741824, l 2305843009213693963, b "fields seen", b 0 }
 data $str131 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str132 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str133 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str134 = { l 1073741824, l 2305843009213693963, b "fields seen", b 0 }
+data $str134 = { l 1073741824, l 2305843009213693959, b "via str", b 0 }
 data $str135 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str136 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str137 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str138 = { l 1073741824, l 2305843009213693959, b "via str", b 0 }
+data $str138 = { l 1073741824, l 2305843009213693967, b "wrong wire type", b 0 }
 data $str139 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str140 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str141 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str142 = { l 1073741824, l 2305843009213693967, b "wrong wire type", b 0 }
+data $str142 = { l 1073741824, l 2305843009213693968, b "truncated length", b 0 }
 data $str143 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str144 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str145 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str146 = { l 1073741824, l 2305843009213693968, b "truncated length", b 0 }
+data $str146 = { l 1073741824, l 2305843009213693968, b "truncated varint", b 0 }
 data $str147 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str148 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str149 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str150 = { l 1073741824, l 2305843009213693968, b "truncated varint", b 0 }
+data $str150 = { l 1073741824, l 2305843009213693962, b "field zero", b 0 }
 data $str151 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
 data $str152 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
 data $str153 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str154 = { l 1073741824, l 2305843009213693962, b "field zero", b 0 }
-data $str155 = { l 1073741824, l 2305843009213693957, b "FAIL ", b 0 }
-data $str156 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str157 = { l 1073741824, l 2305843009213693956, b " != ", b 0 }
-data $str158 = { l 1073741824, l 2305843009213693962, b "failures: ", b 0 }
-data $str159 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str160 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str161 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str162 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str163 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
-data $str164 = { l 1073741824, l 2305843009213694015, b "invalid shift amount (negative or exceeds the type's bit width)", b 0 }
-data $str165 = { l 1073741824, l 2305843009213693964, b "sifira bolme", b 0 }
+data $str154 = { l 1073741824, l 2305843009213693962, b "failures: ", b 0 }
+data $str155 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str156 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str157 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str158 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str159 = { l 1073741824, l 2305843009213693991, b "Span range is outside the Buffer bounds", b 0 }
+data $str160 = { l 1073741824, l 2305843009213693976, b "Span index out of bounds", b 0 }
+data $str161 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
+data $str162 = { l 1073741824, l 2305843009213694015, b "invalid shift amount (negative or exceeds the type's bit width)", b 0 }
+data $str163 = { l 1073741824, l 2305843009213693964, b "sifira bolme", b 0 }
+data $str164 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
 data $fmt_lit0 = { b "u8", b 0 }
 data $fmt_lit1 = { b "i64", b 0 }
 data $fmt_lit2 = { b "u8", b 0 }

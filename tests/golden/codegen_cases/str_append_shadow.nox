@@ -1,0 +1,38 @@
+# v2.9.3 (F1.4): `s = s + "lit"` gölge başlık/kapasite kopyaları — paylaşılan referans (`keep.append`), takma ad (`t = s`), değişmez olmayan parça.
+def build(n: int) -> str:
+    acc: str = ""
+    i: int = 0
+    while i < n:
+        acc = acc + "a"
+        if i % 7 == 0:
+            acc = acc + "xy"
+        i = i + 1
+    return acc
+
+def shared(n: int) -> list[str]:
+    acc: str = "start"
+    keep: list[str] = []
+    for i in range(n):
+        acc = acc + "b"
+        if i % 300 == 0:
+            keep.append(acc)
+        acc = acc + str(i % 10)
+    keep.append(acc)
+    return keep
+
+def mixed(n: int) -> str:
+    s: str = ""
+    for i in range(n):
+        s = s + "q"
+        if i == 500:
+            t: str = s
+            s = s + "Z"
+            print(len(t), len(s))
+    return s
+
+b: str = build(5000)
+print(len(b), b[0:10], b[-5:], b.count("xy"))
+k: list[str] = shared(1000)
+print(len(k), [len(x) for x in k], k[1][-6:])
+m: str = mixed(1000)
+print(len(m), m[499:504])

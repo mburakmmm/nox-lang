@@ -4111,7 +4111,6 @@ export function l $ord(l %rt, l %p_s) {
 @start
     %t0 =l alloc8 8
     %t1 =l alloc8 8
-    %t8 =l alloc8 8
     storel %p_s, %t0
     %t2 =l loadl %t0
     %t3 =l call $nox_ord_raw(l %t2)
@@ -4120,97 +4119,30 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str4, 16
-    %t9 =l sub %rt, 24
-    %t10 =l loadl %t9
-    %t11 =w ceql %t10, 0
-    jnz %t11, @calloc_slow2, @calloc_chk3
-@calloc_chk3
-    %t12 =l sub %rt, 32
-    %t13 =l loadl %t12
-    %t14 =l add %t13, 16
-    %t15 =l loadl %t14
-    %t16 =w cnel %t15, 0
-    jnz %t16, @calloc_pop4, @calloc_slow2
-@calloc_pop4
-    %t17 =l loadl %t15
-    storel %t17, %t14
-    storel 1, %t15
-    %t18 =l add %t15, 8
-    storel %t18, %t8
-    jmp @calloc_done5
-@calloc_slow2
-    %t19 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t19, %t8
-    jmp @calloc_done5
-@calloc_done5
-    %t20 =l loadl %t8
-    storel 16, %t20
-    %t21 =l add %t20, 8
-    storel $ValueError_vtable, %t21
-    %t22 =l add %t20, 16
-    storel 0, %t22
-    %t23 =l add %t20, 24
-    storel 0, %t23
-    %t24 =l add %t20, 32
-    storel 0, %t24
-    call $Exception___init__(l %rt, l %t20, l %t6)
-    %t25 =w call $nox_exception_pending(l %rt)
-    jnz %t25, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t26 =w ceql %t20, 0
-    jnz %t26, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t20)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t27 =l sub %rt, 48
-    %t28 =w loadub %t27
-    %t29 =l sub %rt, 64
-    %t30 =l loadl %t29
-    jnz %t28, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t31 =w cnel %t30, 0
-    jmp @exc_done13
-@exc_slow11
-    %t32 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t33 =w phi @exc_fast12 %t31, @exc_slow11 %t32
-    jnz %t33, @exc_propagate14, @exc_continue15
-@exc_propagate14
+    call $__nox_braise_0(l %rt, l 497)
+    %t6 =l sub %rt, 48
+    %t7 =w loadub %t6
+    %t8 =l sub %rt, 64
+    %t9 =l loadl %t8
+    jnz %t7, @exc_slow2, @exc_fast3
+@exc_fast3
+    %t10 =w cnel %t9, 0
+    jmp @exc_done4
+@exc_slow2
+    %t11 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done4
+@exc_done4
+    %t12 =w phi @exc_fast3 %t10, @exc_slow2 %t11
+    jnz %t12, @exc_propagate5, @exc_continue6
+@exc_propagate5
     ret 0
-@exc_continue15
-    %t34 =l add %t20, 24
-    storel 497, %t34
-    call $nox_raise(l %rt, l %t20, l 497)
-    %t35 =l sub %rt, 48
-    %t36 =w loadub %t35
-    %t37 =l sub %rt, 64
-    %t38 =l loadl %t37
-    jnz %t36, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t39 =w cnel %t38, 0
-    jmp @exc_done18
-@exc_slow16
-    %t40 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t41 =w phi @exc_fast17 %t39, @exc_slow16 %t40
-    jnz %t41, @exc_propagate19, @exc_continue20
-@exc_propagate19
-    ret 0
-@exc_continue20
+@exc_continue6
     jmp @if_end0
 @if_end0
-    %t42 =l loadl %t1
-    ret %t42
-@after_return21
-@fn_end22
+    %t13 =l loadl %t1
+    ret %t13
+@after_return7
+@fn_end8
     ret 0
 }
 export function w $any(l %rt, l %p_xs) {
@@ -6458,8 +6390,7 @@ export function l $raises_before(l %rt, l %p_n) {
     %t5 =l alloc8 8
     %t8 =l alloc8 8
     %t27 =l alloc8 8
-    %t48 =l alloc8 8
-    %t97 =l alloc8 8
+    %t62 =l alloc8 8
     storel 0, %t1
     storel 0, %t2
     storel 0, %t3
@@ -6550,283 +6481,186 @@ export function l $raises_before(l %rt, l %p_n) {
     %t45 =w csgtl %t44, 2
     jnz %t45, @if_then15, @if_end14
 @if_then15
-    %t46 =l add $str5, 16
-    %t49 =l sub %rt, 24
-    %t50 =l loadl %t49
-    %t51 =w ceql %t50, 0
-    jnz %t51, @calloc_slow16, @calloc_chk17
-@calloc_chk17
-    %t52 =l sub %rt, 32
-    %t53 =l loadl %t52
-    %t54 =l add %t53, 16
-    %t55 =l loadl %t54
-    %t56 =w cnel %t55, 0
-    jnz %t56, @calloc_pop18, @calloc_slow16
-@calloc_pop18
-    %t57 =l loadl %t55
-    storel %t57, %t54
-    storel 1, %t55
-    %t58 =l add %t55, 8
-    storel %t58, %t48
-    jmp @calloc_done19
-@calloc_slow16
-    %t59 =l call $nox_rc_alloc(l %rt, l 40)
-    storel %t59, %t48
-    jmp @calloc_done19
-@calloc_done19
-    %t60 =l loadl %t48
-    storel 16, %t60
-    %t61 =l add %t60, 8
-    storel $ValueError_vtable, %t61
-    %t62 =l add %t60, 16
-    storel 0, %t62
-    %t63 =l add %t60, 24
-    storel 0, %t63
-    %t64 =l add %t60, 32
-    storel 0, %t64
-    call $Exception___init__(l %rt, l %t60, l %t46)
-    %t65 =w call $nox_exception_pending(l %rt)
-    jnz %t65, @ctor_init_failed20, @ctor_init_cont21
-@ctor_init_failed20
-    %t66 =w ceql %t60, 0
-    jnz %t66, @release_skip23, @release22
-@release22
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t60)
-    jmp @release_done24
-@release_skip23
-    jmp @release_done24
-@release_done24
-    jmp @ctor_init_cont21
-@ctor_init_cont21
-    %t67 =l sub %rt, 48
-    %t68 =w loadub %t67
-    %t69 =l sub %rt, 64
-    %t70 =l loadl %t69
-    jnz %t68, @exc_slow25, @exc_fast26
-@exc_fast26
-    %t71 =w cnel %t70, 0
-    jmp @exc_done27
-@exc_slow25
-    %t72 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done27
-@exc_done27
-    %t73 =w phi @exc_fast26 %t71, @exc_slow25 %t72
-    jnz %t73, @exc_propagate28, @exc_continue29
-@exc_propagate28
-    %t74 =l loadl %t1
-    %t75 =w ceql %t74, 0
-    jnz %t75, @release_skip31, @release30
-@release30
-    call $Leaf_release(l %rt, l %t74)
-    jmp @release_done32
-@release_skip31
-    jmp @release_done32
-@release_done32
+    call $__nox_braise_1(l %rt, l 110)
+    %t46 =l sub %rt, 48
+    %t47 =w loadub %t46
+    %t48 =l sub %rt, 64
+    %t49 =l loadl %t48
+    jnz %t47, @exc_slow16, @exc_fast17
+@exc_fast17
+    %t50 =w cnel %t49, 0
+    jmp @exc_done18
+@exc_slow16
+    %t51 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done18
+@exc_done18
+    %t52 =w phi @exc_fast17 %t50, @exc_slow16 %t51
+    jnz %t52, @exc_propagate19, @exc_continue20
+@exc_propagate19
+    %t53 =l loadl %t1
+    %t54 =w ceql %t53, 0
+    jnz %t54, @release_skip22, @release21
+@release21
+    call $Leaf_release(l %rt, l %t53)
+    jmp @release_done23
+@release_skip22
+    jmp @release_done23
+@release_done23
     storel 0, %t1
-    %t76 =l loadl %t2
-    %t77 =w ceql %t76, 0
-    jnz %t77, @release_skip34, @release33
-@release33
-    call $Leaf_release(l %rt, l %t76)
-    jmp @release_done35
-@release_skip34
-    jmp @release_done35
-@release_done35
+    %t55 =l loadl %t2
+    %t56 =w ceql %t55, 0
+    jnz %t56, @release_skip25, @release24
+@release24
+    call $Leaf_release(l %rt, l %t55)
+    jmp @release_done26
+@release_skip25
+    jmp @release_done26
+@release_done26
     storel 0, %t2
-    %t78 =l loadl %t3
-    %t79 =w ceql %t78, 0
-    jnz %t79, @release_skip37, @release36
-@release36
-    call $Pair_release(l %rt, l %t78)
-    jmp @release_done38
-@release_skip37
-    jmp @release_done38
-@release_done38
+    %t57 =l loadl %t3
+    %t58 =w ceql %t57, 0
+    jnz %t58, @release_skip28, @release27
+@release27
+    call $Pair_release(l %rt, l %t57)
+    jmp @release_done29
+@release_skip28
+    jmp @release_done29
+@release_done29
     storel 0, %t3
     ret 0
-@exc_continue29
-    %t80 =l add %t60, 24
-    storel 110, %t80
-    call $nox_raise(l %rt, l %t60, l 110)
-    %t81 =l sub %rt, 48
-    %t82 =w loadub %t81
-    %t83 =l sub %rt, 64
-    %t84 =l loadl %t83
-    jnz %t82, @exc_slow39, @exc_fast40
-@exc_fast40
-    %t85 =w cnel %t84, 0
-    jmp @exc_done41
-@exc_slow39
-    %t86 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done41
-@exc_done41
-    %t87 =w phi @exc_fast40 %t85, @exc_slow39 %t86
-    jnz %t87, @exc_propagate42, @exc_continue43
-@exc_propagate42
-    %t88 =l loadl %t1
-    %t89 =w ceql %t88, 0
-    jnz %t89, @release_skip45, @release44
-@release44
-    call $Leaf_release(l %rt, l %t88)
-    jmp @release_done46
-@release_skip45
-    jmp @release_done46
-@release_done46
-    storel 0, %t1
-    %t90 =l loadl %t2
-    %t91 =w ceql %t90, 0
-    jnz %t91, @release_skip48, @release47
-@release47
-    call $Leaf_release(l %rt, l %t90)
-    jmp @release_done49
-@release_skip48
-    jmp @release_done49
-@release_done49
-    storel 0, %t2
-    %t92 =l loadl %t3
-    %t93 =w ceql %t92, 0
-    jnz %t93, @release_skip51, @release50
-@release50
-    call $Pair_release(l %rt, l %t92)
-    jmp @release_done52
-@release_skip51
-    jmp @release_done52
-@release_done52
-    storel 0, %t3
-    ret 0
-@exc_continue43
+@exc_continue20
     jmp @if_end14
 @if_end14
+    %t59 =l loadl %t1
+    %t60 =l loadl %t2
+    %t63 =l sub %rt, 24
+    %t64 =l loadl %t63
+    %t65 =w ceql %t64, 0
+    jnz %t65, @calloc_slow30, @calloc_chk31
+@calloc_chk31
+    %t66 =l sub %rt, 32
+    %t67 =l loadl %t66
+    %t68 =l add %t67, 8
+    %t69 =l loadl %t68
+    %t70 =w cnel %t69, 0
+    jnz %t70, @calloc_pop32, @calloc_slow30
+@calloc_pop32
+    %t71 =l loadl %t69
+    storel %t71, %t68
+    storel 1, %t69
+    %t72 =l add %t69, 8
+    storel %t72, %t62
+    jmp @calloc_done33
+@calloc_slow30
+    %t73 =l call $nox_rc_alloc(l %rt, l 24)
+    storel %t73, %t62
+    jmp @calloc_done33
+@calloc_done33
+    %t74 =l loadl %t62
+    storel 4, %t74
+    %t75 =l add %t74, 8
+    storel 0, %t75
+    %t76 =l add %t74, 16
+    storel 0, %t76
+    %t77 =l add %t74, 8
+    storel 0, %t1
+    storel %t59, %t77
+    %t78 =l add %t74, 16
+    storel 0, %t2
+    storel %t60, %t78
+    %t79 =l loadl %t3
+    %t80 =w ceql %t79, 0
+    jnz %t80, @release_skip35, @release34
+@release34
+    call $Pair_release(l %rt, l %t79)
+    jmp @release_done36
+@release_skip35
+    jmp @release_done36
+@release_done36
+    storel 0, %t3
+    storel %t74, %t3
+    %t81 =l loadl %t3
+    storel %t81, %t4
+    %t82 =l loadl %t4
+    %t83 =l add %t82, 8
+    %t84 =l loadl %t83
+    %t85 =l add %t84, 8
+    %t86 =l loadl %t85
+    %t87 =l loadl %t4
+    %t88 =l add %t87, 16
+    %t89 =l loadl %t88
+    %t90 =l add %t89, 8
+    %t91 =l loadl %t90
+    %t92 =l add %t86, %t91
+    storel %t92, %t5
+    jmp @inline_done37
+@after_inline_return38
+    jmp @inline_done37
+@inline_done37
+    %t93 =l loadl %t5
     %t94 =l loadl %t1
-    %t95 =l loadl %t2
-    %t98 =l sub %rt, 24
-    %t99 =l loadl %t98
-    %t100 =w ceql %t99, 0
-    jnz %t100, @calloc_slow53, @calloc_chk54
-@calloc_chk54
-    %t101 =l sub %rt, 32
-    %t102 =l loadl %t101
-    %t103 =l add %t102, 8
-    %t104 =l loadl %t103
-    %t105 =w cnel %t104, 0
-    jnz %t105, @calloc_pop55, @calloc_slow53
-@calloc_pop55
-    %t106 =l loadl %t104
-    storel %t106, %t103
-    storel 1, %t104
-    %t107 =l add %t104, 8
-    storel %t107, %t97
-    jmp @calloc_done56
-@calloc_slow53
-    %t108 =l call $nox_rc_alloc(l %rt, l 24)
-    storel %t108, %t97
-    jmp @calloc_done56
-@calloc_done56
-    %t109 =l loadl %t97
-    storel 4, %t109
-    %t110 =l add %t109, 8
-    storel 0, %t110
-    %t111 =l add %t109, 16
-    storel 0, %t111
-    %t112 =l add %t109, 8
+    %t95 =w ceql %t94, 0
+    jnz %t95, @release_skip40, @release39
+@release39
+    call $Leaf_release(l %rt, l %t94)
+    jmp @release_done41
+@release_skip40
+    jmp @release_done41
+@release_done41
     storel 0, %t1
-    storel %t94, %t112
-    %t113 =l add %t109, 16
+    %t96 =l loadl %t2
+    %t97 =w ceql %t96, 0
+    jnz %t97, @release_skip43, @release42
+@release42
+    call $Leaf_release(l %rt, l %t96)
+    jmp @release_done44
+@release_skip43
+    jmp @release_done44
+@release_done44
     storel 0, %t2
-    storel %t95, %t113
-    %t114 =l loadl %t3
-    %t115 =w ceql %t114, 0
-    jnz %t115, @release_skip58, @release57
-@release57
-    call $Pair_release(l %rt, l %t114)
-    jmp @release_done59
-@release_skip58
-    jmp @release_done59
-@release_done59
+    %t98 =l loadl %t3
+    %t99 =w ceql %t98, 0
+    jnz %t99, @release_skip46, @release45
+@release45
+    call $Pair_release(l %rt, l %t98)
+    jmp @release_done47
+@release_skip46
+    jmp @release_done47
+@release_done47
     storel 0, %t3
-    storel %t109, %t3
-    %t116 =l loadl %t3
-    storel %t116, %t4
-    %t117 =l loadl %t4
-    %t118 =l add %t117, 8
-    %t119 =l loadl %t118
-    %t120 =l add %t119, 8
-    %t121 =l loadl %t120
-    %t122 =l loadl %t4
-    %t123 =l add %t122, 16
-    %t124 =l loadl %t123
-    %t125 =l add %t124, 8
-    %t126 =l loadl %t125
-    %t127 =l add %t121, %t126
-    storel %t127, %t5
-    jmp @inline_done60
-@after_inline_return61
-    jmp @inline_done60
-@inline_done60
-    %t128 =l loadl %t5
-    %t129 =l loadl %t1
-    %t130 =w ceql %t129, 0
-    jnz %t130, @release_skip63, @release62
-@release62
-    call $Leaf_release(l %rt, l %t129)
-    jmp @release_done64
-@release_skip63
-    jmp @release_done64
-@release_done64
+    ret %t93
+@after_return48
+    %t100 =l loadl %t1
+    %t101 =w ceql %t100, 0
+    jnz %t101, @release_skip50, @release49
+@release49
+    call $Leaf_release(l %rt, l %t100)
+    jmp @release_done51
+@release_skip50
+    jmp @release_done51
+@release_done51
     storel 0, %t1
-    %t131 =l loadl %t2
-    %t132 =w ceql %t131, 0
-    jnz %t132, @release_skip66, @release65
-@release65
-    call $Leaf_release(l %rt, l %t131)
-    jmp @release_done67
-@release_skip66
-    jmp @release_done67
-@release_done67
+    %t102 =l loadl %t2
+    %t103 =w ceql %t102, 0
+    jnz %t103, @release_skip53, @release52
+@release52
+    call $Leaf_release(l %rt, l %t102)
+    jmp @release_done54
+@release_skip53
+    jmp @release_done54
+@release_done54
     storel 0, %t2
-    %t133 =l loadl %t3
-    %t134 =w ceql %t133, 0
-    jnz %t134, @release_skip69, @release68
-@release68
-    call $Pair_release(l %rt, l %t133)
-    jmp @release_done70
-@release_skip69
-    jmp @release_done70
-@release_done70
+    %t104 =l loadl %t3
+    %t105 =w ceql %t104, 0
+    jnz %t105, @release_skip56, @release55
+@release55
+    call $Pair_release(l %rt, l %t104)
+    jmp @release_done57
+@release_skip56
+    jmp @release_done57
+@release_done57
     storel 0, %t3
-    ret %t128
-@after_return71
-    %t135 =l loadl %t1
-    %t136 =w ceql %t135, 0
-    jnz %t136, @release_skip73, @release72
-@release72
-    call $Leaf_release(l %rt, l %t135)
-    jmp @release_done74
-@release_skip73
-    jmp @release_done74
-@release_done74
-    storel 0, %t1
-    %t137 =l loadl %t2
-    %t138 =w ceql %t137, 0
-    jnz %t138, @release_skip76, @release75
-@release75
-    call $Leaf_release(l %rt, l %t137)
-    jmp @release_done77
-@release_skip76
-    jmp @release_done77
-@release_done77
-    storel 0, %t2
-    %t139 =l loadl %t3
-    %t140 =w ceql %t139, 0
-    jnz %t140, @release_skip79, @release78
-@release78
-    call $Pair_release(l %rt, l %t139)
-    jmp @release_done80
-@release_skip79
-    jmp @release_done80
-@release_done80
-    storel 0, %t3
-@fn_end81
+@fn_end58
     ret 0
 }
 export function l $run(l %rt) {
@@ -6853,18 +6687,31 @@ export function l $run(l %rt) {
     %t19 =l alloc8 8
     %t20 =l alloc8 8
     %t21 =l alloc8 8
+    %t22 =l alloc8 8
+    %t23 =l alloc8 8
+    %t24 =l alloc8 8
     %t25 =l alloc8 8
-    %t45 =l alloc8 8
-    %t65 =l alloc8 8
-    %t103 =l alloc8 8
-    %t123 =l alloc8 8
-    %t143 =l alloc8 8
-    %t195 =l alloc8 8
-    %t211 =l alloc8 8
-    %t248 =l alloc8 8
-    %t266 =l alloc8 8
-    %t295 =l alloc8 8
-    %t315 =l alloc8 8
+    %t26 =l alloc8 8
+    %t27 =l alloc8 8
+    %t28 =l alloc8 8
+    %t29 =l alloc8 8
+    %t30 =l alloc8 8
+    %t31 =l alloc8 8
+    %t35 =l alloc8 8
+    %t55 =l alloc8 8
+    %t75 =l alloc8 8
+    %t113 =l alloc8 8
+    %t133 =l alloc8 8
+    %t153 =l alloc8 8
+    %t205 =l alloc8 8
+    %t221 =l alloc8 8
+    %t258 =l alloc8 8
+    %t276 =l alloc8 8
+    %t305 =l alloc8 8
+    %t325 =l alloc8 8
+    %t399 =l alloc8 8
+    %t418 =l alloc8 8
+    %t453 =l alloc8 8
     storel 0, %t2
     storel 0, %t3
     storel 0, %t4
@@ -6876,200 +6723,206 @@ export function l $run(l %rt) {
     storel 0, %t18
     storel 0, %t19
     storel 0, %t20
+    storel 0, %t23
+    storel 0, %t24
+    storel 0, %t25
+    storel 0, %t28
+    storel 0, %t29
+    storel 0, %t30
     storel 0, %t0
-    %t22 =l loadl %t0
+    %t32 =l loadl %t0
     storel 3, %t1
-    %t23 =l loadl %t1
-    %t26 =l sub %rt, 24
-    %t27 =l loadl %t26
-    %t28 =w ceql %t27, 0
-    jnz %t28, @calloc_slow1, @calloc_chk2
+    %t33 =l loadl %t1
+    %t36 =l sub %rt, 24
+    %t37 =l loadl %t36
+    %t38 =w ceql %t37, 0
+    jnz %t38, @calloc_slow1, @calloc_chk2
 @calloc_chk2
-    %t29 =l sub %rt, 32
-    %t30 =l loadl %t29
-    %t31 =l add %t30, 8
-    %t32 =l loadl %t31
-    %t33 =w cnel %t32, 0
-    jnz %t33, @calloc_pop3, @calloc_slow1
+    %t39 =l sub %rt, 32
+    %t40 =l loadl %t39
+    %t41 =l add %t40, 8
+    %t42 =l loadl %t41
+    %t43 =w cnel %t42, 0
+    jnz %t43, @calloc_pop3, @calloc_slow1
 @calloc_pop3
-    %t34 =l loadl %t32
-    storel %t34, %t31
-    storel 1, %t32
-    %t35 =l add %t32, 8
-    storel %t35, %t25
+    %t44 =l loadl %t42
+    storel %t44, %t41
+    storel 1, %t42
+    %t45 =l add %t42, 8
+    storel %t45, %t35
     jmp @calloc_done4
 @calloc_slow1
-    %t36 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t36, %t25
+    %t46 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t46, %t35
     jmp @calloc_done4
 @calloc_done4
-    %t37 =l loadl %t25
-    storel 5, %t37
-    %t38 =l add %t37, 8
-    storel 0, %t38
-    %t39 =l add %t37, 8
-    storel %t23, %t39
-    %t40 =l loadl %t2
-    %t41 =w ceql %t40, 0
-    jnz %t41, @release_skip6, @release5
+    %t47 =l loadl %t35
+    storel 5, %t47
+    %t48 =l add %t47, 8
+    storel 0, %t48
+    %t49 =l add %t47, 8
+    storel %t33, %t49
+    %t50 =l loadl %t2
+    %t51 =w ceql %t50, 0
+    jnz %t51, @release_skip6, @release5
 @release5
-    call $Leaf_release(l %rt, l %t40)
+    call $Leaf_release(l %rt, l %t50)
     jmp @release_done7
 @release_skip6
     jmp @release_done7
 @release_done7
     storel 0, %t2
-    storel %t37, %t2
-    %t42 =l loadl %t1
-    %t43 =l add %t42, 1
-    %t46 =l sub %rt, 24
-    %t47 =l loadl %t46
-    %t48 =w ceql %t47, 0
-    jnz %t48, @calloc_slow8, @calloc_chk9
+    storel %t47, %t2
+    %t52 =l loadl %t1
+    %t53 =l add %t52, 1
+    %t56 =l sub %rt, 24
+    %t57 =l loadl %t56
+    %t58 =w ceql %t57, 0
+    jnz %t58, @calloc_slow8, @calloc_chk9
 @calloc_chk9
-    %t49 =l sub %rt, 32
-    %t50 =l loadl %t49
-    %t51 =l add %t50, 8
-    %t52 =l loadl %t51
-    %t53 =w cnel %t52, 0
-    jnz %t53, @calloc_pop10, @calloc_slow8
+    %t59 =l sub %rt, 32
+    %t60 =l loadl %t59
+    %t61 =l add %t60, 8
+    %t62 =l loadl %t61
+    %t63 =w cnel %t62, 0
+    jnz %t63, @calloc_pop10, @calloc_slow8
 @calloc_pop10
-    %t54 =l loadl %t52
-    storel %t54, %t51
-    storel 1, %t52
-    %t55 =l add %t52, 8
-    storel %t55, %t45
+    %t64 =l loadl %t62
+    storel %t64, %t61
+    storel 1, %t62
+    %t65 =l add %t62, 8
+    storel %t65, %t55
     jmp @calloc_done11
 @calloc_slow8
-    %t56 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t56, %t45
+    %t66 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t66, %t55
     jmp @calloc_done11
 @calloc_done11
-    %t57 =l loadl %t45
-    storel 5, %t57
-    %t58 =l add %t57, 8
-    storel 0, %t58
-    %t59 =l add %t57, 8
-    storel %t43, %t59
-    %t60 =l loadl %t3
-    %t61 =w ceql %t60, 0
-    jnz %t61, @release_skip13, @release12
+    %t67 =l loadl %t55
+    storel 5, %t67
+    %t68 =l add %t67, 8
+    storel 0, %t68
+    %t69 =l add %t67, 8
+    storel %t53, %t69
+    %t70 =l loadl %t3
+    %t71 =w ceql %t70, 0
+    jnz %t71, @release_skip13, @release12
 @release12
-    call $Leaf_release(l %rt, l %t60)
+    call $Leaf_release(l %rt, l %t70)
     jmp @release_done14
 @release_skip13
     jmp @release_done14
 @release_done14
     storel 0, %t3
-    storel %t57, %t3
-    %t62 =l loadl %t2
-    %t63 =l loadl %t3
-    %t66 =l sub %rt, 24
-    %t67 =l loadl %t66
-    %t68 =w ceql %t67, 0
-    jnz %t68, @calloc_slow15, @calloc_chk16
+    storel %t67, %t3
+    %t72 =l loadl %t2
+    %t73 =l loadl %t3
+    %t76 =l sub %rt, 24
+    %t77 =l loadl %t76
+    %t78 =w ceql %t77, 0
+    jnz %t78, @calloc_slow15, @calloc_chk16
 @calloc_chk16
-    %t69 =l sub %rt, 32
-    %t70 =l loadl %t69
-    %t71 =l add %t70, 8
-    %t72 =l loadl %t71
-    %t73 =w cnel %t72, 0
-    jnz %t73, @calloc_pop17, @calloc_slow15
+    %t79 =l sub %rt, 32
+    %t80 =l loadl %t79
+    %t81 =l add %t80, 8
+    %t82 =l loadl %t81
+    %t83 =w cnel %t82, 0
+    jnz %t83, @calloc_pop17, @calloc_slow15
 @calloc_pop17
-    %t74 =l loadl %t72
-    storel %t74, %t71
-    storel 1, %t72
-    %t75 =l add %t72, 8
-    storel %t75, %t65
+    %t84 =l loadl %t82
+    storel %t84, %t81
+    storel 1, %t82
+    %t85 =l add %t82, 8
+    storel %t85, %t75
     jmp @calloc_done18
 @calloc_slow15
-    %t76 =l call $nox_rc_alloc(l %rt, l 24)
-    storel %t76, %t65
+    %t86 =l call $nox_rc_alloc(l %rt, l 24)
+    storel %t86, %t75
     jmp @calloc_done18
 @calloc_done18
-    %t77 =l loadl %t65
-    storel 4, %t77
-    %t78 =l add %t77, 8
-    storel 0, %t78
-    %t79 =l add %t77, 16
-    storel 0, %t79
-    %t80 =l add %t77, 8
+    %t87 =l loadl %t75
+    storel 4, %t87
+    %t88 =l add %t87, 8
+    storel 0, %t88
+    %t89 =l add %t87, 16
+    storel 0, %t89
+    %t90 =l add %t87, 8
     storel 0, %t2
-    storel %t62, %t80
-    %t81 =l add %t77, 16
+    storel %t72, %t90
+    %t91 =l add %t87, 16
     storel 0, %t3
-    storel %t63, %t81
-    %t82 =l loadl %t4
-    %t83 =w ceql %t82, 0
-    jnz %t83, @release_skip20, @release19
+    storel %t73, %t91
+    %t92 =l loadl %t4
+    %t93 =w ceql %t92, 0
+    jnz %t93, @release_skip20, @release19
 @release19
-    call $Pair_release(l %rt, l %t82)
+    call $Pair_release(l %rt, l %t92)
     jmp @release_done21
 @release_skip20
     jmp @release_done21
 @release_done21
     storel 0, %t4
-    storel %t77, %t4
-    %t84 =l loadl %t4
-    %t85 =l call $sum_pair(l %rt, l %t84)
-    %t86 =l loadl %t2
-    %t87 =w ceql %t86, 0
-    jnz %t87, @release_skip23, @release22
+    storel %t87, %t4
+    %t94 =l loadl %t4
+    %t95 =l call $sum_pair(l %rt, l %t94)
+    %t96 =l loadl %t2
+    %t97 =w ceql %t96, 0
+    jnz %t97, @release_skip23, @release22
 @release22
-    call $Leaf_release(l %rt, l %t86)
+    call $Leaf_release(l %rt, l %t96)
     jmp @release_done24
 @release_skip23
     jmp @release_done24
 @release_done24
     storel 0, %t2
-    %t88 =l loadl %t3
-    %t89 =w ceql %t88, 0
-    jnz %t89, @release_skip26, @release25
+    %t98 =l loadl %t3
+    %t99 =w ceql %t98, 0
+    jnz %t99, @release_skip26, @release25
 @release25
-    call $Leaf_release(l %rt, l %t88)
+    call $Leaf_release(l %rt, l %t98)
     jmp @release_done27
 @release_skip26
     jmp @release_done27
 @release_done27
     storel 0, %t3
-    %t90 =l loadl %t4
-    %t91 =w ceql %t90, 0
-    jnz %t91, @release_skip29, @release28
+    %t100 =l loadl %t4
+    %t101 =w ceql %t100, 0
+    jnz %t101, @release_skip29, @release28
 @release28
-    call $Pair_release(l %rt, l %t90)
+    call $Pair_release(l %rt, l %t100)
     jmp @release_done30
 @release_skip29
     jmp @release_done30
 @release_done30
     storel 0, %t4
-    storel %t85, %t5
+    storel %t95, %t5
     jmp @inline_done0
 @after_inline_return31
-    %t92 =l loadl %t2
-    %t93 =w ceql %t92, 0
-    jnz %t93, @release_skip33, @release32
+    %t102 =l loadl %t2
+    %t103 =w ceql %t102, 0
+    jnz %t103, @release_skip33, @release32
 @release32
-    call $Leaf_release(l %rt, l %t92)
+    call $Leaf_release(l %rt, l %t102)
     jmp @release_done34
 @release_skip33
     jmp @release_done34
 @release_done34
     storel 0, %t2
-    %t94 =l loadl %t3
-    %t95 =w ceql %t94, 0
-    jnz %t95, @release_skip36, @release35
+    %t104 =l loadl %t3
+    %t105 =w ceql %t104, 0
+    jnz %t105, @release_skip36, @release35
 @release35
-    call $Leaf_release(l %rt, l %t94)
+    call $Leaf_release(l %rt, l %t104)
     jmp @release_done37
 @release_skip36
     jmp @release_done37
 @release_done37
     storel 0, %t3
-    %t96 =l loadl %t4
-    %t97 =w ceql %t96, 0
-    jnz %t97, @release_skip39, @release38
+    %t106 =l loadl %t4
+    %t107 =w ceql %t106, 0
+    jnz %t107, @release_skip39, @release38
 @release38
-    call $Pair_release(l %rt, l %t96)
+    call $Pair_release(l %rt, l %t106)
     jmp @release_done40
 @release_skip39
     jmp @release_done40
@@ -7077,216 +6930,216 @@ export function l $run(l %rt) {
     storel 0, %t4
     jmp @inline_done0
 @inline_done0
-    %t98 =l loadl %t5
-    %t99 =l add %t22, %t98
-    storel %t99, %t0
-    %t100 =l loadl %t0
+    %t108 =l loadl %t5
+    %t109 =l add %t32, %t108
+    storel %t109, %t0
+    %t110 =l loadl %t0
     storel 3, %t6
-    %t101 =l loadl %t6
-    %t104 =l sub %rt, 24
-    %t105 =l loadl %t104
-    %t106 =w ceql %t105, 0
-    jnz %t106, @calloc_slow42, @calloc_chk43
+    %t111 =l loadl %t6
+    %t114 =l sub %rt, 24
+    %t115 =l loadl %t114
+    %t116 =w ceql %t115, 0
+    jnz %t116, @calloc_slow42, @calloc_chk43
 @calloc_chk43
-    %t107 =l sub %rt, 32
-    %t108 =l loadl %t107
-    %t109 =l add %t108, 8
-    %t110 =l loadl %t109
-    %t111 =w cnel %t110, 0
-    jnz %t111, @calloc_pop44, @calloc_slow42
+    %t117 =l sub %rt, 32
+    %t118 =l loadl %t117
+    %t119 =l add %t118, 8
+    %t120 =l loadl %t119
+    %t121 =w cnel %t120, 0
+    jnz %t121, @calloc_pop44, @calloc_slow42
 @calloc_pop44
-    %t112 =l loadl %t110
-    storel %t112, %t109
-    storel 1, %t110
-    %t113 =l add %t110, 8
-    storel %t113, %t103
+    %t122 =l loadl %t120
+    storel %t122, %t119
+    storel 1, %t120
+    %t123 =l add %t120, 8
+    storel %t123, %t113
     jmp @calloc_done45
 @calloc_slow42
-    %t114 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t114, %t103
+    %t124 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t124, %t113
     jmp @calloc_done45
 @calloc_done45
-    %t115 =l loadl %t103
-    storel 5, %t115
-    %t116 =l add %t115, 8
-    storel 0, %t116
-    %t117 =l add %t115, 8
-    storel %t101, %t117
-    %t118 =l loadl %t7
-    %t119 =w ceql %t118, 0
-    jnz %t119, @release_skip47, @release46
+    %t125 =l loadl %t113
+    storel 5, %t125
+    %t126 =l add %t125, 8
+    storel 0, %t126
+    %t127 =l add %t125, 8
+    storel %t111, %t127
+    %t128 =l loadl %t7
+    %t129 =w ceql %t128, 0
+    jnz %t129, @release_skip47, @release46
 @release46
-    call $Leaf_release(l %rt, l %t118)
+    call $Leaf_release(l %rt, l %t128)
     jmp @release_done48
 @release_skip47
     jmp @release_done48
 @release_done48
     storel 0, %t7
-    storel %t115, %t7
-    %t120 =l loadl %t6
-    %t121 =l add %t120, 1
-    %t124 =l sub %rt, 24
-    %t125 =l loadl %t124
-    %t126 =w ceql %t125, 0
-    jnz %t126, @calloc_slow49, @calloc_chk50
+    storel %t125, %t7
+    %t130 =l loadl %t6
+    %t131 =l add %t130, 1
+    %t134 =l sub %rt, 24
+    %t135 =l loadl %t134
+    %t136 =w ceql %t135, 0
+    jnz %t136, @calloc_slow49, @calloc_chk50
 @calloc_chk50
-    %t127 =l sub %rt, 32
-    %t128 =l loadl %t127
-    %t129 =l add %t128, 8
-    %t130 =l loadl %t129
-    %t131 =w cnel %t130, 0
-    jnz %t131, @calloc_pop51, @calloc_slow49
+    %t137 =l sub %rt, 32
+    %t138 =l loadl %t137
+    %t139 =l add %t138, 8
+    %t140 =l loadl %t139
+    %t141 =w cnel %t140, 0
+    jnz %t141, @calloc_pop51, @calloc_slow49
 @calloc_pop51
-    %t132 =l loadl %t130
-    storel %t132, %t129
-    storel 1, %t130
-    %t133 =l add %t130, 8
-    storel %t133, %t123
+    %t142 =l loadl %t140
+    storel %t142, %t139
+    storel 1, %t140
+    %t143 =l add %t140, 8
+    storel %t143, %t133
     jmp @calloc_done52
 @calloc_slow49
-    %t134 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t134, %t123
+    %t144 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t144, %t133
     jmp @calloc_done52
 @calloc_done52
-    %t135 =l loadl %t123
-    storel 5, %t135
-    %t136 =l add %t135, 8
-    storel 0, %t136
-    %t137 =l add %t135, 8
-    storel %t121, %t137
-    %t138 =l loadl %t8
-    %t139 =w ceql %t138, 0
-    jnz %t139, @release_skip54, @release53
+    %t145 =l loadl %t133
+    storel 5, %t145
+    %t146 =l add %t145, 8
+    storel 0, %t146
+    %t147 =l add %t145, 8
+    storel %t131, %t147
+    %t148 =l loadl %t8
+    %t149 =w ceql %t148, 0
+    jnz %t149, @release_skip54, @release53
 @release53
-    call $Leaf_release(l %rt, l %t138)
+    call $Leaf_release(l %rt, l %t148)
     jmp @release_done55
 @release_skip54
     jmp @release_done55
 @release_done55
     storel 0, %t8
-    storel %t135, %t8
-    %t140 =l loadl %t7
-    %t141 =l loadl %t8
-    %t144 =l sub %rt, 24
-    %t145 =l loadl %t144
-    %t146 =w ceql %t145, 0
-    jnz %t146, @calloc_slow56, @calloc_chk57
+    storel %t145, %t8
+    %t150 =l loadl %t7
+    %t151 =l loadl %t8
+    %t154 =l sub %rt, 24
+    %t155 =l loadl %t154
+    %t156 =w ceql %t155, 0
+    jnz %t156, @calloc_slow56, @calloc_chk57
 @calloc_chk57
-    %t147 =l sub %rt, 32
-    %t148 =l loadl %t147
-    %t149 =l add %t148, 8
-    %t150 =l loadl %t149
-    %t151 =w cnel %t150, 0
-    jnz %t151, @calloc_pop58, @calloc_slow56
+    %t157 =l sub %rt, 32
+    %t158 =l loadl %t157
+    %t159 =l add %t158, 8
+    %t160 =l loadl %t159
+    %t161 =w cnel %t160, 0
+    jnz %t161, @calloc_pop58, @calloc_slow56
 @calloc_pop58
-    %t152 =l loadl %t150
-    storel %t152, %t149
-    storel 1, %t150
-    %t153 =l add %t150, 8
-    storel %t153, %t143
+    %t162 =l loadl %t160
+    storel %t162, %t159
+    storel 1, %t160
+    %t163 =l add %t160, 8
+    storel %t163, %t153
     jmp @calloc_done59
 @calloc_slow56
-    %t154 =l call $nox_rc_alloc(l %rt, l 24)
-    storel %t154, %t143
+    %t164 =l call $nox_rc_alloc(l %rt, l 24)
+    storel %t164, %t153
     jmp @calloc_done59
 @calloc_done59
-    %t155 =l loadl %t143
-    storel 4, %t155
-    %t156 =l add %t155, 8
-    storel 0, %t156
-    %t157 =l add %t155, 16
-    storel 0, %t157
-    %t158 =l add %t155, 8
-    %t159 =w ceql %t140, 0
-    jnz %t159, @retain_skip61, @retain60
+    %t165 =l loadl %t153
+    storel 4, %t165
+    %t166 =l add %t165, 8
+    storel 0, %t166
+    %t167 =l add %t165, 16
+    storel 0, %t167
+    %t168 =l add %t165, 8
+    %t169 =w ceql %t150, 0
+    jnz %t169, @retain_skip61, @retain60
 @retain60
-    %t160 =l sub %t140, 8
-    %t161 =l loadl %t160
-    %t162 =l add %t161, 1
-    storel %t162, %t160
+    %t170 =l sub %t150, 8
+    %t171 =l loadl %t170
+    %t172 =l add %t171, 1
+    storel %t172, %t170
     jmp @retain_done62
 @retain_skip61
     jmp @retain_done62
 @retain_done62
-    storel %t140, %t158
-    %t163 =l add %t155, 16
+    storel %t150, %t168
+    %t173 =l add %t165, 16
     storel 0, %t8
-    storel %t141, %t163
-    %t164 =l loadl %t9
-    %t165 =w ceql %t164, 0
-    jnz %t165, @release_skip64, @release63
+    storel %t151, %t173
+    %t174 =l loadl %t9
+    %t175 =w ceql %t174, 0
+    jnz %t175, @release_skip64, @release63
 @release63
-    call $Pair_release(l %rt, l %t164)
+    call $Pair_release(l %rt, l %t174)
     jmp @release_done65
 @release_skip64
     jmp @release_done65
 @release_done65
     storel 0, %t9
-    storel %t155, %t9
-    %t166 =l loadl %t9
-    %t167 =l call $sum_pair(l %rt, l %t166)
-    %t168 =l loadl %t7
-    %t169 =l add %t168, 8
-    %t170 =l loadl %t169
-    %t171 =l add %t167, %t170
-    %t172 =l loadl %t7
-    %t173 =w ceql %t172, 0
-    jnz %t173, @release_skip67, @release66
+    storel %t165, %t9
+    %t176 =l loadl %t9
+    %t177 =l call $sum_pair(l %rt, l %t176)
+    %t178 =l loadl %t7
+    %t179 =l add %t178, 8
+    %t180 =l loadl %t179
+    %t181 =l add %t177, %t180
+    %t182 =l loadl %t7
+    %t183 =w ceql %t182, 0
+    jnz %t183, @release_skip67, @release66
 @release66
-    call $Leaf_release(l %rt, l %t172)
+    call $Leaf_release(l %rt, l %t182)
     jmp @release_done68
 @release_skip67
     jmp @release_done68
 @release_done68
     storel 0, %t7
-    %t174 =l loadl %t8
-    %t175 =w ceql %t174, 0
-    jnz %t175, @release_skip70, @release69
+    %t184 =l loadl %t8
+    %t185 =w ceql %t184, 0
+    jnz %t185, @release_skip70, @release69
 @release69
-    call $Leaf_release(l %rt, l %t174)
+    call $Leaf_release(l %rt, l %t184)
     jmp @release_done71
 @release_skip70
     jmp @release_done71
 @release_done71
     storel 0, %t8
-    %t176 =l loadl %t9
-    %t177 =w ceql %t176, 0
-    jnz %t177, @release_skip73, @release72
+    %t186 =l loadl %t9
+    %t187 =w ceql %t186, 0
+    jnz %t187, @release_skip73, @release72
 @release72
-    call $Pair_release(l %rt, l %t176)
+    call $Pair_release(l %rt, l %t186)
     jmp @release_done74
 @release_skip73
     jmp @release_done74
 @release_done74
     storel 0, %t9
-    storel %t171, %t10
+    storel %t181, %t10
     jmp @inline_done41
 @after_inline_return75
-    %t178 =l loadl %t7
-    %t179 =w ceql %t178, 0
-    jnz %t179, @release_skip77, @release76
+    %t188 =l loadl %t7
+    %t189 =w ceql %t188, 0
+    jnz %t189, @release_skip77, @release76
 @release76
-    call $Leaf_release(l %rt, l %t178)
+    call $Leaf_release(l %rt, l %t188)
     jmp @release_done78
 @release_skip77
     jmp @release_done78
 @release_done78
     storel 0, %t7
-    %t180 =l loadl %t8
-    %t181 =w ceql %t180, 0
-    jnz %t181, @release_skip80, @release79
+    %t190 =l loadl %t8
+    %t191 =w ceql %t190, 0
+    jnz %t191, @release_skip80, @release79
 @release79
-    call $Leaf_release(l %rt, l %t180)
+    call $Leaf_release(l %rt, l %t190)
     jmp @release_done81
 @release_skip80
     jmp @release_done81
 @release_done81
     storel 0, %t8
-    %t182 =l loadl %t9
-    %t183 =w ceql %t182, 0
-    jnz %t183, @release_skip83, @release82
+    %t192 =l loadl %t9
+    %t193 =w ceql %t192, 0
+    jnz %t193, @release_skip83, @release82
 @release82
-    call $Pair_release(l %rt, l %t182)
+    call $Pair_release(l %rt, l %t192)
     jmp @release_done84
 @release_skip83
     jmp @release_done84
@@ -7294,119 +7147,119 @@ export function l $run(l %rt) {
     storel 0, %t9
     jmp @inline_done41
 @inline_done41
-    %t184 =l loadl %t10
-    %t185 =l add %t100, %t184
-    storel %t185, %t0
-    %t186 =l loadl %t0
-    %t187 =l call $loop_move(l %rt, l 5)
-    %t188 =l add %t186, %t187
-    storel %t188, %t0
-    %t189 =l loadl %t0
-    %t190 =l call $loop_outer_decl(l %rt, l 4)
-    %t191 =l add %t189, %t190
-    storel %t191, %t0
-    %t192 =l loadl %t0
+    %t194 =l loadl %t10
+    %t195 =l add %t110, %t194
+    storel %t195, %t0
+    %t196 =l loadl %t0
+    %t197 =l call $loop_move(l %rt, l 5)
+    %t198 =l add %t196, %t197
+    storel %t198, %t0
+    %t199 =l loadl %t0
+    %t200 =l call $loop_outer_decl(l %rt, l 4)
+    %t201 =l add %t199, %t200
+    storel %t201, %t0
+    %t202 =l loadl %t0
     storel 6, %t11
-    %t193 =l loadl %t11
-    %t196 =l sub %rt, 24
-    %t197 =l loadl %t196
-    %t198 =w ceql %t197, 0
-    jnz %t198, @calloc_slow86, @calloc_chk87
+    %t203 =l loadl %t11
+    %t206 =l sub %rt, 24
+    %t207 =l loadl %t206
+    %t208 =w ceql %t207, 0
+    jnz %t208, @calloc_slow86, @calloc_chk87
 @calloc_chk87
-    %t199 =l sub %rt, 32
-    %t200 =l loadl %t199
-    %t201 =l add %t200, 8
-    %t202 =l loadl %t201
-    %t203 =w cnel %t202, 0
-    jnz %t203, @calloc_pop88, @calloc_slow86
+    %t209 =l sub %rt, 32
+    %t210 =l loadl %t209
+    %t211 =l add %t210, 8
+    %t212 =l loadl %t211
+    %t213 =w cnel %t212, 0
+    jnz %t213, @calloc_pop88, @calloc_slow86
 @calloc_pop88
-    %t204 =l loadl %t202
-    storel %t204, %t201
-    storel 1, %t202
-    %t205 =l add %t202, 8
-    storel %t205, %t195
+    %t214 =l loadl %t212
+    storel %t214, %t211
+    storel 1, %t212
+    %t215 =l add %t212, 8
+    storel %t215, %t205
     jmp @calloc_done89
 @calloc_slow86
-    %t206 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t206, %t195
+    %t216 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t216, %t205
     jmp @calloc_done89
 @calloc_done89
-    %t207 =l loadl %t195
-    storel 5, %t207
-    %t208 =l add %t207, 8
-    storel 0, %t208
-    %t209 =l add %t207, 8
-    storel %t193, %t209
-    %t212 =l sub %rt, 24
-    %t213 =l loadl %t212
-    %t214 =w ceql %t213, 0
-    jnz %t214, @calloc_slow90, @calloc_chk91
+    %t217 =l loadl %t205
+    storel 5, %t217
+    %t218 =l add %t217, 8
+    storel 0, %t218
+    %t219 =l add %t217, 8
+    storel %t203, %t219
+    %t222 =l sub %rt, 24
+    %t223 =l loadl %t222
+    %t224 =w ceql %t223, 0
+    jnz %t224, @calloc_slow90, @calloc_chk91
 @calloc_chk91
-    %t215 =l sub %rt, 32
-    %t216 =l loadl %t215
-    %t217 =l add %t216, 8
-    %t218 =l loadl %t217
-    %t219 =w cnel %t218, 0
-    jnz %t219, @calloc_pop92, @calloc_slow90
+    %t225 =l sub %rt, 32
+    %t226 =l loadl %t225
+    %t227 =l add %t226, 8
+    %t228 =l loadl %t227
+    %t229 =w cnel %t228, 0
+    jnz %t229, @calloc_pop92, @calloc_slow90
 @calloc_pop92
-    %t220 =l loadl %t218
-    storel %t220, %t217
-    storel 1, %t218
-    %t221 =l add %t218, 8
-    storel %t221, %t211
+    %t230 =l loadl %t228
+    storel %t230, %t227
+    storel 1, %t228
+    %t231 =l add %t228, 8
+    storel %t231, %t221
     jmp @calloc_done93
 @calloc_slow90
-    %t222 =l call $nox_rc_alloc(l %rt, l 24)
-    storel %t222, %t211
+    %t232 =l call $nox_rc_alloc(l %rt, l 24)
+    storel %t232, %t221
     jmp @calloc_done93
 @calloc_done93
-    %t223 =l loadl %t211
-    storel 3, %t223
-    %t224 =l add %t223, 8
-    storel 0, %t224
-    %t225 =l add %t223, 16
-    storel 0, %t225
-    call $Twice___init___c(l %rt, l %t223, l %t207)
-    %t226 =l loadl %t12
-    %t227 =w ceql %t226, 0
-    jnz %t227, @release_skip95, @release94
+    %t233 =l loadl %t221
+    storel 3, %t233
+    %t234 =l add %t233, 8
+    storel 0, %t234
+    %t235 =l add %t233, 16
+    storel 0, %t235
+    call $Twice___init___c(l %rt, l %t233, l %t217)
+    %t236 =l loadl %t12
+    %t237 =w ceql %t236, 0
+    jnz %t237, @release_skip95, @release94
 @release94
-    call $Twice_release(l %rt, l %t226)
+    call $Twice_release(l %rt, l %t236)
     jmp @release_done96
 @release_skip95
     jmp @release_done96
 @release_done96
     storel 0, %t12
-    storel %t223, %t12
-    %t228 =l loadl %t12
-    %t229 =l add %t228, 8
-    %t230 =l loadl %t229
-    %t231 =l add %t230, 8
-    %t232 =l loadl %t231
-    %t233 =l loadl %t12
-    %t234 =l add %t233, 16
-    %t235 =l loadl %t234
-    %t236 =l add %t235, 8
-    %t237 =l loadl %t236
-    %t238 =l add %t232, %t237
-    %t239 =l loadl %t12
-    %t240 =w ceql %t239, 0
-    jnz %t240, @release_skip98, @release97
+    storel %t233, %t12
+    %t238 =l loadl %t12
+    %t239 =l add %t238, 8
+    %t240 =l loadl %t239
+    %t241 =l add %t240, 8
+    %t242 =l loadl %t241
+    %t243 =l loadl %t12
+    %t244 =l add %t243, 16
+    %t245 =l loadl %t244
+    %t246 =l add %t245, 8
+    %t247 =l loadl %t246
+    %t248 =l add %t242, %t247
+    %t249 =l loadl %t12
+    %t250 =w ceql %t249, 0
+    jnz %t250, @release_skip98, @release97
 @release97
-    call $Twice_release(l %rt, l %t239)
+    call $Twice_release(l %rt, l %t249)
     jmp @release_done99
 @release_skip98
     jmp @release_done99
 @release_done99
     storel 0, %t12
-    storel %t238, %t13
+    storel %t248, %t13
     jmp @inline_done85
 @after_inline_return100
-    %t241 =l loadl %t12
-    %t242 =w ceql %t241, 0
-    jnz %t242, @release_skip102, @release101
+    %t251 =l loadl %t12
+    %t252 =w ceql %t251, 0
+    jnz %t252, @release_skip102, @release101
 @release101
-    call $Twice_release(l %rt, l %t241)
+    call $Twice_release(l %rt, l %t251)
     jmp @release_done103
 @release_skip102
     jmp @release_done103
@@ -7414,104 +7267,104 @@ export function l $run(l %rt) {
     storel 0, %t12
     jmp @inline_done85
 @inline_done85
-    %t243 =l loadl %t13
-    %t244 =l add %t192, %t243
-    storel %t244, %t0
-    %t245 =l loadl %t0
+    %t253 =l loadl %t13
+    %t254 =l add %t202, %t253
+    storel %t254, %t0
+    %t255 =l loadl %t0
     storel 4, %t14
-    %t246 =l loadl %t14
-    %t249 =l sub %rt, 24
-    %t250 =l loadl %t249
-    %t251 =w ceql %t250, 0
-    jnz %t251, @calloc_slow105, @calloc_chk106
+    %t256 =l loadl %t14
+    %t259 =l sub %rt, 24
+    %t260 =l loadl %t259
+    %t261 =w ceql %t260, 0
+    jnz %t261, @calloc_slow105, @calloc_chk106
 @calloc_chk106
-    %t252 =l sub %rt, 32
-    %t253 =l loadl %t252
-    %t254 =l add %t253, 8
-    %t255 =l loadl %t254
-    %t256 =w cnel %t255, 0
-    jnz %t256, @calloc_pop107, @calloc_slow105
+    %t262 =l sub %rt, 32
+    %t263 =l loadl %t262
+    %t264 =l add %t263, 8
+    %t265 =l loadl %t264
+    %t266 =w cnel %t265, 0
+    jnz %t266, @calloc_pop107, @calloc_slow105
 @calloc_pop107
-    %t257 =l loadl %t255
-    storel %t257, %t254
-    storel 1, %t255
-    %t258 =l add %t255, 8
-    storel %t258, %t248
+    %t267 =l loadl %t265
+    storel %t267, %t264
+    storel 1, %t265
+    %t268 =l add %t265, 8
+    storel %t268, %t258
     jmp @calloc_done108
 @calloc_slow105
-    %t259 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t259, %t248
+    %t269 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t269, %t258
     jmp @calloc_done108
 @calloc_done108
-    %t260 =l loadl %t248
-    storel 5, %t260
-    %t261 =l add %t260, 8
-    storel 0, %t261
-    %t262 =l add %t260, 8
-    storel %t246, %t262
-    %t263 =l loadl %t14
-    %t264 =l mul %t263, 3
-    %t267 =l sub %rt, 24
-    %t268 =l loadl %t267
-    %t269 =w ceql %t268, 0
-    jnz %t269, @calloc_slow109, @calloc_chk110
+    %t270 =l loadl %t258
+    storel 5, %t270
+    %t271 =l add %t270, 8
+    storel 0, %t271
+    %t272 =l add %t270, 8
+    storel %t256, %t272
+    %t273 =l loadl %t14
+    %t274 =l mul %t273, 3
+    %t277 =l sub %rt, 24
+    %t278 =l loadl %t277
+    %t279 =w ceql %t278, 0
+    jnz %t279, @calloc_slow109, @calloc_chk110
 @calloc_chk110
-    %t270 =l sub %rt, 32
-    %t271 =l loadl %t270
-    %t272 =l add %t271, 8
-    %t273 =l loadl %t272
-    %t274 =w cnel %t273, 0
-    jnz %t274, @calloc_pop111, @calloc_slow109
+    %t280 =l sub %rt, 32
+    %t281 =l loadl %t280
+    %t282 =l add %t281, 8
+    %t283 =l loadl %t282
+    %t284 =w cnel %t283, 0
+    jnz %t284, @calloc_pop111, @calloc_slow109
 @calloc_pop111
-    %t275 =l loadl %t273
-    storel %t275, %t272
-    storel 1, %t273
-    %t276 =l add %t273, 8
-    storel %t276, %t266
+    %t285 =l loadl %t283
+    storel %t285, %t282
+    storel 1, %t283
+    %t286 =l add %t283, 8
+    storel %t286, %t276
     jmp @calloc_done112
 @calloc_slow109
-    %t277 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t277, %t266
+    %t287 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t287, %t276
     jmp @calloc_done112
 @calloc_done112
-    %t278 =l loadl %t266
-    storel 5, %t278
-    %t279 =l add %t278, 8
-    storel 0, %t279
-    %t280 =l add %t278, 8
-    storel %t264, %t280
-    %t281 =l call $make_pair_c(l %rt, l %t260, l %t278)
-    %t282 =l loadl %t15
-    %t283 =w ceql %t282, 0
-    jnz %t283, @release_skip114, @release113
+    %t288 =l loadl %t276
+    storel 5, %t288
+    %t289 =l add %t288, 8
+    storel 0, %t289
+    %t290 =l add %t288, 8
+    storel %t274, %t290
+    %t291 =l call $make_pair_c(l %rt, l %t270, l %t288)
+    %t292 =l loadl %t15
+    %t293 =w ceql %t292, 0
+    jnz %t293, @release_skip114, @release113
 @release113
-    call $Pair_release(l %rt, l %t282)
+    call $Pair_release(l %rt, l %t292)
     jmp @release_done115
 @release_skip114
     jmp @release_done115
 @release_done115
     storel 0, %t15
-    storel %t281, %t15
-    %t284 =l loadl %t15
-    %t285 =l call $sum_pair(l %rt, l %t284)
-    %t286 =l loadl %t15
-    %t287 =w ceql %t286, 0
-    jnz %t287, @release_skip117, @release116
+    storel %t291, %t15
+    %t294 =l loadl %t15
+    %t295 =l call $sum_pair(l %rt, l %t294)
+    %t296 =l loadl %t15
+    %t297 =w ceql %t296, 0
+    jnz %t297, @release_skip117, @release116
 @release116
-    call $Pair_release(l %rt, l %t286)
+    call $Pair_release(l %rt, l %t296)
     jmp @release_done118
 @release_skip117
     jmp @release_done118
 @release_done118
     storel 0, %t15
-    storel %t285, %t16
+    storel %t295, %t16
     jmp @inline_done104
 @after_inline_return119
-    %t288 =l loadl %t15
-    %t289 =w ceql %t288, 0
-    jnz %t289, @release_skip121, @release120
+    %t298 =l loadl %t15
+    %t299 =w ceql %t298, 0
+    jnz %t299, @release_skip121, @release120
 @release120
-    call $Pair_release(l %rt, l %t288)
+    call $Pair_release(l %rt, l %t298)
     jmp @release_done122
 @release_skip121
     jmp @release_done122
@@ -7519,176 +7372,176 @@ export function l $run(l %rt) {
     storel 0, %t15
     jmp @inline_done104
 @inline_done104
-    %t290 =l loadl %t16
-    %t291 =l add %t245, %t290
-    storel %t291, %t0
-    %t292 =l loadl %t0
+    %t300 =l loadl %t16
+    %t301 =l add %t255, %t300
+    storel %t301, %t0
+    %t302 =l loadl %t0
     storel 2, %t17
-    %t293 =l loadl %t17
-    %t296 =l sub %rt, 24
-    %t297 =l loadl %t296
-    %t298 =w ceql %t297, 0
-    jnz %t298, @calloc_slow124, @calloc_chk125
+    %t303 =l loadl %t17
+    %t306 =l sub %rt, 24
+    %t307 =l loadl %t306
+    %t308 =w ceql %t307, 0
+    jnz %t308, @calloc_slow124, @calloc_chk125
 @calloc_chk125
-    %t299 =l sub %rt, 32
-    %t300 =l loadl %t299
-    %t301 =l add %t300, 8
-    %t302 =l loadl %t301
-    %t303 =w cnel %t302, 0
-    jnz %t303, @calloc_pop126, @calloc_slow124
+    %t309 =l sub %rt, 32
+    %t310 =l loadl %t309
+    %t311 =l add %t310, 8
+    %t312 =l loadl %t311
+    %t313 =w cnel %t312, 0
+    jnz %t313, @calloc_pop126, @calloc_slow124
 @calloc_pop126
-    %t304 =l loadl %t302
-    storel %t304, %t301
-    storel 1, %t302
-    %t305 =l add %t302, 8
-    storel %t305, %t295
+    %t314 =l loadl %t312
+    storel %t314, %t311
+    storel 1, %t312
+    %t315 =l add %t312, 8
+    storel %t315, %t305
     jmp @calloc_done127
 @calloc_slow124
-    %t306 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t306, %t295
+    %t316 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t316, %t305
     jmp @calloc_done127
 @calloc_done127
-    %t307 =l loadl %t295
-    storel 5, %t307
-    %t308 =l add %t307, 8
-    storel 0, %t308
-    %t309 =l add %t307, 8
-    storel %t293, %t309
-    %t310 =l loadl %t18
-    %t311 =w ceql %t310, 0
-    jnz %t311, @release_skip129, @release128
+    %t317 =l loadl %t305
+    storel 5, %t317
+    %t318 =l add %t317, 8
+    storel 0, %t318
+    %t319 =l add %t317, 8
+    storel %t303, %t319
+    %t320 =l loadl %t18
+    %t321 =w ceql %t320, 0
+    jnz %t321, @release_skip129, @release128
 @release128
-    call $Leaf_release(l %rt, l %t310)
+    call $Leaf_release(l %rt, l %t320)
     jmp @release_done130
 @release_skip129
     jmp @release_done130
 @release_done130
     storel 0, %t18
-    storel %t307, %t18
-    %t312 =l loadl %t17
-    %t313 =l add %t312, 5
-    %t316 =l sub %rt, 24
-    %t317 =l loadl %t316
-    %t318 =w ceql %t317, 0
-    jnz %t318, @calloc_slow131, @calloc_chk132
+    storel %t317, %t18
+    %t322 =l loadl %t17
+    %t323 =l add %t322, 5
+    %t326 =l sub %rt, 24
+    %t327 =l loadl %t326
+    %t328 =w ceql %t327, 0
+    jnz %t328, @calloc_slow131, @calloc_chk132
 @calloc_chk132
-    %t319 =l sub %rt, 32
-    %t320 =l loadl %t319
-    %t321 =l add %t320, 8
-    %t322 =l loadl %t321
-    %t323 =w cnel %t322, 0
-    jnz %t323, @calloc_pop133, @calloc_slow131
+    %t329 =l sub %rt, 32
+    %t330 =l loadl %t329
+    %t331 =l add %t330, 8
+    %t332 =l loadl %t331
+    %t333 =w cnel %t332, 0
+    jnz %t333, @calloc_pop133, @calloc_slow131
 @calloc_pop133
-    %t324 =l loadl %t322
-    storel %t324, %t321
-    storel 1, %t322
-    %t325 =l add %t322, 8
-    storel %t325, %t315
+    %t334 =l loadl %t332
+    storel %t334, %t331
+    storel 1, %t332
+    %t335 =l add %t332, 8
+    storel %t335, %t325
     jmp @calloc_done134
 @calloc_slow131
-    %t326 =l call $nox_rc_alloc(l %rt, l 16)
-    storel %t326, %t315
+    %t336 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t336, %t325
     jmp @calloc_done134
 @calloc_done134
-    %t327 =l loadl %t315
-    storel 5, %t327
-    %t328 =l add %t327, 8
-    storel 0, %t328
-    %t329 =l add %t327, 8
-    storel %t313, %t329
-    %t330 =l loadl %t19
-    %t331 =w ceql %t330, 0
-    jnz %t331, @release_skip136, @release135
+    %t337 =l loadl %t325
+    storel 5, %t337
+    %t338 =l add %t337, 8
+    storel 0, %t338
+    %t339 =l add %t337, 8
+    storel %t323, %t339
+    %t340 =l loadl %t19
+    %t341 =w ceql %t340, 0
+    jnz %t341, @release_skip136, @release135
 @release135
-    call $Leaf_release(l %rt, l %t330)
+    call $Leaf_release(l %rt, l %t340)
     jmp @release_done137
 @release_skip136
     jmp @release_done137
 @release_done137
     storel 0, %t19
-    storel %t327, %t19
-    %t332 =l loadl %t18
-    %t333 =l loadl %t19
-    %t334 =l call $make_pair(l %rt, l %t332, l %t333)
-    %t335 =l loadl %t20
-    %t336 =w ceql %t335, 0
-    jnz %t336, @release_skip139, @release138
+    storel %t337, %t19
+    %t342 =l loadl %t18
+    %t343 =l loadl %t19
+    %t344 =l call $make_pair(l %rt, l %t342, l %t343)
+    %t345 =l loadl %t20
+    %t346 =w ceql %t345, 0
+    jnz %t346, @release_skip139, @release138
 @release138
-    call $Pair_release(l %rt, l %t335)
+    call $Pair_release(l %rt, l %t345)
     jmp @release_done140
 @release_skip139
     jmp @release_done140
 @release_done140
     storel 0, %t20
-    storel %t334, %t20
-    %t337 =l loadl %t20
-    %t338 =l call $sum_pair(l %rt, l %t337)
-    %t339 =l loadl %t18
-    %t340 =l add %t339, 8
-    %t341 =l loadl %t340
-    %t342 =l add %t338, %t341
-    %t343 =l loadl %t19
-    %t344 =l add %t343, 8
-    %t345 =l loadl %t344
-    %t346 =l add %t342, %t345
-    %t347 =l loadl %t18
-    %t348 =w ceql %t347, 0
-    jnz %t348, @release_skip142, @release141
+    storel %t344, %t20
+    %t347 =l loadl %t20
+    %t348 =l call $sum_pair(l %rt, l %t347)
+    %t349 =l loadl %t18
+    %t350 =l add %t349, 8
+    %t351 =l loadl %t350
+    %t352 =l add %t348, %t351
+    %t353 =l loadl %t19
+    %t354 =l add %t353, 8
+    %t355 =l loadl %t354
+    %t356 =l add %t352, %t355
+    %t357 =l loadl %t18
+    %t358 =w ceql %t357, 0
+    jnz %t358, @release_skip142, @release141
 @release141
-    call $Leaf_release(l %rt, l %t347)
+    call $Leaf_release(l %rt, l %t357)
     jmp @release_done143
 @release_skip142
     jmp @release_done143
 @release_done143
     storel 0, %t18
-    %t349 =l loadl %t19
-    %t350 =w ceql %t349, 0
-    jnz %t350, @release_skip145, @release144
+    %t359 =l loadl %t19
+    %t360 =w ceql %t359, 0
+    jnz %t360, @release_skip145, @release144
 @release144
-    call $Leaf_release(l %rt, l %t349)
+    call $Leaf_release(l %rt, l %t359)
     jmp @release_done146
 @release_skip145
     jmp @release_done146
 @release_done146
     storel 0, %t19
-    %t351 =l loadl %t20
-    %t352 =w ceql %t351, 0
-    jnz %t352, @release_skip148, @release147
+    %t361 =l loadl %t20
+    %t362 =w ceql %t361, 0
+    jnz %t362, @release_skip148, @release147
 @release147
-    call $Pair_release(l %rt, l %t351)
+    call $Pair_release(l %rt, l %t361)
     jmp @release_done149
 @release_skip148
     jmp @release_done149
 @release_done149
     storel 0, %t20
-    storel %t346, %t21
+    storel %t356, %t21
     jmp @inline_done123
 @after_inline_return150
-    %t353 =l loadl %t18
-    %t354 =w ceql %t353, 0
-    jnz %t354, @release_skip152, @release151
+    %t363 =l loadl %t18
+    %t364 =w ceql %t363, 0
+    jnz %t364, @release_skip152, @release151
 @release151
-    call $Leaf_release(l %rt, l %t353)
+    call $Leaf_release(l %rt, l %t363)
     jmp @release_done153
 @release_skip152
     jmp @release_done153
 @release_done153
     storel 0, %t18
-    %t355 =l loadl %t19
-    %t356 =w ceql %t355, 0
-    jnz %t356, @release_skip155, @release154
+    %t365 =l loadl %t19
+    %t366 =w ceql %t365, 0
+    jnz %t366, @release_skip155, @release154
 @release154
-    call $Leaf_release(l %rt, l %t355)
+    call $Leaf_release(l %rt, l %t365)
     jmp @release_done156
 @release_skip155
     jmp @release_done156
 @release_done156
     storel 0, %t19
-    %t357 =l loadl %t20
-    %t358 =w ceql %t357, 0
-    jnz %t358, @release_skip158, @release157
+    %t367 =l loadl %t20
+    %t368 =w ceql %t367, 0
+    jnz %t368, @release_skip158, @release157
 @release157
-    call $Pair_release(l %rt, l %t357)
+    call $Pair_release(l %rt, l %t367)
     jmp @release_done159
 @release_skip158
     jmp @release_done159
@@ -7696,95 +7549,331 @@ export function l $run(l %rt) {
     storel 0, %t20
     jmp @inline_done123
 @inline_done123
-    %t359 =l loadl %t21
-    %t360 =l add %t292, %t359
-    storel %t360, %t0
-    %t361 =l loadl %t0
-    %t362 =l call $wrapper_early(l %rt, l 6)
-    %t363 =l add %t361, %t362
-    storel %t363, %t0
-    %t364 =l loadl %t0
-    %t365 =l call $raises_before(l %rt, l 5)
-    %t366 =l sub %rt, 48
-    %t367 =w loadub %t366
-    %t368 =l sub %rt, 64
-    %t369 =l loadl %t368
-    jnz %t367, @exc_slow163, @exc_fast164
+    %t369 =l loadl %t21
+    %t370 =l add %t302, %t369
+    storel %t370, %t0
+    %t371 =l loadl %t0
+    %t372 =l call $wrapper_early(l %rt, l 6)
+    %t373 =l add %t371, %t372
+    storel %t373, %t0
+    %t374 =l loadl %t0
+    %t375 =l call $raises_before(l %rt, l 5)
+    %t376 =l sub %rt, 48
+    %t377 =w loadub %t376
+    %t378 =l sub %rt, 64
+    %t379 =l loadl %t378
+    jnz %t377, @exc_slow163, @exc_fast164
 @exc_fast164
-    %t370 =w cnel %t369, 0
+    %t380 =w cnel %t379, 0
     jmp @exc_done165
 @exc_slow163
-    %t371 =w call $nox_exception_pending(l %rt)
+    %t381 =w call $nox_exception_pending(l %rt)
     jmp @exc_done165
 @exc_done165
-    %t372 =w phi @exc_fast164 %t370, @exc_slow163 %t371
-    jnz %t372, @exc_propagate166, @exc_continue167
+    %t382 =w phi @exc_fast164 %t380, @exc_slow163 %t381
+    jnz %t382, @exc_propagate166, @exc_continue167
 @exc_propagate166
     jmp @try_dispatch160
 @exc_continue167
-    %t373 =l add %t364, %t365
-    storel %t373, %t0
+    %t383 =l add %t374, %t375
+    storel %t383, %t0
     jmp @try_after161
 @try_dispatch160
-    %t374 =l call $nox_exception_take(l %rt)
-    %t375 =l loadl %t374
+    %t384 =l call $nox_exception_take(l %rt)
+    %t385 =l loadl %t384
     jmp @except_check168
 @except_check168
-    %t376 =w ceql %t375, 16
-    jnz %t376, @except_body169, @except_reraise170
+    %t386 =w ceql %t385, 16
+    jnz %t386, @except_body169, @except_reraise170
 @except_body169
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t374)
-    %t377 =l loadl %t0
-    %t378 =l add %t377, 1000
-    storel %t378, %t0
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t384)
+    %t387 =l loadl %t0
+    %t388 =l add %t387, 1000
+    storel %t388, %t0
     jmp @try_after161
 @except_reraise170
-    call $nox_raise(l %rt, l %t374, l 127)
-    %t379 =l sub %rt, 48
-    %t380 =w loadub %t379
-    %t381 =l sub %rt, 64
-    %t382 =l loadl %t381
-    jnz %t380, @exc_slow171, @exc_fast172
+    call $nox_raise(l %rt, l %t384, l 127)
+    %t389 =l sub %rt, 48
+    %t390 =w loadub %t389
+    %t391 =l sub %rt, 64
+    %t392 =l loadl %t391
+    jnz %t390, @exc_slow171, @exc_fast172
 @exc_fast172
-    %t383 =w cnel %t382, 0
+    %t393 =w cnel %t392, 0
     jmp @exc_done173
 @exc_slow171
-    %t384 =w call $nox_exception_pending(l %rt)
+    %t394 =w call $nox_exception_pending(l %rt)
     jmp @exc_done173
 @exc_done173
-    %t385 =w phi @exc_fast172 %t383, @exc_slow171 %t384
-    jnz %t385, @exc_propagate174, @exc_continue175
+    %t395 =w phi @exc_fast172 %t393, @exc_slow171 %t394
+    jnz %t395, @exc_propagate174, @exc_continue175
 @exc_propagate174
     ret 0
 @exc_continue175
     jmp @try_after161
 @try_after161
 @try_end162
-    %t386 =l loadl %t0
-    %t387 =l call $raises_before(l %rt, l 1)
-    %t388 =l sub %rt, 48
-    %t389 =w loadub %t388
-    %t390 =l sub %rt, 64
-    %t391 =l loadl %t390
-    jnz %t389, @exc_slow176, @exc_fast177
-@exc_fast177
-    %t392 =w cnel %t391, 0
-    jmp @exc_done178
-@exc_slow176
-    %t393 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done178
-@exc_done178
-    %t394 =w phi @exc_fast177 %t392, @exc_slow176 %t393
-    jnz %t394, @exc_propagate179, @exc_continue180
-@exc_propagate179
-    ret 0
-@exc_continue180
-    %t395 =l add %t386, %t387
-    storel %t395, %t0
     %t396 =l loadl %t0
-    ret %t396
-@after_return181
-@fn_end182
+    storel 1, %t27
+    storel 0, %t31
+    %t397 =l loadl %t27
+    %t400 =l sub %rt, 24
+    %t401 =l loadl %t400
+    %t402 =w ceql %t401, 0
+    jnz %t402, @calloc_slow177, @calloc_chk178
+@calloc_chk178
+    %t403 =l sub %rt, 32
+    %t404 =l loadl %t403
+    %t405 =l add %t404, 8
+    %t406 =l loadl %t405
+    %t407 =w cnel %t406, 0
+    jnz %t407, @calloc_pop179, @calloc_slow177
+@calloc_pop179
+    %t408 =l loadl %t406
+    storel %t408, %t405
+    storel 1, %t406
+    %t409 =l add %t406, 8
+    storel %t409, %t399
+    jmp @calloc_done180
+@calloc_slow177
+    %t410 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t410, %t399
+    jmp @calloc_done180
+@calloc_done180
+    %t411 =l loadl %t399
+    storel 5, %t411
+    %t412 =l add %t411, 8
+    storel 0, %t412
+    %t413 =l add %t411, 8
+    storel %t397, %t413
+    %t414 =l loadl %t28
+    %t415 =w ceql %t414, 0
+    jnz %t415, @release_skip182, @release181
+@release181
+    call $Leaf_release(l %rt, l %t414)
+    jmp @release_done183
+@release_skip182
+    jmp @release_done183
+@release_done183
+    storel 0, %t28
+    storel %t411, %t28
+    %t416 =l loadl %t27
+    %t419 =l sub %rt, 24
+    %t420 =l loadl %t419
+    %t421 =w ceql %t420, 0
+    jnz %t421, @calloc_slow184, @calloc_chk185
+@calloc_chk185
+    %t422 =l sub %rt, 32
+    %t423 =l loadl %t422
+    %t424 =l add %t423, 8
+    %t425 =l loadl %t424
+    %t426 =w cnel %t425, 0
+    jnz %t426, @calloc_pop186, @calloc_slow184
+@calloc_pop186
+    %t427 =l loadl %t425
+    storel %t427, %t424
+    storel 1, %t425
+    %t428 =l add %t425, 8
+    storel %t428, %t418
+    jmp @calloc_done187
+@calloc_slow184
+    %t429 =l call $nox_rc_alloc(l %rt, l 16)
+    storel %t429, %t418
+    jmp @calloc_done187
+@calloc_done187
+    %t430 =l loadl %t418
+    storel 5, %t430
+    %t431 =l add %t430, 8
+    storel 0, %t431
+    %t432 =l add %t430, 8
+    storel %t416, %t432
+    %t433 =l loadl %t29
+    %t434 =w ceql %t433, 0
+    jnz %t434, @release_skip189, @release188
+@release188
+    call $Leaf_release(l %rt, l %t433)
+    jmp @release_done190
+@release_skip189
+    jmp @release_done190
+@release_done190
+    storel 0, %t29
+    storel %t430, %t29
+    %t435 =l loadl %t27
+    %t436 =w csgtl %t435, 2
+    jnz %t436, @if_then192, @if_end191
+@if_then192
+    call $__nox_braise_1(l %rt, l 110)
+    %t437 =l sub %rt, 48
+    %t438 =w loadub %t437
+    %t439 =l sub %rt, 64
+    %t440 =l loadl %t439
+    jnz %t438, @exc_slow193, @exc_fast194
+@exc_fast194
+    %t441 =w cnel %t440, 0
+    jmp @exc_done195
+@exc_slow193
+    %t442 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done195
+@exc_done195
+    %t443 =w phi @exc_fast194 %t441, @exc_slow193 %t442
+    jnz %t443, @exc_propagate196, @exc_continue197
+@exc_propagate196
+    %t444 =l loadl %t28
+    %t445 =w ceql %t444, 0
+    jnz %t445, @release_skip199, @release198
+@release198
+    call $Leaf_release(l %rt, l %t444)
+    jmp @release_done200
+@release_skip199
+    jmp @release_done200
+@release_done200
+    storel 0, %t28
+    %t446 =l loadl %t29
+    %t447 =w ceql %t446, 0
+    jnz %t447, @release_skip202, @release201
+@release201
+    call $Leaf_release(l %rt, l %t446)
+    jmp @release_done203
+@release_skip202
+    jmp @release_done203
+@release_done203
+    storel 0, %t29
+    %t448 =l loadl %t30
+    %t449 =w ceql %t448, 0
+    jnz %t449, @release_skip205, @release204
+@release204
+    call $Pair_release(l %rt, l %t448)
+    jmp @release_done206
+@release_skip205
+    jmp @release_done206
+@release_done206
+    storel 0, %t30
+    ret 0
+@exc_continue197
+    jmp @if_end191
+@if_end191
+    %t450 =l loadl %t28
+    %t451 =l loadl %t29
+    %t454 =l sub %rt, 24
+    %t455 =l loadl %t454
+    %t456 =w ceql %t455, 0
+    jnz %t456, @calloc_slow207, @calloc_chk208
+@calloc_chk208
+    %t457 =l sub %rt, 32
+    %t458 =l loadl %t457
+    %t459 =l add %t458, 8
+    %t460 =l loadl %t459
+    %t461 =w cnel %t460, 0
+    jnz %t461, @calloc_pop209, @calloc_slow207
+@calloc_pop209
+    %t462 =l loadl %t460
+    storel %t462, %t459
+    storel 1, %t460
+    %t463 =l add %t460, 8
+    storel %t463, %t453
+    jmp @calloc_done210
+@calloc_slow207
+    %t464 =l call $nox_rc_alloc(l %rt, l 24)
+    storel %t464, %t453
+    jmp @calloc_done210
+@calloc_done210
+    %t465 =l loadl %t453
+    storel 4, %t465
+    %t466 =l add %t465, 8
+    storel 0, %t466
+    %t467 =l add %t465, 16
+    storel 0, %t467
+    %t468 =l add %t465, 8
+    storel 0, %t28
+    storel %t450, %t468
+    %t469 =l add %t465, 16
+    storel 0, %t29
+    storel %t451, %t469
+    %t470 =l loadl %t30
+    %t471 =w ceql %t470, 0
+    jnz %t471, @release_skip212, @release211
+@release211
+    call $Pair_release(l %rt, l %t470)
+    jmp @release_done213
+@release_skip212
+    jmp @release_done213
+@release_done213
+    storel 0, %t30
+    storel %t465, %t30
+    %t472 =l loadl %t30
+    %t473 =l call $sum_pair(l %rt, l %t472)
+    %t474 =l loadl %t28
+    %t475 =w ceql %t474, 0
+    jnz %t475, @release_skip215, @release214
+@release214
+    call $Leaf_release(l %rt, l %t474)
+    jmp @release_done216
+@release_skip215
+    jmp @release_done216
+@release_done216
+    storel 0, %t28
+    %t476 =l loadl %t29
+    %t477 =w ceql %t476, 0
+    jnz %t477, @release_skip218, @release217
+@release217
+    call $Leaf_release(l %rt, l %t476)
+    jmp @release_done219
+@release_skip218
+    jmp @release_done219
+@release_done219
+    storel 0, %t29
+    %t478 =l loadl %t30
+    %t479 =w ceql %t478, 0
+    jnz %t479, @release_skip221, @release220
+@release220
+    call $Pair_release(l %rt, l %t478)
+    jmp @release_done222
+@release_skip221
+    jmp @release_done222
+@release_done222
+    storel 0, %t30
+    storel %t473, %t31
+    jmp @inline_done176
+@after_inline_return223
+    %t480 =l loadl %t28
+    %t481 =w ceql %t480, 0
+    jnz %t481, @release_skip225, @release224
+@release224
+    call $Leaf_release(l %rt, l %t480)
+    jmp @release_done226
+@release_skip225
+    jmp @release_done226
+@release_done226
+    storel 0, %t28
+    %t482 =l loadl %t29
+    %t483 =w ceql %t482, 0
+    jnz %t483, @release_skip228, @release227
+@release227
+    call $Leaf_release(l %rt, l %t482)
+    jmp @release_done229
+@release_skip228
+    jmp @release_done229
+@release_done229
+    storel 0, %t29
+    %t484 =l loadl %t30
+    %t485 =w ceql %t484, 0
+    jnz %t485, @release_skip231, @release230
+@release230
+    call $Pair_release(l %rt, l %t484)
+    jmp @release_done232
+@release_skip231
+    jmp @release_done232
+@release_done232
+    storel 0, %t30
+    jmp @inline_done176
+@inline_done176
+    %t486 =l loadl %t31
+    %t487 =l add %t396, %t486
+    storel %t487, %t0
+    %t488 =l loadl %t0
+    ret %t488
+@after_return233
+@fn_end234
     ret 0
 }
 export function w $main(w %argc, l %argv) {
@@ -9185,7 +9274,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str6, 16
+    %t17 =l add $str4, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -9397,7 +9486,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str7, 16
+    %t9 =l add $str5, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -9512,7 +9601,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str8, 16
+    %t9 =l add $str6, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -9527,7 +9616,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str9, 16
+    %t20 =l add $str7, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -9550,16 +9639,162 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 @start
     ret 0
 }
+function $__nox_braise_0(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str8, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 16, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
+function $__nox_braise_1(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str9, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 16, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =w call $nox_exception_pending(l %rt)
+    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
+@ctor_init_failed4
+    %t20 =w ceql %t14, 0
+    jnz %t20, @release_skip7, @release6
+@release6
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @ctor_init_cont5
+@ctor_init_cont5
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t25 =w cnel %t24, 0
+    jmp @exc_done11
+@exc_slow9
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
+    jnz %t27, @exc_propagate12, @exc_continue13
+@exc_propagate12
+    ret
+@exc_continue13
+    %t28 =l add %t14, 24
+    storel %line, %t28
+    call $nox_raise(l %rt, l %t14, l %line)
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str3 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str4 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str5 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
+data $str4 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str5 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str6 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str7 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str8 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str9 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
 data $fmt_lit0 = { b " ", b 0 }
 data $fmt_lit1 = { b "\n", b 0 }
 data $fmt_lit2 = { b " ", b 0 }

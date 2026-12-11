@@ -30907,6 +30907,58 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.662 v2.9.3 — Faz F1: dizeler (yineleme, ekleme, `raise` yardımcısı, alt dize arama) (2026-12-11)
+
+Ölçüm: `benchmarks/faz_f` dize mikro-probları (C/Go/Rust eşleri, 9 koşu medyanı, Apple M4, LLVM backend).
+
+| Vaka | 2.9.2 | 2.9.3 | En iyi derlenen |
+|---|---|---|---|
+| `str_iter_ascii_2m` | 1.14 | 0.32 | C 0.25 |
+| `str_iter_utf8_500k` | 2.91 | 0.27 | Rust 0.53 |
+| `str_index_ascii_2m` | 2.07 | 1.40 | Go 1.08 (C 0.56, sabit bölen) |
+| `str_concat_plus_1m` | 1.57 | 0.55 | C 0.30 |
+| `str_ops_large_text` | 6.8 | 3.9 | Rust 3.9 |
+| `bytes_buffer_ops_2m` | 3.5 | 3.0 | C 1.0 |
+| 200k alan eklemesi (`self.t = self.t + s`) | 1645 | 2.1 | — |
+
+**`for ch in s` (F1.3).** Kaynak dizede döngü gövdesi C7 dilbilgisine uyuyorsa (yan etkisiz ifadeler, `ch == "x"` karşılaştırması,
+iç içe işlev yok, `ch` yeniden atanmıyor) döngü iki sürümle üretilir: ASCII dizede bayt bayt (karakter `nox_ascii_chars` tablosundan,
+tahsis yok), ASCII olmayan dizede UTF-8 çözümleyen ileri imleç (1-4 bayt). `ch == "x"` tek kod noktalı değişmezle bir tamsayı
+karşılaştırmasına iner (`$fchb_<ad>` gölgesi). `ch` döngüden sonra kullanılmıyorsa (`fc_dead_after`) karakter listesi hiç kurulmaz.
+Diğer durumlar genel yola düşer. Golden: `for_str_char_fast`.
+
+**`s = s + "lit"` gölgeleri (F1.4).** Döngüde yerinde eklenen yerel dizenin başlık ve kapasitesi yerel kopyalarda tutulur (P/H/C
+yuvaları); her ekleme başlığı yeniden okumaz. Dize döngüde başka bir deyimde/koşulda geçiyorsa (paylaşılabilir) her eklemede tek sahiplik
+(rc) denetimi yapılır; geçmiyorsa denetim döngü girişinde bir kezdir. Değişmez olmayan parçalı ekleme ve yavaş yol gölgeyi geçersiz
+kılar. Golden: `str_append_shadow`.
+
+**Negatif olmama kanıtları.** `nn_expr`: negatif olmayan tamsayı değişmezi, `len(x)`, pozitif bölenli `%`, iki tarafı negatif olmayan
+`//`, en az bir tarafı negatif olmayan `&` ve bu ifadelerle ilklenip kapsamda yeniden atanmayan yereller. Bu yerlerde `%` işaret
+düzeltmesi dalsız (`rem` + `(sar 63 & r)`), negatif indeks normalleştirmesi elenir. Golden: `nonneg_mod_index`.
+
+**Alan üzerinde ekleme (F1.2).** `o.f = o.f + p1 + ...` (`o` yerel/parametre, `f` varsayılan düzenli sınıfın `str` alanı, parçalar dize
+değişmezi / `o` dışındaki yerel / `str(int)`): alanın referansı `nox_str_append`e devredilir; tek sahipse yerinde, amortize büyür.
+Önceden her ekleme tam bir kopyaydı (O(N²)). Paylaşım yetenekli sınıf ve paketli düzen kapsam dışıdır (genel yol).
+
+**`raise Yerleşik("sabit")` (F1.5).** `Exception`, `IndexError`, `ValueError`, `KeyError`, `RuntimeError`, `AssertionError` için tek
+yazdırılabilir ASCII değişmez iletili `raise`, C8b'nin `noinline cold` `__nox_braise_<k>` yardımcısına gider (nesne kurulumu +
+`nox_raise` aynı). Yerleşik sınıf adları yeniden tanımlanamadığından davranış aynıdır. Böyle bir `raise` artık C8b satır içi açma
+sayımında kabul edilir (yalnız hata yükseltebilen açma yolu: `try`/`finally`/`defer`/arena dışı); `Span.get` gibi sınır denetimli
+küçük metotlar çağırana açılır. Bu yolda gövde sonuç yuvasına yazmadan bitebildiği için yuva açılışta sıfırlanır (QBE "okunan ama
+yazılmayan yuva" denetimi). Golden: `str_field_append_inline_raise`.
+
+**Çalışma zamanı.** `fastIndexOf` (`in`, `index_of`, `replace`, `count`) iğnenin ilk ve son baytını 32 baytlık SIMD ile birlikte
+süzer; ilk baytı sık iğnede (`"12"`) `replace` 5 ms → 0.9 ms (Rust 0.7). `upper`/`lower`/`casefold` girdinin ascii durumunu başlıktan
+okur ve ASCII sonucu ASCII işaretler. Birim testi: `fastIndexOf: SIMD ilk/son bayt süzgeci ...`.
+
+**Üretilmiş kaynak sınırı.** Tohum ve derleyici 1 MiB'ı aşan kaynak dosyayı reddeder; `gen_selfhost_parser.py` `codegen.nox.in`
+şablonundaki yalnız yorum içeren satırları üretilen dosyada boş satıra çevirir (satır numaraları korunur) ve 1 MiB'ı aşan çıktıda
+hata verir.
+
+**Açık (F1 devamı, sonraki patch):** F1.1 `len(s)` O(1) (başlıkta karakter sayısı, ABI değişikliği), F1.6 `nox.strings` tarama
+yardımcıları, `str_small_arc_pass` (değişmeze bağlı yerelin ARC trafiği), `bytes_buffer_ops` kalan farkı (iç içe satır içi açma,
+`%` bölen kanıtı).
+
 ### 3.661 v2.9.2 — Faz F0: gerilemeler, jeneratör daraltması, facade jenerikleri (2026-12-11)
 
 **Gerileme incelemesi.** Perf paketinin 2.2.204 ve 2.9.0 tabanları tek seferlik ölçümlerdi. 2.2.204 yayın arşivi ile güncel

@@ -263,10 +263,13 @@ fn asciiCaseInto(dst: []u8, src: []const u8, upper: bool) void {
 
 /// ASCII hızlı yolu (SIMD) + Unicode tam eşleme (`unicode.zig`): `ß`.upper() == `SS` gibi eşlemeler çıktı uzunluğunu değiştirebilir.
 fn caseMapRaw(rt: ?*anyopaque, s: ?[*:0]const u8, mode: unicode.Mode) ?[*:0]u8 {
-    const slice = str_mod.nox_str_slice(s orelse return null);
-    if (isAscii(slice)) {
+    const p = s orelse return null;
+    const slice = str_mod.nox_str_slice(p);
+    // v2.9.3: girdinin ascii durumu başlıktan (önbellekli) okunur; ASCII sonuç ASCII işaretlenir (`lower(upper(x))` ikinci taramayı atlar).
+    if (str_mod.strIsAsciiCached(p)) {
         const buf = str_mod.nox_str_alloc_buf(rt, slice.len) orelse return null;
         asciiCaseInto(buf[0..slice.len], slice, mode == .upper);
+        str_mod.markFreshAscii(buf);
         return @ptrCast(buf);
     }
     const n = unicode.mapInto(slice, mode, null);

@@ -1,0 +1,156 @@
+import nox.time
+import nox.os
+import nox.strings
+import nox.bytes
+from nox.buffer import Buffer, Span
+
+def get_scale() -> int:
+    if nox.os.arg_count() > 1:
+        v: int = int(nox.os.arg(1))
+        if v > 0:
+            return v
+    return 1
+
+def now_ms() -> float:
+    return float(nox.time.monotonic_ns()) / 1000000.0
+
+def report(name: str, t0: float, chk: int) -> None:
+    print("BENCH\t" + name + "\t" + str(now_ms() - t0) + "\t" + str(chk))
+
+def pass_small(s: str) -> int:
+    return len(s)
+
+def run_bench() -> None:
+    sc: int = get_scale()
+
+    # 1. str_concat_plus_1m
+    t0: float = now_ms()
+    acc: str = ""
+    n1m: int = 1000000 * sc
+    i: int = 0
+    while i < n1m:
+        acc = acc + "a"
+        i = i + 1
+    report("str_concat_plus_1m", t0, len(acc))
+
+    # 2. str_join_300k
+    t0 = now_ms()
+    parts: list[str] = []
+    n300k: int = 300000 * sc
+    i = 0
+    while i < n300k:
+        parts.append(str(i))
+        i = i + 1
+    joined: str = ",".join(parts)
+    report("str_join_300k", t0, len(joined))
+
+    # 3. str_fstring_500k
+    t0 = now_ms()
+    fsum: int = 0
+    n500k: int = 500000 * sc
+    i = 0
+    while i < n500k:
+        fs: str = f"user_{i}:val={i * 3}"
+        fsum = (fsum + len(fs)) & 0x3FFFFFFF
+        i = i + 1
+    report("str_fstring_500k", t0, fsum)
+
+    # 4a. str_index_ascii_2m (10k ASCII string, random codepoint index)
+    ascii_s: str = nox.strings.repeat("abcdefghij", 1000)
+    alen: int = len(ascii_s)
+    t0 = now_ms()
+    isum: int = 0
+    n2m: int = 2000000 * sc
+    i = 0
+    while i < n2m:
+        idx: int = (i * 7919) % alen
+        if ascii_s[idx] == "a":
+            isum = isum + 1
+        i = i + 1
+    report("str_index_ascii_2m", t0, isum)
+
+    # 4b. str_index_utf8_200k (10k multibyte UTF-8 chars: Turkish + emoji)
+    utf8_s: str = nox.strings.repeat("ğüşöçıİ🚀", 1250)
+    ulen: int = len(utf8_s)
+    t0 = now_ms()
+    usum: int = 0
+    n200k: int = 200000 * sc
+    i = 0
+    while i < n200k:
+        uidx: int = (i * 7919) % ulen
+        if utf8_s[uidx] == "ğ":
+            usum = usum + 1
+        i = i + 1
+    report("str_index_utf8_200k", t0, usum)
+
+    # 5a. str_iter_ascii_2m (iterate 200 x 10k ASCII)
+    t0 = now_ms()
+    ia: int = 0
+    r: int = 0
+    while r < 200 * sc:
+        for ch in ascii_s:
+            if ch == "a":
+                ia = ia + 1
+        r = r + 1
+    report("str_iter_ascii_2m", t0, ia)
+
+    # 5b. str_iter_utf8_500k (iterate 50 x 10k UTF-8)
+    t0 = now_ms()
+    iu: int = 0
+    r = 0
+    while r < 50 * sc:
+        for ch2 in utf8_s:
+            if ch2 == "ğ":
+                iu = iu + 1
+        r = r + 1
+    report("str_iter_utf8_500k", t0, iu)
+
+    # 6. str_slice_utf8_100k
+    t0 = now_ms()
+    slsum: int = 0
+    n100k: int = 100000 * sc
+    i = 0
+    while i < n100k:
+        off: int = (i * 13) % (ulen - 64)
+        sl: str = utf8_s[off:off + 48]
+        slsum = (slsum + len(sl)) & 0x3FFFFFFF
+        i = i + 1
+    report("str_slice_utf8_100k", t0, slsum)
+
+    # 7. str_split_replace_upper (on ~2MB joined text)
+    t0 = now_ms()
+    sp: list[str] = nox.strings.split(joined, ",")
+    rp: str = nox.strings.replace(joined, "12", "XY")
+    up: str = nox.strings.upper(rp)
+    lo: str = nox.strings.lower(up)
+    fd: int = nox.strings.index_of(lo, "xy")
+    report("str_ops_large_text", t0, len(sp) + len(lo) + fd)
+
+    # 8. str_small_arc_pass_5m
+    t0 = now_ms()
+    sm: str = "hello_nox"
+    sms: int = 0
+    n5m: int = 5000000 * sc
+    i = 0
+    while i < n5m:
+        s_copy: str = sm
+        sms = (sms + pass_small(s_copy)) & 0x3FFFFFFF
+        i = i + 1
+    report("str_small_arc_pass_5m", t0, sms)
+
+    # 9. bytes_buffer_ops (2M byte ops on Buffer + Span)
+    t0 = now_ms()
+    buf: Buffer = nox.bytes.from_str(ascii_s)
+    blen: int = buf.len()
+    spn: Span = buf.span(0, blen)
+    bsum: int = 0
+    i = 0
+    while i < n2m:
+        bi: int = i % blen
+        bv: int = int(spn.get(bi))
+        buf.set(bi, u8((bv + 1) & 127))
+        bsum = (bsum + bv) & 0x3FFFFFFF
+        i = i + 1
+    report("bytes_buffer_ops_2m", t0, bsum)
+
+run_bench()

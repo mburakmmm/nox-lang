@@ -1,0 +1,43 @@
+# v2.9.3: negatif olmama kanıtları (`len`, `%` pozitif bölen, `//`, `&`) — `%` işaret düzeltmesi ve negatif indeks normalleştirmesi doğru elenir/korunur.
+def f1(xs: list[int], s: str) -> list[int]:
+    n: int = len(xs)
+    out: list[int] = []
+    i: int = -7
+    while i < 9:
+        k: int = i % n
+        out.append(xs[k])
+        j: int = (i * 3) % n
+        if s[j] == "b":
+            out.append(100)
+        i = i + 1
+    return out
+
+def f2(xs: list[int]) -> int:
+    n: int = len(xs)
+    m: int = n % 3
+    t: int = 0
+    if m >= 0:
+        m = m - 5
+    t = t + xs[m]
+    return t
+
+def f3(a: int, b: int) -> list[int]:
+    r: list[int] = []
+    for x in [-7, -1, 0, 1, 7]:
+        r.append(x % b)
+        r.append(x % a)
+    return r
+
+def f4(xs: list[int]) -> int:
+    q: int = len(xs) // 2
+    w: int = -3 & 5
+    acc: int = xs[q] + w
+    for i in range(3):
+        q = q - 2
+        acc = acc + xs[q]
+    return acc
+
+print(f1([10, 20, 30, 40], "abcb"))
+print(f2([1, 2, 3, 4, 5, 6, 7]))
+print(f3(3, -3))
+print(f4([1, 2, 3, 4, 5, 6, 7, 8]))

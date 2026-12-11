@@ -82,7 +82,7 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 
 - [x] F-ön — 2.9.1: QBE `phicopyref` yanlış derleme hatası (kök neden + yama + `noxc` denetimi).
 - [x] F-0 — 2.9.2: gerilemeler + doğruluk (F0).
-- [ ] F-1..F-6 — 2.9.3–2.9.8 (dizeler, koleksiyonlar, sayısal, ARC, eşzamanlılık, stdlib). FD1–FD3 — 2.9.9–2.9.11: dil eklemeleri (`nox.bits`/`>>>`, modül sabiti varsayılan, `defer`, `@inline`, `@value`, `[T; N]`, SIMD tipleri, `@repr(C)`, `BytesView`, zamanlayıcı kancaları). F-7 — 2.10.0: araç zinciri + kapanış.
+- [ ] F-1 — 2.9.3 (birinci kısım ✅: dize yineleme, ekleme, `raise` yardımcısı, alt dize arama) + 2.9.4 (F1 devamı: `len` O(1), ARC, `nox.strings` yardımcıları). F-2..F-6 — 2.9.5–2.9.9 (koleksiyonlar, sayısal, ARC, eşzamanlılık, stdlib). FD1–FD3 — 2.9.10–2.9.12: dil eklemeleri (`nox.bits`/`>>>`, modül sabiti varsayılan, `defer`, `@inline`, `@value`, `[T; N]`, SIMD tipleri, `@repr(C)`, `BytesView`, zamanlayıcı kancaları). F-7 — 2.10.0: araç zinciri + kapanış.
 ## Faz G — Concurrent Bacon–Rajan döngü toplayıcı (belge bekleniyor)
 - [ ] G2 (A4'ten) `await ch.send` / `ThreadChannel` / `ThreadHandle.join` iptal uyandırması.
 - [ ] G3 (A6'dan) TSan yanlış pozitifi (deadlock denetimi penceresi).

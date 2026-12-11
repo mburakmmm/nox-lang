@@ -134,7 +134,23 @@ pub fn nox_str_alloc_buf(rt: ?*anyopaque, len: usize) ?[*]u8 {
 pub fn fastIndexOf(haystack: []const u8, needle: []const u8) ?usize {
     if (needle.len > haystack.len) return null;
     const first = needle[0];
-    var start: usize = 0;
+    if (needle.len == 1) return std.mem.indexOfScalar(u8, haystack, first);
+    // v2.9.3 (F1): ilk + son bayt çifti 32 baytlık SIMD ile süzülür (aday maskesi bit bit doğrulanır). İlk baytı sık olan iğnede
+    // (`"12"` sayı listesinde) her aday için yeni bir `indexOfScalarPos` taraması kurmak Rust'tan ~7x yavaştı.
+    const last_off = needle.len - 1;
+    const fv: AsciiVec = @splat(first);
+    const lv: AsciiVec = @splat(needle[last_off]);
+    var i: usize = 0;
+    while (i + last_off + 32 <= haystack.len) : (i += 32) {
+        const a: AsciiVec = haystack[i..][0..32].*;
+        const b: AsciiVec = haystack[i + last_off ..][0..32].*;
+        var mask: u32 = @bitCast((a == fv) & (b == lv));
+        while (mask != 0) : (mask &= mask - 1) {
+            const pos = i + @ctz(mask);
+            if (std.mem.eql(u8, haystack[pos + 1 ..][0 .. last_off - 1], needle[1..last_off])) return pos;
+        }
+    }
+    var start: usize = i;
     while (std.mem.indexOfScalarPos(u8, haystack, start, first)) |pos| {
         if (pos + needle.len > haystack.len) return null;
         if (std.mem.eql(u8, haystack[pos..][0..needle.len], needle)) return pos;
@@ -208,6 +224,16 @@ pub fn isAsciiBytes(bytes: []const u8) bool {
     }
     while (i < bytes.len) : (i += 1) if (bytes[i] >= 0x80) return false;
     return true;
+}
+
+/// Stdlib kabukları için: başlıktaki ascii durumu (bilinmiyorsa bir kez taranıp önbelleklenir).
+pub fn strIsAsciiCached(str_ptr: [*:0]const u8) bool {
+    return ensureAsciiResolved(str_ptr);
+}
+
+/// `nox_str_alloc_buf` ile yeni tahsis edilmiş (henüz paylaşılmamış) ve tamamı ASCII olarak yazılmış dizeyi işaretler.
+pub fn markFreshAscii(data: [*]u8) void {
+    setStrAsciiState(@ptrCast(data), ASCII_TRUE);
 }
 
 fn ensureAsciiResolved(str_ptr: [*:0]const u8) bool {
@@ -385,6 +411,25 @@ fn writeIntDecimal(dst: [*]u8, v: i64) usize {
     }
     if (v < 0) dst[0] = '-';
     return len;
+}
+
+test "fastIndexOf: SIMD ilk/son bayt süzgeci std.mem.indexOf ile aynı (tüm uzunluklar, sık ilk bayt, kuyruk)" {
+    var hay: [300]u8 = undefined;
+    var seed: u32 = 12345;
+    for (0..40) |round| {
+        for (&hay) |*c| {
+            seed = seed *% 1103515245 +% 12345;
+            c.* = "1122xy"[(seed >> 16) % (2 + round % 5)];
+        }
+        var hl: usize = 0;
+        while (hl <= hay.len) : (hl += 7) {
+            const needles = [_][]const u8{ "1", "12", "21", "112", "1212", "2x", "y", "122112211221122112211221122112211", "zz" };
+            for (needles) |nd| {
+                try std.testing.expectEqual(std.mem.indexOf(u8, hay[0..hl], nd), fastIndexOf(hay[0..hl], nd));
+                if (hl > 3) try std.testing.expectEqual(std.mem.indexOf(u8, hay[3..hl], nd), fastIndexOf(hay[3..hl], nd));
+            }
+        }
+    }
 }
 
 test "nox_str_concat_n: str + int parçaları str(x) + zinciriyle birebir aynı sonucu verir" {

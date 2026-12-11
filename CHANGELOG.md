@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.3] - 2026-12-11
+
+Faz F1 (dizeler), birinci kısım. Spesifikasyon §3.662.
+
+### Değişti
+- **Performans — `for ch in s`:** ASCII dizede bayt bayt, UTF-8 dizede ileri imleçle yinelenir; `ch == "x"` tamsayı karşılaştırmasıdır, karakter başına tahsis yoktur (`str_iter_ascii_2m` 1.14 → 0.32 ms, `str_iter_utf8_500k` 2.91 → 0.27 ms).
+- **Performans — dize ekleme:** döngüde `s = s + "lit"` başlık/kapasiteyi yerel kopyada tutar (`str_concat_plus_1m` 1.57 → 0.55 ms); `self.f = self.f + x` alan eklemesi artık yerinde ve amortize (200k ekleme 1645 → 2 ms; önceden O(N²)).
+- **Performans — `%` ve indeksleme:** negatif olmadığı kanıtlanan bölen/indekslerde işaret düzeltmesi ve negatif indeks normalleştirmesi elenir (`str_index_ascii_2m` 2.07 → 1.40 ms).
+- **Performans — `raise`:** `raise ValueError("sabit")` gibi yerleşik sınıf + değişmez iletili `raise` küçük bir soğuk yardımcıya derlenir; böyle bir `raise` içeren küçük metotlar (ör. `nox.buffer.Span.get`) çağırana satır içi açılabilir (`bytes_buffer_ops_2m` 3.5 → 3.0 ms).
+- **Performans — `nox.strings`:** alt dize arama (`in`, `index_of`, `replace`, `count`) ilk ve son baytı SIMD ile birlikte süzer (`replace(s, "12", "XY")` 2 MB'ta 5 → 0.9 ms); `upper`/`lower` sonucu ASCII olarak işaretlenir (`str_ops_large_text` Rust'la eşit).
+
+### Eklendi
+- Golden: `for_str_char_fast`, `str_append_shadow`, `nonneg_mod_index`, `str_field_append_inline_raise` (iki backend).
+
 ## [2.9.2] - 2026-12-11
 
 Faz F0: gerilemeler ve doğruluk. Spesifikasyon §3.661.

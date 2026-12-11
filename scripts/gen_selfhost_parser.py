@@ -129,7 +129,19 @@ def generate(template):
     left = re.search(r"\{\{(K|T|O|E|SZ|FROM_AST|NONE)\b", out)
     if left:
         raise SystemExit("gen_selfhost_parser: çözülmemiş yer tutucu kaldı: " + out[left.start():][:40])
+    if os.path.basename(template) in STRIP_COMMENT_TEMPLATES:
+        out = strip_comment_lines(out)
     return HEADER + out
+
+
+# v2.9.3: derleyici (ve tohum) kaynak dosyasını en çok 1 MiB okur (`loader.read_source`, `FileTooBig`). Büyük şablonlarda
+# yalnız-yorum satırları üretilen dosyada boş satıra çevrilir: satır numaraları şablonla aynı kalır, yorumların kaynağı `.nox.in`dir.
+SOURCE_LIMIT = 1048576
+STRIP_COMMENT_TEMPLATES = {"codegen.nox.in"}
+
+
+def strip_comment_lines(text):
+    return "\n".join("" if ln.lstrip().startswith("#") else ln for ln in text.split("\n"))
 
 
 def nox_str_literal(s):
@@ -177,6 +189,9 @@ def main():
     for gen, template, output in jobs:
         text = gen()
         rel = os.path.relpath(output, ROOT)
+        if len(text.encode("utf-8")) > SOURCE_LIMIT:
+            print(f"{rel}: {len(text.encode('utf-8'))} bayt > {SOURCE_LIMIT} (derleyicinin kaynak dosyası sınırı); şablonu bölün", file=sys.stderr)
+            rc = 1
         if "--check" in sys.argv:
             cur = open(output, encoding="utf-8").read() if os.path.exists(output) else ""
             if cur != text:

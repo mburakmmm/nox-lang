@@ -1,0 +1,101 @@
+# v2.9.3 (F1.3): `for ch in s` bayt/kod noktası hızlı kopyaları (ASCII, UTF-8, break/continue, döngü sonrası `ch`, yeniden atama).
+def count(s: str) -> list[int]:
+    a: int = 0
+    b: int = 0
+    c: int = 0
+    for ch in s:
+        if ch == "a":
+            a = a + 1
+        if "b" != ch:
+            b = b + 1
+        if ch == "ğ" or ch == "é":
+            c = c + 1
+    return [a, b, c]
+
+def reassign(s: str) -> int:
+    n: int = 0
+    for ch in s:
+        if ch == "x":
+            ch = "a"
+        if ch == "a":
+            n = n + 1
+    return n
+
+def brk(s: str) -> int:
+    n: int = 0
+    for ch in s:
+        if ch == ";":
+            break
+        n = n + 1
+    return n
+
+print(count("abcabca"))
+print(count("aağbé b"))
+print(count(""))
+print(reassign("xaxb"))
+print(brk("abc;def"))
+print(brk("ğğ;x"))
+
+def mixed(s: str) -> list[int]:
+    a: int = 0
+    sp: int = 0
+    last: int = 0
+    for ch in s:
+        if ch == "a" or ch == "e":
+            a = a + 1
+        elif ch != " ":
+            last = last + 2
+        else:
+            sp = sp + 1
+            continue
+        if a > 100:
+            break
+    return [a, sp, last]
+
+def after(s: str) -> str:
+    n: int = 0
+    for ch in s:
+        if ch == "q":
+            n = n + 1
+    return ch
+
+print(mixed("hello there and me"))
+print(mixed("şeker ve elma"))
+print(after("abcq"))
+print(after("ğüq"))
+
+def cps(s: str) -> list[int]:
+    a: int = 0
+    b: int = 0
+    c: int = 0
+    d: int = 0
+    n: int = 0
+    for ch in s:
+        n = n + 1
+        if ch == "ğ":
+            a = a + 1
+        elif ch == "€":
+            b = b + 1
+        elif ch == "😀":
+            c = c + 1
+        elif ch != "x":
+            d = d + 1
+    return [n, a, b, c, d]
+
+def outer(s: str) -> int:
+    t: int = 0
+    r: int = 0
+    while r < 3:
+        for ch in s:
+            if ch == "ü":
+                t = t + 1
+            if ch == "!":
+                break
+        r = r + 1
+    return t
+
+print(cps("ağx€😀ğ€x😀😀é"))
+print(cps("plain ascii x"))
+print(cps(""))
+print(outer("üaü!ü"))
+print(outer("abc!ü"))

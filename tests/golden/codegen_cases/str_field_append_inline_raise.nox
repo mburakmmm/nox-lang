@@ -1,0 +1,71 @@
+# v2.9.3 (F1.2/F1.5): `self.f = self.f + ...` alan üzerinde yerinde ekleme (takma ad korunur) ve değişmez iletili yerleşik `raise` içeren küçük metodun satır içi açılması.
+class Log:
+    text: str
+    n: int
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.n = 0
+
+    def add(self, s: str) -> None:
+        self.text = self.text + s + ";"
+        self.n = self.n + 1
+
+    def add_num(self, k: int) -> None:
+        self.text = self.text + str(k)
+
+def run() -> None:
+    lg: Log = Log()
+    snap: str = ""
+    for i in range(20000):
+        lg.add("é")
+        if i == 3:
+            snap = lg.text
+        lg.add_num(i % 10)
+    other: Log = Log()
+    other.text = "x"
+    other.text = other.text + other.text + "y"
+    print(len(lg.text), lg.n, snap, lg.text[0:12], lg.text[-6:], other.text)
+
+def raises(xs: list[int], i: int) -> int:
+    if i >= len(xs):
+        raise IndexError("custom index message")
+    return xs[i]
+
+run()
+try:
+    print(raises([1, 2], 5))
+except IndexError as e:
+    print("caught", e)
+print(raises([1, 2], 1))
+
+class Win:
+    _xs: list[int]
+    _n: int
+
+    def __init__(self, xs: list[int]) -> None:
+        self._xs = xs
+        self._n = len(xs)
+
+    def get(self, i: int) -> int:
+        if i < 0 or i >= self._n:
+            raise IndexError("Win index out of bounds")
+        return self._xs[i]
+
+def total(w: Win, k: int) -> int:
+    t: int = 0
+    i: int = 0
+    while i < k:
+        t = t + w.get(i)
+        i = i + 1
+    return t
+
+def outer(w: Win) -> int:
+    return total(w, 5) + 1
+
+w: Win = Win([1, 2, 3, 4])
+print(total(w, 4))
+try:
+    print(outer(w))
+except IndexError as e:
+    print("outer", e)
