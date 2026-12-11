@@ -6,6 +6,7 @@
 |---|---|---|
 | `NOX_HOME` | `noxc` | data directory for the package cache, global installs and `installed.json` (default `~/.nox`) |
 | `NOX_RESOURCE_DIR` | `noxc` | use this directory instead of the one next to the executable to find the runtime object and standard library |
+| `NOX_ALLOW_UNPATCHED_QBE` | `build`, `run`, `test` (QBE backend) | `1` skips the check that the `qbe` on `PATH` has Nox's fixes for upstream QBE 1.3 bugs (stock 1.3 can silently miscompile conditions on x86-64); see [noxc](../tools/noxc.md#tool-locations) |
 | `NOX_INDEX_URL` | `search`, `add` | the package index to query: an `https://…/index.json` URL or a local file (default `https://noxpkg.noxlang.com/index.json`) |
 | `NOX_PUBLISH_API_BASE` | `publish`, `login`, `logout`, `whoami` | base URL of the registry's API (default `https://noxpkg.noxlang.com`); credentials are saved per server |
 | `NOX_DENY_CAPABILITY` | every subcommand | same as `--deny-capability`: comma-separated capabilities the compiler rejects (`fs`, `net`, `process`, ...) |

@@ -1,0 +1,159 @@
+# Faz F — performans turu (plan ve durum)
+
+Kaynaklar (kullanıcı, 2026-12-11): çerçeve belgeleri Atlas `docs/nox-performance-findings.md`, Cipher / Feather / Prism / Rune `docs/nox-hizlandirma.md`, Nova `NOX_SPEEDUP.md`,
+Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süit, 112 program; C/Go/Rust/Python karşılıkları) + bu fazda eklenecek mikro-problar.
+
+**Hedef (kullanıcı, 2026-12-11):** dil olgun; küçük darboğazlar da ciddiye alınır, **Nox LLVM / en iyi derlenen dil (C, Go, Rust) oranı her vakada 1'e yaklaşsın.**
+Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
+QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
+
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
+
+## Taban çizgisi (v2.9.0, 2026-12-11, Apple M4, 5 tekrar medyan; `nox-perf-suite/results/raw_results_2.9.0.json`)
+
+- Nox LLVM / C geometrik ortalama **1.62** (61 vaka); en iyi derlenen dile göre 85 vakanın **53'ü > 1.10**.
+- Nox LLVM / Python **0.18**; QBE / LLVM **1.22**; 2.2.204'e göre LLVM **0.88×** (232 vaka, %12 hızlanma).
+- Derleme: `large_5000.nox` `check` 23 ms, `build` LLVM 1.45 s, QBE 3.46 s.
+
+## Doğrulama: belge bulguları 2.9.0'da
+
+| Bulgu (kaynak) | 2.9.0 | Durum |
+|---|---|---|
+| Unicode `len(s)` O(N) (Rune 1) | 20k "é", 50k `len`: 808 ms (ASCII 19 µs) | açık |
+| `self.f = self.f + s` O(N²) (Rune 2) | 20k ekleme 57 ms; yerelde 57 µs | açık |
+| `regex` her çağrıda derleme (Rune 3) | 9 µs/çağrı, `compile` API yok | açık |
+| Payload'suz enum 16 B ARC (Prism 4, Rune 4) | `explain`: `Dir, 16 bytes`, ARC | açık |
+| Arena yalnız skaler listeler (Rune 5, Feather 3) | `explain` gerekçesi aynı | açık |
+| `explain` skaler yereli ARC gösteriyor (Cipher 5.3) | `n: int`, `i: int` ARC listeleniyor | açık (rapor hatası) |
+| `str_from_list` argümanı kaçıyor sayılıyor (Cipher 5) | `out` ARC | açık |
+| Boş `{}` alanları erken tahsis (Cipher 6) | 2 boş dict alanlı nesne 200k: 2.6 ms; alansız 0.26 ms | açık |
+| `Buffer(n)` append döngüsü, `fill`/`copy_from` döngü (Prism 1) | `buffer.nox:80-113` aynı; 4 MB 1.4 ms | açık |
+| `mathx.floor/sqrt` dış çağrı (Prism 3) | `mathx.nox:41-48` extern; 5M `floor` 5.9 ms | açık |
+| `zlib`/`gzip` `list[int]` (Nova 1) | API yalnız `list[int]` + `*_str` | açık |
+| `bytes → str` köprüsü yok (Nova 2) | `str_from_bytes` yok | açık |
+| `Pool` `connect_ip`/`ca_file` dışlıyor (Nova 3) | `http_client.zig:1018` aynı | açık |
+| `aead_*_bytes` hex ara katmanı (Cipher 1) | `nox_crypto_aead_buf_raw` ile doğrudan | **kapalı** |
+| `hmac_sha384/512`, ham bayt HMAC (Cipher 1) | yok | açık |
+| `byte_slice`, `decode_url_strict`, `load_acquire/store_release` (Cipher 2-4) | yok | açık |
+| `dict.copy`/`setdefault`/`get` (Nova 4, Atlas 2) | yerleşik var | **kapalı** (hız maddesi F2'de) |
+| `list.with_capacity`/`filled` (Atlas 5, Prism 6) | yok | açık |
+| `zstd.zig` yığın tamponu (Atlas 7) | heap'te | **kapalı** |
+| `http.stream` `connect_ip`/`ca_file` (Nova 6) | v2.8.2 | **kapalı** |
+| Nullable işlev tipi (Feather 8.2) | v2.8.1 | **kapalı** |
+| Jenerik sınıfın facade'dan yeniden dışa aktarımı (Feather 8.1) | `unknown generic type: Model` | açık |
+| Jenerik generator'da optional daraltma (Feather 8.3) | `is not None` ve `!= None` ikisi de `OptionalNotNarrowed` | açık |
+| Varsayılan parametre olarak modül sabiti (Vela 7.3) | "only a constant literal" | açık (karar) |
+| `noxc test` artımlı/paralel değil (Atlas 1, Rune 6, Vela 7) | dosya başına tüm-program önbelleği, sıralı | açık |
+| Windows VEH debug istisnası (Vela 4) | VEH yalnız `STACK_OVERFLOW`, diğerleri `CONTINUE_SEARCH` | Windows'ta yeniden üretilecek |
+| Gerileme 2.2.204 → 2.9.0 (bu faz) | 9 tekrarla doğrulandı | açık |
+
+## F-ön — QBE doğruluğu (2.9.1) ✅
+
+- [x] QBE 1.3 `phicopyref` hatası (`l` phi → `w` jnz argümanı; amd64'te sessiz yanlış koşul): kök neden, yama (`scripts/patch_qbe.py`), tüm QBE derlemeleri tek yoldan, `noxc` yamasız QBE'yi reddeder. Spesifikasyon §3.660.
+- [ ] QBE arm64 uzun koşullu dal: ~1 MB'ı aşan fonksiyonda `b.cond` menzil dışı (assembler hatası, sessiz değil). F7'de ya QBE yaması (ters koşul + `b`) ya da codegen'de fonksiyon boyutu sınırı.
+
+## F0 — gerilemeler ve doğruluk (2.9.2)
+
+- [ ] F0.1 `enum_flat_match_10m` 5.6 → 7.7 ms (+%38); `enum_flat_match` / C 1.27.
+- [ ] F0.2 `chan_fanout_fanin_200k` 5.3 → 8.1 ms (Go 4.87).
+- [ ] F0.3 `mn_shared_dict_read_w1` 214 → 272 ms, `_write_w1/w2/w4/w8` +%15-22, `mn_shared_list_obj_w1` 83 → 98 ms, `dict_iter_keys_500k` 0.81 → 1.00 ms (ortak neden: paylaşılan durum kilidi/denetimi şüphesi; bisect).
+- [ ] F0.4 `noxc explain`: skaler yereller `stack/register (scalar)` olarak raporlanır, ARC sayımına girmez.
+- [ ] F0.5 Jenerik sınıf/işlevin `__all__` ile yeniden dışa aktarımı; jenerik generator'da optional daraltma.
+- [ ] F0.6 Ölçüm altyapısı: perf paketinin önce/sonra karşılaştırma betiği (sürüm bağımsız `compare_versions.py`), bu fazın mikro-probları (`benchmarks/faz_f/`).
+
+## F1 — dizeler (2.9.3)
+
+Vakalar: `str_iter_utf8_500k` 5.06, `str_iter_ascii_2m` 4.33, `str_index_ascii_2m` 3.65, `str_concat_plus_1m` 5.14, `str_small_arc_pass_5m` 1.57, `str_ops_large_text` 1.74, `bytes_buffer_ops_2m` 4.03; `macro_log_aggregator` 4.77 ve `macro_inverted_index` 5.48'in dize payı.
+
+- [ ] F1.1 `len(s)` O(1): dize başlığında karakter sayısı önbelleği (ASCII durumu yanında; çok baytlı dizede ilk `len`de doldurulur). Kullanıcı kararı: başlık alanı, SSO yok.
+- [ ] F1.2 Alan üzerinde ekleme: `self.f = self.f + x` yerel ekleme gibi yerinde/amortize (tek sahiplik denetimiyle).
+- [ ] F1.3 Dize yineleme ve indeksleme: `for ch in s` ve `s[i]` ASCII'de baytı doğrudan; UTF-8'de ileri imleç (her adımda baştan yürüme yok); döngüde sınır denetimi elenir.
+- [ ] F1.4 `a + b + c + ...` zinciri tek tahsisli `concat_n`.
+- [ ] F1.5 Kısa dize geçişinde ARC trafiği (`str_small_arc_pass`): ödünç parametre.
+- [ ] F1.6 `nox.strings.byte_slice`, tek geçişli tarama yardımcıları (`index_of_byte`, `index_of_any_byte`, `is_ascii_token`/`has_ctl`), `memchr`/SIMD.
+
+## F2 — koleksiyonlar (2.9.4)
+
+Vakalar: `dict_int_hot_cache_2m` 2.29, `dict_int_random_2m` 1.55, `dict_int_miss_heavy_2m` 1.41, `list_append_int_5m` 1.81, `list_index_rw_10m` 1.54, `list_sort_int_500k` 1.33, `arc_tax_dict_obj_lookup_5m` 3.83; Python'dan yavaş: `set_union_inter_50k_x5` 2.46×Py, `list_pop0_20k` ≈ Py.
+
+- [ ] F2.1 `dict[int, V]` için tamsayıya özel karma (karıştırıcı) + açık adresleme yolu; tek aramalı `in` + `[]` kalıbının birleştirilmesi (derleyici iki aramayı tek aramaya indirir).
+- [ ] F2.2 Boş `{}` tembel tahsis (kova dizisi ilk eklemede).
+- [ ] F2.3 `list.with_capacity(n)` ve `[x] * n` için `calloc`/`memset` yolu; `append` sıcak yolu satır içi.
+- [ ] F2.4 Liste indeksleme döngüsünde sınır denetimi elenmesi (F3.1 ile ortak), sıralama için tip-özel karşılaştırıcı.
+- [ ] F2.5 `Set` birleşim/kesişim toplu yol; `list.swap_remove`, `list.retain`; `Deque` sıcak yolu.
+
+## F3 — sayısal kod üretimi (2.9.5)
+
+Vakalar: `simd_u8_buffer_xor_1m` 6.82, `matmul_2d_128` 2.40, `nbody_500k` 2.25, `simd_saxpy_f64_1m` 1.63, `sieve_4m` 1.53, `simd_dot_f64_1m` 1.36, `quicksort_500k` 1.28, `loop_signed_mod_div` 1.26, `matmul_1d_128` 1.22, `simd_vec_add_f64_1m` 1.17.
+
+- [ ] F3.1 Sınır denetimi elenmesi (BCE): `while i < len(a)` / `for i in range(len(a))` baskın koşulu, döngü dışına tek denetim.
+- [ ] F3.2 İndüksiyon değişkeninde taşma denetimi elenmesi (`0 <= i < n`, adım sabit).
+- [ ] F3.3 Otomatik vektörleştirme önündeki engeller: `noalias`/hizalama bilgisi, döngü içinde çalışma zamanı çağrısı kalmaması; `Buffer`/`Span` için ham taban işaretçisi.
+- [ ] F3.4 Matematik intrinsikleri: `floor/ceil/sqrt/abs/fabs/min/max/fma` LLVM intrinsiklerine (QBE'de satır içi ya da libm).
+- [ ] F3.5 Bit intrinsikleri `popcount`, `ctz`, `clz` (yerleşik ya da `nox.bits`); işaretli `%`/`//`'in sabit bölende hızlı yolu.
+- [ ] F3.6 2D liste (`list[list[float]]`) erişiminde satır işaretçisi döngü dışına.
+
+## F4 — ARC, sahiplik ve soyutlamalar (2.9.6)
+
+Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payload_match_5m` 5.25, `closure_nonlocal_3m` 4.46, `linked_list_churn` 3.84, `lambda_higher_order_5m` 2.87, `arc_escape_list_churn` 2.81, `enum_guard_match_3m` 2.43, `alloc_frag_mixed_10r` 2.20, `arc_tax_param_chain_10m` 2.15 (QBE 4.99), `heap_alloc_100k` 1.64, `inherit_megamorphic_5m` 1.61, `lowlevel_arena_100k` 1.58, `protocol_hetero_fatptr_5m` 1.58, `arc_tax_drop_cascade_200k` 1.51, `arc_alias_pass_5m` 1.50, `asap_local_obj_churn` 1.42.
+
+- [ ] F4.1 Payload'suz enum → kutusuz tamsayı etiketi (heap/ARC yok, `match` atlama tablosu); payload'lı enum'da etiket alanı satır içi.
+- [ ] F4.2 Ödünç parametreler: salt okunan parametrede retain/release çifti üretilmez (çağıran sahipliği tutar); takas (`a, b = b, a`) ve takma ad geçişinde ARC elenmesi.
+- [ ] F4.3 Kaçış analizini genişletme: `str`/sınıf elemanlı kaçmayan listeler ve küçük kaçmayan nesneler arena/yığına; argümanını saklamayan dış işlevler (`str_from_list`, `"".join`, `nox.crypto.*`) kaçış saymaz.
+- [ ] F4.4 Tahsis: küçük nesne slab/iş parçacığı yerel önbellek; `drop_cascade` için yinelemeli serbest bırakma; `lowlevel` arena sıcak yolu.
+- [ ] F4.5 Kapanış ve lambda: `nonlocal` hücresi, sabit hedefli kapanış çağrısında doğrudan çağrı/satır içi; heterojen protokol ve çok biçimli çağrıda vtable yükünün döngü dışına alınması.
+- [ ] F4.6 Değişmeyen modül sabitleri ve boş koleksiyonlar için ölümsüz (immortal) referans sayacı.
+
+## F5 — eşzamanlılık ve hata yolu (2.9.7)
+
+Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `ffi_callback_10m` 2.43, `mn_atomic_inc_w2/w4/w8` 2.11/1.63/1.38, `deep_raise_propagate_200k` 1.91, `chan_fanout_fanin_200k` 1.52.
+
+- [ ] F5.1 Fiber oluşturma/birleştirme: görev çerçevesi ve yığın havuzu, tek görevde kilitsiz yol, küçük görevler için hafif `spawn`.
+- [ ] F5.2 `raise`/`except`: istisna nesnesi tahsisi ve sınıf zinciri denetiminin ucuzlatılması.
+- [ ] F5.3 `nox.atomic`: `load_acquire`/`store_release`; artırmada çekişme; `Event`/kanal uyandırma gecikmesi.
+- [ ] F5.4 FFI geri çağrı trampolini maliyeti.
+
+## F6 — stdlib (2.9.8)
+
+Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, `sqlite_point_query_20k` 1.77×Py, `bigint_factorial_3000` 1.75×Py, `unicode_norm_nfd_50k` 1.66×Py, `sqlite_bulk_insert_50k` 1.57×Py, `regex_words_findall` 1.54×Py, `zlib_crc32_4mb_x10` 1.53×Py, `gzip_decompress_4mb` 1.42×Py, `base64_encode_4mb` 1.17×Py, `sqlite_range_query_50k` 1.14×Py, `template_blocks/render` 1.13/1.03×Py, `crypto_sha256` 1.08×Py, `regex_replace_digits` 1.07×Py, `bigint_mul_add` 1.06×Py; Rust'a göre `macro_inverted_index_20k` 5.48, `macro_log_aggregator_100k` 4.77, `macro_dijkstra_20k` 2.31.
+
+- [ ] F6.1 `nox.regex.compile` + modül içi LRU önbelleği; `findall`/`replace` tek derlemeyle.
+- [ ] F6.2 İkili veri: `zlib`/`gzip` `bytes` API'leri, `nox.bytes.str_from_bytes`, `Buffer(n)` `calloc`, `fill` `memset`, `copy_from` `memcpy`, `Span` doğrudan erişim.
+- [ ] F6.3 Kripto: SHA-512/256 ve CRC32'de donanım yolu (ARMv8 SHA/CRC, x86 SHA-NI), `hmac_sha384/512`, ham bayt HMAC, `base64.decode_url_strict` ve kodlamada vektörel yol.
+- [ ] F6.4 `nox.db`/`nox.sqlite`: `Statement.reset/clear_bindings` + hazırlanmış ifade önbelleği, satırda tipli doğrudan erişim, paylaşılan sütun adları, `query_one`.
+- [ ] F6.5 `nox.fs` akış okuma tampon boyutu; `bigint` çarpım/faktöriyel; Unicode NFD; şablon motoru.
+- [ ] F6.6 HTTP istemcisi: `Pool` anahtarına `connect_ip`/`ca_file`, istemci TLS'inde IP SAN, `nox.url.parse` tembel sorgu sözlüğü, `query_encode` tek tampon; `JsonWriter.write_raw_json`.
+
+## F7 — araç zinciri (2.10.0, faz kapanışı)
+
+- [ ] F7.1 Modül başına artımlı önbellek (tip özeti + nesne dosyası); `noxc test` ortak modülleri bir kez derler ve testleri paralel koşar.
+- [ ] F7.2 `noxc bench` + `nox.bench`: ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı.
+- [ ] F7.3 `--release`: çalışma zamanının sıcak yollarının (liste/dict/dize erişimi) IR'a satır içi verilmesi ya da LTO; derleme süresi (QBE 2.4× LLVM) ve soğuk başlatma.
+- [ ] F7.4 Faz kapanışı: tam perf paketi, çerçevelere bildirim listesi, `benchmarks/RESULTS.md`.
+
+## Dil ve çalışma zamanı eklemeleri (kullanıcı kararı, 2026-12-11: hepsi bu fazda)
+
+Her yeni özellik AGENTS §7 sırasıyla (gramer → tip denetimi → sahiplik etkisi → İKİ backend → golden → spesifikasyon) ve tohum kuralıyla; derleyicinin kendisi bunları ancak yayımlandıktan sonra kullanır.
+
+### FD1 — küçük dil eklemeleri (2.9.9)
+- [ ] FD1.1 `nox.bits`: `wrapping_add/sub/mul`, `popcount`, `ctz`, `clz`, `rotl/rotr` (LLVM intrinsikleri; QBE'de satır içi) ve mantıksal sağa kaydırma operatörü `>>>` (`>>>=` dahil).
+- [ ] FD1.2 Varsayılan parametrede modül düzeyi sabit (`def f(n: int = LIMIT)`): değerlendirme zamanı ve izin verilen ifade sınıfı spesifikasyonda tanımlanır.
+- [ ] FD1.3 `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
+- [ ] FD1.4 `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
+
+### FD2 — değer tipleri ve diziler (2.9.10)
+- [ ] FD2.1 `@value` sınıflar: kopyalanan, heap'e çıkmayan küçük yapılar (yalnız skaler/`@value` alanlar ilk sürümde; sahiplik sözdizimi yok, İlke #1). Tasarım notu önce.
+- [ ] FD2.2 Sabit boyutlu dizi `[T; N]` (yığında/yapı içinde, sınır denetimi derleme zamanında sabit indekste düşer).
+- [ ] FD2.3 SIMD vektör tipleri (`f64x2/f64x4/i64x2/i64x4/u8x16`…): öğe başına işlemler, yükleme/saklama `list`/`Buffer`'dan; LLVM vektör tipleri, QBE'de skaler açılım.
+
+### FD3 — FFI ve zamanlayıcı (2.9.11)
+- [ ] FD3.1 `@repr(C)` sınıf: yalnız C ilkel alanlar, `extern def` ile değer/işaretçi olarak geçer ve döner (İlke #4: Nox nesne düzeni sızmaz, ayrı C düzenli kopya).
+- [ ] FD3.2 Sıfır-kopya `BytesView` (`ptr + len`, yalnız senkron FFI kapsamında, salt okunur).
+- [ ] FD3.3 Zamanlayıcı kancaları: `nox.tasks.poll_ready_until(max_tasks, budget_us)` ve dış uyandırıcı kaydı (OS olay döngüsü entegrasyonu).
+
+### Dize temsili (kullanıcı kararı)
+- F1.1 dize başlığına karakter sayısı önbelleği ile yapılır (ABI düzeni manifesti güncellenir); kısa dize optimizasyonu (SSO) YOK.
+
+### Hâlâ açık (sorulacak)
+- Yerel-yığın FFI / iş parçacığına sabitlenmiş yürütücü (Vela 1): ayrı bir FFI 2.0 tasarımı gerektirir; FD3 bittikten sonra kapsamı sorulur.

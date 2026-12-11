@@ -1,0 +1,31 @@
+# v2.9.1: upstream QBE 1.3 `phicopyref` hatası (`l` phi → `w` jnz argümanı) amd64'te koşulları SESSİZCE yanlış derler. `noxc`, QBE backend'iyle
+# derlemeden önce PATH'teki `qbe`yi küçük bir sınama IR'iyle denetler (`qbe -d C`); yamasız QBE reddedilir, `NOX_ALLOW_UNPATCHED_QBE=1` denetimi atlar.
+# Sahte `qbe`: `-d` ile çağrılınca yamasız QBE'nin döküm satırını basar, asıl derleme çağrısında başarısız olur.
+
+=== yamasız qbe reddedilir, NOX_ALLOW_UNPATCHED_QBE=1 denetimi atlar
+require posix
+mkdir fakeqbe
+file fakeqbe/qbe
+<<<
+#!/bin/sh
+case "$1" in
+  -d) echo "	%r =w ceql %c, 0" >&2; exit 0 ;;
+  *) echo "fake qbe: no real compile" >&2; exit 1 ;;
+esac
+>>>
+run chmod +x $T/fakeqbe/qbe
+exit 0
+file prog.nox
+<<<
+print(1)
+>>>
+env PATH=$T/fakeqbe:$PATH
+run noxc build --backend qbe -o $T/prog_bin $T/prog.nox
+exit 1
+stderr-has lacks a required correctness fix (upstream QBE 1.3 phicopyref bug
+missing prog_bin
+env NOX_ALLOW_UNPATCHED_QBE=1
+run noxc build --backend qbe -o $T/prog_bin $T/prog.nox
+exit 1
+stderr-not lacks a required correctness fix
+stderr-has fake qbe: no real compile

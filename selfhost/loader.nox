@@ -939,6 +939,8 @@ def self_project_segments(L: Ld, s: Ast, stmt: int, node: int, segoff: int, is_i
 # v2.8.2: `load_recursive`in içe aktarma hedefi çözümü (paket takma adı, paket-göreli yol, proje öz adı). Ayrı işlevde, çünkü
 # `load_recursive` tek işlevde ~92 bin satır QBE IR'e (173 yerel, her çıkışta tekrarlanan temizlik) büyüyordu ve amd64 QBE çıktısı
 # yanlış derleniyordu (CI QBE sabit noktası, Linux x86-64: `import clio` kayboluyordu; aynı IR arm64'te ve LLVM'de doğru).
+# v2.9.1: kök neden QBE'nin `phicopyref` hatasıydı (`l` phi → `w` jnz argümanı; `scripts/patch_qbe.py`); Nox'un QBE'si yamalı, `noxc` yamasız
+# QBE'yi reddeder. Bölme okunabilirlik için korunur.
 class ImportTarget:
     segs: list[str]
     forced_root: str

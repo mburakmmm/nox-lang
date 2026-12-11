@@ -69,7 +69,13 @@ if [ -n "$expect_version" ]; then
 else
   [ -n "$served_version" ] && check "/version.txt ($served_version)" ok || check "/version.txt" no
 fi
-curl -s "$base/playground/examples.json" | grep -q '"id": "hello"' && check "Playground örnekleri" ok || check "Playground örnekleri" no
+# v2.9.1: örnekler yalnız etkin playground'la birlikte yayımlanır (`build_playground_assets`). "Yakında" sayfasındayken `examples.json`
+# YOKTUR; bu denetim v2.4.0'dan beri Release `site-image` işini yanlış alarmla düşürüyordu.
+if curl -s "$base/playground/" | grep -q "coming soon"; then
+  [ "$(status "$base/playground/examples.json")" = 404 ] && check "Playground örnekleri yok (yakında)" ok || check "Playground örnekleri yok (yakında)" no
+else
+  curl -s "$base/playground/examples.json" | grep -q '"id": "hello"' && check "Playground örnekleri" ok || check "Playground örnekleri" no
+fi
 
 [ "$fail" = 0 ] || { echo "duman testi BAŞARISIZ"; docker logs "$name" | tail -20; exit 1; }
 echo "duman testi temiz"

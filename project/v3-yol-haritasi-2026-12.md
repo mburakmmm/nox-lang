@@ -78,7 +78,10 @@ deyimin span'i sıfır); Nox yükleyicisi IR bayt-uyumu için aynısını taşı
 - [x] E-2d — **v2.8.5**: Windows CI araç zinciri onarımı (stage1 LLVM ile).
 - [x] E-3 — **v2.9.0**: E4.1–E4.7 + E3.3 tek partide, faz kapanışı (2.8.6 ayrı yayımlanmadı).
 
-## Faz F — Performans turu (belge bekleniyor; `benchmarks/` perf suite tekrarlı ölçüm + darboğaz listesi)
+## Faz F — Performans turu (plan: `project/faz-f-performans-plani-2026-12.md`; hedef Nox/C → 1, 7 çerçeve belgesi + `nox-perf-suite`)
+
+- [x] F-ön — 2.9.1: QBE `phicopyref` yanlış derleme hatası (kök neden + yama + `noxc` denetimi).
+- [ ] F-0 — 2.9.2: gerilemeler + doğruluk (F0). F-1..F-6 — 2.9.3–2.9.8 (dizeler, koleksiyonlar, sayısal, ARC, eşzamanlılık, stdlib). FD1–FD3 — 2.9.9–2.9.11: dil eklemeleri (`nox.bits`/`>>>`, modül sabiti varsayılan, `defer`, `@inline`, `@value`, `[T; N]`, SIMD tipleri, `@repr(C)`, `BytesView`, zamanlayıcı kancaları). F-7 — 2.10.0: araç zinciri + kapanış.
 ## Faz G — Concurrent Bacon–Rajan döngü toplayıcı (belge bekleniyor)
 - [ ] G2 (A4'ten) `await ch.send` / `ThreadChannel` / `ThreadHandle.join` iptal uyandırması.
 - [ ] G3 (A6'dan) TSan yanlış pozitifi (deadlock denetimi penceresi).

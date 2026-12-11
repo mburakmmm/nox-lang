@@ -80,7 +80,7 @@ def build(version: str) -> dict:
             "licenseConcluded": "MIT",
             "licenseDeclared": "MIT",
             "copyrightText": "NOASSERTION",
-            "comment": "Arşivdeki bin/qbe: sabit sağlama toplamlı kaynaktan, upstream amd64_win yamasıyla derlenir (scripts/build_qbe.sh).",
+            "comment": "Arşivdeki bin/qbe: sabit sağlama toplamlı kaynaktan, Nox'un upstream düzeltmeleriyle (scripts/patch_qbe.py: amd64_win yığın parametresi, phicopyref sınıf denetimi) derlenir (scripts/build_qbe.sh).",
         },
         {
             "SPDXID": "SPDXRef-Package-zig",

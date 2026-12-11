@@ -305,6 +305,32 @@ def env_or(name: str) -> str:
     return compile.env_get(name)
 
 
+# v2.9.1: upstream QBE 1.3 `copy.c` `phicopyref`, `l` sınıflı bir `phi(0, 1)`i baskın `jnz`nin `w` (üst 32 biti tanımsız) argümanıyla
+# değiştirir; amd64'te değer 4 baytlık yığın yuvasından 8 bayt okununca koşullar SESSİZCE yanlış çıkar (v2.8.1-2.8.2 Linux x86-64 derleyicisi
+# `import clio`yu kaybediyordu). Nox'la gelen `qbe` yamalıdır (`scripts/patch_qbe.py`); PATH'teki stok bir QBE (Homebrew, dağıtım paketi, eski
+# Nox kurulumu) kullanılmadan önce aynı sınamayla denetlenir. `qbe` bulunamazsa sessiz geçilir (asıl çağrı hatayı verir).
+QBE_SELFTEST_SSA: str = "export function w $nox_qbe_selftest_phicopy(w %a) {\n@start\n\t%c =w ceqw %a, 7\n\tjnz %c, @yes, @no\n@yes\n\tjmp @join\n@no\n\tjmp @join\n@join\n\t%p =l phi @yes 1, @no 0\n\t%r =w ceql %p, 0\n\tret %r\n}\n"
+
+
+def check_qbe_patched(stem: str) -> None:
+    if env_or("NOX_ALLOW_UNPATCHED_QBE") == "1":
+        return
+    ssa: str = stem + ".qbecheck.ssa"
+    out: str = stem + ".qbecheck.s"
+    write_text(ssa, QBE_SELFTEST_SSA)
+    r: ToolResult = run_capture(["qbe", "-d", "C", "-o", out, ssa])
+    try:
+        nox.fs.remove_file(ssa)
+        if nox.fs.exists(out):
+            nox.fs.remove_file(out)
+    except FsError as e:
+        pass
+    if not r.started or r.status != 0:
+        return
+    if r.stderr.find("ceql %c") >= 0 or r.stderr.find("ceql %p") < 0:
+        clio.fail("qbe: the qbe on PATH lacks a required correctness fix (upstream QBE 1.3 phicopyref bug: it can silently miscompile conditions, seen on x86-64). Use the qbe bundled with Nox releases (noxc upgrade) or build the patched one with scripts/build_qbe.sh; NOX_ALLOW_UNPATCHED_QBE=1 skips this check\n")
+
+
 def find_ndk_clang() -> str:
     hosts: list[str] = ["darwin-arm64", "darwin-x86_64", "linux-aarch64", "linux-x86_64", "windows-x86_64"]
     roots: list[str] = []
@@ -997,6 +1023,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         qarch = qbe_target.name(o.profile == PROFILE_FREESTANDING)
     if o.profile == PROFILE_FREESTANDING and o.has_target and o.target == "riscv64" and not o.emit_asm:
         clio.fail("--target riscv64: there is no freestanding runtime yet (no boot chain) - hosted riscv64 is 'noxc build --target linux-riscv64'; freestanding can only emit a raw .s file with --emit-asm\n")
+    check_qbe_patched(stem)
     qr: ToolResult = run_capture(["qbe", "-t", qarch, "-o", asm_path, ssa_path])
     if not qr.started:
         clio.die_error("FileNotFound")

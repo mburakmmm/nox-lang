@@ -151,3 +151,5 @@ noxc upgrade --check              # is there a newer noxc?
 
 `noxc` finds its runtime object (`noxrt.o`) and standard library next to the executable (`<root>/lib/noxrt.o`, `<root>/lib/nox/stdlib`), so an installed `noxc` works from any directory. A
 release archive also contains `noxlsp` (the [language server](lsp.md)) and, on Linux and macOS, a bundled `qbe`. Set `NOX_RESOURCE_DIR` to point at a different resource directory.
+
+The bundled `qbe` carries Nox's fixes for upstream QBE 1.3 bugs. Before compiling with the QBE backend, `noxc` checks the `qbe` on `PATH` with a tiny test program and stops if it is a stock QBE 1.3 (Homebrew, distribution packages, Nox before 2.9.1): stock 1.3 can silently miscompile conditions on x86-64. Use the bundled one (`noxc upgrade`) or build it with `scripts/build_qbe.sh`; `NOX_ALLOW_UNPATCHED_QBE=1` skips the check.

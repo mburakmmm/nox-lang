@@ -96,15 +96,17 @@ jobs:
 
       - name: qbe kur (macOS)
         if: runner.os == 'macOS'
-        run: brew install qbe
+        run: |
+          # v2.9.1: Homebrew QBE'si yamasız; release arşivindekiyle aynı yamalı derleme.
+          scripts/build_qbe.sh "$RUNNER_TEMP/qbe-bin/qbe"
+          echo "$RUNNER_TEMP/qbe-bin" >>"$GITHUB_PATH"
 
       - name: qbe kur (Linux — kaynaktan derle)
         if: runner.os == 'Linux'
         run: |
-          cp third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz  # c9x.me kesintisi nedeniyle depoda (third_party/qbe/NOX_VENDOR.md)
-          tar xf /tmp/qbe.tar.xz -C /tmp
-          make -C /tmp/qbe-1.3 -j"$(nproc)"
-          sudo cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe
+          # v2.9.1: yamalı QBE (scripts/patch_qbe.py: amd64_win + phicopyref), release arşivindekiyle aynı; kaynak depoda (third_party/qbe/NOX_VENDOR.md)
+          scripts/build_qbe.sh /tmp/qbe-bin/qbe
+          sudo cp /tmp/qbe-bin/qbe /usr/local/bin/qbe
 
       # Aşama 7.4c (v2.2.221): soak Nox koşucusunda (`tests/suites/stress.suite`, Python istemcisi `tests/compat/clients/http_soak.py`).
       - name: Nox araç zinciri (ReleaseFast, Zig'siz; Aşama 7.5)

@@ -23,12 +23,10 @@ RUN curl -sSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-aarch64
     && rm /tmp/zig.tar.xz
 ENV PATH="/opt/zig:${PATH}"
 
-# QBE kaynağı depoda (c9x.me kesintisi; bkz. third_party/qbe/NOX_VENDOR.md)
-COPY third_party/qbe/qbe-1.3.tar.xz /tmp/qbe.tar.xz
-RUN tar xf /tmp/qbe.tar.xz -C /tmp \
-    && make -C /tmp/qbe-1.3 -j"$(nproc)" \
-    && cp /tmp/qbe-1.3/qbe /usr/local/bin/qbe \
-    && rm -rf /tmp/qbe.tar.xz /tmp/qbe-1.3
+# QBE kaynağı depoda (c9x.me kesintisi; bkz. third_party/qbe/NOX_VENDOR.md). v2.9.1: CI/release ile aynı yamalı derleme (scripts/patch_qbe.py).
+COPY third_party/qbe/ /qbe-build/third_party/qbe/
+COPY scripts/build_qbe.sh scripts/patch_qbe.py /qbe-build/scripts/
+RUN bash /qbe-build/scripts/build_qbe.sh /usr/local/bin/qbe && rm -rf /qbe-build
 
 WORKDIR /src
 COPY . .

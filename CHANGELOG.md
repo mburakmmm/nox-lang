@@ -11,6 +11,18 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.1] - 2026-12-11
+
+Faz F öncesi: QBE amd64 yanlış derleme hatasının kök nedeni bulundu ve kapatıldı. Spesifikasyon §3.660.
+
+### Düzeltildi
+- **QBE (güvenlik/doğruluk):** upstream QBE 1.3'ün `copy.c` `phicopyref` optimizasyonu, 64 bitlik (`l`) bir `phi(0, 1)` değerini baskın `jnz`nin 32 bitlik (`w`, üst 32 biti tanımsız) koşul değeriyle değiştiriyordu. x86-64'te bu değer 4 baytlık yığın yuvasına taşınıp 8 bayt olarak karşılaştırılınca komşu yuvadaki veri karışıyor ve koşul SESSİZCE yanlış çıkıyordu. v2.8.1–v2.8.2 Linux x86-64 QBE derleyicisinde `import clio`nun kaybolması bu hataydı (2.8.3'teki işlev bölme yalnızca belirtiyi gizlemişti). Hata upstream'de hâlâ açık; Nox'un QBE'si artık yamalı.
+- **QBE derlemesi tek kaynakta:** `scripts/patch_qbe.py` tüm yamaları (amd64_win yığın parametresi, phicopyref) uygular ve derlenen `qbe`yi sınar (`--selftest`). `scripts/build_qbe.sh`, CI/Release/Runtime Windows adımları ve `services/*` imajları bu yoldan geçer. Önceden birkaç CI işi (dokümanlar, riscv64, harici fikstürler, stress) ve servis imajları QBE'yi yamasız derliyordu; stress macOS işi yamasız Homebrew QBE'sini kullanıyordu.
+- **Release `site-image`:** noxlang.com imajının duman testi, playground "yakında" sayfasındayken var olmayan `/playground/examples.json`u istiyordu (v2.4.0'dan beri yanlış alarm; GHCR imajı yayımlanmıyordu). Örnekler artık yalnız etkin playground'da beklenir.
+
+### Değişti
+- **`noxc`:** QBE backend'iyle derlemeden önce `PATH`'teki `qbe`yi küçük bir sınama programıyla denetler; yamasız bir QBE 1.3'ü (Homebrew, dağıtım paketi, 2.9.1 öncesi Nox kurulumu) açık bir iletiyle reddeder. `NOX_ALLOW_UNPATCHED_QBE=1` denetimi atlar. Eski bir Nox kurulumundaki `bin/qbe` için `noxc upgrade` yeterlidir.
+
 ## [2.9.0] - 2026-12-11
 
 Faz E kapanışı: çerçeve belgelerindeki mimari maddeler (E4.1–E4.7) ve LSP konum kodlaması (E3.3). Spesifikasyon §3.659.
