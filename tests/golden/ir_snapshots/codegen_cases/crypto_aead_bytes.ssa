@@ -11213,82 +11213,154 @@ export function l $make(l %rt, l %p_values) {
     storel 0, %t1
     storel %t21, %t1
     storel 0, %t2
-    jmp @while_cond20
-@while_cond20
     %t36 =l loadl %t2
-    %t37 =l loadl %t0
-    %t38 =l loadl %t37
-    %t39 =w csltl %t36, %t38
-    jnz %t39, @while_body21, @while_end22
-@while_body21
-    %t40 =l loadl %t1
-    storel %t40, %t3
-    %t41 =l loadl %t2
-    storel %t41, %t4
-    %t42 =l loadl %t0
-    %t43 =l loadl %t2
-    %t44 =l shl %t43, 3
-    %t45 =l add %t42, 16
-    %t46 =l loadl %t45
-    %t47 =l add %t46, %t44
+    %t37 =w csgel %t36, 0
+    %t38 =l loadl %t0
+    %t39 =l loadl %t38
+    %t40 =l loadl %t0
+    %t41 =l loadl %t40
+    %t42 =w cslel %t39, %t41
+    %t43 =w and %t37, %t42
+    %t45 =l loadl %t1
+    %t46 =w cnel %t45, 0
+    jnz %t46, @wver_obj23, @wver_slow21
+@wver_obj23
+    %t47 =l add %t45, 8
     %t48 =l loadl %t47
-    %t49 =w csltl %t48, 0
-    %t50 =w csgtl %t48, 255
-    %t51 =w or %t49, %t50
-    jnz %t51, @ovf_trap23, @ovf_ok24
-@ovf_trap23
+    %t49 =w cnel %t48, 0
+    jnz %t49, @wver_fld24, @wver_slow21
+@wver_fld24
+    %t50 =l loadl %t48
+    %t51 =w cslel %t39, %t50
+    %t52 =w and %t43, %t51
+    jnz %t52, @wver_fast20, @wver_slow21
+@wver_slow21
+    jmp @while_cond25
+@while_cond25
+    %t53 =l loadl %t2
+    %t54 =l loadl %t0
+    %t55 =l loadl %t54
+    %t56 =w csltl %t53, %t55
+    jnz %t56, @while_body26, @while_end27
+@while_body26
+    %t57 =l loadl %t1
+    storel %t57, %t3
+    %t58 =l loadl %t2
+    storel %t58, %t4
+    %t59 =l loadl %t0
+    %t60 =l loadl %t2
+    %t61 =l shl %t60, 3
+    %t62 =l add %t59, 16
+    %t63 =l loadl %t62
+    %t64 =l add %t63, %t61
+    %t65 =l loadl %t64
+    %t66 =w csltl %t65, 0
+    %t67 =w csgtl %t65, 255
+    %t68 =w or %t66, %t67
+    jnz %t68, @ovf_trap28, @ovf_ok29
+@ovf_trap28
     call $nox_int_overflow_trap(l %rt, l $fmt_lit11)
     ret 0
-@ovf_ok24
-    %t52 =w copy %t48
-    storew %t52, %t5
-    %t53 =l loadl %t3
-    %t54 =l add %t53, 8
-    %t55 =l loadl %t54
-    %t56 =w loadw %t5
-    %t57 =l loadl %t4
-    %t58 =l loadl %t55
-    %t59 =w cugel %t57, %t58
-    jnz %t59, @list_assign_err26, @list_assign_ok27
-@list_assign_ok27
-    %t62 =l add %t57, 0
-    %t63 =l add %t55, 16
-    %t64 =l loadl %t63
-    %t65 =l add %t64, %t62
-    storeb %t56, %t65
-    jmp @inline_done25
-@inline_done25
-    %t66 =l loadl %t2
-    %t67 =l add %t66, 1
-    storel %t67, %t2
-    jmp @while_cond20
-@while_end22
-    %t68 =l loadl %t1
-    ret %t68
-@after_return31
-    %t69 =l loadl %t1
-    %t70 =w ceql %t69, 0
-    jnz %t70, @release_skip33, @release32
-@release32
-    call $nox_buffer_Buffer_release(l %rt, l %t69)
-    jmp @release_done34
-@release_skip33
-    jmp @release_done34
-@release_done34
-    storel 0, %t1
-@fn_end35
+@ovf_ok29
+    %t69 =w copy %t65
+    storew %t69, %t5
+    %t70 =l loadl %t3
+    %t71 =l add %t70, 8
+    %t72 =l loadl %t71
+    %t73 =w loadw %t5
+    %t74 =l loadl %t4
+    %t75 =l loadl %t72
+    %t76 =w cugel %t74, %t75
+    jnz %t76, @list_assign_err31, @list_assign_ok32
+@list_assign_ok32
+    %t79 =l add %t74, 0
+    %t80 =l add %t72, 16
+    %t81 =l loadl %t80
+    %t82 =l add %t81, %t79
+    storeb %t73, %t82
+    jmp @inline_done30
+@inline_done30
+    %t83 =l loadl %t2
+    %t84 =l add %t83, 1
+    storel %t84, %t2
+    jmp @while_cond25
+@while_end27
+    jmp @wver_join22
+@wver_fast20
+    jmp @while_cond36
+@while_cond36
+    %t85 =l loadl %t2
+    %t86 =l loadl %t0
+    %t87 =l loadl %t86
+    %t88 =w csltl %t85, %t87
+    jnz %t88, @while_body37, @while_end38
+@while_body37
+    %t89 =l loadl %t1
+    storel %t89, %t3
+    %t90 =l loadl %t2
+    storel %t90, %t4
+    %t91 =l loadl %t0
+    %t92 =l loadl %t2
+    %t93 =l shl %t92, 3
+    %t94 =l add %t91, 16
+    %t95 =l loadl %t94
+    %t96 =l add %t95, %t93
+    %t97 =l loadl %t96
+    %t98 =w csltl %t97, 0
+    %t99 =w csgtl %t97, 255
+    %t100 =w or %t98, %t99
+    jnz %t100, @ovf_trap39, @ovf_ok40
+@ovf_trap39
+    call $nox_int_overflow_trap(l %rt, l $fmt_lit12)
     ret 0
-@list_assign_err26
+@ovf_ok40
+    %t101 =w copy %t97
+    storew %t101, %t5
+    %t102 =l loadl %t3
+    %t103 =l add %t102, 8
+    %t104 =l loadl %t103
+    %t105 =w loadw %t5
+    %t106 =l loadl %t4
+    %t107 =l add %t106, 0
+    %t108 =l add %t104, 16
+    %t109 =l loadl %t108
+    %t110 =l add %t109, %t107
+    storeb %t105, %t110
+    jmp @inline_done41
+@inline_done41
+    %t111 =l loadl %t2
+    %t112 =l add %t111, 1
+    storel %t112, %t2
+    jmp @while_cond36
+@while_end38
+    jmp @wver_join22
+@wver_join22
+    %t113 =l loadl %t1
+    ret %t113
+@after_return42
+    %t114 =l loadl %t1
+    %t115 =w ceql %t114, 0
+    jnz %t115, @release_skip44, @release43
+@release43
+    call $nox_buffer_Buffer_release(l %rt, l %t114)
+    jmp @release_done45
+@release_skip44
+    jmp @release_done45
+@release_done45
+    storel 0, %t1
+@fn_end46
+    ret 0
+@list_assign_err31
     call $__nox_braise_2(l %rt, l 95)
-    %t60 =l loadl %t1
-    %t61 =w ceql %t60, 0
-    jnz %t61, @release_skip29, @release28
-@release28
-    call $nox_buffer_Buffer_release(l %rt, l %t60)
-    jmp @release_done30
-@release_skip29
-    jmp @release_done30
-@release_done30
+    %t77 =l loadl %t1
+    %t78 =w ceql %t77, 0
+    jnz %t78, @release_skip34, @release33
+@release33
+    call $nox_buffer_Buffer_release(l %rt, l %t77)
+    jmp @release_done35
+@release_skip34
+    jmp @release_done35
+@release_done35
     storel 0, %t1
     ret 0
 }
@@ -11939,9 +12011,9 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue83
     call $nox_print_str(l %t187)
-    call $printf(l $fmt_lit12)
+    call $printf(l $fmt_lit13)
     call $printf(l $fmt_int_frag, ..., l %t189)
-    call $printf(l $fmt_lit12)
+    call $printf(l $fmt_lit13)
     jnz %t204, @print_true84, @print_false85
 @print_true84
     call $printf(l $fmt_bool_true_frag)
@@ -11950,7 +12022,7 @@ export function w $main(w %argc, l %argv) {
     call $printf(l $fmt_bool_false_frag)
     jmp @print_done86
 @print_done86
-    call $printf(l $fmt_lit13)
+    call $printf(l $fmt_lit14)
     jmp @forlist_step62
 @forlist_step62
     %t213 =l loadl %t6
@@ -12212,7 +12284,7 @@ export function w $main(w %argc, l %argv) {
     %t314 =w ceql %t306, 0
     jnz %t314, @print_none150, @print_some151
 @print_none150
-    call $printf(l $fmt_lit14)
+    call $printf(l $fmt_lit15)
     call $printf(l $fmt_newline)
     jmp @print_opt_done152
 @print_some151
@@ -12403,7 +12475,7 @@ export function w $main(w %argc, l %argv) {
     %t385 =w ceql %t369, 0
     jnz %t385, @print_none201, @print_some202
 @print_none201
-    call $printf(l $fmt_lit15)
+    call $printf(l $fmt_lit16)
     call $printf(l $fmt_newline)
     jmp @print_opt_done203
 @print_some202
@@ -12607,7 +12679,7 @@ export function w $main(w %argc, l %argv) {
     %t456 =w ceql %t455, 0
     jnz %t456, @print_none256, @print_some257
 @print_none256
-    call $printf(l $fmt_lit16)
+    call $printf(l $fmt_lit17)
     call $printf(l $fmt_newline)
     jmp @print_opt_done258
 @print_some257
@@ -12694,7 +12766,7 @@ export function w $main(w %argc, l %argv) {
     %t484 =w ceql %t483, 0
     jnz %t484, @print_none281, @print_some282
 @print_none281
-    call $printf(l $fmt_lit17)
+    call $printf(l $fmt_lit18)
     call $printf(l $fmt_newline)
     jmp @print_opt_done283
 @print_some282
@@ -13830,9 +13902,10 @@ data $fmt_lit8 = { b "u8", b 0 }
 data $fmt_lit9 = { b "i64", b 0 }
 data $fmt_lit10 = { b "u8", b 0 }
 data $fmt_lit11 = { b "u8", b 0 }
-data $fmt_lit12 = { b " ", b 0 }
-data $fmt_lit13 = { b "\n", b 0 }
-data $fmt_lit14 = { b "None", b 0 }
+data $fmt_lit12 = { b "u8", b 0 }
+data $fmt_lit13 = { b " ", b 0 }
+data $fmt_lit14 = { b "\n", b 0 }
 data $fmt_lit15 = { b "None", b 0 }
 data $fmt_lit16 = { b "None", b 0 }
 data $fmt_lit17 = { b "None", b 0 }
+data $fmt_lit18 = { b "None", b 0 }

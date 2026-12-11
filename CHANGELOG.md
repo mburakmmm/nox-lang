@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.6] - 2026-12-11
+
+Faz F3 (sayısal kod üretimi). Spesifikasyon §3.665.
+
+### Değişti
+- **Performans — döngü sürümleme:** `while i < n:` döngülerinde sınır denetimi döngü öncesi tek denetime iner; artık erişimci metotlar (`b.get(i)`/`b.set(i, v)`), satır listeleri (`a[i][k]`), döngüde değişmeyen indeksler (`L[r]`) ve yığın/arena yerel listeleri de kapsanır. Ön denetim tutmazsa `IndexError` eskisi gibi aynı yerde.
+- **Performans — vektörleştirme:** LLVM backend'inde liste eleman adresi `getelementptr` ile hesaplanır, sınıf alanı okumaları ayrı TBAA etiketi alır; LLVM artık bu döngüleri vektörleştiriyor (`simd_u8_buffer_xor_1m` C'nin 6.7 katı → C ile eşit; `simd_saxpy` 1.57 → 0.99, `simd_dot` 1.30 → 1.01).
+- **Performans — tabanlı `%`:** pozitif bölenli `%` sonucunun aralığı LLVM'ye bildirilir; ardından gelen `if r < 0` denetimi silinir (`loop_signed_mod_div` C'ye 1.31 → 1.09).
+- **Performans — işlev hizalama:** LLVM hedeflerinde işlev başları 16 bayta hizalanır (`fib_rec_35` C'ye 1.24 → 1.14).
+
+### Eklendi
+- Golden: `loop_version_f3` (iki backend); IR denetimi `loop_version_f3.ircheck`.
+
 ## [2.9.5] - 2026-12-11
 
 Faz F2 (koleksiyonlar). Spesifikasyon §3.664.

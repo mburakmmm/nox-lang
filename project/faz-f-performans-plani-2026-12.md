@@ -102,16 +102,19 @@ Kapanış (Nox / en iyi derlenen): hot_cache 1.38, random 1.28, miss_heavy 1.52,
 - [ ] F2.4 → F3.1 ile: `list_index_rw` döngüsünde veri göstericisi her yinelemede yeniden yükleniyor (`inttoptr` + depo); sıralama MSD radix (tahsissiz), Rust `sort_unstable` 1.34×.
 - [x] F2.5 `Set.union`/`intersection` toplu yol (11.2 → 5.6 ms). `list.swap_remove`/`retain`, `Deque` → F4.
 
-## F3 — sayısal kod üretimi (2.9.6)
+## F3 — sayısal kod üretimi (2.9.6) ✅
 
 Vakalar: `simd_u8_buffer_xor_1m` 6.82, `matmul_2d_128` 2.40, `nbody_500k` 2.25, `simd_saxpy_f64_1m` 1.63, `sieve_4m` 1.53, `simd_dot_f64_1m` 1.36, `quicksort_500k` 1.28, `loop_signed_mod_div` 1.26, `matmul_1d_128` 1.22, `simd_vec_add_f64_1m` 1.17.
 
-- [ ] F3.1 Sınır denetimi elenmesi (BCE): `while i < len(a)` / `for i in range(len(a))` baskın koşulu, döngü dışına tek denetim.
-- [ ] F3.2 İndüksiyon değişkeninde taşma denetimi elenmesi (`0 <= i < n`, adım sabit).
-- [ ] F3.3 Otomatik vektörleştirme önündeki engeller: `noalias`/hizalama bilgisi, döngü içinde çalışma zamanı çağrısı kalmaması; `Buffer`/`Span` için ham taban işaretçisi.
-- [ ] F3.4 Matematik intrinsikleri: `floor/ceil/sqrt/abs/fabs/min/max/fma` LLVM intrinsiklerine (QBE'de satır içi ya da libm).
-- [ ] F3.5 Bit intrinsikleri `popcount`, `ctz`, `clz` (yerleşik ya da `nox.bits`); işaretli `%`/`//`'in sabit bölende hızlı yolu.
-- [ ] F3.6 2D liste (`list[list[float]]`) erişiminde satır işaretçisi döngü dışına.
+Kapanış (Nox / en iyi derlenen): `simd_u8_buffer_xor_1m` 0.99, `simd_saxpy_f64_1m` 0.99, `simd_dot_f64_1m` 1.01, `simd_vec_add_f64_1m` 0.92, `loop_signed_mod_div` 1.09, `fib_rec_35` 1.14, `quicksort_500k` 1.18, `matmul_1d_128` 1.19 (C'ye 0.97; Rust 0.92), `sieve_4m` 1.46, `nbody_500k` 1.64, `matmul_2d_128` 2.15. Ayrıntı: spesifikasyon §3.665.
+
+- [x] F3.1 Döngü sürümleme genişledi: erişimci metot (`b.get(i)`/`b.set(i, v)`, gövdesi tek `self.F[p]`), satır listesi (`a[i][k]`, değişmeyen satır `a[r][k]`), döngüde değişmeyen indeks (`L[r]`), yığın/arena yerel listeleri. Ön denetim döngü öncesi tek kez; tutmazsa yavaş kopya.
+- [x] F3.3 Vektörleştirme engelleri: liste eleman adresi `getelementptr` (LLVM `add`+`inttoptr`ta bellek bağımlılığını çözemiyordu), sınıf alanı okumalarına ayrı TBAA etiketi (`nox.obj.field`; i8 eleman yazımı alan yüklemesini her yinelemede yeniden yükletiyordu). `simd_u8_buffer_xor_1m` 6.69 → 0.99.
+- [x] F3.5 (kısmi) Tabanlı `%` sonucu için `llvm.assume(r <u bölen)`: ardından gelen `if r < 0` denetimi silinir (`loop_signed_mod_div` 1.31 → 1.09). `popcount/ctz/clz` → F7.
+- [x] İşlev başları 16 bayta hizalı (`align 16`; arm64 varsayılanı 4): `fib_rec_35` 1.24 → 1.14.
+- [x] F3.4 `sqrt` zaten `fsqrt`e iniyor (LLVM libm tanıması); başka intrinsik gerekmedi.
+- [ ] F3.2 → F4.8: `sieve_4m` adımlı iç döngü (`sj += si`) sürümlenmiyor, negatif indeks düzeltmesi kalıyor; fark çoğunlukla bellek.
+- [ ] F3.6 → tasarım notu: `matmul_2d_128` yapısal — Nox satırı ayrı başlığa işaretçi (satır başına ek bağımlı yükleme), Rust `Vec<Vec>`'te başlık dış tamponda gömülü, C düz dizi. Döngü kodu Rust ile aynı biçimde. `nbody_500k`: Rust sabit boyutlu dizileri açıyor; Nox'ta depo/yükleme takma adı kalıyor.
 
 ## F4 — ARC, sahiplik ve soyutlamalar (2.9.7)
 

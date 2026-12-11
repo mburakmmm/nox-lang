@@ -4601,96 +4601,154 @@ export function l $safe_row(l %rt) {
     storel 0, %t1
     storel 0, %t2
     storel 0, %t3
-    jmp @while_cond3
-@while_cond3
     %t17 =l loadl %t2
-    %t18 =w csltl %t17, 2
-    jnz %t18, @while_hoist7, @while_end5
-@while_hoist7
-    %t19 =l loadl %t0
-    %t20 =l loadl %t1
-    %t21 =l loadl %t19
-    %t22 =w cugel %t20, %t21
-    jnz %t22, @list_idx_err8, @list_idx_ok9
-@list_idx_ok9
-    %t25 =l shl %t20, 3
-    %t26 =l add %t19, 16
-    %t27 =l loadl %t26
-    %t28 =l add %t27, %t25
-    %t29 =l loadl %t28
-    jmp @while_body4
-@while_body4
-    %t30 =l loadl %t3
-    %t31 =l loadl %t2
-    %t32 =l loadl %t29
-    %t33 =w cugel %t31, %t32
-    jnz %t33, @list_idx_err13, @list_idx_ok14
+    %t18 =w csgel %t17, 0
+    %t20 =l loadl %t0
+    %t21 =l loadl %t1
+    %t22 =l loadl %t20
+    %t23 =w cultl %t21, %t22
+    jnz %t23, @wver_row6, @wver_slow4
+@wver_row6
+    %t24 =l shl %t21, 3
+    %t25 =l add %t20, 16
+    %t26 =l loadl %t25
+    %t27 =l add %t26, %t24
+    %t28 =l loadl %t27
+    %t29 =w cnel %t28, 0
+    jnz %t29, @wver_rowp7, @wver_slow4
+@wver_rowp7
+    %t30 =l loadl %t28
+    %t31 =w cslel 2, %t30
+    %t32 =w and %t18, %t31
+    jnz %t32, @wver_fast3, @wver_slow4
+@wver_slow4
+    jmp @while_cond8
+@while_cond8
+    %t33 =l loadl %t2
+    %t34 =w csltl %t33, 2
+    jnz %t34, @while_hoist12, @while_end10
+@while_hoist12
+    %t35 =l loadl %t0
+    %t36 =l loadl %t1
+    %t37 =l loadl %t35
+    %t38 =w cugel %t36, %t37
+    jnz %t38, @list_idx_err13, @list_idx_ok14
 @list_idx_ok14
-    %t36 =l shl %t31, 3
-    %t37 =l add %t29, 16
-    %t38 =l loadl %t37
-    %t39 =l add %t38, %t36
-    %t40 =l loadl %t39
-    %t41 =l add %t30, %t40
-    storel %t41, %t3
-    %t42 =l loadl %t2
-    %t43 =l add %t42, 1
-    storel %t43, %t2
-    jmp @while_back6
-@while_back6
-    %t44 =l loadl %t2
-    %t45 =w csltl %t44, 2
-    jnz %t45, @while_body4, @while_end5
-@while_end5
+    %t41 =l shl %t36, 3
+    %t42 =l add %t35, 16
+    %t43 =l loadl %t42
+    %t44 =l add %t43, %t41
+    %t45 =l loadl %t44
+    jmp @while_body9
+@while_body9
     %t46 =l loadl %t3
-    %t47 =l loadl %t0
-    %t48 =w ceql %t47, 0
-    jnz %t48, @release_skip19, @release18
-@release18
-    call $List_List_priml_release(l %rt, l %t47)
-    jmp @release_done20
-@release_skip19
-    jmp @release_done20
-@release_done20
+    %t47 =l loadl %t2
+    %t48 =l loadl %t45
+    %t49 =w cugel %t47, %t48
+    jnz %t49, @list_idx_err18, @list_idx_ok19
+@list_idx_ok19
+    %t52 =l shl %t47, 3
+    %t53 =l add %t45, 16
+    %t54 =l loadl %t53
+    %t55 =l add %t54, %t52
+    %t56 =l loadl %t55
+    %t57 =l add %t46, %t56
+    storel %t57, %t3
+    %t58 =l loadl %t2
+    %t59 =l add %t58, 1
+    storel %t59, %t2
+    jmp @while_back11
+@while_back11
+    %t60 =l loadl %t2
+    %t61 =w csltl %t60, 2
+    jnz %t61, @while_body9, @while_end10
+@while_end10
+    jmp @wver_join5
+@wver_fast3
+    jmp @while_cond23
+@while_cond23
+    %t62 =l loadl %t2
+    %t63 =w csltl %t62, 2
+    jnz %t63, @while_hoist27, @while_end25
+@while_hoist27
+    %t64 =l loadl %t0
+    %t65 =l loadl %t1
+    %t66 =l shl %t65, 3
+    %t67 =l add %t64, 16
+    %t68 =l loadl %t67
+    %t69 =l add %t68, %t66
+    %t70 =l loadl %t69
+    jmp @while_body24
+@while_body24
+    %t71 =l loadl %t3
+    %t72 =l loadl %t2
+    %t73 =l shl %t72, 3
+    %t74 =l add %t70, 16
+    %t75 =l loadl %t74
+    %t76 =l add %t75, %t73
+    %t77 =l loadl %t76
+    %t78 =l add %t71, %t77
+    storel %t78, %t3
+    %t79 =l loadl %t2
+    %t80 =l add %t79, 1
+    storel %t80, %t2
+    jmp @while_back26
+@while_back26
+    %t81 =l loadl %t2
+    %t82 =w csltl %t81, 2
+    jnz %t82, @while_body24, @while_end25
+@while_end25
+    jmp @wver_join5
+@wver_join5
+    %t83 =l loadl %t3
+    %t84 =l loadl %t0
+    %t85 =w ceql %t84, 0
+    jnz %t85, @release_skip29, @release28
+@release28
+    call $List_List_priml_release(l %rt, l %t84)
+    jmp @release_done30
+@release_skip29
+    jmp @release_done30
+@release_done30
     storel 0, %t0
-    ret %t46
-@after_return21
-    %t49 =l loadl %t0
-    %t50 =w ceql %t49, 0
-    jnz %t50, @release_skip23, @release22
-@release22
-    call $List_List_priml_release(l %rt, l %t49)
-    jmp @release_done24
-@release_skip23
-    jmp @release_done24
-@release_done24
+    ret %t83
+@after_return31
+    %t86 =l loadl %t0
+    %t87 =w ceql %t86, 0
+    jnz %t87, @release_skip33, @release32
+@release32
+    call $List_List_priml_release(l %rt, l %t86)
+    jmp @release_done34
+@release_skip33
+    jmp @release_done34
+@release_done34
     storel 0, %t0
-@fn_end25
-    ret 0
-@list_idx_err8
-    call $__nox_braise_2(l %rt, l 89)
-    %t23 =l loadl %t0
-    %t24 =w ceql %t23, 0
-    jnz %t24, @release_skip11, @release10
-@release10
-    call $List_List_priml_release(l %rt, l %t23)
-    jmp @release_done12
-@release_skip11
-    jmp @release_done12
-@release_done12
-    storel 0, %t0
+@fn_end35
     ret 0
 @list_idx_err13
-    call $__nox_braise_2(l %rt, l 90)
-    %t34 =l loadl %t0
-    %t35 =w ceql %t34, 0
-    jnz %t35, @release_skip16, @release15
+    call $__nox_braise_2(l %rt, l 89)
+    %t39 =l loadl %t0
+    %t40 =w ceql %t39, 0
+    jnz %t40, @release_skip16, @release15
 @release15
-    call $List_List_priml_release(l %rt, l %t34)
+    call $List_List_priml_release(l %rt, l %t39)
     jmp @release_done17
 @release_skip16
     jmp @release_done17
 @release_done17
+    storel 0, %t0
+    ret 0
+@list_idx_err18
+    call $__nox_braise_2(l %rt, l 90)
+    %t50 =l loadl %t0
+    %t51 =w ceql %t50, 0
+    jnz %t51, @release_skip21, @release20
+@release20
+    call $List_List_priml_release(l %rt, l %t50)
+    jmp @release_done22
+@release_skip21
+    jmp @release_done22
+@release_done22
     storel 0, %t0
     ret 0
 }

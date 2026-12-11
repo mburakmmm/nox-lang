@@ -30907,6 +30907,39 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.665 v2.9.6 — Faz F3: sayısal kod üretimi (döngü sürümleme genişlemesi, GEP adresleme, alan TBAA, mod aralığı, işlev hizalama) (2026-12-11)
+
+**Döngü sürümleme genişlemesi (F3.1).** C7'nin `while i < üst:` sürümlemesi (döngü öncesi `0 <= i` ve `üst <= len(L)` tek denetim; tutarsa
+sınır denetimsiz hızlı kopya, tutmazsa olağan yavaş kopya) şu erişimleri de kapsar:
+- *Erişimci metot:* `x.m(..., i, ...)`, `x` paylaşımsız sınıf yereli ve `m` satır içi açılan, gövdesi tek `return self.F[p]` ya da
+  `self.F[p] = q` olan metot (`F` skaler elemanlı `list` alanı, `p`ye verilen argüman döngü indeksi). Ön denetim `x` ve `x.F` boş değil
+  ve `üst <= len(x.F)`; hızlı kopyada açılan gövdedeki `self.F[p]` denetimsizdir.
+- *Satır listesi:* `L[i][e]` (`L` skaler elemanlı satırların yerel listesi): `L`nin sınırı ön denetimle elenir, satırın `[e]` denetimi
+  kalır. Değişmeyen satır `L[r][i]` (`r` döngüde atanmıyor): ön denetim `0 <= r < len(L)`, `L[r]` boş değil, `üst <= len(L[r])`.
+- *Değişmeyen indeks:* `L[r]` (`r` döngüde atanmayan skaler yerel, döngü indeksi değil): ön denetim `0 <= r < len(L)`.
+- *Yığın/arena yerel listeleri:* kaçış analiziyle yığında ya da işlev arenasında tahsis edilen listeler de aday (başlık düzeni aynı).
+Gövde çağrı yapamaz (erişimci açılımı dışında), listeleri ya da indeksleri yeniden bağlayamaz; satır listesine satır yazamaz. Bu yüzden
+uzunluklar ve satır göstericileri döngü boyunca sabittir. Ön denetim tutmazsa yavaş kopya `IndexError`ı Python ile aynı yinelemede yükseltir.
+Golden: `loop_version_f3` (+ IR denetimi).
+
+**Liste eleman adresi `getelementptr` (F3.3).** LLVM backend'inde liste eleman adresi `add` + `inttoptr` yerine taban işaretçisinden
+`getelementptr i8` ile hesaplanır (QBE'de `add` aynı). LLVM bellek analizi `inttoptr` zincirinde bağımlılığı çözemiyor, döngüyü
+vektörleştirmiyordu. **Alan TBAA:** sınıf alanı okumaları `nox.obj.field` etiketini alır (`!10`); liste eleman yazımı (`list.elem`)
+alan yüklemesiyle takma ad sayılmaz, alan yüklemesi döngü dışına alınır. Alan yazımları etiketsiz kalır (her şeyle takma ad).
+
+**Tabanlı `%` aralığı (F3.5).** Bölen pozitif (sabit ya da negatif olmadığı kanıtlı) tamsayı `%` sonucundan sonra LLVM'de
+`llvm.assume(sonuç <u bölen)` yayılır: sonucun `[0, bölen)` aralığı bilinir, ardından gelen `if r < 0: r += M` gibi denetimler silinir.
+Çalışma zamanı maliyeti yok; QBE'de üretilmez.
+
+**İşlev hizalama.** WASM dışı LLVM hedeflerinde işlev tanımları `align 16` alır (arm64 varsayılanı 4 bayt; `.ll` girdisinde
+`-falign-functions` etkisiz). Özyinelemeli küçük işlevin girişi getirme bloğu sınırını aşınca aynı kod %20 yavaşlıyordu (`fib_rec_35`).
+
+F3 kapanış ölçümü (`01_cpu` + `simd`, Nox LLVM / en iyi derlenen, 7 koşu medyanı): simd_u8_buffer_xor 6.69 → 0.99, simd_saxpy 1.57 → 0.99,
+simd_dot 1.30 → 1.01, simd_vec_add 1.20 → 0.92, loop_signed_mod_div 1.28 → 1.09, fib_rec_35 1.24 → 1.14, quicksort 1.31 → 1.18,
+matmul_1d 1.21 → 1.19, sieve_4m 1.56 → 1.46, nbody 1.77 → 1.64, matmul_2d 2.29 → 2.15. Açık kalan: `matmul_2d` yapısal (Nox satırı ayrı
+başlığa işaretçi; Rust `Vec<Vec>` başlıkları dış tamponda gömülü, satır başına bir bağımlı yükleme az; döngü kodu aynı biçimde),
+`sieve_4m` adımlı iç döngü (`sj += si`) sürümlenmiyor (F4.8), `nbody` depo/yükleme takma adı.
+
 ### 3.664 v2.9.5 — Faz F2: koleksiyonlar (kaynaşık `in`, dict kavraması ön boyutu, `Set` toplu işlemleri) (2026-12-11)
 
 **Kaynaşık `if k in d` (F2.1).** Koşulu tam `k in d` olan (`k` skaler `int` yerel, `d` yerel `dict[int, V]`, `V` skaler ve ARC'siz) `if`

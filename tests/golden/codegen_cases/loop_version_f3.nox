@@ -1,0 +1,129 @@
+# v2.9.6 (Faz F3.1): döngü sürümleme genişlemeleri — erişimci metotlar, satır listeleri, değişmeyen indeks, yığın/arena listeleri.
+# Hızlı kopya sınır denetimsiz; ön denetim tutmazsa yavaş kopya IndexError'ı Python ile aynı yerde yükseltir.
+
+
+class Buffer:
+    def __init__(self, n: int) -> None:
+        self.data: list[int] = [0] * n
+
+    def get(self, i: int) -> int:
+        return self.data[i]
+
+    def set(self, i: int, v: int) -> None:
+        self.data[i] = v
+
+
+def fill_sum(b: Buffer, n: int) -> int:
+    i: int = 0
+    while i < n:
+        b.set(i, i * 3 + 1)
+        i = i + 1
+    s: int = 0
+    i = 0
+    while i < n:
+        s = s + b.get(i)
+        i = i + 1
+    return s
+
+
+def mm(a: list[list[float]], b: list[list[float]], m: int) -> float:
+    tr: float = 0.0
+    ii: int = 0
+    while ii < m:
+        jj: int = 0
+        while jj < m:
+            acc: float = 0.0
+            kk: int = 0
+            while kk < m:
+                acc = acc + a[ii][kk] * b[kk][jj]
+                kk = kk + 1
+            if ii == jj:
+                tr = tr + acc
+            jj = jj + 1
+        ii = ii + 1
+    return tr
+
+
+def pairs(px: list[float], vx: list[float], nb: int) -> None:
+    bi: int = 0
+    while bi < nb:
+        bj: int = bi + 1
+        while bj < nb:
+            d: float = px[bi] - px[bj]
+            vx[bi] = vx[bi] - d * 0.5
+            vx[bj] = vx[bj] + d * 0.25
+            bj = bj + 1
+        bi = bi + 1
+
+
+def local_lists(n: int) -> float:
+    xs: list[float] = [1.5, 2.5, -3.0, 4.0, 0.25]
+    ys: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    r: int = 2
+    i: int = 0
+    while i < n:
+        ys[i] = xs[i] * xs[r] + ys[i]
+        i = i + 1
+    return ys[0] + ys[1] + ys[2] + ys[3] + ys[4]
+
+
+def floor_mod_chain(n: int) -> int:
+    acc: int = 0
+    i: int = 1
+    while i <= n:
+        v: int = i * 17 - 500
+        acc = (acc + v // 13 + v % 7) % 1000003
+        if acc < 0:
+            acc = acc + 1000003
+        i = i + 1
+    return acc
+
+
+def run_all() -> None:
+    b: Buffer = Buffer(10)
+    print(fill_sum(b, 10))
+    # Kısa liste: ön denetim tutmaz, yavaş kopya `b.set(5, ...)`ta IndexError yükseltir.
+    try:
+        print(fill_sum(Buffer(5), 8))
+    except IndexError:
+        print("buffer short")
+    a: list[list[float]] = []
+    c: list[list[float]] = []
+    for i in range(4):
+        ra: list[float] = []
+        rc: list[float] = []
+        for j in range(4):
+            ra.append(float(i * j % 3) + 0.5)
+            rc.append(float((i + j) % 5) - 1.25)
+        a.append(ra)
+        c.append(rc)
+    print(mm(a, c, 4))
+    # Kısa satır: `b[kk][jj]` satırı jj = 2'de biter.
+    c[2] = [1.0, 2.0]
+    try:
+        print(mm(a, c, 4))
+    except IndexError:
+        print("row short")
+    # Satır sayısı yetmez: dış ön denetim tutmaz.
+    try:
+        print(mm(a, c, 5))
+    except IndexError:
+        print("rows short")
+    px: list[float] = [0.0, 4.5, -3.5, 2.0]
+    vx: list[float] = [0.0, 0.5, -0.25, 1.0]
+    pairs(px, vx, 4)
+    print(vx)
+    try:
+        pairs(px, vx, 6)
+    except IndexError:
+        print("pairs short")
+    print(vx)
+    print(local_lists(5))
+    try:
+        print(local_lists(7))
+    except IndexError:
+        print("local short")
+    print(floor_mod_chain(200000))
+
+
+run_all()

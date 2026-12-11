@@ -428,6 +428,15 @@ class Cg:
     # C7 (codegen darboğaz planı, parite dışı): sürümlenmiş döngünün hızlı gövdesinde sınır denetimi elenen listeler + indeks adı.
     vl_names: list[str]
     vl_idx: str
+    # v2.9.6 (F3.1): erişimci metot siteleri (`x.get(i)`/`x.set(i, v)` → `self.F[p]`): analiz adayları ve hızlı gövdede etkin olanlar.
+    vl_cand: list[int]
+    vl_cand_f: list[str]
+    vl_cand_p: list[str]
+    vl_sites: list[int]
+    vl_sites_f: list[str]
+    vl_sites_p: list[str]
+    vl_inl_f: str
+    vl_inl_p: str
     nonneg: list[str]
     hr_base: list[str]
     hr_idx: list[str]
@@ -806,6 +815,14 @@ class Cg:
         self.be_idx = ""
         self.vl_names = []
         self.vl_idx = ""
+        self.vl_cand = []
+        self.vl_cand_f = []
+        self.vl_cand_p = []
+        self.vl_sites = []
+        self.vl_sites_f = []
+        self.vl_sites_p = []
+        self.vl_inl_f = ""
+        self.vl_inl_p = ""
         self.nonneg = []
         self.hr_base = []
         self.hr_idx = []
@@ -1339,6 +1356,13 @@ def func_param(cg: Cg, qt: int, text: str, first: bool) -> None:
         w(cg, " ")
         w(cg, text)
 
+# v2.9.6 (F3): yerel hedeflerde sıcak işlev başı 16 bayta hizalanır (arm64 varsayılanı 4; `.ll` girişinde `-falign-functions` etkisiz).
+# Özyinelemeli küçük işlevin girişi getirme bloğu sınırını aşınca (`fib_rec_35`) aynı kod %20 yavaşlıyordu.
+def fn_align(cg: Cg) -> str:
+    if is_wasm(cg):
+        return ""
+    return " align 16"
+
 def func_header_end(cg: Cg) -> None:
     if cg.backend == BK_QBE:
         w(cg, ") {\n@start\n")
@@ -1346,10 +1370,10 @@ def func_header_end(cg: Cg) -> None:
         if cg.fn_local:
             w(cg, ") nounwind noinline cold {\nstart:\n")
         elif cg.fn_attr != "":
-            w(cg, ") nounwind " + cg.fn_attr + " {\nstart:\n")
+            w(cg, ") nounwind " + cg.fn_attr + fn_align(cg) + " {\nstart:\n")
             cg.fn_attr = ""
         else:
-            w(cg, ") nounwind {\nstart:\n")
+            w(cg, ") nounwind" + fn_align(cg) + " {\nstart:\n")
         cg.block_open = True
     # `alloc_insert_pos` = gövdenin başı: gövde ayrı arabelleğe yazılır.
     body: list[u8] = []
@@ -1864,6 +1888,8 @@ def tbaa(cg: Cg) -> str:
         return ", !tbaa !6"
     if cg.mem_tag == 4:
         return ", !tbaa !8"
+    if cg.mem_tag == 5:
+        return ", !tbaa !10"
     return ""
 
 # `resolveAddrPtr`: kayıtlı alloca ptr'ı doğrudan; değilse `inttoptr`.
@@ -1878,6 +1904,25 @@ def ll_addr(cg: Cg, addr: str) -> str:
     w(cg, addr)
     w(cg, " to ptr\n")
     return r
+
+# v2.9.6 (F3.3): eleman adresi `taban + bayt ofseti`. QBE'de düz `add`; LLVM'de `getelementptr i8` (+ aynı adlı `ptrtoint` i64 değeri) ve adres
+# kaydı: `load`/`store` göstericiyi doğrudan kullanır. `add` + `inttoptr` biçiminde LLVM bellek erişim analizi adımı (SCEV) çıkaramıyor, döngü vektörleşmiyordu.
+def addr_add(cg: Cg, dst: str, base: str, off: str) -> None:
+    if cg.backend == BK_QBE:
+        op2(cg, dst, QT_L, "add", base, off)
+        return
+    bp: str = ll_addr(cg, base)
+    o: str = ll_operand(cg, off)
+    gp: str = new_temp(cg)
+    w(cg, "    " + gp + " = getelementptr i8, ptr " + bp + ", i64 " + o + "\n")
+    w(cg, "    " + dst + " = ptrtoint ptr " + gp + " to i64\n")
+    cg.alloca_k.append(dst)
+    cg.alloca_v.append(gp)
+    tn: int = tmp_num(dst)
+    if tn >= 0:
+        m2_put(cg.alloca_m, 0, tn, len(cg.alloca_v) - 1)
+    else:
+        cg.alloca_nt = cg.alloca_nt + 1
 
 def load(cg: Cg, dst: str, dst_qt: int, mem_qt: int, addr: str) -> None:
     if cg.backend == BK_QBE:
@@ -2642,6 +2687,8 @@ def emit_llvm_tail(cg: Cg) -> None:
     w(cg, "!0 = !{!\"branch_weights\", i32 1, i32 4000}\n")
     w(cg, "!1 = !{!3, !3, i64 0}\n!2 = !{!4, !4, i64 0}\n!3 = !{!\"nox.list.len\", !5}\n!4 = !{!\"nox.list.elem\", !5}\n!5 = !{!\"nox.root\"}\n!6 = !{!7, !7, i64 0}\n!7 = !{!\"nox.list.data\", !5}\n")
     w(cg, "!8 = !{!9, !9, i64 0}\n!9 = !{!\"nox.rt.hot\", !5}\n")
+    # v2.9.6 (F3.3): sınıf örneği alan okuması. Liste/çalışma zamanı etiketli depolar sınıf nesnesine yazmaz; alan yazımları etiketsizdir (her şeyle örtüşür).
+    w(cg, "!10 = !{!11, !11, i64 0}\n!11 = !{!\"nox.obj.field\", !5}\n")
 
 # ---- denetleyici yeniden yazımları: Zig codegen'in gördüğü AST'yi değiştiren kayıtlar (köprü meta'sı). 4.0'da bunları taşıyan düğüm kapsam dışıdır. ----
 def has_rw(m: Map2, node: int) -> bool:
@@ -2983,7 +3030,7 @@ def gen_print_list(cg: Cg, v: Val) -> None:
     op2imm(cg, off, QT_L, "mul", ic, qt_size(v.elem_qt))
     dt: str = emit_list_data(cg, v.text)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, off)
+    addr_add(cg, ad, dt, off)
     ev: str = new_temp(cg)
     load_list_elem(cg, ev, v.elem_qt, ad)
     gen_print_fragment(cg, val_of_ti(ev, elem_ti(cg, v)))
@@ -3583,7 +3630,7 @@ def gen_comp_leaf(cg: Cg, st: CST) -> None:
             op2imm(cg, of, QT_L, "mul", ln, 8)
             dt: str = emit_list_data(cg, cur)
             ad: str = new_temp(cg)
-            op2(cg, ad, QT_L, "add", dt, of)
+            addr_add(cg, ad, dt, of)
             store_l(cg, pl.text, ad)
             nl: str = new_temp(cg)
             op2imm(cg, nl, QT_L, "add", ln, 1)
@@ -4923,7 +4970,7 @@ def gen_for_list(cg: Cg, f: int) -> None:
         emit_scaled_byte_offset(cg, fbo, ic, qt_size(lst.elem_qt))
         fdt: str = emit_list_data(cg, lp)
         fad: str = new_temp(cg)
-        op2(cg, fad, QT_L, "add", fdt, fbo)
+        addr_add(cg, fad, fdt, fbo)
         fle: str = new_temp(cg)
         load_list_elem(cg, fle, lst.elem_qt, fad)
         if fsh_ok:
@@ -4937,7 +4984,7 @@ def gen_for_list(cg: Cg, f: int) -> None:
         emit_scaled_byte_offset(cg, bo, ic, qt_size(lst.elem_qt))
         dt: str = emit_list_data(cg, lp)
         ad: str = new_temp(cg)
-        op2(cg, ad, QT_L, "add", dt, bo)
+        addr_add(cg, ad, dt, bo)
         ev = new_temp(cg)
         load_list_elem(cg, ev, lst.elem_qt, ad)
     if not cg.lv_param[vi] and is_heap_managed(cg.lv_heap[vi]):
@@ -5362,7 +5409,7 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, tx)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
+    addr_add(cg, ad, dt, bo)
     needs: bool = obj.elem_is_str or (obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap))
     if needs:
         old: str = new_temp(cg)
@@ -5386,7 +5433,7 @@ def finish_list_assign(cg: Cg, oe: int, ie: int, obj: Val, val: Val, vo: Val, ve
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, mc.text)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
+    addr_add(cg, ad, dt, bo)
     cg.mem_tag = 2
     store(cg, obj.elem_qt, val.text, ad)
     cg.mem_tag = 0
@@ -5428,7 +5475,7 @@ def load_elem_at(cg: Cg, obj: Val, idx: str) -> Val:
     emit_scaled_byte_offset(cg, bo, idx, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, obj.text)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
+    addr_add(cg, ad, dt, bo)
     raw: str = new_temp(cg)
     load_list_elem(cg, raw, obj.elem_qt, ad)
     return val_of_ti(raw, elem_ti(cg, obj))
@@ -5542,7 +5589,7 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
     op2imm(cg, bo, QT_L, "mul", nl, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, tx)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
+    addr_add(cg, ad, dt, bo)
     res: str = new_temp(cg)
     load_list_elem(cg, res, obj.elem_qt, ad)
     finish_mut(cg, mc)
@@ -5954,7 +6001,7 @@ def emit_list_find(cg: Cg, coll: Val, x: Val) -> str:
     emit_scaled_byte_offset(cg, bo, ix, qt_size(coll.elem_qt))
     dt: str = emit_list_data(cg, coll.text)
     ad: str = new_temp(cg)
-    op2(cg, ad, QT_L, "add", dt, bo)
+    addr_add(cg, ad, dt, bo)
     raw: str = new_temp(cg)
     load_list_elem(cg, raw, coll.elem_qt, ad)
     eq: str = emit_value_eq(cg, val_of_ti(raw, elem_ti(cg, coll)), x)
@@ -6943,7 +6990,9 @@ def gen_field_read_parts(cg: Cg, oe: int, fname: str) -> Val:
     addr: str = new_temp(cg)
     op2imm(cg, addr, QT_L, "add", obj.text, info.f_off[fi])
     res: str = new_temp(cg)
+    cg.mem_tag = 5
     narrow_load(cg, res, ft, info.layout, addr)
+    cg.mem_tag = 0
     if is_temporary_expr(cg, oe) and is_heap_managed(ft.heap):
         emit_inline_retain(cg, res, ft.heap)
     release_if_temporary(cg, oe, obj)
@@ -7587,7 +7636,7 @@ def finish_list_index_locked(cg: Cg, oe: int, obj: Val, it: str, bfl: str) -> Va
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, obj.text)
     addr: str = new_temp(cg)
-    op2(cg, addr, QT_L, "add", dt, bo)
+    addr_add(cg, addr, dt, bo)
     res: str = new_temp(cg)
     load_list_elem(cg, res, obj.elem_qt, addr)
     emit_inline_retain(cg, res, list_elem_heap(cg, obj))
@@ -7720,7 +7769,7 @@ def finish_list_index(cg: Cg, oe: int, obj: Val, it: str) -> Val:
     emit_scaled_byte_offset(cg, bo, it, qt_size(obj.elem_qt))
     dt: str = emit_list_data(cg, obj.text)
     addr: str = new_temp(cg)
-    op2(cg, addr, QT_L, "add", dt, bo)
+    addr_add(cg, addr, dt, bo)
     res: str = new_temp(cg)
     load_list_elem(cg, res, obj.elem_qt, addr)
     if is_temporary_expr(cg, oe) and obj.eh >= 0 and is_heap_managed(cg.ehs[obj.eh].heap):
@@ -9115,7 +9164,7 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     op2imm(cg, bo, QT_L, "mul", lt, esz)
     dt: str = emit_list_data(cg, lst)
     addr: str = new_temp(cg)
-    op2(cg, addr, QT_L, "add", dt, bo)
+    addr_add(cg, addr, dt, bo)
     cg.mem_tag = 2
     store(cg, obj.elem_qt, v.text, addr)
     cg.mem_tag = 0
@@ -10787,7 +10836,17 @@ def gen_inlined_call_r(cg: Cg, c: int, s: IS, recv_e: int, recv: Val) -> Val:
         cg.pend_slot = cg.ccs_slot[cki]
     sv_fb: int = cg.fn_body
     cg.fn_body = body
+    sv_vf: str = cg.vl_inl_f
+    sv_vp: str = cg.vl_inl_p
+    cg.vl_inl_f = ""
+    cg.vl_inl_p = ""
+    for q in range(len(cg.vl_sites)):
+        if cg.vl_sites[q] == s.key:
+            cg.vl_inl_f = cg.vl_sites_f[q]
+            cg.vl_inl_p = cg.vl_sites_p[q]
     gen_stmts(cg, body)
+    cg.vl_inl_f = sv_vf
+    cg.vl_inl_p = sv_vp
     cg.fn_body = sv_fb
     # Gövdenin deyim satırları çağıranın aynı deyimindeki sonraki hata satırını değiştirmesin.
     cg.raise_line = sv_line
@@ -11283,6 +11342,20 @@ def gen_floor_div(cg: Cg, l: Val, r: Val, common: int) -> Val:
     op2(cg, res, QT_L, "sub", q.text, mask)
     return val_s(res, QT_L)
 
+# v2.9.6 (F3.2): LLVM'de tabanlı modun sonucu için `llvm.assume(sonuç <u bölen)` (bölen > 0): değer aralığı [0, bölen) LLVM'ye bildirilir,
+# ardından gelen `if r < 0: r += M` gibi denetimler ölü kod olarak silinir (`loop_signed_mod_div`). Çalışma zamanı maliyeti yok.
+def assume_ult(cg: Cg, v: str, bound: str) -> None:
+    if cg.backend == BK_QBE:
+        return
+    c: str = new_temp(cg)
+    w(cg, "    " + c + " = icmp ult i64 " + ll_operand(cg, v) + ", " + ll_operand(cg, bound) + "\n")
+    w(cg, "    call void @llvm.assume(i1 " + c + ")\n")
+    di: int = decl_index(cg, "llvm.assume")
+    if di >= 0:
+        decl_touch(cg, di)
+    else:
+        decl_add(cg, "llvm.assume", "declare void @llvm.assume(i1 noundef)\n")
+
 # `optimizations.genMod` + `adjustModSign`
 def gen_mod(cg: Cg, l: Val, r: Val, common: int, rnn: bool) -> Val:
     # v2.9.3 (F1.3): bölen negatif değilse (`nn_expr`; sıfır zaten ZeroDivisionError) taban düzeltmesi `r < 0 ise + d`ye iner.
@@ -11294,6 +11367,7 @@ def gen_mod(cg: Cg, l: Val, r: Val, common: int, rnn: bool) -> Val:
         op2(cg, ab0, QT_L, "and", sg0, r.text)
         res0: str = new_temp(cg)
         op2(cg, res0, QT_L, "add", rc0.text, ab0)
+        assume_ult(cg, res0, r.text)
         return val_s(res0, QT_L)
     if common != QT_D:
         d: int = const_pos_divisor(r)
@@ -11311,6 +11385,7 @@ def gen_mod(cg: Cg, l: Val, r: Val, common: int, rnn: bool) -> Val:
             op2(cg, ab, QT_L, "and", sg, r.text)
             res: str = new_temp(cg)
             op2(cg, res, QT_L, "add", rc.text, ab)
+            assume_ult(cg, res, r.text)
             return val_s(res, QT_L)
     rem: Val = val_s("", QT_L)
     if common == QT_D:
@@ -13398,9 +13473,25 @@ def bounds_elide_applies(cg: Cg, oe: int, ie: int) -> bool:
 # C7: sürümlenmiş döngünün hızlı gövdesinde `L[i]` (L döngü öncesi `üst <= len(L)` ile denetlendi, `i >= 0`).
 def vl_applies(cg: Cg, oe: int, ie: int) -> bool:
     a: Ast = cg.a
-    if cg.vl_idx == "" or a.n[oe] != {{T:Expr.identifier}} or a.n[ie] != {{T:Expr.identifier}}:
+    if cg.vl_inl_f != "" and a.n[oe] == {{T:Expr.attribute}} and a.n[ie] == {{T:Expr.identifier}}:
+        # v2.9.6 (F3.1): hızlı kopyada açılan erişimci gövdesi `self.F[p]` (`vl_accessor` kabul etti; `p` döngü indeksinin kopyası).
+        return ast_name(cg, a.n[oe + 1], {{O:Attribute.attr}}) == cg.vl_inl_f and ast_name(cg, ie, 1) == cg.vl_inl_p
+    if cg.vl_idx == "" or a.n[ie] != {{T:Expr.identifier}}:
         return False
-    return ast_name(cg, ie, 1) == cg.vl_idx and str_in(cg.vl_names, ast_name(cg, oe, 1))
+    if a.n[oe] == {{T:Expr.index}}:
+        # Değişmeyen satırın elemanı `L[r][i]` (ön denetim `üst <= len(L[r])`).
+        q: int = a.n[oe + 1]
+        le: int = a.n[q + {{O:Index.obj}}]
+        re2: int = a.n[q + {{O:Index.index}}]
+        if a.n[le] != {{T:Expr.identifier}} or a.n[re2] != {{T:Expr.identifier}} or ast_name(cg, ie, 1) != cg.vl_idx:
+            return False
+        return str_in(cg.vl_names, ast_name(cg, le, 1) + "#" + ast_name(cg, re2, 1))
+    if a.n[oe] != {{T:Expr.identifier}}:
+        return False
+    if ast_name(cg, ie, 1) == cg.vl_idx and str_in(cg.vl_names, ast_name(cg, oe, 1)):
+        return True
+    # Değişmeyen satırın kendisi / değişmeyen indeks `L[r]` (ön denetim `0 <= r < len(L)`).
+    return str_in(cg.vl_names, ast_name(cg, oe, 1) + "#" + ast_name(cg, ie, 1)) or str_in(cg.vl_names, ast_name(cg, oe, 1) + "@" + ast_name(cg, ie, 1))
 
 # ---- satır taşıma (`planInvariantRows`): yalnız `list[list[T]]` tabanlı `base[i][k]` satırları ----
 class RW:
@@ -13799,14 +13890,31 @@ def vl_scalar_local(cg: Cg, name: str) -> bool:
         return False
     return cg.lv_heap[li] == HK_NONE
 
+# v2.9.6 (F3.1): yığında (`lv_stk`) ya da işlev arenasında (`lv_ga`) tahsisli liste de kabul: başlık düzeni aynı (yuva liste göstericisini
+# tutar), gövde çağrı içermediğinden uzunluk/veri değişmez; yalnız sınır denetimi elenir, sahiplik kodu değişmez.
 def vl_scalar_list(cg: Cg, name: str) -> bool:
     li: int = lv_find(cg, name)
-    if li < 0 or cg.lv_ga[li] != "" or cg.lv_bf[li] or cg.lv_stk[li] or cg.lv_heap[li] != HK_LIST:
+    if li < 0 or cg.lv_bf[li] or cg.lv_heap[li] != HK_LIST:
         return False
     t: TI = cg.lv_ti[li]
     if t.elem_is_str:
         return False
     if t.eh >= 0 and cg.ehs[t.eh].heap != HK_NONE:
+        return False
+    return True
+
+# v2.9.6 (F3.1): satır listesi — `list[list[skaler]]` tipli, paylaşımsız yerel.
+def vl_row_list(cg: Cg, name: str) -> bool:
+    li: int = lv_find(cg, name)
+    if li < 0 or cg.lv_bf[li] or cg.lv_heap[li] != HK_LIST:
+        return False
+    t: TI = cg.lv_ti[li]
+    if t.elem_is_str or t.eh < 0:
+        return False
+    h: EH = cg.ehs[t.eh]
+    if h.heap != HK_LIST or h.elem_is_str:
+        return False
+    if h.nested >= 0 and cg.ehs[h.nested].heap != HK_NONE:
         return False
     return True
 
@@ -13829,15 +13937,42 @@ def vl_expr_ok(cg: Cg, e: int, idx: str, out: list[str]) -> bool:
     if tag == {{T:Expr.index}}:
         oe: int = a.n[p + {{O:Index.obj}}]
         ie: int = a.n[p + {{O:Index.index}}]
+        if a.n[oe] == {{T:Expr.index}}:
+            # v2.9.6 (F3.1): `L[e2][e]` — `L` skaler elemanlı satırların yerel listesi; `e2` döngü indeksiyse `L`nin sınırı ön denetimle elenir.
+            # Satırın kendi denetimi (`[e]`) kalır. Gövde satırları değiştiremez (`L[i] = ...` hedefi reddedilir, metot çağrısı yok).
+            q2: int = a.n[oe + 1]
+            le: int = a.n[q2 + {{O:Index.obj}}]
+            ie2: int = a.n[q2 + {{O:Index.index}}]
+            if a.n[le] != {{T:Expr.identifier}} or not vl_row_list(cg, ast_name(cg, le, 1)) or expr_rewritten(cg.ck, oe):
+                return False
+            if not vl_expr_ok(cg, ie2, idx, out) or not vl_expr_ok(cg, ie, idx, out):
+                return False
+            if is_ident(cg, ie2, idx):
+                if not str_in(out, ast_name(cg, le, 1)):
+                    out.append(ast_name(cg, le, 1))
+            elif a.n[ie2] == {{T:Expr.identifier}} and is_ident(cg, ie, idx):
+                # Değişmeyen satır `L[r][i]`: ön denetim `0 <= r < len(L)` ve `üst <= len(L[r])` (çağıran `L`/`r`nin yeniden atanmadığını denetler).
+                rk: str = ast_name(cg, le, 1) + "#" + ast_name(cg, ie2, 1)
+                if not str_in(out, rk):
+                    out.append(rk)
+            return True
         if a.n[oe] != {{T:Expr.identifier}} or not vl_scalar_list(cg, ast_name(cg, oe, 1)):
             return False
         if not vl_expr_ok(cg, ie, idx, out):
             return False
-        if is_ident(cg, ie, idx) and not str_in(out, ast_name(cg, oe, 1)):
-            out.append(ast_name(cg, oe, 1))
+        if is_ident(cg, ie, idx):
+            if not str_in(out, ast_name(cg, oe, 1)):
+                out.append(ast_name(cg, oe, 1))
+        elif a.n[ie] == {{T:Expr.identifier}} and vl_scalar_local(cg, ast_name(cg, ie, 1)):
+            # v2.9.6 (F3.1): döngüde değişmeyen indeks `L[r]`: ön denetim `0 <= r < len(L)` (çağıran `L`/`r`nin yeniden atanmadığını denetler).
+            ik: str = ast_name(cg, oe, 1) + "@" + ast_name(cg, ie, 1)
+            if not str_in(out, ik):
+                out.append(ik)
         return True
     if tag == {{T:Expr.call}}:
         callee: int = a.n[p + {{O:Call.callee}}]
+        if a.n[callee] == {{T:Expr.attribute}}:
+            return vl_accessor(cg, p, idx, out, False)
         if a.n[callee] != {{T:Expr.identifier}} or a.n[p + {{O:Call.eval_order}}] != {{NONE}}:
             return False
         nm: str = ast_name(cg, callee, 1)
@@ -13853,6 +13988,92 @@ def vl_expr_ok(cg: Cg, e: int, idx: str, out: list[str]) -> bool:
         return True
     return False
 
+# v2.9.6 (F3.1): `x.m(...)` satır içi açılan erişimci metot mu? Gövde tek deyim: `return self.F[p]` (okuma) ya da `self.F[p] = q` (yazma);
+# `F` skaler elemanlı `list` alanı, `p`ye verilen argüman döngü indeksi, `x` yeniden bağlanmayan (çağıran denetler) paylaşımsız sınıf yereli.
+# Gövde başka iş yapmadığından hızlı kopyada çağrı (açılsa da açılmasa da) yalnız `x.F[i]` erişimidir. Kabulde `"x.F"` ön denetim listesine,
+# site anahtarı adaylara eklenir.
+def vl_accessor(cg: Cg, p: int, idx: str, out: list[str], want_set: bool) -> bool:
+    a: Ast = cg.a
+    callee: int = a.n[p + {{O:Call.callee}}]
+    if a.n[callee] != {{T:Expr.attribute}} or a.n[p + {{O:Call.eval_order}}] != {{NONE}} or expr_rewritten(cg.ck, callee):
+        return False
+    xe: int = a.n[a.n[callee + 1] + {{O:Attribute.obj}}]
+    if a.n[xe] != {{T:Expr.identifier}}:
+        return False
+    xn: str = ast_name(cg, xe, 1)
+    li: int = lv_find(cg, xn)
+    if li < 0 or cg.lv_ga[li] != "" or cg.lv_bf[li] or cg.lv_heap[li] != HK_CLASS or is_dyn_class(cg, cg.lv_ti[li].cls):
+        return False
+    si: int = site_find(cg, callee)
+    if si < 0:
+        return False
+    fd: int = cg.sites[si].fd
+    body: int = sl_at(a, fd, {{O:FuncDef.body}})
+    ps: int = sl_at(a, fd, {{O:FuncDef.params}})
+    if pky(body) != 1 or pky(ps) < 2:
+        return False
+    kn: int = a.n[stmt_at(a, body, 0) + {{O:Stmt.kind}}]
+    pay: int = a.n[kn + 1]
+    ie: int = -1
+    ve: int = -1
+    if want_set:
+        if a.n[kn] != {{T:StmtKind.assign}}:
+            return False
+        ie = a.n[pay + {{O:Assign.target}}]
+        ve = a.n[pay + {{O:Assign.value}}]
+    else:
+        if a.n[kn] != {{T:StmtKind.return_stmt}} or pay < 0 or pay == {{NONE}}:
+            return False
+        ie = pay
+    if a.n[ie] != {{T:Expr.index}}:
+        return False
+    q: int = a.n[ie + 1]
+    fo: int = a.n[q + {{O:Index.obj}}]
+    fx: int = a.n[q + {{O:Index.index}}]
+    if a.n[fo] != {{T:Expr.attribute}} or a.n[fx] != {{T:Expr.identifier}}:
+        return False
+    so: int = a.n[a.n[fo + 1] + {{O:Attribute.obj}}]
+    if not is_ident(cg, so, ast_name(cg, stmt_at(a, ps, 0), {{O:Param.name}})):
+        return False
+    fname: str = ast_name(cg, a.n[fo + 1], {{O:Attribute.attr}})
+    pn: str = ast_name(cg, fx, 1)
+    kp: int = -1
+    kv: int = -1
+    for i in range(1, pky(ps)):
+        nm: str = ast_name(cg, stmt_at(a, ps, i), {{O:Param.name}})
+        if nm == pn:
+            kp = i
+        if ve >= 0 and is_ident(cg, ve, nm):
+            kv = i
+    if kp < 0 or (want_set and (kv < 0 or kv == kp)):
+        return False
+    ci: int = ci_find(cg, cg.lv_ti[li].cls)
+    if ci < 0:
+        return False
+    fi: int = ci_field(cg.cis[ci], fname)
+    if fi < 0:
+        return False
+    ft: TI = cg.cis[ci].f_ti[fi]
+    if ft.heap != HK_LIST or ft.elem_is_str or (ft.eh >= 0 and cg.ehs[ft.eh].heap != HK_NONE):
+        return False
+    args: int = sl_at(a, p, {{O:Call.args}})
+    if pky(args) != pky(ps) - 1:
+        return False
+    for i in range(pky(args)):
+        ae: int = stmt_at(a, args, i)
+        if i + 1 == kp:
+            if not is_ident(cg, ae, idx):
+                return False
+        elif not vl_expr_ok(cg, ae, idx, out):
+            return False
+    key: str = xn + "." + fname
+    if not str_in(out, key):
+        out.append(key)
+    cg.vl_cand.append(callee)
+    cg.vl_cand_f.append(fname)
+    cg.vl_cand_p.append(pn)
+    return True
+
 def vl_stmts_ok(cg: Cg, s: int, idx: str, out: list[str]) -> bool:
     a: Ast = cg.a
     for i in range(pky(s)):
@@ -13861,7 +14082,10 @@ def vl_stmts_ok(cg: Cg, s: int, idx: str, out: list[str]) -> bool:
         if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
             continue
         pay: int = a.n[kn + 1]
-        if tag == {{T:StmtKind.assign}}:
+        if tag == {{T:StmtKind.expr_stmt}}:
+            if a.n[pay] != {{T:Expr.call}} or expr_rewritten(cg.ck, pay) or not vl_accessor(cg, a.n[pay + 1], idx, out, True):
+                return False
+        elif tag == {{T:StmtKind.assign}}:
             tg: int = a.n[pay + {{O:Assign.target}}]
             if a.n[tg] == {{T:Expr.identifier}}:
                 if not vl_scalar_local(cg, ast_name(cg, tg, 1)):
@@ -13892,6 +14116,12 @@ def vl_stmts_ok(cg: Cg, s: int, idx: str, out: list[str]) -> bool:
 def while_version_lists(cg: Cg, w: int) -> list[str]:
     a: Ast = cg.a
     out: list[str] = []
+    ca: list[int] = []
+    cf: list[str] = []
+    cp: list[str] = []
+    cg.vl_cand = ca
+    cg.vl_cand_f = cf
+    cg.vl_cand_p = cp
     if cg.conc or cg.sg_locks or cg.dbg:
         return out
     idx: str = while_lt_index(cg, w)
@@ -13925,7 +14155,14 @@ def while_version_lists(cg: Cg, w: int) -> list[str]:
     if not vl_stmts_ok(cg, body, idx, out):
         return []
     for i in range(len(out)):
-        if str_in(ra, out[i]):
+        dot: int = out[i].find(".")
+        hs: int = out[i].find("#")
+        if str_in(ra, out[i]) or (dot > 0 and str_in(ra, out[i][0:dot])):
+            return []
+        if hs > 0 and (str_in(ra, out[i][0:hs]) or str_in(ra, out[i][hs + 1:]) or out[i][hs + 1:] == idx):
+            return []
+        at: int = out[i].find("@")
+        if at > 0 and (str_in(ra, out[i][0:at]) or str_in(ra, out[i][at + 1:]) or out[i][at + 1:] == idx):
             return []
     return out
 
@@ -13948,22 +14185,99 @@ def vl_bound(cg: Cg, w: int) -> str:
     load_list_len(cg, ln, lp)
     return ln
 
+# v2.9.6 (F3.1): ön denetim için `x.F` listesi; `x` ya da `x.F` boşsa (0) yavaş kopyaya atlanır (sonraki blokta liste göstericisi geçerli).
+def vl_field_list(cg: Cg, xn: str, fname: str, slow_l: str) -> str:
+    li: int = lv_find(cg, xn)
+    info: CI = cg.cis[ci_find(cg, cg.lv_ti[li].cls)]
+    fi: int = ci_field(info, fname)
+    xp: str = new_temp(cg)
+    load_l(cg, xp, cg.lv_slot[li])
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "cnel", xp, 0)
+    l1: str = new_label(cg, "wver_obj")
+    jnz(cg, nz, l1, slow_l)
+    label(cg, l1)
+    ad: str = new_temp(cg)
+    op2imm(cg, ad, QT_L, "add", xp, info.f_off[fi])
+    lp: str = new_temp(cg)
+    narrow_load(cg, lp, info.f_ti[fi], info.layout, ad)
+    nz2: str = new_temp(cg)
+    op2imm(cg, nz2, QT_W, "cnel", lp, 0)
+    l2: str = new_label(cg, "wver_fld")
+    jnz(cg, nz2, l2, slow_l)
+    label(cg, l2)
+    return lp
+
+# v2.9.6 (F3.1): değişmeyen satır `L[r]` ön denetimi: `0 <= r < len(L)` ve satır boş değil, yoksa yavaş kopya. Satır göstericisini döner.
+def vl_row_of(cg: Cg, ln_: str, rn: str, slow_l: str) -> str:
+    lp: str = new_temp(cg)
+    load_l(cg, lp, cg.lv_slot[lv_find(cg, ln_)])
+    rv: str = new_temp(cg)
+    load_l(cg, rv, cg.lv_slot[lv_find(cg, rn)])
+    n: str = new_temp(cg)
+    load_list_len(cg, n, lp)
+    inr: str = new_temp(cg)
+    op2(cg, inr, QT_W, "cultl", rv, n)
+    l1: str = new_label(cg, "wver_row")
+    jnz(cg, inr, l1, slow_l)
+    label(cg, l1)
+    bo: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bo, rv, 8)
+    dt: str = emit_list_data(cg, lp)
+    ad: str = new_temp(cg)
+    addr_add(cg, ad, dt, bo)
+    row: str = new_temp(cg)
+    load_l(cg, row, ad)
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "cnel", row, 0)
+    l2: str = new_label(cg, "wver_rowp")
+    jnz(cg, nz, l2, slow_l)
+    label(cg, l2)
+    return row
+
 def gen_while(cg: Cg, w: int) -> None:
     vls: list[str] = while_version_lists(cg, w)
     if len(vls) == 0:
         gen_while_one(cg, w)
         return
     idx: str = while_lt_index(cg, w)
+    s_k: list[int] = cg.vl_cand
+    s_f: list[str] = cg.vl_cand_f
+    s_p: list[str] = cg.vl_cand_p
     sa: McSnap = mc_snapshot(cg)
     sb: McSnap = mc_snapshot(cg)
+    fl: str = new_label(cg, "wver_fast")
+    sl: str = new_label(cg, "wver_slow")
+    jl: str = new_label(cg, "wver_join")
     iv: str = new_temp(cg)
     load_l(cg, iv, cg.lv_slot[lv_find(cg, idx)])
     ok: str = new_temp(cg)
     op2imm(cg, ok, QT_W, "csgel", iv, 0)
     bv: str = vl_bound(cg, w)
     for i in range(len(vls)):
+        at: int = vls[i].find("@")
+        if at > 0:
+            ip: str = new_temp(cg)
+            load_l(cg, ip, cg.lv_slot[lv_find(cg, vls[i][0:at])])
+            rv: str = new_temp(cg)
+            load_l(cg, rv, cg.lv_slot[lv_find(cg, vls[i][at + 1:])])
+            iln: str = new_temp(cg)
+            load_list_len(cg, iln, ip)
+            ic: str = new_temp(cg)
+            op2(cg, ic, QT_W, "cultl", rv, iln)
+            io: str = new_temp(cg)
+            op2(cg, io, QT_W, "and", ok, ic)
+            ok = io
+            continue
         lp: str = new_temp(cg)
-        load_l(cg, lp, cg.lv_slot[lv_find(cg, vls[i])])
+        dot: int = vls[i].find(".")
+        hs: int = vls[i].find("#")
+        if dot > 0:
+            lp = vl_field_list(cg, vls[i][0:dot], vls[i][dot + 1:], sl)
+        elif hs > 0:
+            lp = vl_row_of(cg, vls[i][0:hs], vls[i][hs + 1:], sl)
+        else:
+            load_l(cg, lp, cg.lv_slot[lv_find(cg, vls[i])])
         ln: str = new_temp(cg)
         load_list_len(cg, ln, lp)
         c: str = new_temp(cg)
@@ -13971,9 +14285,6 @@ def gen_while(cg: Cg, w: int) -> None:
         o2: str = new_temp(cg)
         op2(cg, o2, QT_W, "and", ok, c)
         ok = o2
-    fl: str = new_label(cg, "wver_fast")
-    sl: str = new_label(cg, "wver_slow")
-    jl: str = new_label(cg, "wver_join")
     jnz(cg, ok, fl, sl)
     label(cg, sl)
     mc_restore(cg, sa)
@@ -13983,11 +14294,20 @@ def gen_while(cg: Cg, w: int) -> None:
     mc_restore(cg, sb)
     pn: list[str] = cg.vl_names
     pi: str = cg.vl_idx
+    psk: list[int] = cg.vl_sites
+    psf: list[str] = cg.vl_sites_f
+    psp: list[str] = cg.vl_sites_p
     cg.vl_names = vls
     cg.vl_idx = idx
+    cg.vl_sites = s_k
+    cg.vl_sites_f = s_f
+    cg.vl_sites_p = s_p
     gen_while_one(cg, w)
     cg.vl_names = pn
     cg.vl_idx = pi
+    cg.vl_sites = psk
+    cg.vl_sites_f = psf
+    cg.vl_sites_p = psp
     jmp(cg, jl)
     label(cg, jl)
 
@@ -16902,7 +17222,7 @@ def gen_list_elem_release(cg: Cg, name: str, ehi: int) -> None:
         op2imm(cg, off, QT_L, "mul", idx_cur, 8)
         data_t: str = emit_list_data(cg, "%p")
         addr: str = new_temp(cg)
-        op2(cg, addr, QT_L, "add", data_t, off)
+        addr_add(cg, addr, data_t, off)
         elem: str = new_temp(cg)
         load_l(cg, elem, addr)
         isn: str = new_temp(cg)
@@ -17556,7 +17876,7 @@ def gen_list_eq(cg: Cg, name: str, elem_qt: int, ehi: int, elem_is_str: bool) ->
     da: str = emit_list_data(cg, "%a")
     db: str = emit_list_data(cg, "%b")
     aa: str = new_temp(cg)
-    op2(cg, aa, QT_L, "add", da, off)
+    addr_add(cg, aa, da, off)
     ab: str = new_temp(cg)
     op2(cg, ab, QT_L, "add", db, off)
     ea: str = new_temp(cg)
@@ -17682,7 +18002,7 @@ def emit_trace_copy_loop(cg: Cg, list_ptr: str, len_v: str, buf: str, wslot: str
     op2imm(cg, eo, QT_L, "mul", cur_i, 8)
     data_t: str = emit_list_data(cg, list_ptr)
     ea: str = new_temp(cg)
-    op2(cg, ea, QT_L, "add", data_t, eo)
+    addr_add(cg, ea, data_t, eo)
     ev: str = new_temp(cg)
     load_l(cg, ev, ea)
     wi: str = new_temp(cg)
@@ -22293,7 +22613,7 @@ def emit_publish_value(cg: Cg, ptr: str, t: TI) -> None:
         op2imm(cg, of, QT_L, "mul", li, 8)
         dt: str = emit_list_data(cg, ptr)
         ad: str = new_temp(cg)
-        op2(cg, ad, QT_L, "add", dt, of)
+        addr_add(cg, ad, dt, of)
         le: str = new_temp(cg)
         load_l(cg, le, ad)
         lhv: str = new_label(cg, "pub_list_have")
