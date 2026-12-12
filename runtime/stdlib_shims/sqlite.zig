@@ -105,6 +105,7 @@ const ErrmsgFn = *const fn (db: ?*anyopaque) callconv(.c) ?[*:0]const u8;
 const PrepareFn = *const fn (db: ?*anyopaque, sql: [*:0]const u8, nbyte: c_int, ppStmt: *?*anyopaque, pzTail: ?*?[*:0]const u8) callconv(.c) c_int;
 const StepFn = *const fn (stmt: ?*anyopaque) callconv(.c) c_int;
 const FinalizeFn = *const fn (stmt: ?*anyopaque) callconv(.c) c_int;
+const ResetFn = *const fn (stmt: ?*anyopaque) callconv(.c) c_int;
 const ColumnCountFn = *const fn (stmt: ?*anyopaque) callconv(.c) c_int;
 const ColumnTypeFn = *const fn (stmt: ?*anyopaque, i: c_int) callconv(.c) c_int;
 const ColumnTextFn = *const fn (stmt: ?*anyopaque, i: c_int) callconv(.c) ?[*:0]const u8;
@@ -124,6 +125,8 @@ const Funcs = struct {
     prepare_v2: PrepareFn,
     step: StepFn,
     finalize: FinalizeFn,
+    reset: ResetFn,
+    clear_bindings: ResetFn,
     column_count: ColumnCountFn,
     column_type: ColumnTypeFn,
     column_text: ColumnTextFn,
@@ -163,6 +166,8 @@ fn loadAll() bool {
             extern fn sqlite3_prepare_v2(db: ?*anyopaque, sql: [*:0]const u8, nbyte: c_int, ppStmt: *?*anyopaque, pzTail: ?*?[*:0]const u8) callconv(.c) c_int;
             extern fn sqlite3_step(stmt: ?*anyopaque) callconv(.c) c_int;
             extern fn sqlite3_finalize(stmt: ?*anyopaque) callconv(.c) c_int;
+            extern fn sqlite3_reset(stmt: ?*anyopaque) callconv(.c) c_int;
+            extern fn sqlite3_clear_bindings(stmt: ?*anyopaque) callconv(.c) c_int;
             extern fn sqlite3_column_count(stmt: ?*anyopaque) callconv(.c) c_int;
             extern fn sqlite3_column_type(stmt: ?*anyopaque, i: c_int) callconv(.c) c_int;
             extern fn sqlite3_column_text(stmt: ?*anyopaque, i: c_int) callconv(.c) ?[*:0]const u8;
@@ -188,6 +193,8 @@ fn loadAll() bool {
             .prepare_v2 = linked.sqlite3_prepare_v2,
             .step = linked.sqlite3_step,
             .finalize = linked.sqlite3_finalize,
+            .reset = linked.sqlite3_reset,
+            .clear_bindings = linked.sqlite3_clear_bindings,
             .column_count = linked.sqlite3_column_count,
             .column_type = linked.sqlite3_column_type,
             .column_text = linked.sqlite3_column_text,
@@ -210,6 +217,8 @@ fn loadAll() bool {
     const prepare_fn = lookupSym(&lib, PrepareFn, "sqlite3_prepare_v2") orelse return false;
     const step_fn = lookupSym(&lib, StepFn, "sqlite3_step") orelse return false;
     const finalize_fn = lookupSym(&lib, FinalizeFn, "sqlite3_finalize") orelse return false;
+    const reset_fn = lookupSym(&lib, ResetFn, "sqlite3_reset") orelse return false;
+    const clear_bindings_fn = lookupSym(&lib, ResetFn, "sqlite3_clear_bindings") orelse return false;
     const column_count_fn = lookupSym(&lib, ColumnCountFn, "sqlite3_column_count") orelse return false;
     const column_type_fn = lookupSym(&lib, ColumnTypeFn, "sqlite3_column_type") orelse return false;
     const column_text_fn = lookupSym(&lib, ColumnTextFn, "sqlite3_column_text") orelse return false;
@@ -231,6 +240,8 @@ fn loadAll() bool {
         .prepare_v2 = prepare_fn,
         .step = step_fn,
         .finalize = finalize_fn,
+        .reset = reset_fn,
+        .clear_bindings = clear_bindings_fn,
         .column_count = column_count_fn,
         .column_type = column_type_fn,
         .column_text = column_text_fn,
@@ -344,6 +355,18 @@ pub export fn nox_sqlite_finalize_raw(stmt: ?*anyopaque) callconv(.c) i64 {
     const active = stmt orelse return 0;
     if (!ensureLoaded()) return 1;
     return g_funcs.finalize(active);
+}
+
+/// v2.9.11 (F6.4): hazırlanmış ifade önbelleği için — deyimi ilk durumuna döndürür ve bağlamaları temizler (`sqlite3_reset` + `sqlite3_clear_bindings`).
+/// Dönüş `sqlite3_reset`in kodudur (son adım başarısızsa o hatanın kodu; deyim yine de yeniden kullanılabilir).
+pub export fn nox_sqlite_reset_raw(stmt: ?*anyopaque) callconv(.c) i64 {
+    lock();
+    defer unlock();
+    const active = stmt orelse return 0;
+    if (!ensureLoaded()) return 1;
+    const rc = g_funcs.reset(active);
+    _ = g_funcs.clear_bindings(active);
+    return rc;
 }
 
 pub export fn nox_sqlite_close_raw(db: ?*anyopaque) callconv(.c) i64 {

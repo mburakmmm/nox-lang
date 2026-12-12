@@ -3518,6 +3518,12 @@ export function $nox_db_Statement___init__(l %rt, l %p_self, l %p_handle, l %p_d
 @release_skip54
     jmp @release_done55
 @release_done55
+    %t121 =l loadl %t0
+    %t122 =l add %t121, 96
+    storew 0, %t122
+    %t123 =l loadl %t0
+    %t124 =l add %t123, 104
+    storew 0, %t124
 @fn_end56
     ret
 }
@@ -3880,7 +3886,7 @@ export function $nox_db_Statement_release(l %rt, l %p) {
     storel %t63, %t61
     jmp @cfree_done38
 @cfree_slow36
-    call $nox_rc_free_payload(l %rt, l %p, l 96)
+    call $nox_rc_free_payload(l %rt, l %p, l 112)
     jmp @cfree_done38
 @cfree_done38
     jmp @release_done1
@@ -4038,6 +4044,20 @@ export function w $nox_db_Statement_eq(l %rt, l %a, l %b) {
     %t90 =w ceql %t84, %t85
     jnz %t90, @eqcmp_cont29, @classeq_mismatch0
 @eqcmp_cont29
+    %t91 =l add %a, 96
+    %t92 =l add %b, 96
+    %t93 =w loadw %t91
+    %t94 =w loadw %t92
+    %t95 =w ceqw %t93, %t94
+    jnz %t95, @eqcmp_cont30, @classeq_mismatch0
+@eqcmp_cont30
+    %t96 =l add %a, 104
+    %t97 =l add %b, 104
+    %t98 =w loadw %t96
+    %t99 =w loadw %t97
+    %t100 =w ceqw %t98, %t99
+    jnz %t100, @eqcmp_cont31, @classeq_mismatch0
+@eqcmp_cont31
     ret 1
 @classeq_mismatch0
     ret 0
@@ -4180,7 +4200,7 @@ export function $nox_db_Statement_gc_free(l %rt, l %p) {
 @release_skip32
     jmp @release_done33
 @release_done33
-    call $nox_rc_free_payload(l %rt, l %p, l 96)
+    call $nox_rc_free_payload(l %rt, l %p, l 112)
     ret
 }
 export function $nox_time_DateTime___init__(l %rt, l %p_self, l %p_year, l %p_month, l %p_day, l %p_hour, l %p_minute, l %p_second) {
@@ -8291,7 +8311,7 @@ export function l $nox_postgres_Connection_prepare(l %rt, l %p_self, l %p_sql) {
     storel %t54, %t44
     jmp @calloc_done22
 @calloc_slow19
-    %t55 =l call $nox_rc_alloc(l %rt, l 96)
+    %t55 =l call $nox_rc_alloc(l %rt, l 112)
     storel %t55, %t44
     jmp @calloc_done22
 @calloc_done22
@@ -8319,24 +8339,28 @@ export function l $nox_postgres_Connection_prepare(l %rt, l %p_self, l %p_sql) {
     storel 0, %t66
     %t67 =l add %t56, 88
     storel 0, %t67
+    %t68 =l add %t56, 96
+    storel 0, %t68
+    %t69 =l add %t56, 104
+    storel 0, %t69
     call $nox_db_Statement___init__(l %rt, l %t56, l %t32, l %t35, l %t36, l %t37, l %t38, l %t39, l %t40, l %t41, l %t42)
-    %t68 =l loadl %t2
-    %t69 =w ceql %t68, 0
-    jnz %t69, @release_skip24, @release23
+    %t70 =l loadl %t2
+    %t71 =w ceql %t70, 0
+    jnz %t71, @release_skip24, @release23
 @release23
-    %t70 =l sub %t68, 16
-    %t71 =l loadl %t70
-    %t72 =w csgel %t71, 536870912
-    jnz %t72, @str_free_done28, @str_rel_atomic29
+    %t72 =l sub %t70, 16
+    %t73 =l loadl %t72
+    %t74 =w csgel %t73, 536870912
+    jnz %t74, @str_free_done28, @str_rel_atomic29
 @str_rel_atomic29
-    %t73 =l sub %t68, 16
-    %t74 =l loadl %t73
-    %t75 =l sub %t74, 1
-    storel %t75, %t73
-    %t76 =w cslel %t75, 0
-    jnz %t76, @str_free26, @str_free_skip27
+    %t75 =l sub %t70, 16
+    %t76 =l loadl %t75
+    %t77 =l sub %t76, 1
+    storel %t77, %t75
+    %t78 =w cslel %t77, 0
+    jnz %t78, @str_free26, @str_free_skip27
 @str_free26
-    call $nox_str_free_now(l %rt, l %t68)
+    call $nox_str_free_now(l %rt, l %t70)
     jmp @str_free_done28
 @str_free_skip27
     jmp @str_free_done28
@@ -8348,23 +8372,23 @@ export function l $nox_postgres_Connection_prepare(l %rt, l %p_self, l %p_sql) {
     storel 0, %t2
     ret %t56
 @after_return30
-    %t77 =l loadl %t2
-    %t78 =w ceql %t77, 0
-    jnz %t78, @release_skip32, @release31
+    %t79 =l loadl %t2
+    %t80 =w ceql %t79, 0
+    jnz %t80, @release_skip32, @release31
 @release31
-    %t79 =l sub %t77, 16
-    %t80 =l loadl %t79
-    %t81 =w csgel %t80, 536870912
-    jnz %t81, @str_free_done36, @str_rel_atomic37
+    %t81 =l sub %t79, 16
+    %t82 =l loadl %t81
+    %t83 =w csgel %t82, 536870912
+    jnz %t83, @str_free_done36, @str_rel_atomic37
 @str_rel_atomic37
-    %t82 =l sub %t77, 16
-    %t83 =l loadl %t82
-    %t84 =l sub %t83, 1
-    storel %t84, %t82
-    %t85 =w cslel %t84, 0
-    jnz %t85, @str_free34, @str_free_skip35
+    %t84 =l sub %t79, 16
+    %t85 =l loadl %t84
+    %t86 =l sub %t85, 1
+    storel %t86, %t84
+    %t87 =w cslel %t86, 0
+    jnz %t87, @str_free34, @str_free_skip35
 @str_free34
-    call $nox_str_free_now(l %rt, l %t77)
+    call $nox_str_free_now(l %rt, l %t79)
     jmp @str_free_done36
 @str_free_skip35
     jmp @str_free_done36

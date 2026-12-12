@@ -27,10 +27,66 @@ pub fn encodedLen(n: usize, url_safe: bool) usize {
     return full + if (url_safe) rem + 1 else 4;
 }
 
+/// v2.9.11 (F6.3): 48 girdi baytı → 64 karakterlik vektörel blok (16 üçlü bir arada; alfabe eşlemesi aritmetikle, tablo yok).
+const ENC_GROUPS = 16;
+fn lanes(comptime start: i32, comptime step: i32) [ENC_GROUPS]i32 {
+    var m: [ENC_GROUPS]i32 = undefined;
+    for (&m, 0..) |*x, k| x.* = start + step * @as(i32, @intCast(k));
+    return m;
+}
+fn interleave2(comptime n: usize) [2 * n]i32 {
+    var m: [2 * n]i32 = undefined;
+    for (0..n) |k| {
+        m[2 * k] = @intCast(k);
+        m[2 * k + 1] = ~@as(i32, @intCast(k));
+    }
+    return m;
+}
+fn interleavePairs() [4 * ENC_GROUPS]i32 {
+    var m: [4 * ENC_GROUPS]i32 = undefined;
+    for (0..ENC_GROUPS) |k| {
+        m[4 * k] = @intCast(2 * k);
+        m[4 * k + 1] = @intCast(2 * k + 1);
+        m[4 * k + 2] = ~@as(i32, @intCast(2 * k));
+        m[4 * k + 3] = ~@as(i32, @intCast(2 * k + 1));
+    }
+    return m;
+}
+
+inline fn encodeBlock(src: *const [3 * ENC_GROUPS]u8, url_safe: bool) [4 * ENC_GROUPS]u8 {
+    const V8 = @Vector(ENC_GROUPS, u8);
+    const V32 = @Vector(ENC_GROUPS, u32);
+    const v: @Vector(3 * ENC_GROUPS, u8) = src.*;
+    const b0: V32 = @as(V8, @shuffle(u8, v, undefined, lanes(0, 3)));
+    const b1: V32 = @as(V8, @shuffle(u8, v, undefined, lanes(1, 3)));
+    const b2: V32 = @as(V8, @shuffle(u8, v, undefined, lanes(2, 3)));
+    const x = (b0 << @splat(16)) | (b1 << @splat(8)) | b2;
+    const m63: V32 = @splat(63);
+    const c0: V8 = @truncate((x >> @splat(18)) & m63);
+    const c1: V8 = @truncate((x >> @splat(12)) & m63);
+    const c2: V8 = @truncate((x >> @splat(6)) & m63);
+    const c3: V8 = @truncate(x & m63);
+    const a: @Vector(2 * ENC_GROUPS, u8) = @shuffle(u8, c0, c1, interleave2(ENC_GROUPS));
+    const b: @Vector(2 * ENC_GROUPS, u8) = @shuffle(u8, c2, c3, interleave2(ENC_GROUPS));
+    const idx: @Vector(4 * ENC_GROUPS, u8) = @shuffle(u8, a, b, interleavePairs());
+    const W = @Vector(4 * ENC_GROUPS, u8);
+    // 0-25 'A'.., 26-51 'a'.., 52-61 '0'.., 62 '+'/'-', 63 '/'/'_'
+    var out: W = idx + @as(W, @splat('A'));
+    out = @select(u8, idx >= @as(W, @splat(26)), idx + @as(W, @splat('a' - 26)), out);
+    out = @select(u8, idx >= @as(W, @splat(52)), idx -% @as(W, @splat(52 - '0')), out);
+    out = @select(u8, idx == @as(W, @splat(62)), @as(W, @splat(if (url_safe) '-' else '+')), out);
+    out = @select(u8, idx == @as(W, @splat(63)), @as(W, @splat(if (url_safe) '_' else '/')), out);
+    return out;
+}
+
 pub fn encodeInto(dst: []u8, src: []const u8, url_safe: bool) usize {
     const alpha = if (url_safe) url_alphabet else std_alphabet;
     var o: usize = 0;
     var i: usize = 0;
+    while (i + 3 * ENC_GROUPS <= src.len) : (i += 3 * ENC_GROUPS) {
+        dst[o..][0 .. 4 * ENC_GROUPS].* = encodeBlock(src[i..][0 .. 3 * ENC_GROUPS], url_safe);
+        o += 4 * ENC_GROUPS;
+    }
     while (i + 3 <= src.len) : (i += 3) {
         const b0 = src[i];
         const b1 = src[i + 1];
@@ -323,4 +379,19 @@ test "v2.1.63: tek geçişli decodeChecked SIMD yolu — geçerli büyük girdi 
     try std.testing.expectEqual(@as(?usize, 3), decodeChecked(&out, "Zm9v======"));
     try std.testing.expectEqual(@as(?usize, 0), decodeChecked(&out, ""));
     try std.testing.expectEqual(@as(?usize, 0), decodeChecked(&out, "===="));
+}
+
+test "v2.9.11: vektörel kodlama skaler kodlamayla ve std ile her uzunlukta aynı (iki alfabe)" {
+    var src: [300]u8 = undefined;
+    for (&src, 0..) |*b, k| b.* = @truncate(k *% 151 +% 89);
+    var got: [400]u8 = undefined;
+    var want: [400]u8 = undefined;
+    for (0..src.len + 1) |n| {
+        const g = encodeInto(&got, src[0..n], false);
+        const w = std.base64.standard.Encoder.encode(&want, src[0..n]);
+        try std.testing.expectEqualStrings(w, got[0..g]);
+        const gu = encodeInto(&got, src[0..n], true);
+        const wu = std.base64.url_safe_no_pad.Encoder.encode(&want, src[0..n]);
+        try std.testing.expectEqualStrings(wu, got[0..gu]);
+    }
 }

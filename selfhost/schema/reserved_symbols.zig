@@ -100,6 +100,9 @@ pub const names = [_][]const u8{
     // wasi-libc / wasm libc ikamesi (runtime/wasm_libc.zig)
                        "environ",                     "_start",                            "__wasm_call_ctors",
     "__original_main",               "__main_void",                   "__wasi_proc_exit",                 "emscripten_notify_memory_growth",
+    // v2.9.11 Darwin CommonCrypto SHA-2 (runtime/stdlib_shims/crypto.zig)
+    "CC_SHA256_Init",                "CC_SHA256_Update",              "CC_SHA256_Final",                  "CC_SHA384_Init",                  "CC_SHA384_Update",                          "CC_SHA384_Final",
+    "CC_SHA512_Init",                "CC_SHA512_Update",              "CC_SHA512_Final",
 };
 
 const set = std.StaticStringMap(void).initComptime(blk: {

@@ -35,7 +35,7 @@ export fn nox_unicode_normalize_raw(rt: ?*anyopaque, s: ?[*:0]const u8, form: i6
     const a = sfa.get();
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(a);
-    norm.normalize(a, slice, f, &out) catch return dupStr(rt, slice);
+    norm.normalizeFull(a, slice, f, &out) catch return dupStr(rt, slice); // quick-check yukarıda yapıldı (iki kez taranmaz)
     return dupStr(rt, out.items);
 }
 

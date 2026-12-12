@@ -11,6 +11,28 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.11] - 2026-12-12
+
+Faz F6 (stdlib). Ölçümler Nox / Python (perf süiti, 3-7 tekrar medyanı, Apple M4); önce → sonra.
+
+### Değişti
+- **`nox.sqlite`: bağlantı başına hazırlanmış ifade önbelleği** (Python `sqlite3` gibi en çok 128 farklı SQL). Tamamlanan (`execute`/`query` bitmiş) deyim finalize edilmek yerine `sqlite3_reset` + `sqlite3_clear_bindings` ile önbelleğe döner; aynı SQL'in sonraki `prepare`i onu yeniden derlemeden verir. Önbellekteki deyim hâlâ kullanımdaysa (bağlanmış ama çalıştırılmamış) yeni, önbelleğe girmeyen bir deyim hazırlanır: iki canlı `Statement` hiçbir zaman aynı tutamacı paylaşmaz. `close` önbelleği finalize eder. Sorgu satırları sütun adı listesini paylaşır (satır başına `column_name` çağrısı yok). `sqlite_bulk_insert_50k` 1.53 → 0.69, `sqlite_point_query_20k` 1.70 → 0.87, `sqlite_range_query_50k` 1.14 → 0.99, `macro_json_sqlite_pipeline_10k` 0.82 → 0.47.
+- **`nox.regex`:** `find_all` eşleşme metinlerini çalışma zamanında tek derlemeyle doğrudan `list[str]`e yazar (eskiden desen başına dört derleme + eşleşme başına bir `Match` nesnesi); `replace` kaçış içermeyen değiştirme metninde tek geçişte çalışır; ilk-bayt ön süzgeci artık sıfır genişlikli iddialarla (`\b`, `^`, `$`, `\A`, `\Z`) başlayan desenlerde de etkin. `regex_words_findall` 1.52 → 0.37, `regex_digits_findall` 0.91 → 0.61, `regex_replace_digits` 1.06 → 0.51.
+- **Kripto/sağlama:** macOS/iOS'ta tek seferlik SHA-256/384/512 CommonCrypto (corecrypto, ARMv8.2 SHA-512 komutları); macOS/Linux'ta 4 KiB üstü CRC-32 libdeflate'in PMULL/PCLMUL katlamalı yolu; base64 kodlamada 48→64 baytlık vektörel blok. `crypto_sha512_4mb_x10` 2.53 → 0.98, `crypto_sha256_4mb_x10` 1.14 → 1.00, `zlib_crc32_4mb_x10` 1.54 → 0.54, `base64_encode_4mb` 1.20 → 0.94.
+- **`nox.gzip.decompress`/`decompress_binary`:** gzip altbilgisindeki boyut tutuyorsa çıktı doğrudan Nox `str` tamponuna açılır (ara tampon + 4 MiB kopya yok; tutmazsa eski yol). `gzip_decompress_4mb` 1.47 → 1.02.
+- **`nox.unicode.normalize`:** ayrışım tablosu U+3400 altında O(1) dizinli; ayrışım ve UTF-8 yazımı küçük `memcpy` çağrısı yapmadan; quick-check iki kez taranmaz. `unicode_norm_nfd_50k` 1.61 → 0.90, `unicode_norm_nfc_50k` 1.01 → 0.80.
+- **`nox.bigint` onluk yazı:** 64-bit sözcükler, geçiş başına 10^19 (önceden hesaplanmış tersle 128/64 bölme). `bigint_factorial_3000` 1.71 → 0.62.
+- **`nox.template`:** konumlar bayt ofsetiyle; kalan şablon yer tutucu başına kopyalanmaz, çıktı parçaları bir kez birleştirilir; `escape_html` özel karakter yoksa kopya üretmez; `for` gövdesi `loop.` adlarına değinmiyorsa satır başına `loop.*` girdileri kurulmaz. `template_render_100k` 1.06 → 0.75, `template_blocks_20k` 1.20 → 0.94.
+- **`nox.url.query_encode`** tek birleştirmeyle.
+
+### Eklendi
+- `nox.json.JsonWriter.write_raw_json(raw)`: hazır JSON metnini doğrulamadan gömer.
+- Çalışma zamanı dışa aktarımları `nox_regex_find_all_str_raw`, `nox_regex_replace_literal_raw`, `nox_sqlite_reset_raw` (WASM ABI tablosuna da eklendi; `scripts/gen_wasm_abi.py`). CommonCrypto `CC_SHA{256,384,512}_{Init,Update,Final}` ayrılmış sembollere eklendi: aynı adlı bir kullanıcı `def`i artık `nox_user_` önekiyle yeniden adlandırılır.
+- Golden test `stdlib_fast_paths_f6` (iki backend, Python ile birebir; önbellek sınırı, canlı iki deyim, hata sonrası yeniden kullanım, bağlama temizliği, ön süzgeçli desenler, boş eşleşme, gzip boyut uyuşmazlığı, Hangul/uyumluluk normalleştirmesi, 10^19 parça sınırları). Zig birim testleri: CommonCrypto ↔ std SHA eşitliği, libdeflate ↔ yazılım CRC-32, vektörel ↔ std base64, tersli bölme, O(1) ayrışım tablosu, ön süzgecin sonucu değiştirmemesi.
+
+### Bilinen sınır
+- F6'nın kalan maddeleri (plan dosyası): `nox.regex.compile` (çalışma zamanında yaşayan derlenmiş program tutamacı gerekir; modül içi LRU önbelleği gizli global durum olurdu), `bytes` API'leri, `hmac_sha384/512` / ham bayt HMAC / `base64.decode_url_strict`, satırda tipli erişim / `query_one`, HTTP havuz anahtarına `connect_ip`/`ca_file`, istemci TLS'inde IP SAN, `URL.query` tembel sözlüğü. `macro_*` vakalarındaki fark (Rust'a göre 2-5x) stdlib değil derleyici kaynaklıdır (iki listeli birleştirme döngüsünde sınır denetimi, satır başına `split` tahsisi).
+
 ## [2.9.10] - 2026-12-12
 
 Faz F5 (eşzamanlılık ve hata yolu) + sentetik yerel adlarının kullanıcı adlarından ayrılması. Spesifikasyon §3.669.

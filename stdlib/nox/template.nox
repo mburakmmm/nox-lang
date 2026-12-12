@@ -10,25 +10,45 @@ import nox.strings
 class TemplateError(Exception):
     pass
 
+_HTML_SPECIAL: str = "&<>\"'"
+
+# v2.9.11 (F6.5): özel karakterler bayt taramasıyla bulunur; aradaki koşular tek dilimle kopyalanır, özel karakter yoksa girdi aynen döner
+# (eskiden her karakter için yeni bir dize birleştirmesi). Çıktı birebir aynıdır (özel karakterlerin hepsi ASCII, UTF-8 sınırları korunur).
 def escape_html(s: str) -> str:
-    out: str = ""
-    i: int = 0
-    while i < len(s):
-        c: str = s[i]
-        if c == "&":
-            out = out + "&amp;"
-        elif c == "<":
-            out = out + "&lt;"
-        elif c == ">":
-            out = out + "&gt;"
-        elif c == "\"":
-            out = out + "&quot;"
-        elif c == "'":
-            out = out + "&#39;"
+    at: int = nox.strings.index_of_any_byte(s, _HTML_SPECIAL, 0)
+    if at < 0:
+        return s
+    n: int = nox.strings.byte_len(s)
+    parts: list[str] = []
+    last: int = 0
+    while at >= 0:
+        if at > last:
+            parts.append(nox.strings.byte_slice(s, last, at))
+        b: int = nox.strings.byte_at(s, at)
+        if b == 38:
+            parts.append("&amp;")
+        elif b == 60:
+            parts.append("&lt;")
+        elif b == 62:
+            parts.append("&gt;")
+        elif b == 34:
+            parts.append("&quot;")
         else:
-            out = out + c
-        i = i + 1
-    return out
+            parts.append("&#39;")
+        last = at + 1
+        at = nox.strings.index_of_any_byte(s, _HTML_SPECIAL, last)
+    if last < n:
+        parts.append(nox.strings.byte_slice(s, last, n))
+    return nox.strings.join(parts, "")
+
+# `start` bayt ofsetinden itibaren iki baytlık ASCII ayıracın (`b0 b1`) ilk bayt ofseti, yoksa -1.
+def _find2(s: str, b0: int, b1: int, start: int, n: int) -> int:
+    i: int = nox.strings.index_of_byte(s, b0, start)
+    while i >= 0:
+        if i + 1 < n and nox.strings.byte_at(s, i + 1) == b1:
+            return i
+        i = nox.strings.index_of_byte(s, b0, i + 1)
+    return -1
 
 def _substr(s: str, start: int, end: int) -> str:
     # v2.1.89: dilim ile tek kopya (eskiden karakter karakter birleştirme, O(n) tahsis). Geçerli aralıkta sonuç aynıdır; aralık dışında eski
@@ -50,36 +70,33 @@ def _substr_from(s: str, start: int) -> str:
 # karşılığıyla değiştirir. Kapatılmamış bir `{{` ya da tanımsız bir
 # değişken, çökmek YERİNE (Zig kabuğu/runtime YOK, saf Nox) açık bir
 # `TemplateError` fırlatır.
+# v2.9.11 (F6.5): konumlar BAYT ofsetidir (ayıraçlar ASCII olduğundan çok baytlı karakterlerin ortasına düşmez); kalan şablon her yer
+# tutucuda kopyalanmaz, parçalar listede toplanıp bir kez birleştirilir. Çıktı ve hata iletileri eski kod noktası sürümüyle aynıdır.
 def _render_impl(tmpl: str, context: dict[str, str], escape: bool) -> str:
-    out: str = ""
+    parts: list[str] = []
     pos: int = 0
-    n: int = len(tmpl)
+    n: int = nox.strings.byte_len(tmpl)
     while pos < n:
-        rest: str = _substr_from(tmpl, pos)
-        # `str.find` KOD NOKTASI konumu verir (`_substr`/`len`/`s[i]` ile aynı birim). `nox.strings.index_of` BAYT konumu verir:
-        # çok baytlı bir karakterden (ö, ı, İ ...) sonraki yer tutucular kayıyor, `{alice"` gibi bozuk çıktı ya da
-        # "undefined template variable: 'ain'" hatası üretiyordu.
-        rel_start: int = rest.find("{{")
-        if rel_start < 0:
-            out = out + rest
+        at: int = _find2(tmpl, 123, 123, pos, n)
+        if at < 0:
+            parts.append(nox.strings.byte_slice(tmpl, pos, n))
             pos = n
         else:
-            out = out + _substr(rest, 0, rel_start)
-            after_open: str = _substr_from(rest, rel_start + 2)
-            rel_end: int = after_open.find("}}")
-            if rel_end < 0:
-                raise TemplateError("unclosed '{{': " + rest)
-            raw_key: str = _substr(after_open, 0, rel_end)
-            key: str = nox.strings.trim(raw_key)
+            if at > pos:
+                parts.append(nox.strings.byte_slice(tmpl, pos, at))
+            end: int = _find2(tmpl, 125, 125, at + 2, n)
+            if end < 0:
+                raise TemplateError("unclosed '{{': " + nox.strings.byte_slice(tmpl, pos, n))
+            key: str = nox.strings.trim(nox.strings.byte_slice(tmpl, at + 2, end))
             if not context.contains(key):
                 raise TemplateError("undefined template variable: '" + key + "'")
             value: str = context[key]
             if escape:
-                out = out + escape_html(value)
+                parts.append(escape_html(value))
             else:
-                out = out + value
-            pos = pos + rel_start + 2 + rel_end + 2
-    return out
+                parts.append(value)
+            pos = end + 2
+    return nox.strings.join(parts, "")
 
 def render(tmpl: str, context: dict[str, str]) -> str:
     return _render_impl(tmpl, context, True)
@@ -114,35 +131,34 @@ class _Tokens:
         self.texts = texts
 
 # 0 = metin, 1 = `{{ ifade }}`, 2 = `{% deyim %}` (içerik kırpılmış).
+# v2.9.11 (F6.5): bayt ofsetleriyle (bkz. `_render_impl`); belirteçler eskisiyle aynıdır.
 def _tokenize(tmpl: str) -> _Tokens:
     toks: _Tokens = _Tokens()
     pos: int = 0
-    n: int = len(tmpl)
+    n: int = nox.strings.byte_len(tmpl)
     while pos < n:
-        rest: str = _substr_from(tmpl, pos)
-        e_at: int = rest.find("{{")
-        s_at: int = rest.find("{%")
+        e_at: int = _find2(tmpl, 123, 123, pos, n)
+        s_at: int = _find2(tmpl, 123, 37, pos, n)
         if e_at < 0 and s_at < 0:
-            toks.add(0, rest)
+            toks.add(0, nox.strings.byte_slice(tmpl, pos, n))
             pos = n
         else:
             is_expr: bool = s_at < 0 or (e_at >= 0 and e_at < s_at)
             at: int = s_at
             if is_expr:
                 at = e_at
-            if at > 0:
-                toks.add(0, _substr(rest, 0, at))
-            after: str = _substr_from(rest, at + 2)
-            close: str = "%}"
+            if at > pos:
+                toks.add(0, nox.strings.byte_slice(tmpl, pos, at))
+            c0: int = 37
             kind: int = 2
             if is_expr:
-                close = "}}"
+                c0 = 125
                 kind = 1
-            end: int = after.find(close)
+            end: int = _find2(tmpl, c0, 125, at + 2, n)
             if end < 0:
-                raise TemplateError("unclosed '" + _substr(rest, at, at + 2) + "'")
-            toks.add(kind, nox.strings.trim(_substr(after, 0, end)))
-            pos = pos + at + 2 + end + 2
+                raise TemplateError("unclosed '" + nox.strings.byte_slice(tmpl, at, at + 2) + "'")
+            toks.add(kind, nox.strings.trim(nox.strings.byte_slice(tmpl, at + 2, end)))
+            pos = end + 2
     return toks
 
 def _words(s: str) -> list[str]:
@@ -211,22 +227,31 @@ def _eval_cond(words: list[str], scalars: dict[str, str], lists: dict[str, list[
         return not result
     return result
 
+# `lo..hi` belirteçlerinden biri (ifade ya da deyim) `needle`ı içeriyor mu.
+def _range_mentions(toks: _Tokens, lo: int, hi: int, needle: str) -> bool:
+    i: int = lo
+    while i < hi:
+        if toks.kinds[i] != 0 and nox.strings.index_of(toks.texts[i], needle) >= 0:
+            return True
+        i = i + 1
+    return False
+
 def _render_range(toks: _Tokens, lo: int, hi: int, scalars: dict[str, str], lists: dict[str, list[dict[str, str]]], escape: bool) -> str:
-    out: str = ""
+    parts: list[str] = []
     i: int = lo
     while i < hi:
         kind: int = toks.kinds[i]
         text: str = toks.texts[i]
         if kind == 0:
-            out = out + text
+            parts.append(text)
             i = i + 1
         elif kind == 1:
             if not scalars.contains(text):
                 raise TemplateError("undefined template variable: '" + text + "'")
             if escape:
-                out = out + escape_html(scalars[text])
+                parts.append(escape_html(scalars[text]))
             else:
-                out = out + scalars[text]
+                parts.append(scalars[text])
             i = i + 1
         else:
             words: list[str] = _words(text)
@@ -243,17 +268,25 @@ def _render_range(toks: _Tokens, lo: int, hi: int, scalars: dict[str, str], list
                     raise TemplateError("undefined template list: '" + list_name + "'")
                 items: list[dict[str, str]] = lists[list_name]
                 total: int = len(items)
+                # v2.9.11 (F6.5): gövde `loop.` adlarına hiç değinmiyorsa (`{{ loop.x }}` ya da `{% if loop.x %}` yok) satır başına dört `loop.*`
+                # girdisi kurulmaz (gözlemlenemez); `var.alan` anahtarları alan adı başına bir kez üretilir. Çıktı aynıdır.
+                uses_loop: bool = _range_mentions(toks, i + 1, end, "loop.")
+                prefix: str = var + "."
+                key_of: dict[str, str] = {}
                 idx: int = 0
                 while idx < total:
                     scope: dict[str, str] = scalars.copy()
                     item: dict[str, str] = items[idx]
                     for field in item.keys():
-                        scope[var + "." + field] = item[field]
-                    scope["loop.index"] = str(idx + 1)
-                    scope["loop.index0"] = str(idx)
-                    scope["loop.first"] = "true" if idx == 0 else "false"
-                    scope["loop.last"] = "true" if idx == total - 1 else "false"
-                    out = out + _render_range(toks, i + 1, end, scope, lists, escape)
+                        if not key_of.contains(field):
+                            key_of[field] = prefix + field
+                        scope[key_of[field]] = item[field]
+                    if uses_loop:
+                        scope["loop.index"] = str(idx + 1)
+                        scope["loop.index0"] = str(idx)
+                        scope["loop.first"] = "true" if idx == 0 else "false"
+                        scope["loop.last"] = "true" if idx == total - 1 else "false"
+                    parts.append(_render_range(toks, i + 1, end, scope, lists, escape))
                     idx = idx + 1
                 i = end + 1
             elif head == "if":
@@ -263,13 +296,13 @@ def _render_range(toks: _Tokens, lo: int, hi: int, scalars: dict[str, str], list
                     then_hi: int = end2
                     if else_at >= 0:
                         then_hi = else_at
-                    out = out + _render_range(toks, i + 1, then_hi, scalars, lists, escape)
+                    parts.append(_render_range(toks, i + 1, then_hi, scalars, lists, escape))
                 elif else_at >= 0:
-                    out = out + _render_range(toks, else_at + 1, end2, scalars, lists, escape)
+                    parts.append(_render_range(toks, else_at + 1, end2, scalars, lists, escape))
                 i = end2 + 1
             else:
                 raise TemplateError("unexpected '{% " + text + " %}'")
-    return out
+    return nox.strings.join(parts, "")
 
 def _render_blocks_impl(tmpl: str, scalars: dict[str, str], lists: dict[str, list[dict[str, str]]], escape: bool) -> str:
     toks: _Tokens = _tokenize(tmpl)

@@ -354,12 +354,42 @@ pub export fn nox_gzip_compress_str_raw(rt: ?*anyopaque, s: ?[*:0]const u8) ?*an
     return buildIntList(rt, compressed);
 }
 
+/// v2.9.11 (F6.2): libdeflate hedeflerinde gzip altbilgisindeki ISIZE (son 4 bayt) tam uzunluk kabul edilip çıktı DOĞRUDAN bir Nox `str` tamponuna
+/// açılır (eskiden geçici tampon + `nox_str_from_bytes` kopyası; 4 MiB'de ~%30). Açılan uzunluk ISIZE'a eşit değilse (çok üyeli gzip, ≥4 GiB,
+/// bozuk altbilgi) tampon bırakılır ve `null` döner: çağıran eski yolu kullanır. Bozuk veri de `null` (eski yol hatayı raporlar).
+fn decompressIntoStrByHint(rt: ?*anyopaque, data: []const u8) ?[*:0]u8 {
+    if (comptime !use_libdeflate) return null;
+    if (data.len < 18) return null;
+    const hint: usize = std.mem.readInt(u32, data[data.len - 4 ..][0..4], .little);
+    if (hint == 0 or hint > MAX_DECOMPRESSED or hint > data.len *| 1032) return null;
+    const d = ld.libdeflate_alloc_decompressor() orelse return null;
+    defer ld.libdeflate_free_decompressor(d);
+    const buf = str_mod.nox_str_alloc_buf(rt, hint) orelse return null;
+    const s: [*:0]u8 = @ptrCast(buf);
+    var actual_out: usize = 0;
+    const rc = ld.libdeflate_gzip_decompress_ex(d, data.ptr, data.len, buf, hint, null, &actual_out);
+    if (rc != ld.SUCCESS or actual_out != hint) {
+        str_mod.nox_str_free_now(rt, s);
+        return null;
+    }
+    return s;
+}
+
 pub export fn nox_gzip_decompress_to_str_raw(rt: ?*anyopaque, list_ptr: ?*anyopaque) ?[*:0]u8 {
     const bytes = readIntListAsBytes(list_ptr) orelse {
         LastOkSlot.value = false;
         return str_mod.nox_str_from_bytes(rt, "");
     };
     defer scratch_util.scratchAllocator().free(bytes);
+    if (decompressIntoStrByHint(rt, bytes)) |direct| {
+        if (std.mem.indexOfScalar(u8, str_mod.nox_str_slice(direct), 0) != null) {
+            str_mod.nox_str_free_now(rt, direct);
+            LastOkSlot.value = false;
+            return str_mod.nox_str_from_bytes(rt, "");
+        }
+        LastOkSlot.value = true;
+        return direct;
+    }
     const decompressed = gzipDecompress(scratch_util.scratchAllocator(), bytes) catch {
         LastOkSlot.value = false;
         return str_mod.nox_str_from_bytes(rt, "");
@@ -379,6 +409,10 @@ pub export fn nox_gzip_decompress_binary_raw(rt: ?*anyopaque, s: ?[*:0]const u8)
         LastOkSlot.value = false;
         return str_mod.nox_str_from_bytes(rt, "");
     });
+    if (decompressIntoStrByHint(rt, data)) |direct| {
+        LastOkSlot.value = true;
+        return direct;
+    }
     const decompressed = gzipDecompress(scratch_util.scratchAllocator(), data) catch {
         LastOkSlot.value = false;
         return str_mod.nox_str_from_bytes(rt, "");

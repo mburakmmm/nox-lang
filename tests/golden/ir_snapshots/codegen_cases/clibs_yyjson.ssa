@@ -5497,6 +5497,169 @@ export function $nox_json_JsonWriter_write_value(l %rt, l %p_self, l %p_v) {
     call $__nox_braise_0(l %rt, l 563)
     ret
 }
+export function $nox_json_JsonWriter_write_raw_json(l %rt, l %p_self, l %p_raw) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    storel %p_self, %t0
+    storel %p_raw, %t1
+    %t4 =l loadl %t0
+    storel %t4, %t2
+    %t5 =l loadl %t2
+    %t6 =l add %t5, 16
+    %t7 =l loadl %t6
+    %t8 =l loadl %t7
+    storel %t8, %t3
+    %t9 =l loadl %t3
+    %t10 =w csgtl %t9, 0
+    jnz %t10, @if_then2, @if_end1
+@if_then2
+    %t11 =l loadl %t2
+    %t12 =l add %t11, 16
+    %t13 =l loadl %t12
+    %t14 =l loadl %t3
+    %t15 =l sub %t14, 1
+    %t16 =l loadl %t13
+    %t17 =l sar %t15, 63
+    %t18 =l and %t17, %t16
+    %t19 =l add %t15, %t18
+    %t20 =w cugel %t19, %t16
+    jnz %t20, @list_idx_err4, @list_idx_ok5
+@list_idx_ok5
+    %t21 =l add %t19, 0
+    %t22 =l add %t13, 16
+    %t23 =l loadl %t22
+    %t24 =l add %t23, %t21
+    %t25 =w loadub %t24
+    jnz %t25, @if_then6, @if_end3
+@if_then6
+    %t26 =l loadl %t2
+    %t27 =l add $str27, 16
+    call $nox_json_JsonWriter__push_part(l %rt, l %t26, l %t27)
+    %t28 =l sub %rt, 48
+    %t29 =w loadub %t28
+    %t30 =l sub %rt, 64
+    %t31 =l loadl %t30
+    jnz %t29, @exc_slow7, @exc_fast8
+@exc_fast8
+    %t32 =w cnel %t31, 0
+    jmp @exc_done9
+@exc_slow7
+    %t33 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done9
+@exc_done9
+    %t34 =w phi @exc_fast8 %t32, @exc_slow7 %t33
+    jnz %t34, @exc_propagate10, @exc_continue11
+@exc_propagate10
+    ret
+@exc_continue11
+    jmp @if_end3
+@if_end3
+    %t35 =l loadl %t2
+    %t36 =l add %t35, 16
+    %t37 =l loadl %t36
+    %t38 =l loadl %t3
+    %t39 =l sub %t38, 1
+    %t40 =l loadl %t37
+    %t41 =l sar %t39, 63
+    %t42 =l and %t41, %t40
+    %t43 =l add %t39, %t42
+    %t44 =w cugel %t43, %t40
+    jnz %t44, @list_assign_err12, @list_assign_ok13
+@list_assign_ok13
+    %t45 =l add %t43, 0
+    %t46 =l add %t37, 16
+    %t47 =l loadl %t46
+    %t48 =l add %t47, %t45
+    storeb 1, %t48
+    jmp @if_end1
+@if_end1
+    %t49 =l loadl %t2
+    %t50 =l add %t49, 32
+    %t51 =w loadw %t50
+    jnz %t51, @if_then15, @if_end14
+@if_then15
+    %t52 =l loadl %t2
+    %t53 =l loadl %t2
+    %t54 =l add %t53, 24
+    %t55 =l loadl %t54
+    %t56 =l call $nox_json_dump_string(l %rt, l %t55)
+    call $nox_json_JsonWriter__push_part_c(l %rt, l %t52, l %t56)
+    %t57 =l sub %rt, 48
+    %t58 =w loadub %t57
+    %t59 =l sub %rt, 64
+    %t60 =l loadl %t59
+    jnz %t58, @exc_slow16, @exc_fast17
+@exc_fast17
+    %t61 =w cnel %t60, 0
+    jmp @exc_done18
+@exc_slow16
+    %t62 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done18
+@exc_done18
+    %t63 =w phi @exc_fast17 %t61, @exc_slow16 %t62
+    jnz %t63, @exc_propagate19, @exc_continue20
+@exc_propagate19
+    ret
+@exc_continue20
+    %t64 =l loadl %t2
+    %t65 =l add $str28, 16
+    call $nox_json_JsonWriter__push_part(l %rt, l %t64, l %t65)
+    %t66 =l sub %rt, 48
+    %t67 =w loadub %t66
+    %t68 =l sub %rt, 64
+    %t69 =l loadl %t68
+    jnz %t67, @exc_slow21, @exc_fast22
+@exc_fast22
+    %t70 =w cnel %t69, 0
+    jmp @exc_done23
+@exc_slow21
+    %t71 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done23
+@exc_done23
+    %t72 =w phi @exc_fast22 %t70, @exc_slow21 %t71
+    jnz %t72, @exc_propagate24, @exc_continue25
+@exc_propagate24
+    ret
+@exc_continue25
+    %t73 =l loadl %t2
+    %t74 =l add %t73, 32
+    storew 0, %t74
+    jmp @if_end14
+@if_end14
+    jmp @inline_done0
+@inline_done0
+    %t75 =l loadl %t0
+    %t76 =l loadl %t1
+    call $nox_json_JsonWriter__push_part(l %rt, l %t75, l %t76)
+    %t77 =l sub %rt, 48
+    %t78 =w loadub %t77
+    %t79 =l sub %rt, 64
+    %t80 =l loadl %t79
+    jnz %t78, @exc_slow26, @exc_fast27
+@exc_fast27
+    %t81 =w cnel %t80, 0
+    jmp @exc_done28
+@exc_slow26
+    %t82 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done28
+@exc_done28
+    %t83 =w phi @exc_fast27 %t81, @exc_slow26 %t82
+    jnz %t83, @exc_propagate29, @exc_continue30
+@exc_propagate29
+    ret
+@exc_continue30
+@fn_end31
+    ret
+@list_idx_err4
+    call $__nox_braise_0(l %rt, l 561)
+    ret
+@list_assign_err12
+    call $__nox_braise_0(l %rt, l 563)
+    ret
+}
 export function l $nox_json_JsonWriter_build(l %rt, l %p_self) {
 @start
     %t0 =l alloc8 8
@@ -5509,7 +5672,7 @@ export function l $nox_json_JsonWriter_build(l %rt, l %p_self) {
     %t5 =l add %t4, 8
     %t6 =l loadl %t5
     storel %t6, %t1
-    %t7 =l add $str27, 16
+    %t7 =l add $str29, 16
     storel %t7, %t2
     %t8 =l loadl %t1
     %t9 =l loadl %t2
@@ -6263,7 +6426,7 @@ export function l $__nox_format_int(l %rt, l %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str28, 16
+    %t5 =l add $str30, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -6354,7 +6517,7 @@ export function l $__nox_format_float(l %rt, d %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str29, 16
+    %t5 =l add $str31, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -6445,7 +6608,7 @@ export function l $__nox_format_str(l %rt, l %p_v, l %p_spec) {
     %t4 =w ceql %t3, 0
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str30, 16
+    %t5 =l add $str32, 16
     %t6 =l loadl %t1
     %t7 =l call $nox_str_concat(l %rt, l %t5, l %t6)
     %t10 =l sub %rt, 24
@@ -6770,7 +6933,7 @@ export function l $nox_yyjson_open_doc(l %rt, l %p_s, l %p_mode) {
     %t8 =w ceql %t7, 0
     jnz %t8, @if_then1, @if_end0
 @if_then1
-    %t10 =l add $str31, 16
+    %t10 =l add $str33, 16
     %t11 =l add %t9, 0
     storel 0, %t11
     %t12 =l add %t9, 8
@@ -6780,7 +6943,7 @@ export function l $nox_yyjson_open_doc(l %rt, l %p_s, l %p_mode) {
     storel 0, %t14
     %t15 =l add %t9, 24
     storel %t13, %t15
-    %t16 =l add $str32, 16
+    %t16 =l add $str34, 16
     %t17 =l add %t9, 32
     storel 0, %t17
     %t18 =l add %t9, 40
@@ -7219,7 +7382,7 @@ export function l $nox_yyjson_as_int(l %rt, l %p_v) {
     %t6 =w cnel %t5, 2
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    %t7 =l add $str33, 16
+    %t7 =l add $str35, 16
     %t10 =l sub %rt, 24
     %t11 =l loadl %t10
     %t12 =w ceql %t11, 0
@@ -7297,7 +7460,7 @@ export function l $nox_yyjson_as_int(l %rt, l %p_v) {
     %t43 =w ceql %t42, 0
     jnz %t43, @if_then15, @if_end14
 @if_then15
-    %t44 =l add $str34, 16
+    %t44 =l add $str36, 16
     %t47 =l sub %rt, 24
     %t48 =l loadl %t47
     %t49 =w ceql %t48, 0
@@ -7397,7 +7560,7 @@ export function l $nox_yyjson_number_text(l %rt, l %p_v) {
     %t5 =w cnel %t4, 2
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str35, 16
+    %t6 =l add $str37, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -7504,7 +7667,7 @@ export function $nox_yyjson_expect_object(l %rt, l %p_v, l %p_what) {
     %t6 =w cnel %t5, 5
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    %t7 =l add $str36, 16
+    %t7 =l add $str38, 16
     %t8 =l loadl %t1
     %t9 =l call $nox_str_concat(l %rt, l %t7, l %t8)
     %t12 =l sub %rt, 24
@@ -7590,7 +7753,7 @@ export function $nox_yyjson_expect_array(l %rt, l %p_v) {
     %t5 =w cnel %t4, 4
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str37, 16
+    %t6 =l add $str39, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -7680,7 +7843,7 @@ export function l $nox_yyjson_get(l %rt, l %p_v, l %p_key) {
     %t7 =w cnel %t6, 5
     jnz %t7, @if_then1, @if_end0
 @if_then1
-    %t8 =l add $str38, 16
+    %t8 =l add $str40, 16
     %t11 =l sub %rt, 24
     %t12 =l loadl %t11
     %t13 =w ceql %t12, 0
@@ -7759,7 +7922,7 @@ export function l $nox_yyjson_get(l %rt, l %p_v, l %p_key) {
     %t45 =w ceql %t44, 0
     jnz %t45, @if_then15, @if_end14
 @if_then15
-    %t47 =l add $str39, 16
+    %t47 =l add $str41, 16
     %t48 =l add %t46, 0
     storel 0, %t48
     %t49 =l add %t46, 8
@@ -7769,7 +7932,7 @@ export function l $nox_yyjson_get(l %rt, l %p_v, l %p_key) {
     storel 0, %t51
     %t52 =l add %t46, 24
     storel %t50, %t52
-    %t53 =l add $str40, 16
+    %t53 =l add $str42, 16
     %t54 =l add %t46, 32
     storel 0, %t54
     %t55 =l add %t46, 40
@@ -8031,7 +8194,7 @@ export function l $nox_yyjson_field(l %rt, l %p_v, l %p_key, l %p_kind) {
     %t8 =w cnel %t7, 5
     jnz %t8, @if_then1, @if_end0
 @if_then1
-    %t9 =l add $str41, 16
+    %t9 =l add $str43, 16
     %t12 =l sub %rt, 24
     %t13 =l loadl %t12
     %t14 =w ceql %t13, 0
@@ -8110,7 +8273,7 @@ export function l $nox_yyjson_field(l %rt, l %p_v, l %p_key, l %p_kind) {
     %t46 =w ceql %t45, 0
     jnz %t46, @if_then15, @if_end14
 @if_then15
-    %t48 =l add $str42, 16
+    %t48 =l add $str44, 16
     %t49 =l add %t47, 0
     storel 0, %t49
     %t50 =l add %t47, 8
@@ -8120,7 +8283,7 @@ export function l $nox_yyjson_field(l %rt, l %p_v, l %p_key, l %p_kind) {
     storel 0, %t52
     %t53 =l add %t47, 24
     storel %t51, %t53
-    %t54 =l add $str43, 16
+    %t54 =l add $str45, 16
     %t55 =l add %t47, 32
     storel 0, %t55
     %t56 =l add %t47, 40
@@ -8200,7 +8363,7 @@ export function l $nox_yyjson_field(l %rt, l %p_v, l %p_key, l %p_kind) {
     %t91 =w cnel %t89, %t90
     jnz %t91, @if_then29, @if_end28
 @if_then29
-    %t93 =l add $str44, 16
+    %t93 =l add $str46, 16
     %t94 =l add %t92, 0
     storel 0, %t94
     %t95 =l add %t92, 8
@@ -8210,7 +8373,7 @@ export function l $nox_yyjson_field(l %rt, l %p_v, l %p_key, l %p_kind) {
     storel 0, %t97
     %t98 =l add %t92, 24
     storel %t96, %t98
-    %t99 =l add $str45, 16
+    %t99 =l add $str47, 16
     %t100 =l add %t92, 32
     storel 0, %t100
     %t101 =l add %t92, 40
@@ -8328,7 +8491,7 @@ export function l $nox_yyjson_get_int(l %rt, l %p_v, l %p_key) {
     %t17 =w ceql %t16, 0
     jnz %t17, @if_then6, @if_end5
 @if_then6
-    %t19 =l add $str46, 16
+    %t19 =l add $str48, 16
     %t20 =l add %t18, 0
     storel 0, %t20
     %t21 =l add %t18, 8
@@ -8338,7 +8501,7 @@ export function l $nox_yyjson_get_int(l %rt, l %p_v, l %p_key) {
     storel 0, %t23
     %t24 =l add %t18, 24
     storel %t22, %t24
-    %t25 =l add $str47, 16
+    %t25 =l add $str49, 16
     %t26 =l add %t18, 32
     storel 0, %t26
     %t27 =l add %t18, 40
@@ -8527,7 +8690,7 @@ export function l $nox_yyjson_read_int(l %rt, l %p_v) {
     %t5 =w cnel %t4, 2
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str48, 16
+    %t6 =l add $str50, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -8632,7 +8795,7 @@ export function d $nox_yyjson_read_float(l %rt, l %p_v) {
     %t5 =w cnel %t4, 2
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str49, 16
+    %t6 =l add $str51, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -8722,7 +8885,7 @@ export function w $nox_yyjson_read_bool(l %rt, l %p_v) {
     %t5 =w cnel %t4, 1
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str50, 16
+    %t6 =l add $str52, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -8813,7 +8976,7 @@ export function l $nox_yyjson_read_str(l %rt, l %p_v) {
     %t5 =w cnel %t4, 3
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str51, 16
+    %t6 =l add $str53, 16
     %t9 =l sub %rt, 24
     %t10 =l loadl %t9
     %t11 =w ceql %t10, 0
@@ -8921,7 +9084,7 @@ export function l $nox_yyjson_array_get(l %rt, l %p_v, l %p_i) {
     %t8 =w cnel %t7, 4
     jnz %t8, @if_then1, @if_end0
 @if_then1
-    %t9 =l add $str52, 16
+    %t9 =l add $str54, 16
     %t12 =l sub %rt, 24
     %t13 =l loadl %t12
     %t14 =w ceql %t13, 0
@@ -9132,7 +9295,7 @@ export function l $nox_yyjson_object_key(l %rt, l %p_v, l %p_i) {
     %t8 =w cnel %t7, 5
     jnz %t8, @if_then1, @if_end0
 @if_then1
-    %t9 =l add $str53, 16
+    %t9 =l add $str55, 16
     %t12 =l sub %rt, 24
     %t13 =l loadl %t12
     %t14 =w ceql %t13, 0
@@ -9285,7 +9448,7 @@ export function l $nox_yyjson_object_value(l %rt, l %p_v, l %p_i) {
     %t8 =w cnel %t7, 5
     jnz %t8, @if_then1, @if_end0
 @if_then1
-    %t9 =l add $str54, 16
+    %t9 =l add $str56, 16
     %t12 =l sub %rt, 24
     %t13 =l loadl %t12
     %t14 =w ceql %t13, 0
@@ -9510,7 +9673,7 @@ export function l $nox_yyjson_dump(l %rt, l %p_v) {
     %t17 =w ceql %t16, 0
     jnz %t17, @if_then8, @if_end7
 @if_then8
-    %t18 =l add $str55, 16
+    %t18 =l add $str57, 16
     %t21 =l sub %rt, 24
     %t22 =l loadl %t21
     %t23 =w ceql %t22, 0
@@ -9692,7 +9855,7 @@ export function l $nox_yyjson_dump_pretty(l %rt, l %p_v, l %p_indent) {
     %t22 =w ceql %t21, 0
     jnz %t22, @if_then10, @if_end9
 @if_then10
-    %t23 =l add $str56, 16
+    %t23 =l add $str58, 16
     %t26 =l sub %rt, 24
     %t27 =l loadl %t26
     %t28 =w ceql %t27, 0
@@ -10383,7 +10546,7 @@ export function l $nox_strings_zfill(l %rt, l %p_s, l %p_width) {
     storel %p_width, %t1
     %t2 =l loadl %t0
     %t3 =l loadl %t1
-    %t4 =l add $str57, 16
+    %t4 =l add $str59, 16
     %t5 =l call $nox_strings_pad_left(l %rt, l %t2, l %t3, l %t4)
     ret %t5
 @after_return0
@@ -10660,7 +10823,7 @@ export function l $nox_json_parse(l %rt, l %p_s) {
     %t13 =w call $nox_json__nesting_depth_exceeds(l %rt, l %t12, l 32)
     jnz %t13, @if_then8, @if_end7
 @if_then8
-    %t14 =l add $str58, 16
+    %t14 =l add $str60, 16
     %t17 =l sub %rt, 24
     %t18 =l loadl %t17
     %t19 =w ceql %t18, 0
@@ -10739,7 +10902,7 @@ export function l $nox_json_parse(l %rt, l %p_s) {
 @exc_continue20
     jmp @if_end7
 @if_end7
-    %t47 =l add $str59, 16
+    %t47 =l add $str61, 16
     %t48 =l loadl %t0
     %t49 =l call $nox_str_concat(l %rt, l %t47, l %t48)
     %t52 =l sub %rt, 24
@@ -10955,7 +11118,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
     %t6 =w cnel %t5, 2
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    %t7 =l add $str60, 16
+    %t7 =l add $str62, 16
     %t10 =l sub %rt, 24
     %t11 =l loadl %t10
     %t12 =w ceql %t11, 0
@@ -11061,7 +11224,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
 @logic_short23
     jmp @logic_done24
 @logic_rhs22
-    %t55 =l add $str61, 16
+    %t55 =l add $str63, 16
     %t56 =l loadl %t0
     %t57 =l add %t56, 32
     %t58 =l loadl %t57
@@ -11071,7 +11234,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
 @logic_short26
     jmp @logic_done27
 @logic_rhs25
-    %t61 =l add $str62, 16
+    %t61 =l add $str64, 16
     %t62 =l loadl %t0
     %t63 =l add %t62, 32
     %t64 =l loadl %t63
@@ -11084,7 +11247,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
 @logic_short29
     jmp @logic_done30
 @logic_rhs28
-    %t68 =l add $str63, 16
+    %t68 =l add $str65, 16
     %t69 =l loadl %t0
     %t70 =l add %t69, 32
     %t71 =l loadl %t70
@@ -11153,7 +11316,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
 @release_done49
     storel 0, %t1
     storel %t84, %t1
-    %t94 =l add $str64, 16
+    %t94 =l add $str66, 16
     %t95 =l loadl %t0
     %t96 =l add %t95, 32
     %t97 =l loadl %t96
@@ -11294,7 +11457,7 @@ export function l $nox_json_as_int(l %rt, l %p_v) {
     %t153 =w cned %t149, %t152
     jnz %t153, @if_then77, @if_end76
 @if_then77
-    %t154 =l add $str65, 16
+    %t154 =l add $str67, 16
     %t157 =l sub %rt, 24
     %t158 =l loadl %t157
     %t159 =w ceql %t158, 0
@@ -11415,7 +11578,7 @@ export function l $nox_json_number_text(l %rt, l %p_v) {
     %t7 =w cnel %t6, 2
     jnz %t7, @if_then1, @if_end0
 @if_then1
-    %t8 =l add $str66, 16
+    %t8 =l add $str68, 16
     %t11 =l sub %rt, 24
     %t12 =l loadl %t11
     %t13 =w ceql %t12, 0
@@ -11594,7 +11757,7 @@ export function $nox_json_expect_object(l %rt, l %p_v, l %p_what) {
     %t5 =w cnel %t4, 5
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    %t6 =l add $str67, 16
+    %t6 =l add $str69, 16
     %t7 =l loadl %t1
     %t8 =l call $nox_str_concat(l %rt, l %t6, l %t7)
     %t11 =l sub %rt, 24
@@ -11679,7 +11842,7 @@ export function $nox_json_expect_array(l %rt, l %p_v) {
     %t4 =w cnel %t3, 4
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str68, 16
+    %t5 =l add $str70, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -11813,7 +11976,7 @@ export function l $nox_json_get(l %rt, l %p_v, l %p_key) {
 @after_return7
     jmp @if_end5
 @if_end5
-    %t40 =l add $str69, 16
+    %t40 =l add $str71, 16
     %t41 =l add %t39, 0
     storel 0, %t41
     %t42 =l add %t39, 8
@@ -11823,7 +11986,7 @@ export function l $nox_json_get(l %rt, l %p_v, l %p_key) {
     storel 0, %t44
     %t45 =l add %t39, 24
     storel %t43, %t45
-    %t46 =l add $str70, 16
+    %t46 =l add $str72, 16
     %t47 =l add %t39, 32
     storel 0, %t47
     %t48 =l add %t39, 40
@@ -11938,7 +12101,7 @@ export function l $nox_json_get(l %rt, l %p_v, l %p_key) {
 @after_return27
     jmp @if_end20
 @if_end20
-    %t106 =l add $str71, 16
+    %t106 =l add $str73, 16
     %t107 =l add %t105, 0
     storel 0, %t107
     %t108 =l add %t105, 8
@@ -11948,7 +12111,7 @@ export function l $nox_json_get(l %rt, l %p_v, l %p_key) {
     storel 0, %t110
     %t111 =l add %t105, 24
     storel %t109, %t111
-    %t112 =l add $str72, 16
+    %t112 =l add $str74, 16
     %t113 =l add %t105, 32
     storel 0, %t113
     %t114 =l add %t105, 40
@@ -12084,7 +12247,7 @@ export function l $nox_json_get_or_null(l %rt, l %p_v, l %p_key) {
 @after_return7
     jmp @if_end5
 @if_end5
-    %t39 =l add $str73, 16
+    %t39 =l add $str75, 16
     %t40 =l call $nox_json_parse(l %rt, l %t39)
     %t41 =l sub %rt, 48
     %t42 =w loadub %t41
@@ -12148,7 +12311,7 @@ export function l $nox_json_get_or_null(l %rt, l %p_v, l %p_key) {
 @after_return21
     jmp @if_end14
 @if_end14
-    %t73 =l add $str74, 16
+    %t73 =l add $str76, 16
     %t74 =l call $nox_json_parse(l %rt, l %t73)
     %t75 =l sub %rt, 48
     %t76 =w loadub %t75
@@ -12186,7 +12349,7 @@ export function l $nox_json_read_int(l %rt, l %p_v) {
     %t4 =w cnel %t3, 2
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str75, 16
+    %t5 =l add $str77, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -12290,7 +12453,7 @@ export function d $nox_json_read_float(l %rt, l %p_v) {
     %t4 =w cnel %t3, 2
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str76, 16
+    %t5 =l add $str78, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -12378,7 +12541,7 @@ export function w $nox_json_read_bool(l %rt, l %p_v) {
     %t4 =w cnel %t3, 1
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str77, 16
+    %t5 =l add $str79, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -12466,7 +12629,7 @@ export function l $nox_json_read_str(l %rt, l %p_v) {
     %t4 =w cnel %t3, 3
     jnz %t4, @if_then1, @if_end0
 @if_then1
-    %t5 =l add $str78, 16
+    %t5 =l add $str80, 16
     %t8 =l sub %rt, 24
     %t9 =l loadl %t8
     %t10 =w ceql %t9, 0
@@ -13134,7 +13297,7 @@ export function l $nox_json_pos_root(l %rt, l %p_v) {
 @after_return2
     jmp @if_end0
 @if_end0
-    %t9 =l add $str79, 16
+    %t9 =l add $str81, 16
     %t12 =l sub %rt, 24
     %t13 =l loadl %t12
     %t14 =w ceql %t13, 0
@@ -13222,7 +13385,7 @@ export function l $nox_json__pos_check(l %rt, l %p_v, l %p_p) {
     %t9 =w csltl %t8, 0
     jnz %t9, @if_then1, @if_end0
 @if_then1
-    %t10 =l add $str80, 16
+    %t10 =l add $str82, 16
     %t13 =l sub %rt, 24
     %t14 =l loadl %t13
     %t15 =w ceql %t14, 0
@@ -13366,7 +13529,7 @@ export function l $nox_json_pos_len(l %rt, l %p_v, l %p_p) {
 @exc_propagate5
     ret 0
 @exc_continue6
-    %t20 =l add $str81, 16
+    %t20 =l add $str83, 16
     %t23 =l sub %rt, 24
     %t24 =l loadl %t23
     %t25 =w ceql %t24, 0
@@ -13512,7 +13675,7 @@ export function l $nox_json_pos_at(l %rt, l %p_v, l %p_p, l %p_i) {
 @exc_propagate13
     ret 0
 @exc_continue14
-    %t33 =l add $str82, 16
+    %t33 =l add $str84, 16
     %t36 =l sub %rt, 24
     %t37 =l loadl %t36
     %t38 =w ceql %t37, 0
@@ -13637,7 +13800,7 @@ export function l $nox_json_pos_key(l %rt, l %p_v, l %p_p, l %p_i) {
     %t25 =w cnel %t17, 5
     jnz %t25, @if_then11, @if_end5
 @if_then11
-    %t26 =l add $str83, 16
+    %t26 =l add $str85, 16
     %t29 =l sub %rt, 24
     %t30 =l loadl %t29
     %t31 =w ceql %t30, 0
@@ -13807,7 +13970,7 @@ export function w $nox_json_pos_key_is(l %rt, l %p_v, l %p_p, l %p_i, l %p_key) 
 @exc_propagate5
     ret 0
 @exc_continue6
-    %t24 =l add $str84, 16
+    %t24 =l add $str86, 16
     %t27 =l sub %rt, 24
     %t28 =l loadl %t27
     %t29 =w ceql %t28, 0
@@ -13929,7 +14092,7 @@ export function l $nox_json_pos_get(l %rt, l %p_v, l %p_p, l %p_key) {
     %t22 =w cnel %t14, 5
     jnz %t22, @if_then8, @if_end2
 @if_then8
-    %t23 =l add $str85, 16
+    %t23 =l add $str87, 16
     %t26 =l sub %rt, 24
     %t27 =l loadl %t26
     %t28 =w ceql %t27, 0
@@ -13998,7 +14161,7 @@ export function l $nox_json_pos_get(l %rt, l %p_v, l %p_p, l %p_key) {
 @exc_continue20
     jmp @if_end2
 @if_end2
-    %t55 =l add $str86, 16
+    %t55 =l add $str88, 16
     %t56 =l add %t54, 0
     storel 0, %t56
     %t57 =l add %t54, 8
@@ -14008,7 +14171,7 @@ export function l $nox_json_pos_get(l %rt, l %p_v, l %p_p, l %p_key) {
     storel 0, %t59
     %t60 =l add %t54, 24
     storel %t58, %t60
-    %t61 =l add $str87, 16
+    %t61 =l add $str89, 16
     %t62 =l add %t54, 32
     storel 0, %t62
     %t63 =l add %t54, 40
@@ -14137,7 +14300,7 @@ export function l $nox_json_pos_find(l %rt, l %p_v, l %p_p, l %p_key) {
     %t23 =w phi @logic_short2 0, @exc_continue8 %t22
     jnz %t23, @if_then9, @if_end0
 @if_then9
-    %t24 =l add $str88, 16
+    %t24 =l add $str90, 16
     %t27 =l sub %rt, 24
     %t28 =l loadl %t27
     %t29 =w ceql %t28, 0
@@ -14250,7 +14413,7 @@ export function w $nox_json_pos_bool(l %rt, l %p_v, l %p_p) {
 @exc_propagate5
     ret 0
 @exc_continue6
-    %t20 =l add $str89, 16
+    %t20 =l add $str91, 16
     %t23 =l sub %rt, 24
     %t24 =l loadl %t23
     %t25 =w ceql %t24, 0
@@ -14365,7 +14528,7 @@ export function d $nox_json_pos_number(l %rt, l %p_v, l %p_p) {
 @exc_propagate5
     ret d_0
 @exc_continue6
-    %t21 =l add $str90, 16
+    %t21 =l add $str92, 16
     %t24 =l sub %rt, 24
     %t25 =l loadl %t24
     %t26 =w ceql %t25, 0
@@ -14579,7 +14742,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
     %t55 =w cnel %t36, 2
     jnz %t55, @if_then31, @if_end15
 @if_then31
-    %t56 =l add $str91, 16
+    %t56 =l add $str93, 16
     %t59 =l sub %rt, 24
     %t60 =l loadl %t59
     %t61 =w ceql %t60, 0
@@ -14724,7 +14887,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
 @release_done58
     storel 0, %t4
     storel %t108, %t4
-    %t118 =l add $str92, 16
+    %t118 =l add $str94, 16
     %t119 =l loadl %t4
     %t120 =l call $nox_str_contains(l %t119, l %t118)
     %t121 =w cnel %t120, 0
@@ -14732,7 +14895,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
 @logic_short65
     jmp @logic_done66
 @logic_rhs64
-    %t122 =l add $str93, 16
+    %t122 =l add $str95, 16
     %t123 =l loadl %t4
     %t124 =l call $nox_str_contains(l %t123, l %t122)
     %t125 =w cnel %t124, 0
@@ -14743,7 +14906,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
 @logic_short68
     jmp @logic_done69
 @logic_rhs67
-    %t127 =l add $str94, 16
+    %t127 =l add $str96, 16
     %t128 =l loadl %t4
     %t129 =l call $nox_str_contains(l %t128, l %t127)
     %t130 =w cnel %t129, 0
@@ -14831,7 +14994,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
 @release_done95
     storel 0, %t5
     storel %t147, %t5
-    %t157 =l add $str95, 16
+    %t157 =l add $str97, 16
     %t158 =l loadl %t4
     %t159 =l call $nox_str_concat(l %rt, l %t157, l %t158)
     %t162 =l sub %rt, 24
@@ -15026,7 +15189,7 @@ export function l $nox_json_pos_int(l %rt, l %p_v, l %p_p) {
     %t233 =w cned %t231, %t232
     jnz %t233, @if_then137, @if_end136
 @if_then137
-    %t234 =l add $str96, 16
+    %t234 =l add $str98, 16
     %t237 =l sub %rt, 24
     %t238 =l loadl %t237
     %t239 =w ceql %t238, 0
@@ -15239,7 +15402,7 @@ export function l $nox_json_pos_str(l %rt, l %p_v, l %p_p) {
     %t12 =w cnel %t4, 3
     jnz %t12, @if_then6, @if_end0
 @if_then6
-    %t13 =l add $str97, 16
+    %t13 =l add $str99, 16
     %t16 =l sub %rt, 24
     %t17 =l loadl %t16
     %t18 =w ceql %t17, 0
@@ -15501,7 +15664,7 @@ export function l $nox_json_dump_array(l %rt, l %p_v) {
     storel 0, %t10
     storel 0, %t12
     storel %p_v, %t0
-    %t13 =l add $str98, 16
+    %t13 =l add $str100, 16
     %t14 =l loadl %t1
     %t15 =w ceql %t14, 0
     jnz %t15, @release_skip1, @release0
@@ -15587,7 +15750,7 @@ export function l $nox_json_dump_array(l %rt, l %p_v) {
     %t53 =w csgtl %t52, 0
     jnz %t53, @if_then19, @if_end18
 @if_then19
-    %t54 =l add $str99, 16
+    %t54 =l add $str101, 16
     %t55 =l loadl %t1
     %t57 =l loadl %t46
     %t58 =w ceql %t55, %t57
@@ -15865,7 +16028,7 @@ export function l $nox_json_dump_array(l %rt, l %p_v) {
     jmp @while_cond15
 @while_end17
     %t215 =l loadl %t1
-    %t216 =l add $str100, 16
+    %t216 =l add $str102, 16
     %t217 =l call $nox_str_concat(l %rt, l %t215, l %t216)
     %t218 =l loadl %t1
     %t219 =w ceql %t218, 0
@@ -16013,7 +16176,7 @@ export function l $nox_json_dump_object(l %rt, l %p_v) {
     storel 0, %t17
     storel 0, %t19
     storel %p_v, %t0
-    %t20 =l add $str101, 16
+    %t20 =l add $str103, 16
     %t21 =l loadl %t1
     %t22 =w ceql %t21, 0
     jnz %t22, @release_skip1, @release0
@@ -16099,7 +16262,7 @@ export function l $nox_json_dump_object(l %rt, l %p_v) {
     %t60 =w csgtl %t59, 0
     jnz %t60, @if_then19, @if_end18
 @if_then19
-    %t61 =l add $str102, 16
+    %t61 =l add $str104, 16
     %t62 =l loadl %t1
     %t64 =l loadl %t53
     %t65 =w ceql %t62, %t64
@@ -16342,7 +16505,7 @@ export function l $nox_json_dump_object(l %rt, l %p_v) {
     jmp @release_done76
 @release_done76
     %t202 =l loadl %t12
-    %t203 =l add $str103, 16
+    %t203 =l add $str105, 16
     %t204 =l loadl %t0
     storel %t204, %t13
     %t205 =l loadl %t2
@@ -16642,7 +16805,7 @@ export function l $nox_json_dump_object(l %rt, l %p_v) {
     jmp @while_cond15
 @while_end17
     %t372 =l loadl %t1
-    %t373 =l add $str104, 16
+    %t373 =l add $str106, 16
     %t374 =l call $nox_str_concat(l %rt, l %t372, l %t373)
     %t375 =l loadl %t1
     %t376 =w ceql %t375, 0
@@ -16827,7 +16990,7 @@ export function l $nox_json_indent_str(l %rt, l %p_indent, l %p_level) {
     storel 0, %t4
     storel %p_indent, %t0
     storel %p_level, %t1
-    %t5 =l add $str105, 16
+    %t5 =l add $str107, 16
     storel %t5, %t2
     %t6 =l loadl %t0
     %t7 =l loadl %t1
@@ -17086,7 +17249,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     %t44 =w ceql %t43, 0
     jnz %t44, @if_then9, @if_end8
 @if_then9
-    %t45 =l add $str106, 16
+    %t45 =l add $str108, 16
     %t46 =l loadl %t4
     %t47 =w ceql %t46, 0
     jnz %t47, @release_skip11, @release10
@@ -17148,7 +17311,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     %t65 =l loadl %t2
     %t66 =l add %t65, 1
     storel %t66, %t10
-    %t67 =l add $str107, 16
+    %t67 =l add $str109, 16
     %t68 =l loadl %t9
     %t69 =l loadl %t10
     %t70 =l mul %t68, %t69
@@ -17186,7 +17349,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
 @release_done29
     storel 0, %t4
     storel %t72, %t4
-    %t82 =l add $str108, 16
+    %t82 =l add $str110, 16
     %t83 =l loadl %t5
     %t84 =w ceql %t83, 0
     jnz %t84, @release_skip35, @release34
@@ -17229,7 +17392,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     %t99 =w csgtl %t98, 0
     jnz %t99, @if_then45, @if_end44
 @if_then45
-    %t100 =l add $str109, 16
+    %t100 =l add $str111, 16
     %t101 =l loadl %t5
     %t103 =l loadl %t92
     %t104 =w ceql %t101, %t103
@@ -17563,7 +17726,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     storel 0, %t299
     %t300 =l add %t297, 8
     storel %t298, %t300
-    %t301 =l add $str110, 16
+    %t301 =l add $str112, 16
     %t302 =l add %t297, 16
     storel 0, %t302
     %t303 =l add %t297, 24
@@ -17572,7 +17735,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     storel %t304, %t17
     %t305 =l loadl %t2
     storel %t305, %t18
-    %t306 =l add $str111, 16
+    %t306 =l add $str113, 16
     %t307 =l loadl %t17
     %t308 =l loadl %t18
     %t309 =l mul %t307, %t308
@@ -17587,7 +17750,7 @@ export function l $nox_json_dump_pretty_array(l %rt, l %p_v, l %p_indent, l %p_l
     storel 0, %t312
     %t313 =l add %t297, 40
     storel %t311, %t313
-    %t314 =l add $str112, 16
+    %t314 =l add $str114, 16
     %t315 =l add %t297, 48
     storel 0, %t315
     %t316 =l add %t297, 56
@@ -17926,7 +18089,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     %t51 =w ceql %t50, 0
     jnz %t51, @if_then9, @if_end8
 @if_then9
-    %t52 =l add $str113, 16
+    %t52 =l add $str115, 16
     %t53 =l loadl %t4
     %t54 =w ceql %t53, 0
     jnz %t54, @release_skip11, @release10
@@ -17988,7 +18151,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     %t72 =l loadl %t2
     %t73 =l add %t72, 1
     storel %t73, %t10
-    %t74 =l add $str114, 16
+    %t74 =l add $str116, 16
     %t75 =l loadl %t9
     %t76 =l loadl %t10
     %t77 =l mul %t75, %t76
@@ -18026,7 +18189,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
 @release_done29
     storel 0, %t4
     storel %t79, %t4
-    %t89 =l add $str115, 16
+    %t89 =l add $str117, 16
     %t90 =l loadl %t5
     %t91 =w ceql %t90, 0
     jnz %t91, @release_skip35, @release34
@@ -18069,7 +18232,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     %t106 =w csgtl %t105, 0
     jnz %t106, @if_then45, @if_end44
 @if_then45
-    %t107 =l add $str116, 16
+    %t107 =l add $str118, 16
     %t108 =l loadl %t5
     %t110 =l loadl %t99
     %t111 =w ceql %t108, %t110
@@ -18317,7 +18480,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     jmp @release_done116
 @release_done116
     %t269 =l loadl %t18
-    %t270 =l add $str117, 16
+    %t270 =l add $str119, 16
     %t271 =l loadl %t0
     storel %t271, %t19
     %t272 =l loadl %t6
@@ -18672,7 +18835,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     storel 0, %t476
     %t477 =l add %t474, 8
     storel %t475, %t477
-    %t478 =l add $str118, 16
+    %t478 =l add $str120, 16
     %t479 =l add %t474, 16
     storel 0, %t479
     %t480 =l add %t474, 24
@@ -18681,7 +18844,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     storel %t481, %t24
     %t482 =l loadl %t2
     storel %t482, %t25
-    %t483 =l add $str119, 16
+    %t483 =l add $str121, 16
     %t484 =l loadl %t24
     %t485 =l loadl %t25
     %t486 =l mul %t484, %t485
@@ -18696,7 +18859,7 @@ export function l $nox_json_dump_pretty_object(l %rt, l %p_v, l %p_indent, l %p_
     storel 0, %t489
     %t490 =l add %t474, 40
     storel %t488, %t490
-    %t491 =l add $str120, 16
+    %t491 =l add $str122, 16
     %t492 =l add %t474, 48
     storel 0, %t492
     %t493 =l add %t474, 56
@@ -19172,7 +19335,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t58
     storel 0, %t70
     storel 0, %t74
-    %t75 =l add $str121, 16
+    %t75 =l add $str123, 16
     %t76 =l loadl %t0
     %t77 =w ceql %t76, 0
     jnz %t77, @release_skip1, @release0
@@ -19285,7 +19448,7 @@ export function w $main(w %argc, l %argv) {
 @print_done26
     call $printf(l $fmt_lit3)
     %t112 =l loadl %t1
-    %t113 =l add $str122, 16
+    %t113 =l add $str124, 16
     %t114 =l call $nox_yyjson_get_int(l %rt, l %t112, l %t113)
     %t115 =l sub %rt, 48
     %t116 =w loadub %t115
@@ -19306,7 +19469,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue31
     %t122 =l loadl %t1
-    %t123 =l add $str123, 16
+    %t123 =l add $str125, 16
     %t124 =l call $nox_yyjson_get_str(l %rt, l %t122, l %t123)
     %t125 =l sub %rt, 48
     %t126 =w loadub %t125
@@ -19327,7 +19490,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue36
     %t132 =l loadl %t1
-    %t133 =l add $str124, 16
+    %t133 =l add $str126, 16
     %t134 =w call $nox_yyjson_get_bool(l %rt, l %t132, l %t133)
     %t135 =l sub %rt, 48
     %t136 =w loadub %t135
@@ -19348,7 +19511,7 @@ export function w $main(w %argc, l %argv) {
     ret 0
 @exc_continue41
     %t142 =l loadl %t1
-    %t143 =l add $str125, 16
+    %t143 =l add $str127, 16
     %t144 =d call $nox_yyjson_get_float(l %rt, l %t142, l %t143)
     %t145 =l sub %rt, 48
     %t146 =w loadub %t145
@@ -19410,7 +19573,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done52
 @release_done52
     %t161 =l loadl %t1
-    %t162 =l add $str126, 16
+    %t162 =l add $str128, 16
     %t163 =l call $nox_yyjson_get(l %rt, l %t161, l %t162)
     %t164 =l sub %rt, 48
     %t165 =w loadub %t164
@@ -19452,7 +19615,7 @@ export function w $main(w %argc, l %argv) {
     %t177 =w loadw %t40
     %t178 =l loadl %t1
     storel %t178, %t41
-    %t179 =l add $str127, 16
+    %t179 =l add $str129, 16
     storel %t179, %t42
     %t180 =l loadl %t41
     %t181 =l add %t180, 16
@@ -19480,7 +19643,7 @@ export function w $main(w %argc, l %argv) {
     %t191 =w loadw %t43
     %t192 =l loadl %t1
     storel %t192, %t44
-    %t193 =l add $str128, 16
+    %t193 =l add $str130, 16
     storel %t193, %t45
     %t194 =l loadl %t44
     %t195 =l add %t194, 16
@@ -19534,7 +19697,7 @@ export function w $main(w %argc, l %argv) {
 @print_done85
     call $printf(l $fmt_lit7)
     %t206 =l loadl %t1
-    %t207 =l add $str129, 16
+    %t207 =l add $str131, 16
     %t208 =l call $nox_yyjson_get_str(l %rt, l %t206, l %t207)
     %t209 =l sub %rt, 48
     %t210 =w loadub %t209
@@ -19590,7 +19753,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done96
 @release_done96
     %t225 =l loadl %t1
-    %t226 =l add $str130, 16
+    %t226 =l add $str132, 16
     %t227 =l call $nox_yyjson_get(l %rt, l %t225, l %t226)
     %t228 =l sub %rt, 48
     %t229 =w loadub %t228
@@ -19783,7 +19946,7 @@ export function w $main(w %argc, l %argv) {
     jmp @release_done146
 @release_done146
     %t296 =l loadl %t1
-    %t297 =l add $str131, 16
+    %t297 =l add $str133, 16
     %t298 =l call $nox_yyjson_get(l %rt, l %t296, l %t297)
     %t299 =l sub %rt, 48
     %t300 =w loadub %t299
@@ -19803,7 +19966,7 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue155
-    %t306 =l add $str132, 16
+    %t306 =l add $str134, 16
     %t307 =l call $nox_yyjson_get(l %rt, l %t298, l %t306)
     %t308 =w ceql %t298, 0
     jnz %t308, @release_skip157, @release156
@@ -20340,7 +20503,7 @@ export function w $main(w %argc, l %argv) {
     storel %t506, %t5
     jmp @while_cond284
 @while_end286
-    %t507 =l add $str133, 16
+    %t507 =l add $str135, 16
     %t508 =l loadl %t6
     %t509 =l call $nox_strings_join_raw(l %rt, l %t508, l %t507)
     %t510 =w ceql %t509, 0
@@ -20599,7 +20762,7 @@ export function w $main(w %argc, l %argv) {
 @release_done362
     %t597 =l loadl %t1
     storel %t597, %t51
-    %t598 =l add $str134, 16
+    %t598 =l add $str136, 16
     storel %t598, %t52
     %t599 =l loadl %t51
     %t600 =l add %t599, 16
@@ -20693,7 +20856,7 @@ export function w $main(w %argc, l %argv) {
 @release_done384
     %t640 =l loadl %t1
     storel %t640, %t55
-    %t641 =l add $str135, 16
+    %t641 =l add $str137, 16
     storel %t641, %t56
     %t642 =l loadl %t55
     %t643 =l add %t642, 16
@@ -20803,7 +20966,7 @@ export function w $main(w %argc, l %argv) {
     jmp @print_done408
 @print_done408
     call $printf(l $fmt_lit19)
-    %t683 =l add $str136, 16
+    %t683 =l add $str138, 16
     %t684 =l call $nox_yyjson_parse(l %rt, l %t683)
     %t685 =l sub %rt, 48
     %t686 =w loadub %t685
@@ -21200,7 +21363,7 @@ export function w $main(w %argc, l %argv) {
 @release_done516
     storel 0, %t20
     storel %t814, %t20
-    %t824 =l add $str137, 16
+    %t824 =l add $str139, 16
     %t825 =w ceql %t824, 0
     jnz %t825, @print_none517, @print_some518
 @print_none517
@@ -21326,7 +21489,7 @@ export function w $main(w %argc, l %argv) {
 @release_done552
     storel 0, %t20
     storel %t855, %t20
-    %t865 =l add $str138, 16
+    %t865 =l add $str140, 16
     %t866 =w ceql %t865, 0
     jnz %t866, @print_none553, @print_some554
 @print_none553
@@ -21520,7 +21683,7 @@ export function w $main(w %argc, l %argv) {
 @release_skip598
     jmp @release_done599
 @release_done599
-    %t930 =l add $str139, 16
+    %t930 =l add $str141, 16
     %t931 =l call $nox_yyjson_parse(l %rt, l %t930)
     %t932 =l sub %rt, 48
     %t933 =w loadub %t932
@@ -21939,16 +22102,16 @@ export function w $main(w %argc, l %argv) {
     call $printf(l $fmt_bool_false)
     jmp @print_done718
 @print_done718
-    %t1074 =l add $str140, 16
-    %t1075 =l add $str141, 16
-    %t1076 =l add $str142, 16
-    %t1077 =l add $str143, 16
-    %t1078 =l add $str144, 16
-    %t1079 =l add $str145, 16
-    %t1080 =l add $str146, 16
-    %t1081 =l add $str147, 16
-    %t1082 =l add $str148, 16
-    %t1083 =l add $str149, 16
+    %t1074 =l add $str142, 16
+    %t1075 =l add $str143, 16
+    %t1076 =l add $str144, 16
+    %t1077 =l add $str145, 16
+    %t1078 =l add $str146, 16
+    %t1079 =l add $str147, 16
+    %t1080 =l add $str148, 16
+    %t1081 =l add $str149, 16
+    %t1082 =l add $str150, 16
+    %t1083 =l add $str151, 16
     %t1084 =l call $nox_rc_alloc(l %rt, l 104)
     storel 10, %t1084
     %t1085 =l add %t1084, 8
@@ -22114,7 +22277,7 @@ export function w $main(w %argc, l %argv) {
 @release_done760
     storel 0, %t20
     storel %t1136, %t20
-    %t1146 =l add $str150, 16
+    %t1146 =l add $str152, 16
     %t1147 =l loadl %t12
     %t1150 =w ceql %t1147, 0
     jnz %t1150, @strlen_slow763, @strlen_chk761
@@ -22275,7 +22438,7 @@ export function w $main(w %argc, l %argv) {
 @release_done798
     storel 0, %t20
     storel %t1190, %t20
-    %t1200 =l add $str151, 16
+    %t1200 =l add $str153, 16
     %t1201 =w ceql %t1200, 0
     jnz %t1201, @print_none799, @print_some800
 @print_none799
@@ -22324,7 +22487,7 @@ export function w $main(w %argc, l %argv) {
 @try_after774
 @try_end775
     %t1213 =l loadl %t1
-    %t1214 =l add $str152, 16
+    %t1214 =l add $str154, 16
     %t1215 =l call $nox_yyjson_get(l %rt, l %t1213, l %t1214)
     %t1216 =l sub %rt, 48
     %t1217 =w loadub %t1216
@@ -22417,7 +22580,7 @@ export function w $main(w %argc, l %argv) {
 @release_done835
     storel 0, %t20
     storel %t1232, %t20
-    %t1242 =l add $str153, 16
+    %t1242 =l add $str155, 16
     %t1243 =w ceql %t1242, 0
     jnz %t1243, @print_none836, @print_some837
 @print_none836
@@ -22466,7 +22629,7 @@ export function w $main(w %argc, l %argv) {
 @try_after811
 @try_end812
     %t1255 =l loadl %t1
-    %t1256 =l add $str154, 16
+    %t1256 =l add $str156, 16
     %t1257 =l call $nox_yyjson_get_int(l %rt, l %t1255, l %t1256)
     %t1258 =l sub %rt, 48
     %t1259 =w loadub %t1258
@@ -22518,7 +22681,7 @@ export function w $main(w %argc, l %argv) {
 @release_done863
     storel 0, %t20
     storel %t1265, %t20
-    %t1275 =l add $str155, 16
+    %t1275 =l add $str157, 16
     %t1276 =w ceql %t1275, 0
     jnz %t1276, @print_none864, @print_some865
 @print_none864
@@ -22566,7 +22729,7 @@ export function w $main(w %argc, l %argv) {
     jmp @try_after848
 @try_after848
 @try_end849
-    %t1288 =l add $str156, 16
+    %t1288 =l add $str158, 16
     %t1289 =l call $nox_yyjson_parse_relaxed(l %rt, l %t1288)
     %t1290 =l sub %rt, 48
     %t1291 =w loadub %t1290
@@ -22652,7 +22815,7 @@ export function w $main(w %argc, l %argv) {
 @release_skip892
     jmp @release_done893
 @release_done893
-    %t1317 =l add $str157, 16
+    %t1317 =l add $str159, 16
     %t1318 =l call $nox_yyjson_parse_json5(l %rt, l %t1317)
     %t1319 =l sub %rt, 48
     %t1320 =w loadub %t1319
@@ -22738,7 +22901,7 @@ export function w $main(w %argc, l %argv) {
 @release_skip915
     jmp @release_done916
 @release_done916
-    %t1346 =l add $str158, 16
+    %t1346 =l add $str160, 16
     %t1347 =l call $nox_yyjson_parse_json5(l %rt, l %t1346)
     %t1348 =l sub %rt, 48
     %t1349 =w loadub %t1348
@@ -22850,7 +23013,7 @@ export function w $main(w %argc, l %argv) {
 @release_done955
     storel 0, %t20
     storel %t1373, %t20
-    %t1383 =l add $str159, 16
+    %t1383 =l add $str161, 16
     %t1384 =w ceql %t1383, 0
     jnz %t1384, @print_none956, @print_some957
 @print_none956
@@ -22924,7 +23087,7 @@ export function w $main(w %argc, l %argv) {
     jnz %t1403, @while_body971, @while_end972
 @while_body971
     %t1404 =l loadl %t21
-    %t1406 =l add $str160, 16
+    %t1406 =l add $str162, 16
     %t1407 =l add %t1405, 0
     storel 0, %t1407
     %t1408 =l add %t1405, 8
@@ -22934,7 +23097,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1410
     %t1411 =l add %t1405, 24
     storel %t1409, %t1411
-    %t1412 =l add $str161, 16
+    %t1412 =l add $str163, 16
     %t1413 =l add %t1405, 32
     storel 0, %t1413
     %t1414 =l add %t1405, 40
@@ -22944,7 +23107,7 @@ export function w $main(w %argc, l %argv) {
     storel 1, %t1416
     %t1417 =l add %t1405, 56
     storel %t1415, %t1417
-    %t1418 =l add $str162, 16
+    %t1418 =l add $str164, 16
     %t1419 =l add %t1405, 64
     storel 0, %t1419
     %t1420 =l add %t1405, 72
@@ -22957,7 +23120,7 @@ export function w $main(w %argc, l %argv) {
     storel 0, %t1425
     %t1426 =l add %t1405, 88
     storel %t1424, %t1426
-    %t1427 =l add $str163, 16
+    %t1427 =l add $str165, 16
     %t1428 =l add %t1405, 96
     storel 0, %t1428
     %t1429 =l add %t1405, 104
@@ -23005,19 +23168,19 @@ export function w $main(w %argc, l %argv) {
     storel %t1451, %t22
     jmp @while_cond970
 @while_end972
-    %t1453 =l add $str164, 16
+    %t1453 =l add $str166, 16
     %t1454 =l add %t1452, 0
     storel 0, %t1454
     %t1455 =l add %t1452, 8
     storel %t1453, %t1455
-    %t1456 =l add $str165, 16
+    %t1456 =l add $str167, 16
     %t1457 =l loadl %t21
     %t1458 =l call $nox_strings_join_raw(l %rt, l %t1457, l %t1456)
     %t1459 =l add %t1452, 16
     storel 0, %t1459
     %t1460 =l add %t1452, 24
     storel %t1458, %t1460
-    %t1461 =l add $str166, 16
+    %t1461 =l add $str168, 16
     %t1462 =l add %t1452, 32
     storel 0, %t1462
     %t1463 =l add %t1452, 40
@@ -23160,7 +23323,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1503, %t28
     %t1513 =l loadl %t25
     %t1514 =l loadl %t28
-    %t1515 =l add $str167, 16
+    %t1515 =l add $str169, 16
     %t1516 =l call $nox_yyjson_get_int(l %rt, l %t1514, l %t1515)
     %t1517 =l sub %rt, 48
     %t1518 =w loadub %t1517
@@ -23182,7 +23345,7 @@ export function w $main(w %argc, l %argv) {
 @exc_continue1022
     %t1524 =l add %t1513, %t1516
     %t1525 =l loadl %t28
-    %t1526 =l add $str168, 16
+    %t1526 =l add $str170, 16
     %t1527 =l call $nox_yyjson_get_str(l %rt, l %t1525, l %t1526)
     %t1528 =l sub %rt, 48
     %t1529 =w loadub %t1528
@@ -23249,7 +23412,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1554, %t25
     %t1555 =d loadd %t26
     %t1556 =l loadl %t28
-    %t1557 =l add $str169, 16
+    %t1557 =l add $str171, 16
     %t1558 =d call $nox_yyjson_get_float(l %rt, l %t1556, l %t1557)
     %t1559 =l sub %rt, 48
     %t1560 =w loadub %t1559
@@ -23392,7 +23555,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1607, %t33
     %t1617 =l loadl %t30
     %t1618 =l loadl %t33
-    %t1619 =l add $str170, 16
+    %t1619 =l add $str172, 16
     %t1620 =l call $nox_json_get(l %rt, l %t1618, l %t1619)
     %t1621 =l sub %rt, 48
     %t1622 =w loadub %t1621
@@ -23441,7 +23604,7 @@ export function w $main(w %argc, l %argv) {
 @exc_continue1083
     %t1637 =l add %t1617, %t1628
     %t1638 =l loadl %t33
-    %t1639 =l add $str171, 16
+    %t1639 =l add $str173, 16
     %t1640 =l call $nox_json_get(l %rt, l %t1638, l %t1639)
     %t1641 =l sub %rt, 48
     %t1642 =w loadub %t1641
@@ -23541,7 +23704,7 @@ export function w $main(w %argc, l %argv) {
     storel %t1678, %t30
     %t1679 =d loadd %t31
     %t1680 =l loadl %t33
-    %t1681 =l add $str172, 16
+    %t1681 =l add $str174, 16
     %t1682 =l call $nox_json_get(l %rt, l %t1680, l %t1681)
     %t1683 =l sub %rt, 48
     %t1684 =w loadub %t1683
@@ -23778,7 +23941,7 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue1164
-    %t1778 =l add $str173, 16
+    %t1778 =l add $str175, 16
     %t1779 =l call $nox_yyjson_get_int(l %rt, l %t1770, l %t1778)
     %t1780 =w ceql %t1770, 0
     jnz %t1780, @release_skip1166, @release1165
@@ -23826,7 +23989,7 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue1177
-    %t1797 =l add $str174, 16
+    %t1797 =l add $str176, 16
     %t1798 =l call $nox_yyjson_get_int(l %rt, l %t1789, l %t1797)
     %t1799 =w ceql %t1789, 0
     jnz %t1799, @release_skip1179, @release1178
@@ -23874,7 +24037,7 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue1190
-    %t1816 =l add $str175, 16
+    %t1816 =l add $str177, 16
     %t1817 =l call $nox_yyjson_get_int(l %rt, l %t1808, l %t1816)
     %t1818 =w ceql %t1808, 0
     jnz %t1818, @release_skip1192, @release1191
@@ -23923,7 +24086,7 @@ export function w $main(w %argc, l %argv) {
     call $nox_unhandled_exception(l %rt)
     ret 0
 @exc_continue1203
-    %t1836 =l add $str176, 16
+    %t1836 =l add $str178, 16
     %t1837 =l call $nox_yyjson_get_int(l %rt, l %t1828, l %t1836)
     %t1838 =w ceql %t1828, 0
     jnz %t1838, @release_skip1205, @release1204
@@ -24425,7 +24588,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str177, 16
+    %t17 =l add $str179, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -24620,7 +24783,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str178, 16
+    %t9 =l add $str180, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -24735,7 +24898,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str179, 16
+    %t9 =l add $str181, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -24750,7 +24913,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str180, 16
+    %t20 =l add $str182, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -24776,7 +24939,7 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 function $__nox_braise_0(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str181, 16
+    %t0 =l add $str183, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -24831,7 +24994,7 @@ function $__nox_braise_0(l %rt, l %line) {
 function $__nox_braise_1(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str182, 16
+    %t0 =l add $str184, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -24886,7 +25049,7 @@ function $__nox_braise_1(l %rt, l %line) {
 function $__nox_braise_2(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str183, 16
+    %t0 =l add $str185, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -24941,7 +25104,7 @@ function $__nox_braise_2(l %rt, l %line) {
 function $__nox_braise_3(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str184, 16
+    %t0 =l add $str186, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -24996,7 +25159,7 @@ function $__nox_braise_3(l %rt, l %line) {
 function $__nox_braise_4(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str185, 16
+    %t0 =l add $str187, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -25051,7 +25214,7 @@ function $__nox_braise_4(l %rt, l %line) {
 function $__nox_braise_5(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str186, 16
+    %t0 =l add $str188, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -25106,7 +25269,7 @@ function $__nox_braise_5(l %rt, l %line) {
 function $__nox_braise_6(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str187, 16
+    %t0 =l add $str189, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -25185,167 +25348,169 @@ data $str23 = { l 1073741824, l 2305843009213693953, b ":", b 0 }
 data $str24 = { l 1073741824, l 2305843009213693956, b "null", b 0 }
 data $str25 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
 data $str26 = { l 1073741824, l 2305843009213693953, b ":", b 0 }
-data $str27 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str28 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str29 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str27 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
+data $str28 = { l 1073741824, l 2305843009213693953, b ":", b 0 }
+data $str29 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str30 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
-data $str31 = { l 1073741824, l 2305843009213693966, b "invalid JSON: ", b 0 }
-data $str32 = { l 1073741824, l 2305843009213693961, b " at byte ", b 0 }
-data $str33 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str34 = { l 1073741824, l 2305843009213693982, b "not an integer or out of range", b 0 }
+data $str31 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str32 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
+data $str33 = { l 1073741824, l 2305843009213693966, b "invalid JSON: ", b 0 }
+data $str34 = { l 1073741824, l 2305843009213693961, b " at byte ", b 0 }
 data $str35 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str36 = { l 1073741824, l 2305843009213693979, b "expected a JSON object for ", b 0 }
-data $str37 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
-data $str38 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
-data $str39 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
-data $str40 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
-data $str41 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
-data $str42 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
-data $str43 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
-data $str44 = { l 1073741824, l 2305843009213693959, b "field '", b 0 }
-data $str45 = { l 1073741824, l 2305843009213693972, b "' has the wrong type", b 0 }
+data $str36 = { l 1073741824, l 2305843009213693982, b "not an integer or out of range", b 0 }
+data $str37 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
+data $str38 = { l 1073741824, l 2305843009213693979, b "expected a JSON object for ", b 0 }
+data $str39 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
+data $str40 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
+data $str41 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
+data $str42 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
+data $str43 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
+data $str44 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
+data $str45 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
 data $str46 = { l 1073741824, l 2305843009213693959, b "field '", b 0 }
-data $str47 = { l 1073741824, l 2305843009213693987, b "' is not an integer or out of range", b 0 }
-data $str48 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
-data $str49 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
-data $str50 = { l 1073741824, l 2305843009213693970, b "expected a boolean", b 0 }
-data $str51 = { l 1073741824, l 2305843009213693969, b "expected a string", b 0 }
-data $str52 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
-data $str53 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
-data $str54 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
-data $str55 = { l 1073741824, l 2305843009213693974, b "cannot serialize value", b 0 }
-data $str56 = { l 1073741824, l 2305843009213693974, b "cannot serialize value", b 0 }
-data $str57 = { l 1073741824, l 2305843009213693953, b "0", b 0 }
-data $str58 = { l 1073741824, l 2305843009213694007, b "invalid JSON: nesting depth exceeds 32 (nox.json limit)", b 0 }
-data $str59 = { l 1073741824, l 2305843009213693966, b "invalid JSON: ", b 0 }
-data $str60 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str61 = { l 1073741824, l 2305843009213693953, b ".", b 0 }
-data $str62 = { l 1073741824, l 2305843009213693953, b "e", b 0 }
-data $str63 = { l 1073741824, l 2305843009213693953, b "E", b 0 }
-data $str64 = { l 1073741824, l 2305843009213693974, b "integer out of range: ", b 0 }
-data $str65 = { l 1073741824, l 2305843009213693966, b "not an integer", b 0 }
-data $str66 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str67 = { l 1073741824, l 2305843009213693979, b "expected a JSON object for ", b 0 }
-data $str68 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
-data $str69 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
-data $str70 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
+data $str47 = { l 1073741824, l 2305843009213693972, b "' has the wrong type", b 0 }
+data $str48 = { l 1073741824, l 2305843009213693959, b "field '", b 0 }
+data $str49 = { l 1073741824, l 2305843009213693987, b "' is not an integer or out of range", b 0 }
+data $str50 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
+data $str51 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
+data $str52 = { l 1073741824, l 2305843009213693970, b "expected a boolean", b 0 }
+data $str53 = { l 1073741824, l 2305843009213693969, b "expected a string", b 0 }
+data $str54 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
+data $str55 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
+data $str56 = { l 1073741824, l 2305843009213693974, b "expected a JSON object", b 0 }
+data $str57 = { l 1073741824, l 2305843009213693974, b "cannot serialize value", b 0 }
+data $str58 = { l 1073741824, l 2305843009213693974, b "cannot serialize value", b 0 }
+data $str59 = { l 1073741824, l 2305843009213693953, b "0", b 0 }
+data $str60 = { l 1073741824, l 2305843009213694007, b "invalid JSON: nesting depth exceeds 32 (nox.json limit)", b 0 }
+data $str61 = { l 1073741824, l 2305843009213693966, b "invalid JSON: ", b 0 }
+data $str62 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
+data $str63 = { l 1073741824, l 2305843009213693953, b ".", b 0 }
+data $str64 = { l 1073741824, l 2305843009213693953, b "e", b 0 }
+data $str65 = { l 1073741824, l 2305843009213693953, b "E", b 0 }
+data $str66 = { l 1073741824, l 2305843009213693974, b "integer out of range: ", b 0 }
+data $str67 = { l 1073741824, l 2305843009213693966, b "not an integer", b 0 }
+data $str68 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
+data $str69 = { l 1073741824, l 2305843009213693979, b "expected a JSON object for ", b 0 }
+data $str70 = { l 1073741824, l 2305843009213693973, b "expected a JSON array", b 0 }
 data $str71 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
 data $str72 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
-data $str73 = { l 1073741824, l 2305843009213693956, b "null", b 0 }
-data $str74 = { l 1073741824, l 2305843009213693956, b "null", b 0 }
-data $str75 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
-data $str76 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
-data $str77 = { l 1073741824, l 2305843009213693970, b "expected a boolean", b 0 }
-data $str78 = { l 1073741824, l 2305843009213693969, b "expected a string", b 0 }
-data $str79 = { l 1073741824, l 2305843009213694042, b "this value has no document positions (a scalar or hand-built node): use as_*/array_get/get", b 0 }
-data $str80 = { l 1073741824, l 2305843009213693968, b "invalid position", b 0 }
-data $str81 = { l 1073741824, l 2305843009213693974, b "not an array or object", b 0 }
-data $str82 = { l 1073741824, l 2305843009213693974, b "not an array or object", b 0 }
-data $str83 = { l 1073741824, l 2305843009213693965, b "not an object", b 0 }
-data $str84 = { l 1073741824, l 2305843009213693987, b "not an object or index out of range", b 0 }
+data $str73 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
+data $str74 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
+data $str75 = { l 1073741824, l 2305843009213693956, b "null", b 0 }
+data $str76 = { l 1073741824, l 2305843009213693956, b "null", b 0 }
+data $str77 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
+data $str78 = { l 1073741824, l 2305843009213693969, b "expected a number", b 0 }
+data $str79 = { l 1073741824, l 2305843009213693970, b "expected a boolean", b 0 }
+data $str80 = { l 1073741824, l 2305843009213693969, b "expected a string", b 0 }
+data $str81 = { l 1073741824, l 2305843009213694042, b "this value has no document positions (a scalar or hand-built node): use as_*/array_get/get", b 0 }
+data $str82 = { l 1073741824, l 2305843009213693968, b "invalid position", b 0 }
+data $str83 = { l 1073741824, l 2305843009213693974, b "not an array or object", b 0 }
+data $str84 = { l 1073741824, l 2305843009213693974, b "not an array or object", b 0 }
 data $str85 = { l 1073741824, l 2305843009213693965, b "not an object", b 0 }
-data $str86 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
-data $str87 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
-data $str88 = { l 1073741824, l 2305843009213693965, b "not an object", b 0 }
-data $str89 = { l 1073741824, l 2305843009213693965, b "not a boolean", b 0 }
-data $str90 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str91 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
-data $str92 = { l 1073741824, l 2305843009213693953, b ".", b 0 }
-data $str93 = { l 1073741824, l 2305843009213693953, b "e", b 0 }
-data $str94 = { l 1073741824, l 2305843009213693953, b "E", b 0 }
-data $str95 = { l 1073741824, l 2305843009213693974, b "integer out of range: ", b 0 }
-data $str96 = { l 1073741824, l 2305843009213693966, b "not an integer", b 0 }
-data $str97 = { l 1073741824, l 2305843009213693964, b "not a string", b 0 }
-data $str98 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str99 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
-data $str100 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str101 = { l 1073741824, l 2305843009213693953, b "{", b 0 }
-data $str102 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
-data $str103 = { l 1073741824, l 2305843009213693953, b ":", b 0 }
-data $str104 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
-data $str105 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
-data $str106 = { l 1073741824, l 2305843009213693954, b "[]", b 0 }
+data $str86 = { l 1073741824, l 2305843009213693987, b "not an object or index out of range", b 0 }
+data $str87 = { l 1073741824, l 2305843009213693965, b "not an object", b 0 }
+data $str88 = { l 1073741824, l 2305843009213693967, b "missing field '", b 0 }
+data $str89 = { l 1073741824, l 2305843009213693953, b "'", b 0 }
+data $str90 = { l 1073741824, l 2305843009213693965, b "not an object", b 0 }
+data $str91 = { l 1073741824, l 2305843009213693965, b "not a boolean", b 0 }
+data $str92 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
+data $str93 = { l 1073741824, l 2305843009213693964, b "not a number", b 0 }
+data $str94 = { l 1073741824, l 2305843009213693953, b ".", b 0 }
+data $str95 = { l 1073741824, l 2305843009213693953, b "e", b 0 }
+data $str96 = { l 1073741824, l 2305843009213693953, b "E", b 0 }
+data $str97 = { l 1073741824, l 2305843009213693974, b "integer out of range: ", b 0 }
+data $str98 = { l 1073741824, l 2305843009213693966, b "not an integer", b 0 }
+data $str99 = { l 1073741824, l 2305843009213693964, b "not a string", b 0 }
+data $str100 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str101 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
+data $str102 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str103 = { l 1073741824, l 2305843009213693953, b "{", b 0 }
+data $str104 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
+data $str105 = { l 1073741824, l 2305843009213693953, b ":", b 0 }
+data $str106 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
 data $str107 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
-data $str108 = { l 1073741824, l 2305843009213693954, b "[\n", b 0 }
-data $str109 = { l 1073741824, l 2305843009213693954, b ",\n", b 0 }
-data $str110 = { l 1073741824, l 2305843009213693953, b "\n", b 0 }
-data $str111 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
-data $str112 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str113 = { l 1073741824, l 2305843009213693954, b "{}", b 0 }
-data $str114 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
-data $str115 = { l 1073741824, l 2305843009213693954, b "{\n", b 0 }
-data $str116 = { l 1073741824, l 2305843009213693954, b ",\n", b 0 }
-data $str117 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
-data $str118 = { l 1073741824, l 2305843009213693953, b "\n", b 0 }
-data $str119 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
-data $str120 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
-data $str121 = { l 1073741824, l 2305843009213694079, b "{\"id\":7,\"name\":\"nox\",\"ok\":true,\"none\":null,\"pi\":3.5,\"tags\":[\"a\",\"b\",\"c\"],\"nested\":{\"x\":[1,2,[3,4]],\"y\":{}},\"u\":\"\\u00e9\\n\\\"q\\\"\"}", b 0 }
-data $str122 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str123 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
-data $str124 = { l 1073741824, l 2305843009213693954, b "ok", b 0 }
-data $str125 = { l 1073741824, l 2305843009213693954, b "pi", b 0 }
-data $str126 = { l 1073741824, l 2305843009213693956, b "none", b 0 }
-data $str127 = { l 1073741824, l 2305843009213693956, b "none", b 0 }
-data $str128 = { l 1073741824, l 2305843009213693955, b "zzz", b 0 }
-data $str129 = { l 1073741824, l 2305843009213693953, b "u", b 0 }
-data $str130 = { l 1073741824, l 2305843009213693956, b "tags", b 0 }
-data $str131 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
-data $str132 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
-data $str133 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
-data $str134 = { l 1073741824, l 2305843009213693955, b "zzz", b 0 }
-data $str135 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str136 = { l 1073741824, l 2305843009213694029, b "[1e2, 1.5, 9007199254740993, 18446744073709551615, -9223372036854775808, 0.1]", b 0 }
-data $str137 = { l 1073741824, l 2305843009213693971, b "YyjsonError ondalik", b 0 }
-data $str138 = { l 1073741824, l 2305843009213693970, b "YyjsonError uint64", b 0 }
-data $str139 = { l 1073741824, l 2305843009213694025, b " { \"a\" : [ 1 , 2 , { \"b\" : null } ] , \"c\" : \"x\" , \"e\" : [] , \"f\" : { } } ", b 0 }
-data $str140 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str141 = { l 1073741824, l 2305843009213693953, b "{", b 0 }
-data $str142 = { l 1073741824, l 2305843009213693956, b "[1,]", b 0 }
-data $str143 = { l 1073741824, l 2305843009213693960, b "{\"a\":1,}", b 0 }
-data $str144 = { l 1073741824, l 2305843009213693955, b "nul", b 0 }
-data $str145 = { l 1073741824, l 2305843009213693957, b "[1] x", b 0 }
-data $str146 = { l 1073741824, l 2305843009213693956, b "\"abc", b 0 }
-data $str147 = { l 1073741824, l 2305843009213693959, b "{\"a\" 1}", b 0 }
-data $str148 = { l 1073741824, l 2305843009213693956, b "[01]", b 0 }
-data $str149 = { l 1073741824, l 2305843009213693956, b "\"\\x\"", b 0 }
-data $str150 = { l 1073741824, l 2305843009213693963, b "YyjsonError", b 0 }
-data $str151 = { l 1073741824, l 2305843009213693967, b "IndexError dizi", b 0 }
-data $str152 = { l 1073741824, l 2305843009213693959, b "missing", b 0 }
-data $str153 = { l 1073741824, l 2305843009213693974, b "YyjsonError eksik alan", b 0 }
-data $str154 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
-data $str155 = { l 1073741824, l 2305843009213693974, b "YyjsonError yanlis tur", b 0 }
-data $str156 = { l 1073741824, l 2305843009213693988, b "// c\n{\"a\": 1, /* x */ \"b\": [1, 2,],}", b 0 }
-data $str157 = { l 1073741824, l 2305843009213693979, b "{a: 'x', b: 0x10, c: [1,],}", b 0 }
-data $str158 = { l 1073741824, l 2305843009213693962, b "[Infinity]", b 0 }
-data $str159 = { l 1073741824, l 2305843009213693972, b "YyjsonError Infinity", b 0 }
-data $str160 = { l 1073741824, l 2305843009213693958, b "{\"id\":", b 0 }
-data $str161 = { l 1073741824, l 2305843009213693966, b ",\"name\":\"item-", b 0 }
-data $str162 = { l 1073741824, l 2305843009213693975, b "\",\"tags\":[\"a\",\"b\"],\"s\":", b 0 }
-data $str163 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
-data $str164 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
-data $str165 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
-data $str166 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
-data $str167 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str168 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
-data $str169 = { l 1073741824, l 2305843009213693953, b "s", b 0 }
-data $str170 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str171 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
-data $str172 = { l 1073741824, l 2305843009213693953, b "s", b 0 }
-data $str173 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str174 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str108 = { l 1073741824, l 2305843009213693954, b "[]", b 0 }
+data $str109 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
+data $str110 = { l 1073741824, l 2305843009213693954, b "[\n", b 0 }
+data $str111 = { l 1073741824, l 2305843009213693954, b ",\n", b 0 }
+data $str112 = { l 1073741824, l 2305843009213693953, b "\n", b 0 }
+data $str113 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
+data $str114 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str115 = { l 1073741824, l 2305843009213693954, b "{}", b 0 }
+data $str116 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
+data $str117 = { l 1073741824, l 2305843009213693954, b "{\n", b 0 }
+data $str118 = { l 1073741824, l 2305843009213693954, b ",\n", b 0 }
+data $str119 = { l 1073741824, l 2305843009213693954, b ": ", b 0 }
+data $str120 = { l 1073741824, l 2305843009213693953, b "\n", b 0 }
+data $str121 = { l 1073741824, l 2305843009213693953, b " ", b 0 }
+data $str122 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
+data $str123 = { l 1073741824, l 2305843009213694079, b "{\"id\":7,\"name\":\"nox\",\"ok\":true,\"none\":null,\"pi\":3.5,\"tags\":[\"a\",\"b\",\"c\"],\"nested\":{\"x\":[1,2,[3,4]],\"y\":{}},\"u\":\"\\u00e9\\n\\\"q\\\"\"}", b 0 }
+data $str124 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str125 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
+data $str126 = { l 1073741824, l 2305843009213693954, b "ok", b 0 }
+data $str127 = { l 1073741824, l 2305843009213693954, b "pi", b 0 }
+data $str128 = { l 1073741824, l 2305843009213693956, b "none", b 0 }
+data $str129 = { l 1073741824, l 2305843009213693956, b "none", b 0 }
+data $str130 = { l 1073741824, l 2305843009213693955, b "zzz", b 0 }
+data $str131 = { l 1073741824, l 2305843009213693953, b "u", b 0 }
+data $str132 = { l 1073741824, l 2305843009213693956, b "tags", b 0 }
+data $str133 = { l 1073741824, l 2305843009213693958, b "nested", b 0 }
+data $str134 = { l 1073741824, l 2305843009213693953, b "x", b 0 }
+data $str135 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
+data $str136 = { l 1073741824, l 2305843009213693955, b "zzz", b 0 }
+data $str137 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str138 = { l 1073741824, l 2305843009213694029, b "[1e2, 1.5, 9007199254740993, 18446744073709551615, -9223372036854775808, 0.1]", b 0 }
+data $str139 = { l 1073741824, l 2305843009213693971, b "YyjsonError ondalik", b 0 }
+data $str140 = { l 1073741824, l 2305843009213693970, b "YyjsonError uint64", b 0 }
+data $str141 = { l 1073741824, l 2305843009213694025, b " { \"a\" : [ 1 , 2 , { \"b\" : null } ] , \"c\" : \"x\" , \"e\" : [] , \"f\" : { } } ", b 0 }
+data $str142 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str143 = { l 1073741824, l 2305843009213693953, b "{", b 0 }
+data $str144 = { l 1073741824, l 2305843009213693956, b "[1,]", b 0 }
+data $str145 = { l 1073741824, l 2305843009213693960, b "{\"a\":1,}", b 0 }
+data $str146 = { l 1073741824, l 2305843009213693955, b "nul", b 0 }
+data $str147 = { l 1073741824, l 2305843009213693957, b "[1] x", b 0 }
+data $str148 = { l 1073741824, l 2305843009213693956, b "\"abc", b 0 }
+data $str149 = { l 1073741824, l 2305843009213693959, b "{\"a\" 1}", b 0 }
+data $str150 = { l 1073741824, l 2305843009213693956, b "[01]", b 0 }
+data $str151 = { l 1073741824, l 2305843009213693956, b "\"\\x\"", b 0 }
+data $str152 = { l 1073741824, l 2305843009213693963, b "YyjsonError", b 0 }
+data $str153 = { l 1073741824, l 2305843009213693967, b "IndexError dizi", b 0 }
+data $str154 = { l 1073741824, l 2305843009213693959, b "missing", b 0 }
+data $str155 = { l 1073741824, l 2305843009213693974, b "YyjsonError eksik alan", b 0 }
+data $str156 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
+data $str157 = { l 1073741824, l 2305843009213693974, b "YyjsonError yanlis tur", b 0 }
+data $str158 = { l 1073741824, l 2305843009213693988, b "// c\n{\"a\": 1, /* x */ \"b\": [1, 2,],}", b 0 }
+data $str159 = { l 1073741824, l 2305843009213693979, b "{a: 'x', b: 0x10, c: [1,],}", b 0 }
+data $str160 = { l 1073741824, l 2305843009213693962, b "[Infinity]", b 0 }
+data $str161 = { l 1073741824, l 2305843009213693972, b "YyjsonError Infinity", b 0 }
+data $str162 = { l 1073741824, l 2305843009213693958, b "{\"id\":", b 0 }
+data $str163 = { l 1073741824, l 2305843009213693966, b ",\"name\":\"item-", b 0 }
+data $str164 = { l 1073741824, l 2305843009213693975, b "\",\"tags\":[\"a\",\"b\"],\"s\":", b 0 }
+data $str165 = { l 1073741824, l 2305843009213693953, b "}", b 0 }
+data $str166 = { l 1073741824, l 2305843009213693953, b "[", b 0 }
+data $str167 = { l 1073741824, l 2305843009213693953, b ",", b 0 }
+data $str168 = { l 1073741824, l 2305843009213693953, b "]", b 0 }
+data $str169 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str170 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
+data $str171 = { l 1073741824, l 2305843009213693953, b "s", b 0 }
+data $str172 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str173 = { l 1073741824, l 2305843009213693956, b "name", b 0 }
+data $str174 = { l 1073741824, l 2305843009213693953, b "s", b 0 }
 data $str175 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
 data $str176 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
-data $str177 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str178 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str177 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
+data $str178 = { l 1073741824, l 2305843009213693954, b "id", b 0 }
 data $str179 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str180 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str181 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
-data $str182 = { l 1073741824, l 2305843009213693981, b "cannot pop from an empty list", b 0 }
-data $str183 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str184 = { l 1073741824, l 2305843009213693976, b "array index out of range", b 0 }
-data $str185 = { l 1073741824, l 2305843009213693977, b "object index out of range", b 0 }
-data $str186 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
-data $str187 = { l 1073741824, l 2305843009213693984, b "JSON position index out of range", b 0 }
+data $str181 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str182 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str183 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
+data $str184 = { l 1073741824, l 2305843009213693981, b "cannot pop from an empty list", b 0 }
+data $str185 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str186 = { l 1073741824, l 2305843009213693976, b "array index out of range", b 0 }
+data $str187 = { l 1073741824, l 2305843009213693977, b "object index out of range", b 0 }
+data $str188 = { l 1073741824, l 2305843009213693980, b "int(): invalid number format", b 0 }
+data $str189 = { l 1073741824, l 2305843009213693984, b "JSON position index out of range", b 0 }
 data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b "i64", b 0 }
 data $fmt_lit2 = { b " ", b 0 }

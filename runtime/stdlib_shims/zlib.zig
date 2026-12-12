@@ -235,8 +235,19 @@ fn aarch64HasCrcRuntime() bool {
 
 const hw_probe_min: usize = 256 * 1024;
 
+/// v2.9.11 (F6.3): libdeflate bağlanan hedeflerde (macOS/Linux, `gzip.zig`nin `use_libdeflate` koşulu) büyük girdiler libdeflate'in CRC-32'sine gider:
+/// çalışma zamanında seçilen PMULL (ARMv8 crypto) / PCLMULQDQ-AVX katlamalı yol, `crc32x` üç-şeritli yoldan ~1.5x hızlı. Sözleşme zlib ile aynı.
+const use_libdeflate_crc = (builtin.os.tag == .macos or builtin.os.tag == .linux) and !builtin.abi.isAndroid() and !builtin.cpu.arch.isWasm();
+const ld_crc = if (use_libdeflate_crc) struct {
+    extern fn libdeflate_crc32(crc: u32, buf: ?*const anyopaque, len: usize) u32;
+} else struct {};
+const ld_crc_min: usize = 4096;
+
 /// zlib `crc32(prev, buf, len)` ile bit-birebir aynı (nihai CRC girer, nihai CRC çıkar).
 pub fn crc32Raw(prev: u32, bytes: []const u8) u32 {
+    if (comptime use_libdeflate_crc) {
+        if (bytes.len >= ld_crc_min) return ld_crc.libdeflate_crc32(prev, bytes.ptr, bytes.len);
+    }
     const s = ~prev;
     if (has_aarch64_crc_comptime) return ~crc32Hw(s, bytes);
     if (aarch64_runtime_probe and bytes.len >= hw_probe_min and aarch64HasCrcRuntime()) return ~crc32Hw(s, bytes);
@@ -393,5 +404,18 @@ test "zlib kabi: bozuk baslik, bozuk Adler-32 ve kesik akis her hedefte reddedil
             a.free(o);
             return error.TruncatedAccepted;
         } else |_| {}
+    }
+}
+
+test "v2.9.11: büyük girdide CRC-32 (libdeflate yolu) yazılım yoluyla aynı ve parçalı hesaplama tutarlı" {
+    const a = std.testing.allocator;
+    const buf = try a.alloc(u8, 300_000);
+    defer a.free(buf);
+    for (buf, 0..) |*b, k| b.* = @truncate(k *% 2654435761 >> 7);
+    for ([_]usize{ 4095, 4096, 4097, 65_537, 300_000 }) |n| {
+        const want = ~crc32Soft(~@as(u32, 0), buf[0..n]);
+        try std.testing.expectEqual(want, crc32Raw(0, buf[0..n]));
+        const half = n / 2;
+        try std.testing.expectEqual(want, crc32Raw(crc32Raw(0, buf[0..half]), buf[half..n]));
     }
 }

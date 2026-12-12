@@ -1,0 +1,156 @@
+# v2.9.11 (Faz F6): stdlib hızlı yolları — davranış eski yollarla aynı kalmalı (beklenen çıktı Python'dan).
+import nox.sqlite
+import nox.regex
+import nox.crypto
+import nox.zlib
+import nox.base64
+import nox.gzip
+import nox.unicode
+import nox.bigint
+import nox.template
+import nox.json
+import nox.url
+import nox.strings
+from nox.sqlite import Connection, SqliteError
+from nox.db import Row, Statement
+from nox.bigint import BigInt
+from nox.json import JsonWriter
+
+def sqlite_cache() -> None:
+    c: Connection = nox.sqlite.open(":memory:")
+    c.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, v INTEGER)")
+    i: int = 0
+    total: int = 0
+    while i < 200:
+        st: Statement = c.prepare("INSERT INTO t (id, name, v) VALUES (?, ?, ?)")
+        st.bind_int(0, i)
+        st.bind_str(1, "n" + str(i))
+        st.bind_int(2, i * 3)
+        total = total + st.execute()
+        i = i + 1
+    print("inserted", total)
+    # aynı SQL: bağlanmış ama çalıştırılmamış deyim varken ikinci prepare ayrı tutamaç alır
+    a: Statement = c.prepare("SELECT v FROM t WHERE id = ?")
+    a.bind_int(0, 10)
+    b: Statement = c.prepare("SELECT v FROM t WHERE id = ?")
+    b.bind_int(0, 20)
+    print("two live", b.query()[0].get_int(0), a.query()[0].get_int(0))
+    # önbellekten gelen deyimde eski bağlama kalmaz (NULL eşleşmez)
+    d: Statement = c.prepare("SELECT v FROM t WHERE id = ?")
+    print("cleared", len(d.query()))
+    rows: list[Row] = c.query("SELECT id, name, v FROM t WHERE id < 3 ORDER BY id")
+    print("rows", len(rows), rows[2].get_str(1), rows[0].column_name(2), rows[1].column_name(0), rows[2].column_count())
+    # hata yolu: deyim önbellekte kalır ve yeniden kullanılabilir
+    try:
+        e: Statement = c.prepare("INSERT INTO t (id, name, v) VALUES (?, ?, ?)")
+        e.bind_int(0, 5)
+        e.bind_str(1, "dup")
+        e.bind_int(2, 0)
+        e.execute()
+    except SqliteError as err:
+        print("unique error", "UNIQUE" in str(err))
+    f: Statement = c.prepare("INSERT INTO t (id, name, v) VALUES (?, ?, ?)")
+    f.bind_int(0, 999)
+    f.bind_str(1, "last")
+    f.bind_int(2, 1)
+    print("after error", f.execute(), len(c.query("SELECT id FROM t")))
+    # 130 farklı SQL: önbellek sınırını (128) aşınca da doğru
+    k: int = 0
+    s: int = 0
+    while k < 130:
+        q: list[Row] = c.query("SELECT v FROM t WHERE id = " + str(k))
+        s = s + q[0].get_int(0)
+        k = k + 1
+    print("many sql", s)
+    c.execute("BEGIN")
+    c.execute("UPDATE t SET v = v + 1 WHERE id < 5")
+    c.execute("COMMIT")
+    print("sum5", c.query("SELECT SUM(v) FROM t WHERE id < 5")[0].get_int(0))
+    c.close()
+
+def regex_paths() -> None:
+    prose: str = "foo bar foobar baz xbaz baz_ bar. Foo ünür foo"
+    print(nox.regex.find_all("\\b(foo|bar|baz)\\b", prose))
+    print(nox.regex.find_all("[0-9]+", "a1 b22 c333 d"))
+    print(nox.regex.find_all("x*", "axxb"))
+    print(nox.regex.find_all("^ab|cd$", "ab cd ab cd"))
+    print(nox.regex.find_all("(?m)^c\\w", "ca\ncb\nxc"))
+    print(nox.regex.replace("[0-9]+", "#", "a1 b22 c333 d"))
+    print(nox.regex.replace("[0-9]+", "#", "a1 b22 c333 d", 0, 2))
+    print(nox.regex.replace("x*", "-", "abc"))
+    print(nox.regex.replace("(\\w)(\\d)", "\\2\\1", "a1 b2"))
+    try:
+        nox.regex.find_all("(", "x")
+    except nox.regex.RegexError:
+        print("regex error")
+
+def hashes() -> None:
+    blob: str = nox.strings.repeat("The quick brown fox jumps over the lazy dog. ", 3000)
+    print(nox.crypto.sha512(""))
+    print(nox.crypto.sha512("abc"))
+    print(nox.crypto.sha384("abc"))
+    print(nox.crypto.sha256("abc"))
+    print(nox.crypto.sha512(blob)[0:32], nox.crypto.sha384(blob)[0:32], nox.crypto.sha256(blob)[0:32])
+    print(nox.zlib.crc32_str(blob), nox.zlib.crc32_str("123456789"), nox.zlib.crc32_str(blob, 12345))
+    e: str = nox.base64.encode(blob)
+    print(len(e), e[0:24], e[len(e) - 8:len(e)], nox.base64.decode(e) == blob)
+    n: int = 45
+    while n < 52:
+        print(nox.base64.encode(nox.strings.repeat("é", n)[0:n]))
+        n = n + 3
+
+def gzip_unicode_bigint() -> None:
+    blob: str = nox.strings.repeat("gzip satırı 0123456789 ", 5000)
+    gz: list[int] = nox.gzip.compress(blob)
+    out: str = nox.gzip.decompress(gz)
+    print(len(out), out == blob)
+    try:
+        bad: list[int] = gz[0:len(gz) - 4]
+        bad.append(1)
+        bad.append(0)
+        bad.append(0)
+        bad.append(0)
+        print(len(nox.gzip.decompress(bad)))
+    except nox.gzip.GzipError:
+        print("gzip size mismatch error")
+    print(len(nox.unicode.normalize("ğüşöçıİİĞÜŞÖÇ", "NFD")), nox.unicode.normalize("ğüşöçıİİĞÜŞÖÇ", "NFD") == "g\u0306u\u0308s\u0327o\u0308c\u0327\u0131I\u0307I\u0307G\u0306U\u0308S\u0327O\u0308C\u0327")
+    print(nox.unicode.normalize("éâ ﬁ ① ẛ̣", "NFC"), nox.unicode.normalize("ﬁ①ẛ̣", "NFKD") == "fi1ẛ̣", nox.unicode.normalize("ẛ̣", "NFKC"))
+    print(nox.unicode.normalize("한국어 가", "NFD") == "한국어 가")
+    f: BigInt = nox.bigint.factorial(300)
+    print(f.to_str()[0:40], len(f.to_str()))
+    print(nox.bigint.parse("9999999999999999999").to_str(), nox.bigint.parse("10000000000000000000").to_str(), nox.bigint.parse("-100000000000000000000000000000000000001").to_str())
+    print(nox.bigint.parse("340282366920938463463374607431768211456").to_str(), nox.bigint.parse("0").to_str())
+
+def templates_json_url() -> None:
+    print(nox.template.render("<p>{{ a }}|{{b}}|ö{{c}}ı</p>", {"a": "x & <y>", "b": "\"q'", "c": "plain"}))
+    print(nox.template.escape_html("no specials"), nox.template.escape_html("&&<>\"'z"))
+    print(nox.template.render_blocks("<ul>{% for it in items %}<li>{{it.n}}{% if loop.last %}!{% endif %}</li>{% endfor %}</ul>{{h}}", {"h": "<h>"}, {"items": [{"n": "a"}, {"n": "b&"}]}))
+    print(nox.template.render_blocks("{% for it in items %}[{{it.n}}]{% endfor %}", {}, {"items": [{"n": "1"}, {"n": "2"}]}))
+    try:
+        nox.template.render("{{ missing }}", {})
+    except nox.template.TemplateError as e:
+        print(str(e))
+    try:
+        nox.template.render("ab {{ open", {})
+    except nox.template.TemplateError as e2:
+        print(str(e2))
+    w: JsonWriter = JsonWriter()
+    w.begin_object()
+    w.write_key("a")
+    w.write_int(1)
+    w.write_key("raw")
+    w.write_raw_json("{\"x\":[1,2]}")
+    w.write_key("list")
+    w.begin_array()
+    w.write_raw_json("true")
+    w.write_raw_json("null")
+    w.end_array()
+    w.end_object()
+    print(w.build())
+    print(nox.url.query_encode({"q": "a b&c", "x": "1"}), nox.url.query_encode({}), nox.url.query_encode({"k": "v"}))
+
+sqlite_cache()
+regex_paths()
+hashes()
+gzip_unicode_bigint()
+templates_json_url()

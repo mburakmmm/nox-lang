@@ -759,7 +759,11 @@ fn computeFirstSet(arena: std.mem.Allocator, prog: *const Program) ?[4]u64 {
                 },
                 .jmp => pc = inst.x,
                 .save, .mark, .progress => pc += 1,
-                else => return null, // match, bol/eol/..., wordb, backref, look
+                // v2.9.11 (F6.1): sıfır genişlikli konum iddiaları bayt tüketmez ve yalnızca kısıtlar — eşleşmenin ilk baytı yine sonraki
+                // tüketen komuttan gelir (`\b(foo|bar)\b`, `^abc` artık ön süzgeç alır). İddiadan sonra doğrudan `match` gelirse aşağıdaki kural
+                // yine `null` döndürür (boş eşleşme ihtimali = ön süzgeç yok).
+                .bol, .eol, .text_start, .text_end, .text_end_nl, .wordb, .nwordb => pc += 1,
+                else => return null, // match, backref, look
             }
         }
     }
@@ -1172,6 +1176,84 @@ export fn nox_regex_exec_all_raw(rt: ?*anyopaque, pattern: ?[*:0]const u8, text:
     return buildIntList(rt, out.items);
 }
 
+/// v2.9.11 (F6.1): `find_all`ın sıcak yolu — desen bir kez derlenir, ardışık çakışmayan eşleşmelerin grup-0 metinleri doğrudan bir
+/// `list[str]`e yazılır (eskiden `exec_all` düz konum listesi + eşleşme başına bir `Match` nesnesi + desen başına dört derleme).
+/// Eşleşme sırası ve boş eşleşme ilerlemesi `nox_regex_exec_all_raw` ile birebir aynıdır. Geçersiz desen → boş liste
+/// (çağıran `.nox` tarafı deseni önceden `nox_regex_error_raw` ile denetler).
+export fn nox_regex_find_all_str_raw(rt: ?*anyopaque, pattern: ?[*:0]const u8, text: ?[*:0]const u8, flags: i64) callconv(.c) ?*anyopaque {
+    var arena = std.heap.ArenaAllocator.init(scratch_util.scratchAllocator());
+    defer arena.deinit();
+    const a = arena.allocator();
+    var err: []const u8 = "";
+    const prog = compile(a, str_mod.nox_str_slice(pattern orelse return buildStrList(rt, &.{})), &err) orelse return buildStrList(rt, &.{});
+    const txt = str_mod.nox_str_slice(text orelse return buildStrList(rt, &.{}));
+    const caps = a.alloc(isize, prog.nslots) catch return buildStrList(rt, &.{});
+    var out: std.ArrayList([]const u8) = .empty;
+    var pos: usize = 0;
+    const anchored = (flags & FLAG_ANCHORED) != 0;
+    while (pos <= txt.len) {
+        if (!search(a, &prog, txt, pos, flags, caps)) break;
+        const s: usize = @intCast(caps[0]);
+        const e: usize = @intCast(caps[1]);
+        out.append(a, txt[s..e]) catch break;
+        if (anchored) break;
+        if (e == s) {
+            if (e >= txt.len) break;
+            pos = e + decodeAt(txt, e).len;
+        } else pos = e;
+    }
+    return buildStrList(rt, out.items);
+}
+
+/// v2.9.11 (F6.1): `replace`ın düz (kaçışsız, `\` içermeyen) değiştirme metni için tek geçişli yolu: tek derleme, tek çıktı tamponu.
+/// `count > 0` ise en çok `count` eşleşme değişir. Eşleşme/ilerleme `nox_regex_exec_all_raw` ile aynıdır. Geçersiz desen → `text`in kopyası
+/// (çağıran `.nox` tarafı deseni önceden denetler).
+export fn nox_regex_replace_literal_raw(rt: ?*anyopaque, pattern: ?[*:0]const u8, repl: ?[*:0]const u8, text: ?[*:0]const u8, flags: i64, count: i64) callconv(.c) ?[*:0]u8 {
+    var arena = std.heap.ArenaAllocator.init(scratch_util.scratchAllocator());
+    defer arena.deinit();
+    const a = arena.allocator();
+    const txt = str_mod.nox_str_slice(text orelse return dupStr(rt, ""));
+    const rep = str_mod.nox_str_slice(repl orelse return dupStr(rt, txt));
+    var err: []const u8 = "";
+    const prog = compile(a, str_mod.nox_str_slice(pattern orelse return dupStr(rt, txt)), &err) orelse return dupStr(rt, txt);
+    const caps = a.alloc(isize, prog.nslots) catch return dupStr(rt, txt);
+    var out: std.ArrayList(u8) = .empty;
+    var pos: usize = 0;
+    var last: usize = 0;
+    var n: i64 = 0;
+    const anchored = (flags & FLAG_ANCHORED) != 0;
+    while (pos <= txt.len) {
+        if (count > 0 and n >= count) break;
+        if (!search(a, &prog, txt, pos, flags, caps)) break;
+        const s: usize = @intCast(caps[0]);
+        const e: usize = @intCast(caps[1]);
+        out.appendSlice(a, txt[last..s]) catch return dupStr(rt, txt);
+        out.appendSlice(a, rep) catch return dupStr(rt, txt);
+        last = e;
+        n += 1;
+        if (anchored) break;
+        if (e == s) {
+            if (e >= txt.len) break;
+            pos = e + decodeAt(txt, e).len;
+        } else pos = e;
+    }
+    out.appendSlice(a, txt[last..]) catch return dupStr(rt, txt);
+    return dupStr(rt, out.items);
+}
+
+fn buildStrList(rt: ?*anyopaque, parts: []const []const u8) ?*anyopaque {
+    const raw = arc.nox_list_new(rt, parts.len, FIELD_SLOT_SIZE) orelse return null;
+    const bytes: [*]u8 = @ptrCast(raw);
+    @as(*align(1) i64, @ptrCast(bytes)).* = @intCast(parts.len);
+    @as(*align(1) i64, @ptrCast(bytes + 8)).* = @intCast(parts.len);
+    for (parts, 0..) |part, i| {
+        const dup = dupStr(rt, part) orelse return null;
+        const slot = abi_layout.listData(bytes) + FIELD_SLOT_SIZE * i;
+        @as(*align(1) i64, @ptrCast(slot)).* = @as(i64, @bitCast(@as(u64, @intFromPtr(dup))));
+    }
+    return @ptrCast(bytes);
+}
+
 /// `text[start..end]` (bayt aralığı) alt dizesi; sınır dışı değerler kırpılır.
 export fn nox_regex_slice_raw(rt: ?*anyopaque, text: ?[*:0]const u8, start: i64, end: i64) callconv(.c) ?[*:0]u8 {
     const txt = str_mod.nox_str_slice(text orelse return dupStr(rt, ""));
@@ -1309,6 +1391,8 @@ test "v2.1.62: ön süzgeç + sınıf bitmap'i, özellikler kapalı referansla a
         "b$",      "(?=a)a",     "ab*",
         "[é-ü]+",
         "\\D\\d",  "(?i)[a-c]+", "[-+]?[0-9]*\\.?[0-9]+", "(foo|bar)baz",
+        // v2.9.11: sıfır genişlikli iddialarla başlayan desenler artık ön süzgeç alır
+        "\\b(foo|bar|baz)\\b", "\\Bar", "^ab|cd$", "(?m)^c", "\\Aa", "z\\Z", "\\b$", "^$", "\\b",
     };
     const texts = [_][]const u8{
         "",                  "a",                            "abc xyz 123 foo bar foobaz", "w123x w4x",

@@ -624,5 +624,12 @@ class JsonWriter:
         self._emit_prefix()
         self._push_part(dump(v))
 
+    # v2.9.11 (F6.6): zaten serileştirilmiş bir JSON metnini (ör. önbellekteki bir yanıt parçası, `dump` çıktısı) ayrıştırıp yeniden
+    # yazmadan AYNEN gömer; virgül/anahtar öneki diğer `write_*` gibi eklenir. Metin DOĞRULANMAZ: geçerli JSON olması çağıranın
+    # sorumluluğudur (güvenilmeyen girdi için `write_value(parse(s))` kullanın).
+    def write_raw_json(self: JsonWriter, raw: str) -> None:
+        self._emit_prefix()
+        self._push_part(raw)
+
     def build(self: JsonWriter) -> str:
         return nox.strings.join(self.parts, "")

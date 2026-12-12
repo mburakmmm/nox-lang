@@ -243,39 +243,63 @@ pub export fn nox_bigint_parse_raw(rt: ?*anyopaque, s: ?[*:0]const u8, base: i64
     return store(rt, m);
 }
 
-/// Onluk yazı: büyüklük 32-bit yarım sözcüklere açılır ve her geçişte 10^9'a bölünür (sabite 64-bit bölme çarpmaya derlenir; `Const.toString`in
-/// her 9 basamakta bir genel `divTrunc` çağrısından ~4-5 kat hızlı). Sonuç `Const.toString(10)` ile aynıdır.
+/// Onluk yazı. v2.9.11 (F6.5): büyüklük 64-bit sözcüklere açılır ve her geçişte 10^19'a bölünür; 128/64 bölme önceden hesaplanmış
+/// tersle (Möller–Granlund 2-by-1, 10^19 ≥ 2^63 olduğundan normalleştirme gerekmez) iki çarpmaya iner. Eski 32-bit / 10^9 yolundan geçiş
+/// sayısı ~2.1x, geçiş başına sözcük sayısı 2x azdır. Sonuç `Const.toString(10)` ile aynıdır (birim testleri).
+const DEC_D: u64 = 10_000_000_000_000_000_000;
+const DEC_V: u64 = @truncate(@as(u128, std.math.maxInt(u128)) / DEC_D); // floor((2^128-1)/d) - 2^64 (alt 64 bit)
+
+inline fn div2by1(uh: u64, ul: u64, rem_out: *u64) u64 {
+    // uh < DEC_D
+    const q: u128 = @as(u128, DEC_V) * uh + ((@as(u128, uh) << 64) | ul);
+    var q1: u64 = @truncate(q >> 64);
+    const q0: u64 = @truncate(q);
+    q1 +%= 1;
+    var r: u64 = ul -% q1 *% DEC_D;
+    if (r > q0) {
+        q1 -%= 1;
+        r +%= DEC_D;
+    }
+    if (r >= DEC_D) {
+        q1 +%= 1;
+        r -%= DEC_D;
+    }
+    rem_out.* = r;
+    return q1;
+}
+
 fn toDecimal(rt: ?*anyopaque, al: std.mem.Allocator, s: []const u8) ?[*:0]u8 {
     const mag = s[1..];
     if (mag.len == 0) return str_mod.nox_str_from_bytes(rt, "0");
-    var n: usize = (mag.len + 3) / 4;
-    const w = al.alloc(u32, n) catch return errStr();
+    var n: usize = (mag.len + 7) / 8;
+    const w = al.alloc(u64, n) catch return errStr();
     @memset(w, 0);
-    for (mag, 0..) |b, i| w[i / 4] |= @as(u32, b) << @intCast((i % 4) * 8);
-    const chunk_cap = (mag.len * 8) / 29 + 2; // her 10^9 parçası en az ~29.9 bit tüketir
-    const chunks = al.alloc(u32, chunk_cap) catch return errStr();
+    for (mag, 0..) |b, i| w[i / 8] |= @as(u64, b) << @intCast((i % 8) * 8);
+    while (n > 0 and w[n - 1] == 0) n -= 1;
+    const chunk_cap = (mag.len * 8) / 63 + 2; // her 10^19 parçası en az ~63.1 bit tüketir
+    const chunks = al.alloc(u64, chunk_cap) catch return errStr();
     var nc: usize = 0;
     while (n > 0) {
         var rem: u64 = 0;
         var i = n;
         while (i > 0) {
             i -= 1;
-            const cur = (rem << 32) | w[i];
-            w[i] = @intCast(cur / 1_000_000_000);
-            rem = cur % 1_000_000_000;
+            var r: u64 = undefined;
+            w[i] = div2by1(rem, w[i], &r);
+            rem = r;
         }
         while (n > 0 and w[n - 1] == 0) n -= 1;
-        chunks[nc] = @intCast(rem);
+        chunks[nc] = rem;
         nc += 1;
     }
     const neg = isNeg(s);
-    const out = al.alloc(u8, nc * 9 + 1) catch return errStr();
+    const out = al.alloc(u8, nc * 19 + 1) catch return errStr();
     var len: usize = 0;
     if (neg) {
         out[0] = '-';
         len = 1;
     }
-    var top_buf: [10]u8 = undefined;
+    var top_buf: [20]u8 = undefined;
     const top = std.fmt.bufPrint(&top_buf, "{d}", .{chunks[nc - 1]}) catch unreachable;
     @memcpy(out[len..][0..top.len], top);
     len += top.len;
@@ -283,15 +307,30 @@ fn toDecimal(rt: ?*anyopaque, al: std.mem.Allocator, s: []const u8) ?[*:0]u8 {
     while (k > 0) {
         k -= 1;
         var v = chunks[k];
-        var d: usize = 9;
+        var d: usize = 19;
         while (d > 0) {
             d -= 1;
             out[len + d] = '0' + @as(u8, @intCast(v % 10));
             v /= 10;
         }
-        len += 9;
+        len += 19;
     }
     return str_mod.nox_str_from_bytes(rt, out[0..len]);
+}
+
+test "v2.9.11: div2by1 10^19 tersli bölme doğrudan bölmeyle aynı" {
+    var prng = std.Random.DefaultPrng.init(0xB16);
+    const r = prng.random();
+    var k: usize = 0;
+    while (k < 20000) : (k += 1) {
+        const hi = r.int(u64) % DEC_D;
+        const lo = if (k % 7 == 0) std.math.maxInt(u64) else r.int(u64);
+        const u: u128 = (@as(u128, hi) << 64) | lo;
+        var rem: u64 = undefined;
+        const q = div2by1(hi, lo, &rem);
+        try std.testing.expectEqual(@as(u64, @intCast(u / DEC_D)), q);
+        try std.testing.expectEqual(@as(u64, @intCast(u % DEC_D)), rem);
+    }
 }
 
 pub export fn nox_bigint_to_string(rt: ?*anyopaque, s: ?[*:0]const u8, base: i64) callconv(.c) ?[*:0]u8 {
@@ -1090,4 +1129,22 @@ test "bigint: onluk yazı ve faktöriyel (Python referansı)" {
     var k: i64 = 2;
     while (k <= 400) : (k += 1) acc = g.keep(nox_bigint_mul(rt, acc, g.int(k)));
     try std.testing.expectEqual(@as(i64, 0), nox_bigint_cmp(acc, g.keep(nox_bigint_fact(rt, 400))));
+    // v2.9.11: 10^19 parça sınırları
+    for ([_][]const u8{ "9999999999999999999", "10000000000000000000", "-10000000000000000001", "100000000000000000000000000000000000000", "18446744073709551615", "340282366920938463463374607431768211456" }) |txt|
+        try std.testing.expectEqualStrings(txt, g.show(g.dec(txt)));
+    // hızlı onluk yol, std'nin genel `toString(10)`u ile aynı (1000! ve 2000!-1)
+    for ([_]i64{ 1000, 2000 }) |fn_| {
+        const v = g.keep(nox_bigint_fact(rt, fn_));
+        var ar: Arena = undefined;
+        ar.start();
+        defer ar.deinit();
+        const al = ar.alloc();
+        var m = try load(al, bytesOf(v));
+        defer m.deinit();
+        if (fn_ == 2000) try m.addScalar(&m, -1);
+        const want = try m.toConst().toStringAlloc(std.testing.allocator, 10, .lower);
+        defer std.testing.allocator.free(want);
+        const mv = g.keep(store(rt, m));
+        try std.testing.expectEqualStrings(want, g.show(mv));
+    }
 }

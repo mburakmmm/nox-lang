@@ -224,15 +224,20 @@ def percent_decode(s: str) -> str:
             i = i + 1
     return out
 
+# v2.9.11 (F6.6): parçalar tek listede toplanıp bir kez birleştirilir (eskiden çift başına iki ara birleştirme + son `join`). Çıktı aynıdır.
 def query_encode(params: dict[str, str]) -> str:
     keys: list[str] = params.keys()
     parts: list[str] = []
     i: int = 0
     while i < len(keys):
         k: str = keys[i]
-        parts.append(percent_encode(k) + "=" + percent_encode(params[k]))
+        if i > 0:
+            parts.append("&")
+        parts.append(percent_encode(k))
+        parts.append("=")
+        parts.append(percent_encode(params[k]))
         i = i + 1
-    return nox.strings.join(parts, "&")
+    return nox.strings.join(parts, "")
 
 # Aether NOX_LIMITATIONS.md yol haritası, Faz A.5 (bkz. nox-teknik-
 # spesifikasyon.md ilgili bölüm, madde 17): `dict[str, str]`in KENDİSİ

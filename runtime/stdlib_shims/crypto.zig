@@ -162,7 +162,7 @@ export fn nox_crypto_sha256_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callc
     const span = str_mod.nox_str_slice(d);
 
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(span, &digest, .{});
+    FastSha256.hash(span, &digest, .{});
 
     var hex_buf: [64]u8 = undefined;
     for (digest, 0..) |byte, i| {
@@ -263,11 +263,84 @@ fn hashHex(comptime Hash: type, rt: ?*anyopaque, data: ?[*:0]const u8) ?[*:0]u8 
     return dupeToNoxStr(rt, &hex_buf);
 }
 
+/// v2.9.11 (F6.3): Darwin'de (macOS/iOS) tek seferlik SHA-256/384/512 libSystem'in CommonCrypto'su üzerinden (corecrypto; SHA-512'de
+/// ARMv8.2 SHA-512 komutları, 4 MiB'de std'nin yazılım yolundan ~2.2× hızlı; SHA-256'da ~%12). Diğer hedeflerde `std.crypto.hash.sha2`.
+/// Çıktı bit-birebir aynıdır (birim testi).
+const CommonCryptoSha = struct {
+    const Ctx = extern struct { w: [32]u64 }; // `CC_SHA512_CTX` (208 bayt) / `CC_SHA256_CTX` (104 bayt) için yeterli, 8 bayt hizalı
+    extern "c" fn CC_SHA256_Init(c: *Ctx) c_int;
+    extern "c" fn CC_SHA256_Update(c: *Ctx, data: [*]const u8, len: u32) c_int;
+    extern "c" fn CC_SHA256_Final(md: [*]u8, c: *Ctx) c_int;
+    extern "c" fn CC_SHA512_Init(c: *Ctx) c_int;
+    extern "c" fn CC_SHA512_Update(c: *Ctx, data: [*]const u8, len: u32) c_int;
+    extern "c" fn CC_SHA512_Final(md: [*]u8, c: *Ctx) c_int;
+    extern "c" fn CC_SHA384_Init(c: *Ctx) c_int;
+    extern "c" fn CC_SHA384_Update(c: *Ctx, data: [*]const u8, len: u32) c_int;
+    extern "c" fn CC_SHA384_Final(md: [*]u8, c: *Ctx) c_int;
+
+    fn Hasher(comptime bits: u16) type {
+        return struct {
+            pub const digest_length: usize = bits / 8;
+            pub fn hash(data: []const u8, out: *[digest_length]u8, opts: struct {}) void {
+                _ = opts;
+                var c: Ctx = undefined;
+                _ = switch (bits) {
+                    256 => CC_SHA256_Init(&c),
+                    384 => CC_SHA384_Init(&c),
+                    else => CC_SHA512_Init(&c),
+                };
+                var p = data;
+                // `CC_LONG` 32 bit: büyük girdiler parçalanır.
+                while (p.len > 0) {
+                    const n: usize = @min(p.len, 1 << 30);
+                    _ = switch (bits) {
+                        256 => CC_SHA256_Update(&c, p.ptr, @intCast(n)),
+                        384 => CC_SHA384_Update(&c, p.ptr, @intCast(n)),
+                        else => CC_SHA512_Update(&c, p.ptr, @intCast(n)),
+                    };
+                    p = p[n..];
+                }
+                _ = switch (bits) {
+                    256 => CC_SHA256_Final(out, &c),
+                    384 => CC_SHA384_Final(out, &c),
+                    else => CC_SHA512_Final(out, &c),
+                };
+            }
+        };
+    }
+};
+const use_commoncrypto = builtin.os.tag.isDarwin() and !bare_kernel and !builtin.cpu.arch.isWasm();
+const FastSha512 = if (use_commoncrypto) CommonCryptoSha.Hasher(512) else std.crypto.hash.sha2.Sha512;
+const FastSha384 = if (use_commoncrypto) CommonCryptoSha.Hasher(384) else std.crypto.hash.sha2.Sha384;
+const FastSha256 = if (use_commoncrypto) CommonCryptoSha.Hasher(256) else std.crypto.hash.sha2.Sha256;
+
+test "FastSha512/384/256 std ile bit-birebir aynı" {
+    var buf: [3000]u8 = undefined;
+    for (&buf, 0..) |*b, i| b.* = @truncate(i *% 131 +% 7);
+    for ([_]usize{ 0, 1, 111, 112, 127, 128, 129, 255, 1000, 3000 }) |n| {
+        var a: [64]u8 = undefined;
+        var b: [64]u8 = undefined;
+        FastSha512.hash(buf[0..n], &a, .{});
+        std.crypto.hash.sha2.Sha512.hash(buf[0..n], &b, .{});
+        try std.testing.expectEqualSlices(u8, &b, &a);
+        var c: [48]u8 = undefined;
+        var d: [48]u8 = undefined;
+        FastSha384.hash(buf[0..n], &c, .{});
+        std.crypto.hash.sha2.Sha384.hash(buf[0..n], &d, .{});
+        try std.testing.expectEqualSlices(u8, &d, &c);
+        var e: [32]u8 = undefined;
+        var f: [32]u8 = undefined;
+        FastSha256.hash(buf[0..n], &e, .{});
+        std.crypto.hash.sha2.Sha256.hash(buf[0..n], &f, .{});
+        try std.testing.expectEqualSlices(u8, &f, &e);
+    }
+}
+
 export fn nox_crypto_md5_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
     return hashHex(std.crypto.hash.Md5, rt, data);
 }
 export fn nox_crypto_sha384_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
-    return hashHex(std.crypto.hash.sha2.Sha384, rt, data);
+    return hashHex(FastSha384, rt, data);
 }
 export fn nox_crypto_sha3_256_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callconv(.c) ?[*:0]u8 {
     return hashHex(std.crypto.hash.sha3.Sha3_256, rt, data);
@@ -285,8 +358,8 @@ export fn nox_crypto_sha512_hex_raw(rt: ?*anyopaque, data: ?[*:0]const u8) callc
     const d = data orelse return dupeToNoxStr(rt, "");
     const span = str_mod.nox_str_slice(d);
 
-    var digest: [std.crypto.hash.sha2.Sha512.digest_length]u8 = undefined;
-    std.crypto.hash.sha2.Sha512.hash(span, &digest, .{});
+    var digest: [FastSha512.digest_length]u8 = undefined;
+    FastSha512.hash(span, &digest, .{});
 
     var hex_buf: [digest.len * 2]u8 = undefined;
     for (digest, 0..) |byte, i| {

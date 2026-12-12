@@ -35,6 +35,48 @@ fn ccc(cp: u32) u8 {
     return @truncate(data.props(cp) & data.PROP_CCC_MASK);
 }
 
+/// v2.9.11 (F6.5): `DIRECT_LIMIT`in altındaki kod noktaları için ayrışım tablosu dizini (derleme zamanında `canon_map`/`compat_map`ten;
+/// 0 = girdi yok, aksi halde dizin + 1). Latin/Yunan/Kiril/Arap/Hint vb. sıcak aralıkta her karakterde yapılan ikili aramayı kaldırır;
+/// üstü (CJK uyumluluk vb.) eskisi gibi `data.decomposition`.
+const DIRECT_LIMIT: u32 = 0x3400;
+fn buildDirect(comptime map: []const data.Decomp) [DIRECT_LIMIT]u16 {
+    @setEvalBranchQuota(map.len * 4 + 10_000);
+    var t = [_]u16{0} ** DIRECT_LIMIT;
+    for (map, 0..) |d, i| {
+        if (d.cp < DIRECT_LIMIT) t[d.cp] = @intCast(i + 1);
+    }
+    return t;
+}
+const direct_canon: [DIRECT_LIMIT]u16 = buildDirect(&data.canon_map);
+const direct_compat: [DIRECT_LIMIT]u16 = buildDirect(&data.compat_map);
+
+inline fn decompositionOf(cp: u32, compat: bool) ?[]const u32 {
+    if (cp >= DIRECT_LIMIT) return data.decomposition(cp, compat);
+    if (compat) {
+        const ci = direct_compat[cp];
+        if (ci != 0) {
+            const d = data.compat_map[ci - 1];
+            return data.data[d.off..][0..d.len];
+        }
+    }
+    const i = direct_canon[cp];
+    if (i == 0) return null;
+    const d = data.canon_map[i - 1];
+    return data.data[d.off..][0..d.len];
+}
+
+test "decompositionOf data.decomposition ile aynı" {
+    var cp: u32 = 0;
+    while (cp < DIRECT_LIMIT + 0x100) : (cp += 1) {
+        for ([_]bool{ false, true }) |compat| {
+            const a = decompositionOf(cp, compat);
+            const b = data.decomposition(cp, compat);
+            try std.testing.expectEqual(b == null, a == null);
+            if (a) |x| try std.testing.expectEqualSlices(u32, b.?, x);
+        }
+    }
+}
+
 fn decomposeInto(list: *std.ArrayList(u32), a: std.mem.Allocator, cp: u32, compat: bool) std.mem.Allocator.Error!void {
     if (cp >= S_BASE and cp < S_BASE + S_COUNT) {
         const s = cp - S_BASE;
@@ -45,8 +87,10 @@ fn decomposeInto(list: *std.ArrayList(u32), a: std.mem.Allocator, cp: u32, compa
     }
     // Tablo bayrağı ayrışımı olmayan kod noktalarında ikili aramayı atlar.
     const mask: u16 = if (compat) data.PROP_NFKD_NO else data.PROP_NFD_NO;
-    if (props(cp) & mask != 0) if (data.decomposition(cp, compat)) |d| {
-        try list.appendSlice(a, d);
+    if (props(cp) & mask != 0) if (decompositionOf(cp, compat)) |d| {
+        // Ayrışımlar kısadır (çoğu 2-3 öğe): öğe öğe eklenir, küçük `memcpy` çağrısı yapılmaz.
+        try list.ensureUnusedCapacity(a, d.len);
+        for (d) |x| list.appendAssumeCapacity(x);
         return;
     };
     try list.append(a, cp);
@@ -194,8 +238,8 @@ pub fn normalize(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.Arra
     try normalizeFull(a, s, form, out);
 }
 
-/// Tam yol: ayrıştır → kanonik sırala → (NFC/NFKC) yeniden birleştir.
-fn normalizeFull(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.ArrayList(u8)) std.mem.Allocator.Error!void {
+/// Tam yol: ayrıştır → kanonik sırala → (NFC/NFKC) yeniden birleştir. Quick-check'i çağıran zaten yaptıysa doğrudan çağrılabilir.
+pub fn normalizeFull(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.ArrayList(u8)) std.mem.Allocator.Error!void {
     const compat = form == .nfkc or form == .nfkd;
     var cps: std.ArrayList(u32) = .empty;
     defer cps.deinit(a);
@@ -230,14 +274,27 @@ fn normalizeFull(a: std.mem.Allocator, s: []const u8, form: Form, out: *std.Arra
     reorder(cps.items);
     var n = cps.items.len;
     if (form == .nfc or form == .nfkc) n = compose(cps.items);
+    // v2.9.11 (F6.5): baytlar doğrudan yazılır (kod noktası başına küçük `appendSlice` → libc `memcpy` çağrısı profilde sürenin ~%25'iydi).
+    try out.ensureUnusedCapacity(a, n * 4);
     for (cps.items[0..n]) |cp| {
         if (cp >= RAW_BASE) {
-            try out.append(a, @intCast(cp - RAW_BASE));
-            continue;
+            out.appendAssumeCapacity(@intCast(cp - RAW_BASE));
+        } else if (cp < 0x80) {
+            out.appendAssumeCapacity(@intCast(cp));
+        } else if (cp < 0x800) {
+            out.appendAssumeCapacity(@intCast(0xC0 | (cp >> 6)));
+            out.appendAssumeCapacity(@intCast(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            if (cp >= 0xD800 and cp <= 0xDFFF) continue; // `utf8Encode` gibi: vekil yarısı yazılmaz
+            out.appendAssumeCapacity(@intCast(0xE0 | (cp >> 12)));
+            out.appendAssumeCapacity(@intCast(0x80 | ((cp >> 6) & 0x3F)));
+            out.appendAssumeCapacity(@intCast(0x80 | (cp & 0x3F)));
+        } else {
+            out.appendAssumeCapacity(@intCast(0xF0 | (cp >> 18)));
+            out.appendAssumeCapacity(@intCast(0x80 | ((cp >> 12) & 0x3F)));
+            out.appendAssumeCapacity(@intCast(0x80 | ((cp >> 6) & 0x3F)));
+            out.appendAssumeCapacity(@intCast(0x80 | (cp & 0x3F)));
         }
-        var buf: [4]u8 = undefined;
-        const l = std.unicode.utf8Encode(@intCast(cp), &buf) catch continue;
-        try out.appendSlice(a, buf[0..l]);
     }
 }
 

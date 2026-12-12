@@ -8,6 +8,8 @@ extern def nox_regex_group_count_raw(pattern: str) -> int from "zig-out/lib/noxr
 extern def nox_regex_group_names_raw(pattern: str) -> str from "zig-out/lib/noxrt.o" with_rt
 extern def nox_regex_exec_all_raw(pattern: str, text: str, start: int, flags: int, limit: int) -> list[int] from "zig-out/lib/noxrt.o" with_rt
 extern def nox_regex_slice_raw(text: str, start: int, end: int) -> str from "zig-out/lib/noxrt.o" with_rt
+extern def nox_regex_find_all_str_raw(pattern: str, text: str, flags: int) -> list[str] from "zig-out/lib/noxrt.o" with_rt
+extern def nox_regex_replace_literal_raw(pattern: str, repl: str, text: str, flags: int, count: int) -> str from "zig-out/lib/noxrt.o" with_rt
 
 IGNORECASE: int = 1
 MULTILINE: int = 2
@@ -125,11 +127,10 @@ def find_matches(pattern: str, text: str, flags: int = 0) -> list[Match]:
     return _matches(pattern, text, 0, flags, 0)
 
 # Tüm eşleşmelerin metinleri (grup 0).
+# v2.9.11 (F6.1): eşleşme metinleri çalışma zamanında tek derlemeyle doğrudan listeye yazılır (`Match` nesnesi üretilmez).
 def find_all(pattern: str, text: str, flags: int = 0) -> list[str]:
-    out: list[str] = []
-    for m in _matches(pattern, text, 0, flags, 0):
-        out.append(m.group(0))
-    return out
+    _check(pattern)
+    return nox_regex_find_all_str_raw(pattern, text, flags)
 
 def split(pattern: str, text: str, flags: int = 0) -> list[str]:
     out: list[str] = []
@@ -191,6 +192,10 @@ def _expand(repl: str, m: Match) -> str:
 
 # `repl` içinde `\1`, `\g<ad>`, `\g<1>`, `\\`, `\n`, `\t` kullanılabilir. `count > 0` ise en çok `count` eşleşme değiştirilir.
 def replace(pattern: str, repl: str, text: str, flags: int = 0, count: int = 0) -> str:
+    # v2.9.11 (F6.1): kaçış içermeyen değiştirme metni çalışma zamanında tek geçişte uygulanır.
+    if repl.find("\\") < 0:
+        _check(pattern)
+        return nox_regex_replace_literal_raw(pattern, repl, text, flags, count)
     out: str = ""
     last: int = 0
     for m in _matches(pattern, text, 0, flags, count):
