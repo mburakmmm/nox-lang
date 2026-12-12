@@ -289,6 +289,8 @@ class Cg:
     fnv_key: list[int]
     # C8: statik bloklu yakalamasız kapanışlar (`<ad>__sclo`).
     sclo: list[str]
+    # v2.9.8: `gen_nested_def` ödünç yerele yazarken statik kapanış bloğu retain edilmez.
+    sclo_noret: bool
     # C8b: yerleşik hata yükseltme yardımcıları (`__nox_braise_<k>`: sınıf, ileti) ve yerel bağlantılı işlev başlığı bayrağı.
     bre_cls: list[str]
     bre_msg: list[str]
@@ -760,6 +762,7 @@ class Cg:
         self.clo_done = []
         self.fnv_key = []
         self.sclo = []
+        self.sclo_noret = False
         self.bre_cls = []
         self.bre_msg = []
         self.fn_local = False
@@ -5376,7 +5379,7 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     vo.pinned = val.pinned
     vo.fresh = True
     iv: Val = gen_expr(cg, ie)
-    if vl_applies(cg, oe, ie):
+    if vl_applies(cg, oe, ie) or nl_cell_ok(cg, ix, obj):
         finish_list_assign(cg, oe, ie, obj, val, vo, ve, iv.text)
         return
     lt: str = new_temp(cg)
@@ -7637,12 +7640,21 @@ def gen_index(cg: Cg, ix: int) -> Val:
     if list_heap_elems(cg, obj):
         bfl = emit_block_lock(cg, obj.text)
     cg.blk_fl = bfl
-    if not bounds_elide_applies(cg, oe, ie):
+    if not bounds_elide_applies(cg, oe, ie) and not nl_cell_ok(cg, ix, obj):
         it = emit_list_index_check(cg, oe, ie, obj, it)
     cg.blk_fl = ""
     if bfl != "":
         return finish_list_index_locked(cg, oe, obj, it, bfl)
     return finish_list_index(cg, oe, obj, it)
+
+# v2.9.8 (F4.5): `nonlocal` hücre erişimi (`__nl_x[0]`, denetleyicinin `nl_cell` kaydı): hücre tek elemanlı ve kullanıcı koduna kapalı,
+# indeks sabit 0 — sınır denetimi gereksiz. Yalnız skaler elemanlı, paylaşılmayan hücrelerde.
+def nl_cell_ok(cg: Cg, ix: int, obj: Val) -> bool:
+    if cg.sg_locks or cg.conc or obj.heap != HK_LIST or obj.elem_is_str or list_heap_elems(cg, obj):
+        return False
+    if obj.eh >= 0 and cg.ehs[obj.eh].heap != HK_NONE:
+        return False
+    return m2_get(cg.ck.nl_cell, 0, ix) >= 0
 
 # `genIndex` blok kilitli sonu: yükle, retain, kilidi bırak, tabanı bırak; sonuç sahipli.
 def finish_list_index_locked(cg: Cg, oe: int, obj: Val, it: str, bfl: str) -> Val:
@@ -20877,6 +20889,11 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         mark_borrowed_alias(cg, body, body, rsa)
     if not has_nested_fd(cg, body) and not cg.dbg and not cg.sg_locks and not cg.sg_owned and not cg.conc:
         mark_region_borrows(cg, body, body)
+    if not cg.dbg and not cg.conc and not cg.sg_locks:
+        # İç içe işlev `o`yu yalnız `nonlocal` ile yeniden atayabilir; o zaman `o` hücreye (`__nl_o[0]`) dönüşür ve düz ad olmaz.
+        if not cg.sg_owned:
+            mark_match_borrows(cg, body, body)
+        mark_static_closure_locals(cg, body, body)
     mark_move_sites(cg, body)
     func_header_start(cg, rt.qt, "$" + sym)
     func_param(cg, QT_L, "%rt", True)
@@ -21236,6 +21253,56 @@ def mark_region_borrows(cg: Cg, s: int, full: int) -> None:
         for sub in sub_bodies(cg, kn):
             mark_region_borrows(cg, sub, full)
 
+# v2.9.8 (F4.2): `match o:` açılımındaki `__match_N = o` geçicisi, `o` paylaşımsız sahipli bir yerelse ve hemen ardından gelen `if`
+# zinciri `o`yu yeniden atamıyor, yeniden bildirmiyor ya da `del` etmiyorsa ödünç alınır: zincir boyunca `o` canlıdır ve değeri tutar,
+# geçicinin retain'i ve (sonraki yinelemede / kapsam sonunda) release'i gereksizdir.
+def mark_match_borrows(cg: Cg, s: int, full: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.func_def}}:
+            continue
+        if tag == {{T:StmtKind.var_decl}} and i + 1 < pky(s):
+            vd: int = a.n[kn + 1]
+            nk: int = a.n[stmt_at(a, s, i + 1) + {{O:Stmt.kind}}]
+            if a.n[vd + {{O:VarDecl.is_match_temp}}] != 0 and a.n[nk] == {{T:StmtKind.if_stmt}} and match_subject_stable(cg, vd, nk, full):
+                k: int = lv_find(cg, ast_name(cg, vd, {{O:VarDecl.name}}))
+                if k >= 0:
+                    cg.lv_bf[k] = True
+            continue
+        for sub in sub_bodies(cg, kn):
+            mark_match_borrows(cg, sub, full)
+
+def match_subject_stable(cg: Cg, vd: int, ifkn: int, full: int) -> bool:
+    a: Ast = cg.a
+    ve: int = a.n[vd + {{O:VarDecl.value}}]
+    if ve == {{NONE}} or a.n[ve] != {{T:Expr.identifier}} or expr_rewritten(cg.ck, ve) or stmt_rewritten(cg.ck, ifkn):
+        return False
+    on: str = ast_name(cg, ve, 1)
+    oi: int = lv_find(cg, on)
+    if oi < 0 or cg.lv_bf[oi] or int_in(cg.man_li, oi) or not is_heap_managed(cg.lv_heap[oi]) or cg.lv_heap[oi] == HK_BOXED:
+        return False
+    tn: str = ast_name(cg, vd, {{O:VarDecl.name}})
+    ti: int = lv_find(cg, tn)
+    if ti < 0 or cg.lv_param[ti] or cg.lv_stk[ti] or cg.lv_ga[ti] != "" or cg.lv_heap[ti] != cg.lv_heap[oi] or vd_count(cg, full, tn) != 1:
+        return False
+    for sub in sub_bodies(cg, ifkn):
+        if name_reassigned(cg, sub, on) or vd_count(cg, sub, on) != 0 or body_has_del(cg, sub):
+            return False
+    return True
+
+def body_has_del(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.del_stmt}}:
+            return True
+        for sub in sub_bodies(cg, kn):
+            if body_has_del(cg, sub):
+                return True
+    return False
+
 def rb_loop_pure(cg: Cg, kn: int) -> bool:
     a: Ast = cg.a
     p: int = a.n[kn + 1]
@@ -21555,7 +21622,8 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
         if not str_in(cg.sclo, mangled):
             cg.sclo.append(mangled)
         op2imm(cg, blk, QT_L, "add", "$" + mangled + "__sclo", ARC_HEADER_SIZE)
-        emit_inline_retain(cg, blk, HK_CLOSURE)
+        if not cg.sclo_noret:
+            emit_inline_retain(cg, blk, HK_CLOSURE)
     else:
         call(cg, blk, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(CLOSURE_HEADER_SIZE + 8 * len(sp.names))])
         store_l(cg, "$" + mangled, blk)
@@ -21588,11 +21656,76 @@ def build_closure_value(cg: Cg, path: str, fd: int, dc: int, line: int) -> str:
     cg.defined.append(mangled + "_release")
     return blk
 
+# v2.9.8 (F4.5): yakalamasız iç içe `def`/lambda adı (statik `__sclo` bloğu) işlevde başka hiçbir yolla bağlanmıyorsa (tek tanım; atama,
+# bildirim, döngü/`with`/`except` bağlaması, `del` yok) yerel ödünç işaretlenir: blok her kurulumda retain edilmez, yuva bırakılmaz.
+# Kaçış yolları (dönüş, atama, saklama, yakalama) ödünç değeri her zamanki gibi retain eder; sayaç dengede kalır.
+def mark_static_closure_locals(cg: Cg, s: int, full: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        if a.n[kn] == {{T:StmtKind.func_def}}:
+            fd: int = a.n[kn + 1]
+            nm: str = fd_name(cg, fd)
+            li: int = lv_find(cg, nm)
+            if li >= 0 and cg.lv_heap[li] == HK_CLOSURE and not cg.lv_param[li] and clo_ncap(cg, cg.cur_path + "." + nm) == 0 and name_bind_count(cg, full, nm) == 1:
+                cg.lv_bf[li] = True
+            continue
+        for sub in sub_bodies(cg, kn):
+            mark_static_closure_locals(cg, sub, full)
+
+def clo_ncap(cg: Cg, path: str) -> int:
+    for i in range(len(cg.ck.clos_key)):
+        if cg.ck.clos_key[i] == path:
+            return cg.ck.clos_cn[i]
+    return -1
+
+# `name`i bağlayan deyim sayısı: iç içe `def` 1, diğer bağlamalar (atama, bildirim, `for`/`with`/`except` adı, `del`, tanınmayan deyim) 100.
+def name_bind_count(cg: Cg, s: int, name: str) -> int:
+    a: Ast = cg.a
+    n: int = 0
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.func_def}}:
+            if fd_name(cg, p) == name:
+                n = n + 1
+            continue
+        if tag == {{T:StmtKind.assign}}:
+            if mentions(cg, a.n[p + {{O:Assign.target}}], name):
+                n = n + 100
+        elif tag == {{T:StmtKind.var_decl}}:
+            if ast_name(cg, p, {{O:VarDecl.name}}) == name:
+                n = n + 100
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if ast_name(cg, p, {{O:ForStmt.var_name}}) == name:
+                n = n + 100
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if a.n[p + {{O:WithStmt.binding}}] != {{NONE}} and ast_name(cg, p, {{O:WithStmt.binding}}) == name:
+                n = n + 100
+        elif tag == {{T:StmtKind.try_stmt}}:
+            xcs: int = sl_at(a, p, {{O:TryStmt.except_clauses}})
+            for x in range(pky(xcs)):
+                xc: int = stmt_at(a, xcs, x)
+                if a.n[xc + {{O:ExceptClause.bind_name}}] != {{NONE}} and ast_name(cg, xc, {{O:ExceptClause.bind_name}}) == name:
+                    n = n + 100
+        elif tag == {{T:StmtKind.del_stmt}} or tag == {{T:StmtKind.class_def}}:
+            n = n + 100
+        elif tag != {{T:StmtKind.expr_stmt}} and tag != {{T:StmtKind.return_stmt}} and tag != {{T:StmtKind.raise_stmt}} and tag != {{T:StmtKind.pass_stmt}} and tag != {{T:StmtKind.break_stmt}} and tag != {{T:StmtKind.continue_stmt}} and tag != {{T:StmtKind.if_stmt}} and tag != {{T:StmtKind.while_stmt}} and tag != {{T:StmtKind.lowlevel_stmt}}:
+            n = n + 100
+        for sub in sub_bodies(cg, kn):
+            n = n + name_bind_count(cg, sub, name)
+    return n
+
 # `genNestedFuncDef`: kapanışı kur, yuvadaki eskiyi bırak, yaz.
 def gen_nested_def(cg: Cg, fd: int) -> None:
+    li0: int = lv_find(cg, fd_name(cg, fd))
+    cg.sclo_noret = li0 >= 0 and cg.lv_bf[li0]
     blk: str = build_closure_value(cg, cg.cur_path + "." + fd_name(cg, fd), fd, -1, 0)
+    cg.sclo_noret = False
     li: int = lv_find(cg, fd_name(cg, fd))
-    release_local_slot(cg, li)
+    if not cg.lv_bf[li]:
+        release_local_slot(cg, li)
     store_l(cg, blk, cg.lv_slot[li])
 
 # `genDeferStmt`: denetleyicinin sentetik adıyla (`__defer$N`) tek deyimli kapanış; `nox_defer_stack_push`.

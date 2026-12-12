@@ -11,6 +11,21 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.8] - 2026-12-12
+
+Faz F4 (ARC, sahiplik, soyutlamalar) devamı. Spesifikasyon §3.667.
+
+### Değişti
+- **Performans — `match` konusu ödünç:** `match o:` açılımındaki geçici, `o` paylaşımsız sahipli bir yerelse ve `case` gövdeleri `o`yu yeniden bağlamıyorsa retain/release üretmez (`enum_payload_match_5m` C'ye 5.50 → 4.11, `enum_guard_match_3m` 2.32 → 1.57).
+- **Performans — `nonlocal` hücresi:** kapanışların paylaştığı `nonlocal` değişken hücresine erişimde sınır denetimi kalkar (hücre tek elemanlı ve kullanıcı koduna kapalı).
+- **Performans — yakalamasız kapanış yerelleri:** yakalama yapmayan iç `def`/lambda adı işlevde başka yolla bağlanmıyorsa statik kapanış bloğu her kurulumda retain edilmez, yuva bırakılmaz (`lambda_higher_order_5m` 2.69 → 2.11; döngüdeki lambda başına retain + dolaylı release çağrısı kalktı).
+
+### Eklendi
+- Golden: `arc_match_closure_f4b` (iki backend, sızıntı denetimi); IR denetimi `arc_match_closure_f4b.ircheck`.
+
+### Bilinen sorun
+- Kullanıcı `__nl_<ad>` adlı bir yerel tanımlar ve aynı işlevde `<ad>` için `nonlocal` kullanılırsa, üretilen hücre kullanıcının yereliyle aynı adı alır ve onu ezer (önceki sürümlerde de böyle; bu sürüm davranışı değiştirmez, sınır denetimi çakışmada korunur).
+
 ## [2.9.7] - 2026-12-12
 
 Faz F4 (ARC, sahiplik) birinci kısım. Spesifikasyon §3.666.

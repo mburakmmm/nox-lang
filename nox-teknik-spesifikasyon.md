@@ -30907,6 +30907,32 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.667 v2.9.8 — Faz F4 devamı: `match` konusu ödünç, `nonlocal` hücresi, yakalamasız kapanış yerelleri (2026-12-12)
+
+Derleyici iç kararlarıdır; sonuçlar, hata yerleri ve serbest bırakma sırası değişmez (AGENTS §2.1, §8).
+
+**`match` konusu ödünç.** Ayrıştırıcı `match o:` deyimini `__match_N = o` geçici bildirimi ve hemen ardından bir `if` zinciri olarak açar.
+Değer paylaşımsız sahipli bir yerel ad (`o`; parametre, yığın/arena, ödünç ya da yönetilen liste değil) olduğunda ve zincirin hiçbir gövdesi
+`o`yu yeniden atamıyor, yeniden bildirmiyor ya da `del` etmiyorsa geçici ödünç işaretlenir (`lv_bf`): retain ve sonraki bildirimde /
+kapsam sonunda release üretilmez. Zincir boyunca `o` değeri tutar ve canlıdır. İç içe işlev bu sırada `o`yu değiştiremez: bunun için
+`nonlocal` gerekir ve o durumda `o` hücreye dönüşür, düz ad olmaz. Hata ayıklama, eşzamanlılık ve paylaşılan-kilit kiplerinde uygulanmaz.
+
+**`nonlocal` hücresi.** Denetleyici `nonlocal x`i sahip işlevde `__nl_x: list[T] = [x]` hücresine, her erişimi `__nl_x[0]`a çevirir.
+Hücre adı kaynakta ve sentez baytlarında başka hiç geçmiyorsa ürettiği indeks düğümleri `Ck.nl_cell`e kaydedilir; kod üreteci bu
+düğümlerde (yalnız skaler elemanlı, paylaşılmayan hücre) sınır denetimini atlar. Hücre her zaman tek elemanlıdır.
+
+**Yakalamasız kapanış yerelleri.** Yakalama yapmayan iç `def`/lambda statik bir bloğa (`<ad>__sclo`, sayaç 2^60) iner. Adı işlevde
+yalnız bu tanımla bağlanıyorsa (atama, bildirim, `for`/`with`/`except` adı, `del`, sınıf tanımı yok) yerel ödünç işaretlenir: kurulumda
+retain, yeniden kurulumda ve kapsam sonunda release üretilmez. Dönüş, atama, saklama ve yakalama ödünç değeri her zamanki gibi retain
+eder; retain ve release sayıları dengede kalır (release sayacın alt 32 bitini denetlediğinden denge şarttır).
+
+Testler: `tests/golden/codegen_cases/arc_match_closure_f4b.nox` (iki backend; payload'lı enum döngüsü, gövdede konuyu yeniden atayan
+ve okuyan `match`, `nonlocal` sayaç, döngüde lambda, döndürülen/listede saklanan/yeniden bağlanan iç `def`; iki tur arası canlı nesne
+farkı), `tests/golden/ir_checks/arc_match_closure_f4b.ircheck`.
+
+**Bilinen sorun (önceden var).** Kullanıcı aynı işlevde `__nl_x` adlı bir yerel tanımlar ve `x` için `nonlocal` kullanırsa üretilen
+hücre o yerelle aynı adı alır. Bu durumda hücre işaretlenmez, sınır denetimi korunur.
+
 ### 3.666 v2.9.7 — Faz F4 birinci kısım: döngü bölgesinde ödünç yereller, kurucu taşıması, liste takası, küçük nesne dilimleri (2026-12-12)
 
 Hepsi derleyici/çalışma zamanı iç kararıdır; dil semantiği, sonuçlar, hata yerleri ve serbest bırakma sırası değişmez (AGENTS §2.1, §8).

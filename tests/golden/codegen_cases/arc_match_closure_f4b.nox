@@ -1,0 +1,178 @@
+# v2.9.8 (Faz F4 devamı): `match o:` geçicisinin ödünç alınması, `nonlocal` hücre erişiminde sınır denetiminin kalkması, yakalamasız
+# iç `def`/lambda yerellerinin retain'siz bağlanması. Sonuçlar değişmez, sızıntı yok (son satır: iki tur arası canlı nesne farkı).
+import nox.mem
+
+
+enum Opt[T]:
+    Some(val: T)
+    NoneVal
+
+
+enum Msg:
+    Pair(a: int, b: int)
+    Text(s: str)
+    Empty
+
+
+class Box:
+    v: int
+
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+
+def payload_loop(n: int) -> int:
+    ep: int = 0
+    i: int = 0
+    while i < n:
+        o: Opt[int] = Opt.Some(i) if (i & 3) != 0 else Opt.NoneVal
+        match o:
+            case Opt.Some(val):
+                ep = (ep + val) & 0x3FFFFFFF
+            case Opt.NoneVal:
+                ep = (ep + 1) & 0x3FFFFFFF
+        i = i + 1
+    return ep
+
+
+def reassign_in_case(n: int) -> int:
+    # Gövde konuyu yeniden atıyor: geçici ödünç alınmaz, eski değer eşleşme boyunca canlı kalır.
+    acc: int = 0
+    i: int = 0
+    m: Msg = Msg.Empty
+    while i < n:
+        m = Msg.Pair(i, i % 5) if i % 3 != 0 else Msg.Text("t" + str(i))
+        match m:
+            case Msg.Pair(a, b) if b > 2:
+                m = Msg.Empty
+                acc = acc + a * b
+            case Msg.Pair(a, _):
+                acc = acc + a
+            case Msg.Text(s):
+                m = Msg.Pair(len(s), 0)
+                acc = acc + len(s)
+            case Msg.Empty:
+                acc = acc - 1
+        i = i + 1
+    return acc
+
+
+def subject_read_in_case(k: int) -> int:
+    # Gövde konuyu okuyup başka bir yerele bağlıyor (retain), ardından konuyu değiştiriyor.
+    o: Opt[Box] = Opt.Some(Box(k))
+    keep: Opt[Box] = Opt.NoneVal
+    r: int = 0
+    match o:
+        case Opt.Some(b):
+            keep = o
+            o = Opt.NoneVal
+            r = b.v * 2
+        case Opt.NoneVal:
+            r = -1
+    match keep:
+        case Opt.Some(b2):
+            r = r + b2.v
+        case Opt.NoneVal:
+            r = r - 1000
+    return r
+
+
+def make_counter(start: int) -> (int) -> int:
+    state: int = start
+
+    def step(d: int) -> int:
+        nonlocal state
+        state = (state + d) & 0x3FFFFFFF
+        return state
+
+    return step
+
+
+def counter_total(n: int) -> int:
+    ctr: (int) -> int = make_counter(7)
+    s: int = 0
+    i: int = 0
+    while i < n:
+        s = (s + ctr(i & 7)) & 0x3FFFFFFF
+        i = i + 1
+    return s
+
+
+def apply_fn(f: (int) -> int, x: int) -> int:
+    return f(x)
+
+
+def lambda_loop(n: int) -> int:
+    s: int = 0
+    i: int = 0
+    while i < n:
+        s = (s + apply_fn(lambda x: (x * 3) ^ 1, i)) & 0x3FFFFFFF
+        i = i + 1
+    return s
+
+
+def escaping_closures(n: int) -> int:
+    # Yakalamasız iç `def` döndürülür ve listede saklanır: kaçışlar retain eder, statik blok dengede kalır.
+    def tw(x: int) -> int:
+        return x * 2
+
+    fs: list[(int) -> int] = []
+    i: int = 0
+    while i < n:
+        fs.append(tw)
+        i = i + 1
+    t: int = 0
+    for f in fs:
+        t = t + f(3)
+    return t
+
+
+def give() -> (int) -> int:
+    def inc(x: int) -> int:
+        return x + 1
+
+    return inc
+
+
+def rebound(flag: bool) -> int:
+    # Ad yeniden bağlanıyor: ödünç alınmaz.
+    def g(x: int) -> int:
+        return x - 1
+
+    if flag:
+        g = give()
+    return g(10)
+
+
+def run() -> list[int]:
+    out: list[int] = []
+    out.append(payload_loop(1000))
+    out.append(reassign_in_case(300))
+    out.append(subject_read_in_case(21))
+    out.append(counter_total(500))
+    out.append(lambda_loop(1000))
+    out.append(escaping_closures(50))
+    gf: (int) -> int = give()
+    out.append(gf(41))
+    out.append(rebound(True))
+    out.append(rebound(False))
+    return out
+
+
+def score() -> int:
+    r: list[int] = run()
+    t: int = 0
+    for v in r:
+        t = t * 31 + v
+    return t
+
+
+print(run())
+nox.mem.stats()
+r0: int = score()
+m1: nox.mem.MemStats = nox.mem.stats()
+r1: int = score()
+r2: int = score()
+m2: nox.mem.MemStats = nox.mem.stats()
+print(r0 == r1 and r1 == r2)
+print(m2.live - m1.live)

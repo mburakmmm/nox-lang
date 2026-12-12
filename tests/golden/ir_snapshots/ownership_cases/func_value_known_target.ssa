@@ -3843,157 +3843,100 @@ export function l $use_closure(l %rt) {
     storel 0, %t2
     storel 0, %t3
     %t4 =l add $closure_use_closure_inner__sclo, 8
-    %t5 =w ceql %t4, 0
-    jnz %t5, @retain_skip1, @retain0
+    storel %t4, %t1
+    %t5 =l loadl %t1
+    %t6 =w ceql %t5, 0
+    jnz %t6, @retain_skip1, @retain0
 @retain0
-    %t6 =l sub %t4, 8
-    %t7 =l call $nox_atomic_rc_add(l %t6, l 1)
+    %t7 =l sub %t5, 8
+    %t8 =l call $nox_atomic_rc_add(l %t7, l 1)
     jmp @retain_done2
 @retain_skip1
     jmp @retain_done2
 @retain_done2
-    %t8 =l loadl %t1
-    %t9 =w ceql %t8, 0
-    jnz %t9, @release_skip4, @release3
+    %t9 =l loadl %t2
+    %t10 =w ceql %t9, 0
+    jnz %t10, @release_skip4, @release3
 @release3
-    %t10 =l add %t8, 8
-    %t11 =l loadl %t10
-    call %t11(l %rt, l %t8)
+    %t11 =l add %t9, 8
+    %t12 =l loadl %t11
+    call %t12(l %rt, l %t9)
     jmp @release_done5
 @release_skip4
     jmp @release_done5
 @release_done5
-    storel 0, %t1
-    storel %t4, %t1
-    %t12 =l loadl %t1
-    %t13 =w ceql %t12, 0
-    jnz %t13, @retain_skip7, @retain6
-@retain6
-    %t14 =l sub %t12, 8
-    %t15 =l call $nox_atomic_rc_add(l %t14, l 1)
-    jmp @retain_done8
-@retain_skip7
-    jmp @retain_done8
-@retain_done8
-    %t16 =l loadl %t2
-    %t17 =w ceql %t16, 0
-    jnz %t17, @release_skip10, @release9
-@release9
-    %t18 =l add %t16, 8
-    %t19 =l loadl %t18
-    call %t19(l %rt, l %t16)
-    jmp @release_done11
-@release_skip10
-    jmp @release_done11
-@release_done11
     storel 0, %t2
-    storel %t12, %t2
+    storel %t5, %t2
     storel 3, %t0
-    %t20 =l add %t0, 8
-    storel 0, %t20
-    %t21 =l add %t0, 16
-    storel 0, %t21
-    %t22 =l add %t0, 8
-    storel 3, %t22
-    %t23 =l add %t0, 16
-    storel 4, %t23
+    %t13 =l add %t0, 8
+    storel 0, %t13
+    %t14 =l add %t0, 16
+    storel 0, %t14
+    %t15 =l add %t0, 8
+    storel 3, %t15
+    %t16 =l add %t0, 16
+    storel 4, %t16
     storel %t0, %t3
-    %t24 =l loadl %t2
-    %t25 =l loadl %t24
-    %t26 =l loadl %t3
-    %t27 =l call %t25(l %rt, l %t24, l %t26)
-    %t28 =l sub %rt, 48
-    %t29 =w loadub %t28
-    %t30 =l sub %rt, 64
+    %t17 =l loadl %t2
+    %t18 =l loadl %t17
+    %t19 =l loadl %t3
+    %t20 =l call %t18(l %rt, l %t17, l %t19)
+    %t21 =l sub %rt, 48
+    %t22 =w loadub %t21
+    %t23 =l sub %rt, 64
+    %t24 =l loadl %t23
+    jnz %t22, @exc_slow6, @exc_fast7
+@exc_fast7
+    %t25 =w cnel %t24, 0
+    jmp @exc_done8
+@exc_slow6
+    %t26 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done8
+@exc_done8
+    %t27 =w phi @exc_fast7 %t25, @exc_slow6 %t26
+    jnz %t27, @exc_propagate9, @exc_continue10
+@exc_propagate9
+    %t28 =l loadl %t2
+    %t29 =w ceql %t28, 0
+    jnz %t29, @release_skip12, @release11
+@release11
+    %t30 =l add %t28, 8
     %t31 =l loadl %t30
-    jnz %t29, @exc_slow12, @exc_fast13
-@exc_fast13
-    %t32 =w cnel %t31, 0
-    jmp @exc_done14
-@exc_slow12
-    %t33 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done14
-@exc_done14
-    %t34 =w phi @exc_fast13 %t32, @exc_slow12 %t33
-    jnz %t34, @exc_propagate15, @exc_continue16
-@exc_propagate15
-    %t35 =l loadl %t1
-    %t36 =w ceql %t35, 0
-    jnz %t36, @release_skip18, @release17
-@release17
-    %t37 =l add %t35, 8
-    %t38 =l loadl %t37
-    call %t38(l %rt, l %t35)
-    jmp @release_done19
-@release_skip18
-    jmp @release_done19
-@release_done19
-    storel 0, %t1
-    %t39 =l loadl %t2
-    %t40 =w ceql %t39, 0
-    jnz %t40, @release_skip21, @release20
-@release20
-    %t41 =l add %t39, 8
-    %t42 =l loadl %t41
-    call %t42(l %rt, l %t39)
-    jmp @release_done22
-@release_skip21
-    jmp @release_done22
-@release_done22
+    call %t31(l %rt, l %t28)
+    jmp @release_done13
+@release_skip12
+    jmp @release_done13
+@release_done13
     storel 0, %t2
     ret 0
-@exc_continue16
-    %t43 =l loadl %t1
-    %t44 =w ceql %t43, 0
-    jnz %t44, @release_skip24, @release23
-@release23
-    %t45 =l add %t43, 8
-    %t46 =l loadl %t45
-    call %t46(l %rt, l %t43)
-    jmp @release_done25
-@release_skip24
-    jmp @release_done25
-@release_done25
-    storel 0, %t1
-    %t47 =l loadl %t2
-    %t48 =w ceql %t47, 0
-    jnz %t48, @release_skip27, @release26
-@release26
-    %t49 =l add %t47, 8
-    %t50 =l loadl %t49
-    call %t50(l %rt, l %t47)
-    jmp @release_done28
-@release_skip27
-    jmp @release_done28
-@release_done28
+@exc_continue10
+    %t32 =l loadl %t2
+    %t33 =w ceql %t32, 0
+    jnz %t33, @release_skip15, @release14
+@release14
+    %t34 =l add %t32, 8
+    %t35 =l loadl %t34
+    call %t35(l %rt, l %t32)
+    jmp @release_done16
+@release_skip15
+    jmp @release_done16
+@release_done16
     storel 0, %t2
-    ret %t27
-@after_return29
-    %t51 =l loadl %t1
-    %t52 =w ceql %t51, 0
-    jnz %t52, @release_skip31, @release30
-@release30
-    %t53 =l add %t51, 8
-    %t54 =l loadl %t53
-    call %t54(l %rt, l %t51)
-    jmp @release_done32
-@release_skip31
-    jmp @release_done32
-@release_done32
-    storel 0, %t1
-    %t55 =l loadl %t2
-    %t56 =w ceql %t55, 0
-    jnz %t56, @release_skip34, @release33
-@release33
-    %t57 =l add %t55, 8
-    %t58 =l loadl %t57
-    call %t58(l %rt, l %t55)
-    jmp @release_done35
-@release_skip34
-    jmp @release_done35
-@release_done35
+    ret %t20
+@after_return17
+    %t36 =l loadl %t2
+    %t37 =w ceql %t36, 0
+    jnz %t37, @release_skip19, @release18
+@release18
+    %t38 =l add %t36, 8
+    %t39 =l loadl %t38
+    call %t39(l %rt, l %t36)
+    jmp @release_done20
+@release_skip19
+    jmp @release_done20
+@release_done20
     storel 0, %t2
-@fn_end36
+@fn_end21
     ret 0
 }
 export function l $use_ambiguous(l %rt, w %p_flag) {
