@@ -113,6 +113,31 @@ pub fn poolSlotPayloadSize(payload: usize) usize {
     return payload;
 }
 
+/// v2.9.7 (F4.4): küçük sınıflarda (16..128 bayt) boş havuz, genel ayırıcıdan tek blok yerine `SLAB_BYTES`lik bir dilimle doldurulur:
+/// dilimin ilk bloğu dilim zinciri bağlantısıdır, ikincisi döndürülür, kalanlar serbest listeye eklenir (500 bin düğümlük bağlı liste
+/// kurulumunda düğüm başına ~25 ns → ~5 ns). Bu sınıfların blokları yalnız dilimlerden gelir; `nox_rc_pool_drain` dilimleri toptan
+/// bırakır, serbest liste düğümlerini tek tek bırakmaz.
+pub const SLAB_BYTES: usize = 16 * 1024;
+pub const SLAB_MAX_CLASS: usize = 3;
+
+fn slabRefill(rt: ?*anyopaque, prow: *asap.PoolFreeListRow, idx: usize) ?*anyopaque {
+    const csz = poolClassSize(idx);
+    const raw = asap.nox_alloc(rt, SLAB_BYTES) orelse return null;
+    const bytes: [*]u8 = @ptrCast(raw);
+    const hdr: *asap.PoolNode = @ptrCast(@alignCast(raw));
+    hdr.* = .{ .next = prow.slabs };
+    prow.slabs = hdr;
+    var head: ?*asap.PoolNode = prow.classes[idx];
+    var off: usize = SLAB_BYTES - csz;
+    while (off > csz) : (off -= csz) {
+        const node: *asap.PoolNode = @ptrCast(@alignCast(bytes + off));
+        node.* = .{ .next = head };
+        head = node;
+    }
+    prow.classes[idx] = head;
+    return @ptrCast(bytes + csz);
+}
+
 noinline fn poolSlotFor(state: *asap.RuntimeState) usize {
     if (state.pool_ever_active.load(.monotonic)) {
         @branchHint(.unlikely);
@@ -158,10 +183,11 @@ pub export fn nox_rc_alloc(rt: ?*anyopaque, payload_size: usize) ?*anyopaque {
             // programlarda TAMAMEN ATLANIR — BÖYLE bir programda slot
             // ZATEN HER ZAMAN 0'dır (bkz. `pool_ever_active`nin belge notu).
             const slot = if (!state.pool_ever_active.load(.monotonic)) @as(usize, 0) else poolSlotFor(state); // B1/I4: havuzsuz programda `noinline` çağrı atlanır (`releaseStateForRt` ile aynı kısa yol)
-            const row = &asap.poolFreeListsRow(state, slot).classes;
+            const prow = asap.poolFreeListsRow(state, slot);
+            const row = &prow.classes;
             const popped = row[idx];
             if (popped) |node| row[idx] = node.next;
-            const base: *anyopaque = if (popped) |node| @ptrCast(node) else (asap.nox_alloc(rt, poolClassSize(idx)) orelse return null);
+            const base: *anyopaque = if (popped) |node| @ptrCast(node) else if (idx <= SLAB_MAX_CLASS) (slabRefill(rt, prow, idx) orelse return null) else (asap.nox_alloc(rt, poolClassSize(idx)) orelse return null);
             const rc: *i64 = @ptrCast(@alignCast(base));
             rc.* = 1;
             const base_bytes: [*]u8 = @ptrCast(base);
@@ -319,10 +345,21 @@ pub export fn nox_rc_pool_drain(rt: ?*anyopaque) void {
         while (idx < asap.POOL_NUM_CLASSES) : (idx += 1) {
             var cur = row.classes[idx];
             row.classes[idx] = null;
+            if (idx <= SLAB_MAX_CLASS) continue; // dilim blokları: dilimler aşağıda toptan bırakılır
             while (cur) |node| {
                 cur = node.next;
                 asap.nox_free(rt, @ptrCast(node), poolClassSize(idx));
             }
+        }
+    }
+    slot = 0;
+    while (slot < slots) : (slot += 1) {
+        const row = asap.poolFreeListsRow(state, slot);
+        var sc = row.slabs;
+        row.slabs = null;
+        while (sc) |s| {
+            sc = s.next;
+            asap.nox_free(rt, @ptrCast(s), SLAB_BYTES);
         }
     }
 }
@@ -839,6 +876,24 @@ pub export fn nox_rc_release_enqueue_dynamic(rt: ?*anyopaque, ptr: ?*anyopaque) 
         return;
     }
     enqueueAndMaybePump(rt, tag, p, rs);
+}
+
+test "slabRefill: dilimin ikinci bloğu döner, kalanlar serbest listeye, dilim zincire bağlanır" {
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    var row: asap.PoolFreeListRow = .{};
+    const first = slabRefill(rt, &row, 1) orelse return error.AllocFailed;
+    const slab: [*]u8 = @ptrCast(row.slabs orelse return error.NoSlab);
+    try std.testing.expectEqual(@intFromPtr(slab) + 32, @intFromPtr(first));
+    var n: usize = 0;
+    var cur = row.classes[1];
+    while (cur) |node| : (cur = node.next) {
+        const a = @intFromPtr(node);
+        try std.testing.expect(a >= @intFromPtr(slab) + 64 and a + 32 <= @intFromPtr(slab) + SLAB_BYTES);
+        n += 1;
+    }
+    try std.testing.expectEqual(SLAB_BYTES / 32 - 2, n);
+    asap.nox_free(rt, @ptrCast(slab), SLAB_BYTES);
 }
 
 test "poolClassIndex: O(1) hesap eski döngüyle her boyutta aynı sonucu verir" {

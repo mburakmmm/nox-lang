@@ -2025,7 +2025,9 @@ def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
         w(cg, o0)
         w(cg, " = load i64, ptr ")
         w(cg, p0)
-        w(cg, ", align 8\n")
+        # v2.9.7 (F4): referans sayacı sözcüğü ayrı TBAA etiketi (`nox.rc`) alır: sayaç yazımı liste uzunluğu/veri/eleman ve alan
+        # yüklemeleriyle takma ad sayılmaz (önceden etiketsiz yazım her yinelemede bunları yeniden yükletiyordu).
+        w(cg, ", align 8, !tbaa !12\n")
         s0: str = new_temp(cg)
         w(cg, "    ")
         w(cg, s0)
@@ -2040,7 +2042,7 @@ def atomic_rc(cg: Cg, addr: str, imm: int, op: str) -> str:
         w(cg, s0)
         w(cg, ", ptr ")
         w(cg, p0)
-        w(cg, ", align 8\n")
+        w(cg, ", align 8, !tbaa !12\n")
         return s0
     p: str = ll_addr(cg, addr)
     o: str = new_temp(cg)
@@ -2689,6 +2691,7 @@ def emit_llvm_tail(cg: Cg) -> None:
     w(cg, "!8 = !{!9, !9, i64 0}\n!9 = !{!\"nox.rt.hot\", !5}\n")
     # v2.9.6 (F3.3): sınıf örneği alan okuması. Liste/çalışma zamanı etiketli depolar sınıf nesnesine yazmaz; alan yazımları etiketsizdir (her şeyle örtüşür).
     w(cg, "!10 = !{!11, !11, i64 0}\n!11 = !{!\"nox.obj.field\", !5}\n")
+    w(cg, "!12 = !{!13, !13, i64 0}\n!13 = !{!\"nox.rc\", !5}\n")
 
 # ---- denetleyici yeniden yazımları: Zig codegen'in gördüğü AST'yi değiştiren kayıtlar (köprü meta'sı). 4.0'da bunları taşıyan düğüm kapsam dışıdır. ----
 def has_rw(m: Map2, node: int) -> bool:
@@ -6589,6 +6592,17 @@ def mark_move_sites_in(cg: Cg, s: int, full: int) -> None:
             k: int = find_ctor_move_site(cg, full, ast_name(cg, p, {{O:VarDecl.name}}), False)
             if k >= 0 and not int_in(cg.mv_sites, k):
                 cg.mv_sites.append(k)
+        elif tag == {{T:StmtKind.assign}}:
+            # v2.9.7 (F4.2): `x = Kurucu(..., x, ...)` — `x`in eski değerinin son kullanımı kurucu argümanıdır (atama hemen ardından eski
+            # değeri bırakırdı): argüman taşınır (retain yok, yuva sıfırlanır), atamanın release'i boş yuvayı atlar. `x` paylaşımsız sahipli yerel.
+            tg: int = a.n[p + {{O:Assign.target}}]
+            if a.n[tg] == {{T:Expr.identifier}} and not expr_rewritten(cg.ck, a.n[p + {{O:Assign.value}}]):
+                xn: str = ast_name(cg, tg, 1)
+                xi: int = lv_find(cg, xn)
+                if xi >= 0 and not cg.lv_param[xi] and is_heap_managed(cg.lv_heap[xi]) and cg.lv_heap[xi] != HK_BOXED:
+                    k2: int = ctor_move_key(cg, a.n[p + {{O:Assign.value}}], xn)
+                    if k2 >= 0 and not int_in(cg.mv_sites, k2):
+                        cg.mv_sites.append(k2)
         elif tag == {{T:StmtKind.if_stmt}}:
             mark_move_sites_in(cg, sl_at(a, p, {{O:IfStmt.then_body}}), full)
             ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
@@ -12053,7 +12067,10 @@ def gen_stmt(cg: Cg, st: int) -> None:
         ll_esc(cg, av0)
         # v1.156.0: yeniden atama kutulu Optional'ın daraltmasını geçersiz kılar (RHS eski daraltmayla okunur).
         nu_remove(cg, cg.lv_name[ti])
-        av: Val = convert(cg, retain_if_aliasing(cg, ae, av0), cg.lv_qt[ti])
+        av1: Val = av0
+        if not cg.lv_bf[ti] or int_in(cg.man_li, ti):
+            av1 = retain_if_aliasing(cg, ae, av0)
+        av: Val = convert(cg, av1, cg.lv_qt[ti])
         if is_heap_managed(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
             release_local_slot(cg, ti)
         elif is_non_arc_handle(cg.lv_heap[ti]) and not cg.lv_param[ti] and not cg.lv_stk[ti] and cg.lv_ga[ti] == "" and not cg.lv_bf[ti]:
@@ -12151,18 +12168,145 @@ def stmt_dbgloc(cg: Cg, st: int) -> None:
     if cg.dbg and cg.a.n[st + {{O:Stmt.line}}] > 0:
         w(cg, "    dbgloc " + str(cg.a.n[st + {{O:Stmt.line}}]) + "\n")
 
+# v2.9.7 (F4.2): takas kalıbı `t = L[a]` / `L[a] = L[b]` / `L[b] = t` (`L` yerel liste, `a`/`b` skaler yereller, `t` yerel).
+# İlk deyim olağan üretilir (`t` sahipli kopyayı alır). Sonraki iki deyimin retain/release'leri net sıfırdır: `L[a]`daki eski değer `t`nin
+# değeri (arada kod yok), `L[b]`deki değer `L[a]`ya taşınır, `t`nin değeri `L[b]`ye kopyalanır (`t` kendi referansını tutar). Bu yüzden
+# ikisi tek sınır denetimi (`b`; `a` ilk deyimde denetlendi, uzunluk değişmedi) ve ham değiş tokuşa iner. `IndexError` aynı yerde.
+def swap3_idx(cg: Cg, e: int, ln: str) -> str:
+    a: Ast = cg.a
+    if a.n[e] != {{T:Expr.index}} or expr_rewritten(cg.ck, e):
+        return ""
+    q: int = a.n[e + 1]
+    oe: int = a.n[q + {{O:Index.obj}}]
+    ie: int = a.n[q + {{O:Index.index}}]
+    if not is_ident(cg, oe, ln) or a.n[ie] != {{T:Expr.identifier}} or expr_rewritten(cg.ck, ie):
+        return ""
+    return ast_name(cg, ie, 1)
+
+def swap3_match(cg: Cg, ids: list[int], i: int) -> bool:
+    a: Ast = cg.a
+    if cg.conc or cg.sg_locks or cg.dbg or cg.cu_on:
+        return False
+    k0: int = a.n[ids[i] + {{O:Stmt.kind}}]
+    k1: int = a.n[ids[i + 1] + {{O:Stmt.kind}}]
+    k2: int = a.n[ids[i + 2] + {{O:Stmt.kind}}]
+    if a.n[k1] != {{T:StmtKind.assign}} or a.n[k2] != {{T:StmtKind.assign}}:
+        return False
+    tn: str = ""
+    v0: int = -1
+    p0: int = a.n[k0 + 1]
+    if a.n[k0] == {{T:StmtKind.var_decl}}:
+        tn = ast_name(cg, p0, {{O:VarDecl.name}})
+        v0 = a.n[p0 + {{O:VarDecl.value}}]
+        if v0 == {{NONE}}:
+            return False
+    elif a.n[k0] == {{T:StmtKind.assign}}:
+        tg0: int = a.n[p0 + {{O:Assign.target}}]
+        if a.n[tg0] != {{T:Expr.identifier}}:
+            return False
+        tn = ast_name(cg, tg0, 1)
+        v0 = a.n[p0 + {{O:Assign.value}}]
+    else:
+        return False
+    if a.n[v0] != {{T:Expr.index}}:
+        return False
+    q0: int = a.n[v0 + 1]
+    le: int = a.n[q0 + {{O:Index.obj}}]
+    if a.n[le] != {{T:Expr.identifier}}:
+        return False
+    ln: str = ast_name(cg, le, 1)
+    li: int = lv_find(cg, ln)
+    ti: int = lv_find(cg, tn)
+    if li < 0 or ti < 0 or cg.lv_heap[li] != HK_LIST or cg.lv_bf[li] or ln == tn:
+        return False
+    an: str = swap3_idx(cg, v0, ln)
+    p1: int = a.n[k1 + 1]
+    p2: int = a.n[k2 + 1]
+    if an == "" or swap3_idx(cg, a.n[p1 + {{O:Assign.target}}], ln) != an:
+        return False
+    bn: str = swap3_idx(cg, a.n[p1 + {{O:Assign.value}}], ln)
+    if bn == "" or swap3_idx(cg, a.n[p2 + {{O:Assign.target}}], ln) != bn:
+        return False
+    if not is_ident(cg, a.n[p2 + {{O:Assign.value}}], tn) or expr_rewritten(cg.ck, a.n[p2 + {{O:Assign.value}}]):
+        return False
+    if an == tn or bn == tn or an == ln or bn == ln or not vl_scalar_local(cg, an) or not vl_scalar_local(cg, bn):
+        return False
+    return True
+
+def gen_swap3_rest(cg: Cg, ids: list[int], i: int) -> bool:
+    a: Ast = cg.a
+    p1: int = a.n[a.n[ids[i + 1] + {{O:Stmt.kind}}] + 1]
+    ta: int = a.n[p1 + {{O:Assign.target}}]
+    tb: int = a.n[p1 + {{O:Assign.value}}]
+    oe: int = a.n[a.n[ta + 1] + {{O:Index.obj}}]
+    obj: Val = gen_expr(cg, oe)
+    if obj.heap != HK_LIST or list_heap_elems(cg, obj) or obj.fresh:
+        return False
+    tv: TI = cg.lv_ti[lv_find(cg, ast_name(cg, oe, 1))]
+    t0: int = lv_find(cg, swap3_tname(cg, ids, i))
+    if cg.lv_qt[t0] != obj.elem_qt or cg.lv_heap[t0] != elem_ti(cg, obj).heap or tv.heap != HK_LIST:
+        return False
+    lt: str = new_temp(cg)
+    cg.mem_tag = 1
+    load_list_len(cg, lt, obj.text)
+    cg.mem_tag = 0
+    ib: int = a.n[a.n[tb + 1] + {{O:Index.index}}]
+    ia: int = a.n[a.n[ta + 1] + {{O:Index.index}}]
+    bv: Val = gen_expr(cg, ib)
+    itb: str = normalize_neg_index(cg, ib, bv.text, lt)
+    bad: str = new_temp(cg)
+    op2(cg, bad, QT_W, "cugel", itb, lt)
+    ne: list[int] = []
+    nv: list[Val] = []
+    emit_cold_error(cg, bad, "IndexError", "list index out of range", ne, nv)
+    av: Val = gen_expr(cg, ia)
+    ita: str = normalize_neg_index(cg, ia, av.text, lt)
+    esz: int = qt_size(obj.elem_qt)
+    dt: str = emit_list_data(cg, obj.text)
+    boa: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, boa, ita, esz)
+    pa: str = new_temp(cg)
+    addr_add(cg, pa, dt, boa)
+    bob: str = new_temp(cg)
+    emit_scaled_byte_offset(cg, bob, itb, esz)
+    pb: str = new_temp(cg)
+    addr_add(cg, pb, dt, bob)
+    x: str = new_temp(cg)
+    y: str = new_temp(cg)
+    cg.mem_tag = 2
+    load_list_elem(cg, x, obj.elem_qt, pa)
+    load_list_elem(cg, y, obj.elem_qt, pb)
+    store(cg, obj.elem_qt, y, pa)
+    store(cg, obj.elem_qt, x, pb)
+    cg.mem_tag = 0
+    return True
+
+def swap3_tname(cg: Cg, ids: list[int], i: int) -> str:
+    a: Ast = cg.a
+    k0: int = a.n[ids[i] + {{O:Stmt.kind}}]
+    p0: int = a.n[k0 + 1]
+    if a.n[k0] == {{T:StmtKind.var_decl}}:
+        return ast_name(cg, p0, {{O:VarDecl.name}})
+    return ast_name(cg, a.n[p0 + {{O:Assign.target}}], 1)
+
 def gen_stmts(cg: Cg, s: int) -> None:
     ids: list[int] = []
     for k in range(pky(s)):
         ids.append(stmt_at(cg.a, s, k))
     # v2.9.3: bu blokta bildirilen negatif-olmayan yereller (`nn_note_decl`) blok sonunda düşer.
     nn_mark: int = len(cg.nonneg)
+    skip: int = 0
     try:
         for i in range(len(ids)):
             cg.sib = ids
             cg.sib_i = i
+            if skip > 0:
+                skip = skip - 1
+                continue
             stmt_dbgloc(cg, ids[i])
             gen_stmt(cg, ids[i])
+            if i + 2 < len(ids) and swap3_match(cg, ids, i) and gen_swap3_rest(cg, ids, i):
+                skip = 2
             if cg.blk_ret:
                 # Satır içi `return` (Zig `genStmts` `return`): bloğun kalan deyimleri üretilmez.
                 cg.blk_ret = False
@@ -20731,6 +20875,8 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
         rsa: list[str] = []
         collect_reassigned(cg, body, rsa)
         mark_borrowed_alias(cg, body, body, rsa)
+    if not has_nested_fd(cg, body) and not cg.dbg and not cg.sg_locks and not cg.sg_owned and not cg.conc:
+        mark_region_borrows(cg, body, body)
     mark_move_sites(cg, body)
     func_header_start(cg, rt.qt, "$" + sym)
     func_param(cg, QT_L, "%rt", True)
@@ -21064,6 +21210,274 @@ def mark_borrowed_alias(cg: Cg, s: int, full: int, rs: list[str]) -> None:
         else:
             for sub in sub_bodies(cg, kn):
                 mark_borrowed_alias(cg, sub, full, rs)
+
+# v2.9.7 (F4.2): döngü bölgesi ödünç yerelleri. Saf bir döngü (çağrı, alan/indeks yazımı, `return`, `del`, `with`/`try` yok; ifadeler
+# yeniden yazılmamış, f-dize ve `in` yok) heap'i değiştiremez ve nesne serbest bırakamaz. Böyle bir döngüde yalnız `None`, kök yerel
+# (döngüde atanmayan yığın yereli/parametre) ya da başka bir aday yerelden başlayan alan zinciriyle atanan ve döngü dışında hiç anılmayan
+# sınıf yerelleri (`cur = cur.left` gezintisi) ödünç alınır: işaret ettikleri nesneler kökten erişilebilir ve döngü boyunca canlıdır.
+# Retain/release ve kapsam sonu bırakması üretilmez (`lv_bf`). Uygun olmayan döngünün iç döngüleri ayrıca denenir.
+def mark_region_borrows(cg: Cg, s: int, full: int) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}}:
+            if rb_loop_pure(cg, kn):
+                # Döngüden hemen önceki saf `x: T = kök...` bildirimi de bölgeye katılır (`cur = head` + gezinti).
+                pk_: int = -1
+                if i > 0:
+                    k0: int = a.n[stmt_at(a, s, i - 1) + {{O:Stmt.kind}}]
+                    if a.n[k0] == {{T:StmtKind.var_decl}} and a.n[a.n[k0 + 1] + {{O:VarDecl.value}}] != {{NONE}} and rb_expr_ok(cg, a.n[a.n[k0 + 1] + {{O:VarDecl.value}}]):
+                        pk_ = k0
+                rb_mark(cg, kn, pk_, full)
+                continue
+        if tag == {{T:StmtKind.func_def}}:
+            continue
+        for sub in sub_bodies(cg, kn):
+            mark_region_borrows(cg, sub, full)
+
+def rb_loop_pure(cg: Cg, kn: int) -> bool:
+    a: Ast = cg.a
+    p: int = a.n[kn + 1]
+    if a.n[kn] == {{T:StmtKind.while_stmt}}:
+        return rb_expr_ok(cg, a.n[p + {{O:WhileStmt.cond}}]) and rb_stmts_ok(cg, sl_at(a, p, {{O:WhileStmt.body}}))
+    if stmt_rewritten(cg.ck, kn) or not is_range_call(cg, a.n[p + {{O:ForStmt.iterable}}]):
+        return False
+    c: int = a.n[a.n[p + {{O:ForStmt.iterable}}] + 1]
+    args: int = sl_at(a, c, {{O:Call.args}})
+    for j in range(pky(args)):
+        if not rb_expr_ok(cg, stmt_at(a, args, j)):
+            return False
+    return rb_stmts_ok(cg, sl_at(a, p, {{O:ForStmt.body}}))
+
+def rb_stmts_ok(cg: Cg, s: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        if stmt_rewritten(cg.ck, st):
+            return False
+        kn: int = a.n[st + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            if a.n[p + {{O:VarDecl.value}}] == {{NONE}} or not rb_expr_ok(cg, a.n[p + {{O:VarDecl.value}}]):
+                return False
+        elif tag == {{T:StmtKind.assign}}:
+            if a.n[a.n[p + {{O:Assign.target}}]] != {{T:Expr.identifier}} or not rb_expr_ok(cg, a.n[p + {{O:Assign.value}}]):
+                return False
+            if lv_find(cg, ast_name(cg, a.n[p + {{O:Assign.target}}], 1)) < 0:
+                return False
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if not rb_expr_ok(cg, a.n[p + {{O:IfStmt.cond}}]):
+                return False
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if not rb_expr_ok(cg, a.n[stmt_at(a, ecs, j) + {{O:ElifClause.cond}}]):
+                    return False
+            for sub in sub_bodies(cg, kn):
+                if not rb_stmts_ok(cg, sub):
+                    return False
+        elif tag == {{T:StmtKind.while_stmt}} or tag == {{T:StmtKind.for_stmt}}:
+            if not rb_loop_pure(cg, kn):
+                return False
+        else:
+            return False
+    return True
+
+def rb_expr_ok(cg: Cg, e: int) -> bool:
+    a: Ast = cg.a
+    if expr_rewritten(cg.ck, e):
+        return False
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}} or tag == {{T:Expr.bool_lit}} or tag == {{T:Expr.none_lit}} or tag == {{T:Expr.string_lit}}:
+        return True
+    if tag == {{T:Expr.identifier}}:
+        return lv_find(cg, ast_name(cg, e, 1)) >= 0
+    p: int = a.n[e + 1]
+    if tag == {{T:Expr.unary}}:
+        return rb_expr_ok(cg, a.n[p + {{O:Unary.operand}}])
+    if tag == {{T:Expr.binary}}:
+        op: int = a.n[p + {{O:Binary.op}}]
+        if a.n[p + {{O:Binary.fstring}}] != 0 or a.n[p + {{O:Binary.spread}}] != 0 or op == {{E:BinaryOp.in_}} or op == {{E:BinaryOp.not_in}}:
+            return False
+        return rb_expr_ok(cg, a.n[p + {{O:Binary.left}}]) and rb_expr_ok(cg, a.n[p + {{O:Binary.right}}])
+    if tag == {{T:Expr.ternary}}:
+        return rb_expr_ok(cg, a.n[p + {{O:Ternary.cond}}]) and rb_expr_ok(cg, a.n[p + {{O:Ternary.then_expr}}]) and rb_expr_ok(cg, a.n[p + {{O:Ternary.else_expr}}])
+    if tag == {{T:Expr.attribute}}:
+        return rb_field_chain_root(cg, e) != ""
+    if tag == {{T:Expr.index}}:
+        # Yerel liste/sözlük okuması (`L[i]`, `d[k]`): kullanıcı kodu çağırmaz; değer kökün sahipliğinde (taze değil).
+        return rb_index_root(cg, e) != "" and rb_expr_ok(cg, a.n[p + {{O:Index.index}}])
+    return False
+
+def rb_index_root(cg: Cg, e: int) -> str:
+    a: Ast = cg.a
+    oe: int = a.n[a.n[e + 1] + {{O:Index.obj}}]
+    if a.n[oe] != {{T:Expr.identifier}} or expr_rewritten(cg.ck, oe):
+        return ""
+    rn: str = ast_name(cg, oe, 1)
+    li: int = lv_find(cg, rn)
+    if li < 0 or (cg.lv_heap[li] != HK_LIST and cg.lv_heap[li] != HK_DICT):
+        return ""
+    if routed_list_gi(cg, oe) >= 0 or routed_dict_gi(cg, oe) >= 0:
+        return ""
+    return rn
+
+# Düz alan okuma zinciri `x.a.b` (her halka sınıf alanı, yeniden yazılmamış); kök yerel adı ("" = değil).
+def rb_field_chain_root(cg: Cg, e: int) -> str:
+    a: Ast = cg.a
+    r: int = e
+    while a.n[r] == {{T:Expr.attribute}}:
+        if expr_rewritten(cg.ck, r):
+            return ""
+        r = a.n[a.n[r + 1] + {{O:Attribute.obj}}]
+    if a.n[r] != {{T:Expr.identifier}} or expr_rewritten(cg.ck, r):
+        return ""
+    rn: str = ast_name(cg, r, 1)
+    li: int = lv_find(cg, rn)
+    if li < 0 or cg.lv_heap[li] != HK_CLASS or is_dyn_class(cg, cg.lv_ti[li].cls):
+        return ""
+    return rn
+
+# Döngüdeki yerel atamalarının (ad, değer) çiftleri.
+def rb_collect(cg: Cg, s: int, names: list[str], vals: list[int]) -> None:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        tag: int = a.n[kn]
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            names.append(ast_name(cg, p, {{O:VarDecl.name}}))
+            vals.append(a.n[p + {{O:VarDecl.value}}])
+        elif tag == {{T:StmtKind.assign}}:
+            names.append(ast_name(cg, a.n[p + {{O:Assign.target}}], 1))
+            vals.append(a.n[p + {{O:Assign.value}}])
+        elif tag == {{T:StmtKind.for_stmt}}:
+            names.append(ast_name(cg, p, {{O:ForStmt.var_name}}))
+            vals.append(-1)
+            rb_collect(cg, sl_at(a, p, {{O:ForStmt.body}}), names, vals)
+        elif tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.while_stmt}}:
+            for sub in sub_bodies(cg, kn):
+                rb_collect(cg, sub, names, vals)
+
+def rb_mark(cg: Cg, kn: int, prev: int, full: int) -> None:
+    a: Ast = cg.a
+    names: list[str] = []
+    vals: list[int] = []
+    if prev >= 0:
+        names.append(ast_name(cg, a.n[prev + 1], {{O:VarDecl.name}}))
+        vals.append(a.n[a.n[prev + 1] + {{O:VarDecl.value}}])
+    rb_collect_one(cg, kn, names, vals)
+    cands: list[str] = []
+    for i in range(len(names)):
+        nm: str = names[i]
+        if str_in(cands, nm):
+            continue
+        li: int = lv_find(cg, nm)
+        if li < 0 or cg.lv_heap[li] != HK_CLASS or cg.lv_param[li] or cg.lv_stk[li] or cg.lv_ga[li] != "" or cg.lv_pin[li] or cg.lv_bf[li]:
+            continue
+        if is_dyn_class(cg, cg.lv_ti[li].cls) or lv_first(cg, nm) != li or int_in(cg.man_li, li):
+            continue
+        if rb_mentioned_outside(cg, full, nm, kn, prev):
+            continue
+        cands.append(nm)
+    changed: bool = True
+    while changed:
+        changed = False
+        for i in range(len(names)):
+            if not str_in(cands, names[i]):
+                continue
+            ve: int = vals[i]
+            ok: bool = False
+            if ve >= 0:
+                if a.n[ve] == {{T:Expr.none_lit}}:
+                    ok = True
+                elif a.n[ve] == {{T:Expr.identifier}} or a.n[ve] == {{T:Expr.attribute}} or a.n[ve] == {{T:Expr.index}}:
+                    rn: str = ""
+                    if a.n[ve] == {{T:Expr.identifier}}:
+                        rn = ast_name(cg, ve, 1)
+                    elif a.n[ve] == {{T:Expr.attribute}}:
+                        rn = rb_field_chain_root(cg, ve)
+                    else:
+                        rn = rb_index_root(cg, ve)
+                        if str_in(cands, rn):
+                            rn = ""
+                    if rn != "":
+                        ri: int = lv_find(cg, rn)
+                        if str_in(cands, rn):
+                            ok = True
+                        elif ri >= 0 and is_heap_managed(cg.lv_heap[ri]) and not str_in(names, rn):
+                            ok = True
+            if not ok:
+                nc: list[str] = []
+                for c in cands:
+                    if c != names[i]:
+                        nc.append(c)
+                cands = nc
+                changed = True
+    for c in cands:
+        cg.lv_bf[lv_find(cg, c)] = True
+
+def rb_collect_one(cg: Cg, kn: int, names: list[str], vals: list[int]) -> None:
+    a: Ast = cg.a
+    p: int = a.n[kn + 1]
+    if a.n[kn] == {{T:StmtKind.for_stmt}}:
+        names.append(ast_name(cg, p, {{O:ForStmt.var_name}}))
+        vals.append(-1)
+    for sub in sub_bodies(cg, kn):
+        rb_collect(cg, sub, names, vals)
+
+# Ad, `skip` deyimi (bölge döngüsü) dışında işlev gövdesinde anılıyor mu (bildirim ve atama hedefi dahil)?
+def rb_mentioned_outside(cg: Cg, s: int, name: str, skip: int, skip2: int) -> bool:
+    a: Ast = cg.a
+    for i in range(pky(s)):
+        kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
+        if kn == skip or kn == skip2:
+            continue
+        tag: int = a.n[kn]
+        if tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
+            continue
+        p: int = a.n[kn + 1]
+        if tag == {{T:StmtKind.var_decl}}:
+            if ast_name(cg, p, {{O:VarDecl.name}}) == name:
+                return True
+            if a.n[p + {{O:VarDecl.value}}] != {{NONE}} and mentions_name(cg, a.n[p + {{O:VarDecl.value}}], name):
+                return True
+        elif tag == {{T:StmtKind.assign}}:
+            if mentions_name(cg, a.n[p + {{O:Assign.target}}], name) or mentions_name(cg, a.n[p + {{O:Assign.value}}], name):
+                return True
+        elif tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.raise_stmt}} or tag == {{T:StmtKind.del_stmt}}:
+            if p >= 0 and p != {{NONE}} and mentions_name(cg, p, name):
+                return True
+        elif tag == {{T:StmtKind.return_stmt}}:
+            if p >= 0 and p != {{NONE}} and mentions_name(cg, p, name):
+                return True
+        elif tag == {{T:StmtKind.if_stmt}}:
+            if mentions_name(cg, a.n[p + {{O:IfStmt.cond}}], name):
+                return True
+            ecs: int = sl_at(a, p, {{O:IfStmt.elif_clauses}})
+            for j in range(pky(ecs)):
+                if mentions_name(cg, a.n[stmt_at(a, ecs, j) + {{O:ElifClause.cond}}], name):
+                    return True
+        elif tag == {{T:StmtKind.while_stmt}}:
+            if mentions_name(cg, a.n[p + {{O:WhileStmt.cond}}], name):
+                return True
+        elif tag == {{T:StmtKind.for_stmt}}:
+            if ast_name(cg, p, {{O:ForStmt.var_name}}) == name or mentions_name(cg, a.n[p + {{O:ForStmt.iterable}}], name):
+                return True
+        elif tag == {{T:StmtKind.with_stmt}}:
+            if mentions_name(cg, a.n[p + {{O:WithStmt.ctx_expr}}], name):
+                return True
+        elif tag == {{T:StmtKind.if_stmt}} or tag == {{T:StmtKind.try_stmt}} or tag == {{T:StmtKind.lowlevel_stmt}}:
+            pass
+        else:
+            return True
+        for sub in sub_bodies(cg, kn):
+            if rb_mentioned_outside(cg, sub, name, skip, skip2):
+                return True
+    return False
 
 # `aliasBorrowEligible`: `x = p.a.b` (kök yeniden atanmayan sınıf parametresi), `x` tek bildirimli yığın yereli, yeniden atanmaz, çıplak döndürülmez.
 def alias_eligible(cg: Cg, vd: int, full: int, rs: list[str]) -> bool:

@@ -30907,6 +30907,36 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.666 v2.9.7 — Faz F4 birinci kısım: döngü bölgesinde ödünç yereller, kurucu taşıması, liste takası, küçük nesne dilimleri (2026-12-12)
+
+Hepsi derleyici/çalışma zamanı iç kararıdır; dil semantiği, sonuçlar, hata yerleri ve serbest bırakma sırası değişmez (AGENTS §2.1, §8).
+
+**Döngü bölgesinde ödünç yereller (F4.2).** İç içe işlevi olmayan, hata ayıklama, eşzamanlılık ve paylaşılan-kilit kipleri dışındaki bir
+işlevde, bir `while` döngüsü (ve hemen önceki tek `var_decl`) şu koşullarda "saf bölge" sayılır: gövde yalnız `pass`/`break`/`continue`,
+yerel bildirim/atama, `if`/`elif`/`else`, iç içe `while` ve `range` `for` içerir; ifadeler yalnız sabit, yerel ad, tekli/ikili/üçlü işlem,
+sınıf yerelinden alan zinciri ve yerel `list`/`dict` okuması (`L[i]`, `d[k]`) olabilir; hiçbir çağrı, f-dizesi, `in` ya da kullanıcı kodu
+çalıştıran işlem yoktur. Bölgede atanan, döngü dışında anılmayan, parametre/yığın/arena/sabitlenmiş olmayan her `HK_CLASS` yereli aday olur;
+adaylar, atanan her değer `None`, başka bir aday, bölgede atanmayan bir kök yerel ya da böyle bir kökten alan zinciri/okuma olduğu sürece
+(sabit nokta) ödünç işaretlenir: retain/release üretilmez. Kök bölge boyunca canlı ve değişmez olduğundan ödünç değer kökün sahipliğinde kalır.
+
+**Kurucu taşıması.** `x = Kurucu(..., x, ...)` (paylaşımsız sahipli yerel `x`, kurucu argümanı tek ve doğrudan `x`): eski değerin son kullanımı
+argümandır; argüman taşınır (retain yok, yuva boşaltılır), atamanın eski değeri bırakma adımı boş yuvayı atlar.
+
+**Liste takası.** `t = L[a]` / `L[a] = L[b]` / `L[b] = t` (yerel ödünç olmayan liste, `a`/`b` skaler yereller, `t` elemanla aynı tipte):
+ilk ifade olağan yoldan üretilir; sonraki iki ifade `b` için tek sınır denetimi (aralık dışıysa `IndexError` ikinci ifadede, eskisi gibi),
+`a`nın negatif indeks düzeltmesi ve ham yükleme/saklamaya iner. Elemanların referans sayıları değişmez (aynı nesneler yer değiştirir).
+Paylaşılan-kilit, eşzamanlılık, hata ayıklama ve kapsam izleme kiplerinde uygulanmaz.
+
+**Küçük nesne dilimleri (çalışma zamanı, `arc.zig` `slabRefill`).** Release kipinde 16–128 baytlık havuz sınıflarında (`SLAB_MAX_CLASS` = 3)
+boş serbest liste genel ayırıcıdan tek blok yerine `SLAB_BYTES` (16 KiB) dilimle doldurulur; dilimin ilk bloğu dilim zinciri bağlantısıdır
+(`PoolFreeListRow.slabs`). Bu sınıfların blokları yalnız dilimlerden gelir; `nox_rc_pool_drain` dilimleri toptan bırakır. Bellek, havuz
+zaten yaptığı gibi çalışma zamanı kapanışına kadar sınıf içinde yeniden kullanılır.
+
+**LLVM.** Referans sayacı yükleme/saklamaları `!tbaa !12` (`nox.rc`) taşır.
+
+Testler: `tests/golden/codegen_cases/arc_region_borrow_f4.nox` (iki backend; ağaç/bağlı liste yürüyüşü, takas, aynı indeksli ve aralık
+dışı takas, sözlük okuması ve `KeyError`, çağrılı döngü; iki tur arası canlı nesne farkı), `tests/golden/ir_checks/arc_region_borrow_f4.ircheck`.
+
 ### 3.665 v2.9.6 — Faz F3: sayısal kod üretimi (döngü sürümleme genişlemesi, GEP adresleme, alan TBAA, mod aralığı, işlev hizalama) (2026-12-11)
 
 **Döngü sürümleme genişlemesi (F3.1).** C7'nin `while i < üst:` sürümlemesi (döngü öncesi `0 <= i` ve `üst <= len(L)` tek denetim; tutarsa

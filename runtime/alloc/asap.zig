@@ -177,6 +177,8 @@ pub const PoolNode = struct { next: ?*PoolNode };
 /// dokunulur) donanım seviyesinde MESI cache-line "ping-pong"a yol AÇAR.
 pub const PoolFreeListRow = struct {
     classes: [POOL_NUM_CLASSES]?*PoolNode align(std.atomic.cache_line) = @splat(null),
+    /// v2.9.7 (F4.4): bu satırın küçük sınıflar için ayırdığı dilimler (`arc.zig` `slabRefill`); `nox_rc_pool_drain` toptan bırakır.
+    slabs: ?*PoolNode = null,
 };
 
 /// Faz MN.3b: bir `RuntimeState` havuzunun (bkz. proje planı "Worker

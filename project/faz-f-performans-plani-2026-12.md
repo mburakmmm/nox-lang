@@ -7,7 +7,7 @@ Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süi
 Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
 QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
 
-Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); F5 → 2.9.9, F6 → 2.9.10, FD1–FD3 → 2.9.11–2.9.13. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
 Parti akışı (kullanıcı, 2026-12-11): sürüm gönderildikten sonra CI BEKLENMEZ. Sonraki partide test-fast'ten ÖNCE bir önceki sürümün CI/Release
 sonucu kontrol edilir; kırmızı varsa önce o düzeltilir, sonra test-fast → precheck → sürüm.
 Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
@@ -116,20 +116,20 @@ Kapanış (Nox / en iyi derlenen): `simd_u8_buffer_xor_1m` 0.99, `simd_saxpy_f64
 - [ ] F3.2 → F4.8: `sieve_4m` adımlı iç döngü (`sj += si`) sürümlenmiyor, negatif indeks düzeltmesi kalıyor; fark çoğunlukla bellek.
 - [ ] F3.6 → tasarım notu: `matmul_2d_128` yapısal — Nox satırı ayrı başlığa işaretçi (satır başına ek bağımlı yükleme), Rust `Vec<Vec>`'te başlık dış tamponda gömülü, C düz dizi. Döngü kodu Rust ile aynı biçimde. `nbody_500k`: Rust sabit boyutlu dizileri açıyor; Nox'ta depo/yükleme takma adı kalıyor.
 
-## F4 — ARC, sahiplik ve soyutlamalar (2.9.7)
+## F4 — ARC, sahiplik ve soyutlamalar (2.9.7 birinci kısım, 2.9.8 devamı)
 
 Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payload_match_5m` 5.25, `closure_nonlocal_3m` 4.46, `linked_list_churn` 3.84, `lambda_higher_order_5m` 2.87, `arc_escape_list_churn` 2.81, `enum_guard_match_3m` 2.43, `alloc_frag_mixed_10r` 2.20, `arc_tax_param_chain_10m` 2.15 (QBE 4.99), `heap_alloc_100k` 1.64, `inherit_megamorphic_5m` 1.61, `lowlevel_arena_100k` 1.58, `protocol_hetero_fatptr_5m` 1.58, `arc_tax_drop_cascade_200k` 1.51, `arc_alias_pass_5m` 1.50, `asap_local_obj_churn` 1.42.
 
 - [ ] F4.1 Payload'suz enum → kutusuz tamsayı etiketi (heap/ARC yok, `match` atlama tablosu); payload'lı enum'da etiket alanı satır içi.
-- [ ] F4.2 Ödünç parametreler: salt okunan parametrede retain/release çifti üretilmez (çağıran sahipliği tutar); takas (`a, b = b, a`) ve takma ad geçişinde ARC elenmesi.
+- [x] F4.2 (2.9.7, kısmi) Saf döngü bölgesinde ödünç yereller (alan zinciri, yerel liste/sözlük okuması; `tree_walk` 6.77 → 0.96, `dict_obj_lookup` 4.03 → 3.15), `x = Kurucu(..., x)` taşıması, `t = L[a]; L[a] = L[b]; L[b] = t` takası (`swap_storm` 8.53 → 4.24; kalan: yeni `t` retain + eski `t` release, C'de sayaç yok). Kalan: salt okunan parametrede çağıran sahipliği (`param_chain` 2.01 — p5'te RC yok, fark çağrı/satır içi açma), `a, b = b, a`.
 - [ ] F4.3 Kaçış analizini genişletme: `str`/sınıf elemanlı kaçmayan listeler ve küçük kaçmayan nesneler arena/yığına; argümanını saklamayan dış işlevler (`str_from_list`, `"".join`, `nox.crypto.*`) kaçış saymaz.
-- [ ] F4.4 Tahsis: küçük nesne slab/iş parçacığı yerel önbellek; `drop_cascade` için yinelemeli serbest bırakma; `lowlevel` arena sıcak yolu.
+- [x] F4.4 (2.9.7, kısmi) 16–128 baytlık ARC sınıflarına 16 KiB dilim (`linked_list_churn` 3.66 → 0.87, `drop_cascade` 1.64 → 0.48). Kalan: `heap_alloc_100k` 1.72, `lowlevel_arena_100k` 1.39, `asap_local_obj_churn` 1.45, `arc_alias_pass` 1.41.
 - [ ] F4.5 Kapanış ve lambda: `nonlocal` hücresi, sabit hedefli kapanış çağrısında doğrudan çağrı/satır içi; heterojen protokol ve çok biçimli çağrıda vtable yükünün döngü dışına alınması.
 - [ ] F4.6 Değişmeyen modül sabitleri ve boş koleksiyonlar için ölümsüz (immortal) referans sayacı.
 - [ ] F4.7 F1'den devreden dize payı: iç içe satır içi açma (`Span.get` → `Buffer.get`, `bytes_buffer` 2.77), `s = s + "lit"` ekleme başına kapasite denetimi + NUL yazımı (`concat_plus` 1.81).
 - [ ] F4.8 F2'den devreden koleksiyon payı: `append` büyümesinde sayfa hataları (arena + yığın, `list_append_int` 1.72), sıralama (`list_sort_int` 1.34), dict 2 düzeyli arama (`miss_heavy` 1.52), `list.swap_remove`/`retain`, `Deque` sıcak yolu.
 
-## F5 — eşzamanlılık ve hata yolu (2.9.8)
+## F5 — eşzamanlılık ve hata yolu (2.9.9)
 
 Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `ffi_callback_10m` 2.43, `mn_atomic_inc_w2/w4/w8` 2.11/1.63/1.38, `deep_raise_propagate_200k` 1.91, `chan_fanout_fanin_200k` 1.52.
 
@@ -138,7 +138,7 @@ Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `f
 - [ ] F5.3 `nox.atomic`: `load_acquire`/`store_release`; artırmada çekişme; `Event`/kanal uyandırma gecikmesi.
 - [ ] F5.4 FFI geri çağrı trampolini maliyeti.
 
-## F6 — stdlib (2.9.9)
+## F6 — stdlib (2.9.10)
 
 Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, `sqlite_point_query_20k` 1.77×Py, `bigint_factorial_3000` 1.75×Py, `unicode_norm_nfd_50k` 1.66×Py, `sqlite_bulk_insert_50k` 1.57×Py, `regex_words_findall` 1.54×Py, `zlib_crc32_4mb_x10` 1.53×Py, `gzip_decompress_4mb` 1.42×Py, `base64_encode_4mb` 1.17×Py, `sqlite_range_query_50k` 1.14×Py, `template_blocks/render` 1.13/1.03×Py, `crypto_sha256` 1.08×Py, `regex_replace_digits` 1.07×Py, `bigint_mul_add` 1.06×Py; Rust'a göre `macro_inverted_index_20k` 5.48, `macro_log_aggregator_100k` 4.77, `macro_dijkstra_20k` 2.31.
 
@@ -160,18 +160,18 @@ Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, 
 
 Her yeni özellik AGENTS §7 sırasıyla (gramer → tip denetimi → sahiplik etkisi → İKİ backend → golden → spesifikasyon) ve tohum kuralıyla; derleyicinin kendisi bunları ancak yayımlandıktan sonra kullanır.
 
-### FD1 — küçük dil eklemeleri (2.9.9)
+### FD1 — küçük dil eklemeleri (2.9.11)
 - [ ] FD1.1 `nox.bits`: `wrapping_add/sub/mul`, `popcount`, `ctz`, `clz`, `rotl/rotr` (LLVM intrinsikleri; QBE'de satır içi) ve mantıksal sağa kaydırma operatörü `>>>` (`>>>=` dahil).
 - [ ] FD1.2 Varsayılan parametrede modül düzeyi sabit (`def f(n: int = LIMIT)`): değerlendirme zamanı ve izin verilen ifade sınıfı spesifikasyonda tanımlanır.
 - [ ] FD1.3 `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
 - [ ] FD1.4 `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
 
-### FD2 — değer tipleri ve diziler (2.9.10)
+### FD2 — değer tipleri ve diziler (2.9.12)
 - [ ] FD2.1 `@value` sınıflar: kopyalanan, heap'e çıkmayan küçük yapılar (yalnız skaler/`@value` alanlar ilk sürümde; sahiplik sözdizimi yok, İlke #1). Tasarım notu önce.
 - [ ] FD2.2 Sabit boyutlu dizi `[T; N]` (yığında/yapı içinde, sınır denetimi derleme zamanında sabit indekste düşer).
 - [ ] FD2.3 SIMD vektör tipleri (`f64x2/f64x4/i64x2/i64x4/u8x16`…): öğe başına işlemler, yükleme/saklama `list`/`Buffer`'dan; LLVM vektör tipleri, QBE'de skaler açılım.
 
-### FD3 — FFI ve zamanlayıcı (2.9.11)
+### FD3 — FFI ve zamanlayıcı (2.9.13)
 - [ ] FD3.1 `@repr(C)` sınıf: yalnız C ilkel alanlar, `extern def` ile değer/işaretçi olarak geçer ve döner (İlke #4: Nox nesne düzeni sızmaz, ayrı C düzenli kopya).
 - [ ] FD3.2 Sıfır-kopya `BytesView` (`ptr + len`, yalnız senkron FFI kapsamında, salt okunur).
 - [ ] FD3.3 Zamanlayıcı kancaları: `nox.tasks.poll_ready_until(max_tasks, budget_us)` ve dış uyandırıcı kaydı (OS olay döngüsü entegrasyonu).

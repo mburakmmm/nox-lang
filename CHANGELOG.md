@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.7] - 2026-12-12
+
+Faz F4 (ARC, sahiplik) birinci kısım. Spesifikasyon §3.666.
+
+### Değişti
+- **Performans — döngü bölgesinde ödünç yereller:** çağrı yapmayan bir döngüde yalnız alan zinciri, yerel liste/sözlük okuması ya da başka bir ödünç yerelle beslenen sınıf yerelleri (ve döngüden hemen önceki bildirimleri) retain/release üretmez; döngü dışında anılmazlar. Ağaç ve bağlı liste yürüyüşü ARC'siz (`arc_tax_tree_walk_10m` C'ye 6.77 → 0.96, `arc_tax_dict_obj_lookup_5m` 4.03 → 3.15).
+- **Performans — `x = Kurucu(..., x)` taşıması:** eski değerin son kullanımı kurucu argümanıysa retain + hemen ardından gelen release yerine değer taşınır (bağlı liste kurulumu).
+- **Performans — liste takası:** `t = L[a]; L[a] = L[b]; L[b] = t` üçlüsünde ikinci ve üçüncü ifade tek sınır denetimi ve ham yükleme/saklamaya iner; referans sayaçları değişmez (`arc_tax_swap_storm_10m` 8.53 → 4.24). `L[b]` aralık dışıysa `IndexError` eskisi gibi ikinci ifadede.
+- **Performans — küçük nesne dilimleri (çalışma zamanı):** 16–128 baytlık ARC sınıflarında boş havuz genel ayırıcıdan tek blok yerine 16 KiB'lık dilimle doldurulur (`linked_list_churn` C'ye 3.66 → 0.87, `arc_tax_drop_cascade_200k` 1.64 → 0.48, `binary_tree_depth18` 0.86).
+- LLVM: referans sayacı yükleme/saklamaları ayrı TBAA etiketi (`nox.rc`) taşır.
+
+### Eklendi
+- Golden: `arc_region_borrow_f4` (iki backend, sızıntı denetimi); IR denetimi `arc_region_borrow_f4.ircheck`. Çalışma zamanı birim testi `slabRefill`.
+
 ## [2.9.6] - 2026-12-11
 
 Faz F3 (sayısal kod üretimi). Spesifikasyon §3.665.

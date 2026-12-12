@@ -3634,46 +3634,38 @@ export function l $build_chain(l %rt, l %p_n) {
     %t23 =l add %t22, 8
     storel 0, %t23
     %t24 =l add %t22, 8
-    %t25 =w ceql %t8, 0
-    jnz %t25, @retain_skip11, @retain10
-@retain10
-    %t26 =l sub %t8, 8
-    %t27 =l call $nox_atomic_rc_add(l %t26, l 1)
-    jmp @retain_done12
-@retain_skip11
-    jmp @retain_done12
-@retain_done12
+    storel 0, %t1
     storel %t8, %t24
-    %t28 =l loadl %t1
-    %t29 =w ceql %t28, 0
-    jnz %t29, @release_skip14, @release13
-@release13
-    call $Node_release(l %rt, l %t28)
-    jmp @release_done15
-@release_skip14
-    jmp @release_done15
-@release_done15
+    %t25 =l loadl %t1
+    %t26 =w ceql %t25, 0
+    jnz %t26, @release_skip11, @release10
+@release10
+    call $Node_release(l %rt, l %t25)
+    jmp @release_done12
+@release_skip11
+    jmp @release_done12
+@release_done12
     storel 0, %t1
     storel %t22, %t1
-    %t30 =l loadl %t2
-    %t31 =l add %t30, 1
-    storel %t31, %t2
+    %t27 =l loadl %t2
+    %t28 =l add %t27, 1
+    storel %t28, %t2
     jmp @while_cond3
 @while_end5
-    %t32 =l loadl %t1
-    ret %t32
-@after_return16
-    %t33 =l loadl %t1
-    %t34 =w ceql %t33, 0
-    jnz %t34, @release_skip18, @release17
-@release17
-    call $Node_release(l %rt, l %t33)
-    jmp @release_done19
-@release_skip18
-    jmp @release_done19
-@release_done19
+    %t29 =l loadl %t1
+    ret %t29
+@after_return13
+    %t30 =l loadl %t1
+    %t31 =w ceql %t30, 0
+    jnz %t31, @release_skip15, @release14
+@release14
+    call $Node_release(l %rt, l %t30)
+    jmp @release_done16
+@release_skip15
+    jmp @release_done16
+@release_done16
     storel 0, %t1
-@fn_end20
+@fn_end17
     ret 0
 }
 export function l $work(l %rt, l %p_n) {

@@ -1,0 +1,169 @@
+# v2.9.7 (Faz F4): ARC elemeleri — saf döngü bölgesinde ödünç yereller, `x = Kurucu(..., x)` taşıması, `t = L[a]; L[a] = L[b]; L[b] = t`
+# takası. Sonuçlar ve hata yerleri değişmez, sızıntı yok (son satır: iki tur arası canlı nesne farkı).
+import nox.mem
+
+
+class TNode:
+    l: TNode | None
+    r: TNode | None
+    val: int
+
+    def __init__(self, l: TNode | None, r: TNode | None, val: int) -> None:
+        self.l = l
+        self.r = r
+        self.val = val
+
+
+class LNode:
+    v: int
+    nxt: LNode | None
+
+    def __init__(self, v: int, nxt: LNode | None) -> None:
+        self.v = v
+        self.nxt = nxt
+
+
+class Obj:
+    x: int
+
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+
+def build_tree(d: int, v: int) -> TNode:
+    if d == 0:
+        return TNode(None, None, v)
+    return TNode(build_tree(d - 1, v * 2), build_tree(d - 1, v * 2 + 1), v)
+
+
+def tree_walk(root: TNode, walks: int) -> int:
+    acc: int = 0
+    i: int = 0
+    while i < walks:
+        cur: TNode | None = root
+        bits: int = i
+        step: int = 0
+        while step < 8:
+            if cur is not None:
+                cnode: TNode = cur
+                acc = acc + cnode.val
+                if (bits & 1) == 0:
+                    cur = cnode.l
+                else:
+                    cur = cnode.r
+            else:
+                break
+            bits = bits >> 1
+            step = step + 1
+        i = i + 1
+    return acc
+
+
+def chain(n: int) -> int:
+    head: LNode | None = None
+    i: int = 0
+    while i < n:
+        head = LNode(i, head)
+        i = i + 1
+    s: int = 0
+    cur: LNode | None = head
+    while cur is not None:
+        s = s + cur.v * 3
+        cur = cur.nxt
+    return s
+
+
+def swaps(objs: list[Obj], n: int) -> int:
+    acc: int = 0
+    i: int = 0
+    while i < n:
+        ia: int = i % 7
+        ib: int = (i * 3 + 1) % 7 - 7
+        t: Obj = objs[ia]
+        objs[ia] = objs[ib]
+        objs[ib] = t
+        acc = acc * 3 + t.x
+        acc = acc % 1000003
+        i = i + 1
+    return acc
+
+
+def swap_same(objs: list[Obj]) -> int:
+    k: int = 2
+    t: Obj = objs[k]
+    objs[k] = objs[k]
+    objs[k] = t
+    return t.x + objs[k].x
+
+
+def swap_bad(objs: list[Obj], b: int) -> int:
+    a: int = 0
+    t: Obj = objs[a]
+    objs[a] = objs[b]
+    objs[b] = t
+    return t.x
+
+
+def lookup(d: dict[int, Obj], n: int) -> int:
+    acc: int = 0
+    i: int = 0
+    while i < n:
+        got: Obj = d[(i * 5) % 11]
+        acc = acc + got.x
+        i = i + 1
+    return acc
+
+
+def impure(root: TNode, items: list[int]) -> int:
+    # Döngüde çağrı var: ödünç uygulanmaz, sonuç aynı.
+    acc: int = 0
+    cur: TNode | None = root
+    while cur is not None:
+        items.append(cur.val)
+        acc = acc + cur.val
+        cur = cur.l
+    return acc + len(items)
+
+
+def run() -> list[int]:
+    out: list[int] = []
+    root: TNode = build_tree(6, 1)
+    out.append(tree_walk(root, 300))
+    out.append(chain(2000))
+    objs: list[Obj] = [Obj(k * 10) for k in range(7)]
+    out.append(swaps(objs, 500))
+    out.append(swap_same(objs))
+    try:
+        out.append(swap_bad(objs, 9))
+    except IndexError:
+        out.append(-1)
+    out.append(objs[0].x + objs[6].x)
+    d: dict[int, Obj] = {k: Obj(k * k) for k in range(11)}
+    out.append(lookup(d, 1000))
+    d2: dict[int, Obj] = {k: Obj(k) for k in range(5)}
+    try:
+        out.append(lookup(d2, 10))
+    except KeyError:
+        out.append(-2)
+    items: list[int] = []
+    out.append(impure(root, items))
+    return out
+
+
+def score() -> int:
+    r: list[int] = run()
+    t: int = 0
+    for v in r:
+        t = t * 31 + v
+    return t
+
+
+print(run())
+nox.mem.stats()
+r0: int = score()
+m1: nox.mem.MemStats = nox.mem.stats()
+r1: int = score()
+r2: int = score()
+m2: nox.mem.MemStats = nox.mem.stats()
+print(r0 == r1 and r1 == r2)
+print(m2.live - m1.live)
