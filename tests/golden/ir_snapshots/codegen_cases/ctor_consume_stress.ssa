@@ -2953,103 +2953,85 @@ export function $Checked___init__(l %rt, l %p_self, l %p_inner, l %p_tag) {
     %t36 =l add %t32, 32
     storel 0, %t36
     call $Exception___init___c(l %rt, l %t32, l %t18)
-    %t37 =w call $nox_exception_pending(l %rt)
-    jnz %t37, @ctor_init_failed12, @ctor_init_cont13
-@ctor_init_failed12
-    %t38 =w ceql %t32, 0
-    jnz %t38, @release_skip15, @release14
-@release14
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t32)
-    jmp @release_done16
-@release_skip15
-    jmp @release_done16
-@release_done16
-    jmp @ctor_init_cont13
-@ctor_init_cont13
-    %t39 =l sub %rt, 48
-    %t40 =w loadub %t39
-    %t41 =l sub %rt, 64
-    %t42 =l loadl %t41
-    jnz %t40, @exc_slow17, @exc_fast18
-@exc_fast18
-    %t43 =w cnel %t42, 0
-    jmp @exc_done19
-@exc_slow17
-    %t44 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done19
-@exc_done19
-    %t45 =w phi @exc_fast18 %t43, @exc_slow17 %t44
-    jnz %t45, @exc_propagate20, @exc_continue21
-@exc_propagate20
-    ret
-@exc_continue21
-    %t46 =l add %t32, 24
-    storel 22, %t46
+    %t37 =l add %t32, 24
+    storel 22, %t37
+    %t38 =l sub %rt, 48
+    %t39 =w loadub %t38
+    jnz %t39, @raise_slow12, @raise_fast13
+@raise_fast13
+    %t40 =l sub %rt, 64
+    %t41 =l sub %rt, 56
+    storel %t32, %t40
+    storel 22, %t41
+    jmp @raise_done14
+@raise_slow12
     call $nox_raise(l %rt, l %t32, l 22)
-    %t47 =l sub %rt, 48
-    %t48 =w loadub %t47
-    %t49 =l sub %rt, 64
-    %t50 =l loadl %t49
-    jnz %t48, @exc_slow22, @exc_fast23
-@exc_fast23
-    %t51 =w cnel %t50, 0
-    jmp @exc_done24
-@exc_slow22
-    %t52 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done24
-@exc_done24
-    %t53 =w phi @exc_fast23 %t51, @exc_slow22 %t52
-    jnz %t53, @exc_propagate25, @exc_continue26
-@exc_propagate25
+    jmp @raise_done14
+@raise_done14
+    %t42 =l sub %rt, 48
+    %t43 =w loadub %t42
+    %t44 =l sub %rt, 64
+    %t45 =l loadl %t44
+    jnz %t43, @exc_slow15, @exc_fast16
+@exc_fast16
+    %t46 =w cnel %t45, 0
+    jmp @exc_done17
+@exc_slow15
+    %t47 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done17
+@exc_done17
+    %t48 =w phi @exc_fast16 %t46, @exc_slow15 %t47
+    jnz %t48, @exc_propagate18, @exc_continue19
+@exc_propagate18
     ret
-@exc_continue26
+@exc_continue19
     jmp @if_end6
 @if_end6
-    %t54 =l loadl %t0
-    %t55 =l loadl %t2
-    %t56 =w ceql %t55, 0
-    jnz %t56, @retain_skip28, @retain27
-@retain27
-    %t57 =l sub %t55, 16
+    %t49 =l loadl %t0
+    %t50 =l loadl %t2
+    %t51 =w ceql %t50, 0
+    jnz %t51, @retain_skip21, @retain20
+@retain20
+    %t52 =l sub %t50, 16
+    %t53 =l loadl %t52
+    %t54 =w csgel %t53, 536870912
+    jnz %t54, @retain_done22, @retain_bump23
+@retain_bump23
+    %t55 =l loadl %t52
+    %t56 =l add %t55, 1
+    storel %t56, %t52
+    jmp @retain_done22
+@retain_skip21
+    jmp @retain_done22
+@retain_done22
+    %t57 =l add %t49, 16
     %t58 =l loadl %t57
-    %t59 =w csgel %t58, 536870912
-    jnz %t59, @retain_done29, @retain_bump30
-@retain_bump30
-    %t60 =l loadl %t57
-    %t61 =l add %t60, 1
-    storel %t61, %t57
-    jmp @retain_done29
-@retain_skip28
-    jmp @retain_done29
-@retain_done29
-    %t62 =l add %t54, 16
-    %t63 =l loadl %t62
-    storel %t55, %t62
-    %t64 =w ceql %t63, 0
-    jnz %t64, @release_skip32, @release31
-@release31
-    %t65 =l sub %t63, 16
-    %t66 =l loadl %t65
-    %t67 =w csgel %t66, 536870912
-    jnz %t67, @str_free_done36, @str_rel_atomic37
-@str_rel_atomic37
-    %t68 =l sub %t63, 16
-    %t69 =l loadl %t68
-    %t70 =l sub %t69, 1
-    storel %t70, %t68
-    %t71 =w cslel %t70, 0
-    jnz %t71, @str_free34, @str_free_skip35
-@str_free34
-    call $nox_str_free_now(l %rt, l %t63)
-    jmp @str_free_done36
-@str_free_skip35
-    jmp @str_free_done36
-@str_free_done36
-    jmp @release_done33
-@release_skip32
-    jmp @release_done33
-@release_done33
-@fn_end38
+    storel %t50, %t57
+    %t59 =w ceql %t58, 0
+    jnz %t59, @release_skip25, @release24
+@release24
+    %t60 =l sub %t58, 16
+    %t61 =l loadl %t60
+    %t62 =w csgel %t61, 536870912
+    jnz %t62, @str_free_done29, @str_rel_atomic30
+@str_rel_atomic30
+    %t63 =l sub %t58, 16
+    %t64 =l loadl %t63
+    %t65 =l sub %t64, 1
+    storel %t65, %t63
+    %t66 =w cslel %t65, 0
+    jnz %t66, @str_free27, @str_free_skip28
+@str_free27
+    call $nox_str_free_now(l %rt, l %t58)
+    jmp @str_free_done29
+@str_free_skip28
+    jmp @str_free_done29
+@str_free_done29
+    jmp @release_done26
+@release_skip25
+    jmp @release_done26
+@release_done26
+@fn_end31
     ret
 }
 export function $Checked_release(l %rt, l %p) {
@@ -3943,64 +3925,46 @@ export function l $__nox_format_int(l %rt, l %p_v, l %p_spec) {
     %t25 =l add %t21, 32
     storel 0, %t25
     call $Exception___init___c(l %rt, l %t21, l %t7)
-    %t26 =w call $nox_exception_pending(l %rt)
-    jnz %t26, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t27 =w ceql %t21, 0
-    jnz %t27, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t21)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t28 =l sub %rt, 48
-    %t29 =w loadub %t28
-    %t30 =l sub %rt, 64
-    %t31 =l loadl %t30
-    jnz %t29, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t32 =w cnel %t31, 0
-    jmp @exc_done13
-@exc_slow11
-    %t33 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t34 =w phi @exc_fast12 %t32, @exc_slow11 %t33
-    jnz %t34, @exc_propagate14, @exc_continue15
-@exc_propagate14
-    ret 0
-@exc_continue15
-    %t35 =l add %t21, 24
-    storel 478, %t35
+    %t26 =l add %t21, 24
+    storel 478, %t26
+    %t27 =l sub %rt, 48
+    %t28 =w loadub %t27
+    jnz %t28, @raise_slow6, @raise_fast7
+@raise_fast7
+    %t29 =l sub %rt, 64
+    %t30 =l sub %rt, 56
+    storel %t21, %t29
+    storel 478, %t30
+    jmp @raise_done8
+@raise_slow6
     call $nox_raise(l %rt, l %t21, l 478)
-    %t36 =l sub %rt, 48
-    %t37 =w loadub %t36
-    %t38 =l sub %rt, 64
-    %t39 =l loadl %t38
-    jnz %t37, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t40 =w cnel %t39, 0
-    jmp @exc_done18
-@exc_slow16
-    %t41 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t42 =w phi @exc_fast17 %t40, @exc_slow16 %t41
-    jnz %t42, @exc_propagate19, @exc_continue20
-@exc_propagate19
+    jmp @raise_done8
+@raise_done8
+    %t31 =l sub %rt, 48
+    %t32 =w loadub %t31
+    %t33 =l sub %rt, 64
+    %t34 =l loadl %t33
+    jnz %t32, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t35 =w cnel %t34, 0
+    jmp @exc_done11
+@exc_slow9
+    %t36 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t37 =w phi @exc_fast10 %t35, @exc_slow9 %t36
+    jnz %t37, @exc_propagate12, @exc_continue13
+@exc_propagate12
     ret 0
-@exc_continue20
+@exc_continue13
     jmp @if_end0
 @if_end0
-    %t43 =l loadl %t0
-    %t44 =l loadl %t1
-    %t45 =l call $nox_format_int_raw(l %rt, l %t43, l %t44)
-    ret %t45
-@after_return21
-@fn_end22
+    %t38 =l loadl %t0
+    %t39 =l loadl %t1
+    %t40 =l call $nox_format_int_raw(l %rt, l %t38, l %t39)
+    ret %t40
+@after_return14
+@fn_end15
     ret 0
 }
 export function l $__nox_format_float(l %rt, d %p_v, l %p_spec) {
@@ -4052,64 +4016,46 @@ export function l $__nox_format_float(l %rt, d %p_v, l %p_spec) {
     %t25 =l add %t21, 32
     storel 0, %t25
     call $Exception___init___c(l %rt, l %t21, l %t7)
-    %t26 =w call $nox_exception_pending(l %rt)
-    jnz %t26, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t27 =w ceql %t21, 0
-    jnz %t27, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t21)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t28 =l sub %rt, 48
-    %t29 =w loadub %t28
-    %t30 =l sub %rt, 64
-    %t31 =l loadl %t30
-    jnz %t29, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t32 =w cnel %t31, 0
-    jmp @exc_done13
-@exc_slow11
-    %t33 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t34 =w phi @exc_fast12 %t32, @exc_slow11 %t33
-    jnz %t34, @exc_propagate14, @exc_continue15
-@exc_propagate14
-    ret 0
-@exc_continue15
-    %t35 =l add %t21, 24
-    storel 483, %t35
+    %t26 =l add %t21, 24
+    storel 483, %t26
+    %t27 =l sub %rt, 48
+    %t28 =w loadub %t27
+    jnz %t28, @raise_slow6, @raise_fast7
+@raise_fast7
+    %t29 =l sub %rt, 64
+    %t30 =l sub %rt, 56
+    storel %t21, %t29
+    storel 483, %t30
+    jmp @raise_done8
+@raise_slow6
     call $nox_raise(l %rt, l %t21, l 483)
-    %t36 =l sub %rt, 48
-    %t37 =w loadub %t36
-    %t38 =l sub %rt, 64
-    %t39 =l loadl %t38
-    jnz %t37, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t40 =w cnel %t39, 0
-    jmp @exc_done18
-@exc_slow16
-    %t41 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t42 =w phi @exc_fast17 %t40, @exc_slow16 %t41
-    jnz %t42, @exc_propagate19, @exc_continue20
-@exc_propagate19
+    jmp @raise_done8
+@raise_done8
+    %t31 =l sub %rt, 48
+    %t32 =w loadub %t31
+    %t33 =l sub %rt, 64
+    %t34 =l loadl %t33
+    jnz %t32, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t35 =w cnel %t34, 0
+    jmp @exc_done11
+@exc_slow9
+    %t36 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t37 =w phi @exc_fast10 %t35, @exc_slow9 %t36
+    jnz %t37, @exc_propagate12, @exc_continue13
+@exc_propagate12
     ret 0
-@exc_continue20
+@exc_continue13
     jmp @if_end0
 @if_end0
-    %t43 =d loadd %t0
-    %t44 =l loadl %t1
-    %t45 =l call $nox_format_float_raw(l %rt, d %t43, l %t44)
-    ret %t45
-@after_return21
-@fn_end22
+    %t38 =d loadd %t0
+    %t39 =l loadl %t1
+    %t40 =l call $nox_format_float_raw(l %rt, d %t38, l %t39)
+    ret %t40
+@after_return14
+@fn_end15
     ret 0
 }
 export function l $__nox_format_str(l %rt, l %p_v, l %p_spec) {
@@ -4161,64 +4107,46 @@ export function l $__nox_format_str(l %rt, l %p_v, l %p_spec) {
     %t25 =l add %t21, 32
     storel 0, %t25
     call $Exception___init___c(l %rt, l %t21, l %t7)
-    %t26 =w call $nox_exception_pending(l %rt)
-    jnz %t26, @ctor_init_failed6, @ctor_init_cont7
-@ctor_init_failed6
-    %t27 =w ceql %t21, 0
-    jnz %t27, @release_skip9, @release8
-@release8
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t21)
-    jmp @release_done10
-@release_skip9
-    jmp @release_done10
-@release_done10
-    jmp @ctor_init_cont7
-@ctor_init_cont7
-    %t28 =l sub %rt, 48
-    %t29 =w loadub %t28
-    %t30 =l sub %rt, 64
-    %t31 =l loadl %t30
-    jnz %t29, @exc_slow11, @exc_fast12
-@exc_fast12
-    %t32 =w cnel %t31, 0
-    jmp @exc_done13
-@exc_slow11
-    %t33 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done13
-@exc_done13
-    %t34 =w phi @exc_fast12 %t32, @exc_slow11 %t33
-    jnz %t34, @exc_propagate14, @exc_continue15
-@exc_propagate14
-    ret 0
-@exc_continue15
-    %t35 =l add %t21, 24
-    storel 488, %t35
+    %t26 =l add %t21, 24
+    storel 488, %t26
+    %t27 =l sub %rt, 48
+    %t28 =w loadub %t27
+    jnz %t28, @raise_slow6, @raise_fast7
+@raise_fast7
+    %t29 =l sub %rt, 64
+    %t30 =l sub %rt, 56
+    storel %t21, %t29
+    storel 488, %t30
+    jmp @raise_done8
+@raise_slow6
     call $nox_raise(l %rt, l %t21, l 488)
-    %t36 =l sub %rt, 48
-    %t37 =w loadub %t36
-    %t38 =l sub %rt, 64
-    %t39 =l loadl %t38
-    jnz %t37, @exc_slow16, @exc_fast17
-@exc_fast17
-    %t40 =w cnel %t39, 0
-    jmp @exc_done18
-@exc_slow16
-    %t41 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done18
-@exc_done18
-    %t42 =w phi @exc_fast17 %t40, @exc_slow16 %t41
-    jnz %t42, @exc_propagate19, @exc_continue20
-@exc_propagate19
+    jmp @raise_done8
+@raise_done8
+    %t31 =l sub %rt, 48
+    %t32 =w loadub %t31
+    %t33 =l sub %rt, 64
+    %t34 =l loadl %t33
+    jnz %t32, @exc_slow9, @exc_fast10
+@exc_fast10
+    %t35 =w cnel %t34, 0
+    jmp @exc_done11
+@exc_slow9
+    %t36 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done11
+@exc_done11
+    %t37 =w phi @exc_fast10 %t35, @exc_slow9 %t36
+    jnz %t37, @exc_propagate12, @exc_continue13
+@exc_propagate12
     ret 0
-@exc_continue20
+@exc_continue13
     jmp @if_end0
 @if_end0
-    %t43 =l loadl %t0
-    %t44 =l loadl %t1
-    %t45 =l call $nox_format_str_raw(l %rt, l %t43, l %t44)
-    ret %t45
-@after_return21
-@fn_end22
+    %t38 =l loadl %t0
+    %t39 =l loadl %t1
+    %t40 =l call $nox_format_str_raw(l %rt, l %t38, l %t39)
+    ret %t40
+@after_return14
+@fn_end15
     ret 0
 }
 export function l $chr(l %rt, l %p_cp) {
@@ -4764,181 +4692,217 @@ export function l $build_checked(l %rt, l %p_v) {
 @release_skip22
     jmp @release_done23
 @release_done23
-    %t57 =w call $nox_exception_pending(l %rt)
-    jnz %t57, @ctor_init_failed28, @ctor_init_cont29
-@ctor_init_failed28
-    %t58 =w ceql %t45, 0
-    jnz %t58, @release_skip31, @release30
-@release30
+    %t57 =l sub %rt, 48
+    %t58 =w loadub %t57
+    %t59 =l sub %rt, 64
+    %t60 =l loadl %t59
+    jnz %t58, @exc_slow28, @exc_fast29
+@exc_fast29
+    %t61 =w cnel %t60, 0
+    jmp @exc_done30
+@exc_slow28
+    %t62 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done30
+@exc_done30
+    %t63 =w phi @exc_fast29 %t61, @exc_slow28 %t62
+    jnz %t63, @ctor_init_failed31, @ctor_init_cont32
+@ctor_init_failed31
+    %t64 =w ceql %t45, 0
+    jnz %t64, @release_skip34, @release33
+@release33
     call $Checked_release(l %rt, l %t45)
-    jmp @release_done32
-@release_skip31
-    jmp @release_done32
-@release_done32
-    jmp @ctor_init_cont29
-@ctor_init_cont29
-    %t59 =l sub %rt, 48
-    %t60 =w loadub %t59
-    %t61 =l sub %rt, 64
-    %t62 =l loadl %t61
-    jnz %t60, @exc_slow33, @exc_fast34
-@exc_fast34
-    %t63 =w cnel %t62, 0
-    jmp @exc_done35
-@exc_slow33
-    %t64 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done35
-@exc_done35
-    %t65 =w phi @exc_fast34 %t63, @exc_slow33 %t64
-    jnz %t65, @exc_propagate36, @exc_continue37
-@exc_propagate36
+    jmp @release_done35
+@release_skip34
+    jmp @release_done35
+@release_done35
+    jmp @ctor_init_cont32
+@ctor_init_cont32
+    %t65 =l sub %rt, 48
+    %t66 =w loadub %t65
+    %t67 =l sub %rt, 64
+    %t68 =l loadl %t67
+    jnz %t66, @exc_slow36, @exc_fast37
+@exc_fast37
+    %t69 =w cnel %t68, 0
+    jmp @exc_done38
+@exc_slow36
+    %t70 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done38
+@exc_done38
+    %t71 =w phi @exc_fast37 %t69, @exc_slow36 %t70
+    jnz %t71, @exc_propagate39, @exc_continue40
+@exc_propagate39
     jmp @try_dispatch0
-@exc_continue37
-    %t66 =l loadl %t1
-    %t67 =w ceql %t66, 0
-    jnz %t67, @release_skip39, @release38
-@release38
-    call $Checked_release(l %rt, l %t66)
-    jmp @release_done40
-@release_skip39
-    jmp @release_done40
-@release_done40
-    storel 0, %t1
-    storel %t45, %t1
-    %t68 =l loadl %t1
-    %t69 =l add %t68, 8
-    %t70 =l loadl %t69
-    %t71 =l add %t70, 8
-    %t72 =l loadl %t71
-    %t73 =l loadl %t1
-    %t74 =w ceql %t73, 0
-    jnz %t74, @release_skip42, @release41
+@exc_continue40
+    %t72 =l loadl %t1
+    %t73 =w ceql %t72, 0
+    jnz %t73, @release_skip42, @release41
 @release41
-    call $Checked_release(l %rt, l %t73)
+    call $Checked_release(l %rt, l %t72)
     jmp @release_done43
 @release_skip42
     jmp @release_done43
 @release_done43
     storel 0, %t1
-    %t75 =l loadl %t2
-    %t76 =w ceql %t75, 0
-    jnz %t76, @release_skip45, @release44
+    storel %t45, %t1
+    %t74 =l loadl %t1
+    %t75 =l add %t74, 8
+    %t76 =l loadl %t75
+    %t77 =l add %t76, 8
+    %t78 =l loadl %t77
+    %t79 =l loadl %t1
+    %t80 =w ceql %t79, 0
+    jnz %t80, @release_skip45, @release44
 @release44
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t75)
+    call $Checked_release(l %rt, l %t79)
     jmp @release_done46
 @release_skip45
     jmp @release_done46
 @release_done46
+    storel 0, %t1
+    %t81 =l loadl %t2
+    %t82 =w ceql %t81, 0
+    jnz %t82, @release_skip48, @release47
+@release47
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t81)
+    jmp @release_done49
+@release_skip48
+    jmp @release_done49
+@release_done49
     storel 0, %t2
-    ret %t72
-@after_return47
+    ret %t78
+@after_return50
     jmp @try_after1
 @try_dispatch0
-    %t77 =l call $nox_exception_take(l %rt)
-    %t78 =l loadl %t77
-    jmp @except_check48
-@except_check48
-    %t79 =w ceql %t78, 15
-    jnz %t79, @except_body49, @except_reraise50
-@except_body49
-    %t80 =l loadl %t2
-    %t81 =w ceql %t80, 0
-    jnz %t81, @release_skip52, @release51
-@release51
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t80)
-    jmp @release_done53
-@release_skip52
-    jmp @release_done53
-@release_done53
-    storel 0, %t2
-    storel %t77, %t2
-    %t82 =l neg 1
-    %t83 =l loadl %t1
-    %t84 =w ceql %t83, 0
-    jnz %t84, @release_skip55, @release54
-@release54
-    call $Checked_release(l %rt, l %t83)
-    jmp @release_done56
-@release_skip55
-    jmp @release_done56
-@release_done56
-    storel 0, %t1
-    %t85 =l loadl %t2
-    %t86 =w ceql %t85, 0
-    jnz %t86, @release_skip58, @release57
+    %t84 =l sub %rt, 48
+    %t85 =w loadub %t84
+    jnz %t85, @take_slow51, @take_fast52
+@take_fast52
+    %t86 =l sub %rt, 64
+    %t87 =l loadl %t86
+    storel 0, %t86
+    jmp @take_done53
+@take_slow51
+    %t88 =l call $nox_exception_take(l %rt)
+    jmp @take_done53
+@take_done53
+    %t83 =l phi @take_fast52 %t87, @take_slow51 %t88
+    %t89 =l loadl %t83
+    jmp @except_check54
+@except_check54
+    %t90 =w ceql %t89, 15
+    jnz %t90, @except_body55, @except_reraise56
+@except_body55
+    %t91 =l loadl %t2
+    %t92 =w ceql %t91, 0
+    jnz %t92, @release_skip58, @release57
 @release57
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t85)
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t91)
     jmp @release_done59
 @release_skip58
     jmp @release_done59
 @release_done59
     storel 0, %t2
-    ret %t82
-@after_return60
-    jmp @try_after1
-@except_reraise50
-    call $nox_raise(l %rt, l %t77, l 48)
-    %t87 =l sub %rt, 48
-    %t88 =w loadub %t87
-    %t89 =l sub %rt, 64
-    %t90 =l loadl %t89
-    jnz %t88, @exc_slow61, @exc_fast62
-@exc_fast62
-    %t91 =w cnel %t90, 0
-    jmp @exc_done63
-@exc_slow61
-    %t92 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done63
-@exc_done63
-    %t93 =w phi @exc_fast62 %t91, @exc_slow61 %t92
-    jnz %t93, @exc_propagate64, @exc_continue65
-@exc_propagate64
+    storel %t83, %t2
+    %t93 =l neg 1
     %t94 =l loadl %t1
     %t95 =w ceql %t94, 0
-    jnz %t95, @release_skip67, @release66
-@release66
+    jnz %t95, @release_skip61, @release60
+@release60
     call $Checked_release(l %rt, l %t94)
-    jmp @release_done68
-@release_skip67
-    jmp @release_done68
-@release_done68
+    jmp @release_done62
+@release_skip61
+    jmp @release_done62
+@release_done62
     storel 0, %t1
     %t96 =l loadl %t2
     %t97 =w ceql %t96, 0
-    jnz %t97, @release_skip70, @release69
-@release69
+    jnz %t97, @release_skip64, @release63
+@release63
     call $nox_rc_release_enqueue_dynamic(l %rt, l %t96)
-    jmp @release_done71
-@release_skip70
-    jmp @release_done71
-@release_done71
+    jmp @release_done65
+@release_skip64
+    jmp @release_done65
+@release_done65
     storel 0, %t2
-    ret 0
-@exc_continue65
+    ret %t93
+@after_return66
     jmp @try_after1
-@try_after1
-@try_end2
-    %t98 =l loadl %t1
-    %t99 =w ceql %t98, 0
-    jnz %t99, @release_skip73, @release72
-@release72
-    call $Checked_release(l %rt, l %t98)
-    jmp @release_done74
-@release_skip73
-    jmp @release_done74
-@release_done74
-    storel 0, %t1
-    %t100 =l loadl %t2
-    %t101 =w ceql %t100, 0
-    jnz %t101, @release_skip76, @release75
+@except_reraise56
+    %t98 =l sub %rt, 48
+    %t99 =w loadub %t98
+    jnz %t99, @raise_slow67, @raise_fast68
+@raise_fast68
+    %t100 =l sub %rt, 64
+    %t101 =l sub %rt, 56
+    storel %t83, %t100
+    storel 48, %t101
+    jmp @raise_done69
+@raise_slow67
+    call $nox_raise(l %rt, l %t83, l 48)
+    jmp @raise_done69
+@raise_done69
+    %t102 =l sub %rt, 48
+    %t103 =w loadub %t102
+    %t104 =l sub %rt, 64
+    %t105 =l loadl %t104
+    jnz %t103, @exc_slow70, @exc_fast71
+@exc_fast71
+    %t106 =w cnel %t105, 0
+    jmp @exc_done72
+@exc_slow70
+    %t107 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done72
+@exc_done72
+    %t108 =w phi @exc_fast71 %t106, @exc_slow70 %t107
+    jnz %t108, @exc_propagate73, @exc_continue74
+@exc_propagate73
+    %t109 =l loadl %t1
+    %t110 =w ceql %t109, 0
+    jnz %t110, @release_skip76, @release75
 @release75
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t100)
+    call $Checked_release(l %rt, l %t109)
     jmp @release_done77
 @release_skip76
     jmp @release_done77
 @release_done77
+    storel 0, %t1
+    %t111 =l loadl %t2
+    %t112 =w ceql %t111, 0
+    jnz %t112, @release_skip79, @release78
+@release78
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t111)
+    jmp @release_done80
+@release_skip79
+    jmp @release_done80
+@release_done80
     storel 0, %t2
-@fn_end78
+    ret 0
+@exc_continue74
+    jmp @try_after1
+@try_after1
+@try_end2
+    %t113 =l loadl %t1
+    %t114 =w ceql %t113, 0
+    jnz %t114, @release_skip82, @release81
+@release81
+    call $Checked_release(l %rt, l %t113)
+    jmp @release_done83
+@release_skip82
+    jmp @release_done83
+@release_done83
+    storel 0, %t1
+    %t115 =l loadl %t2
+    %t116 =w ceql %t115, 0
+    jnz %t116, @release_skip85, @release84
+@release84
+    call $nox_rc_release_enqueue_dynamic(l %rt, l %t115)
+    jmp @release_done86
+@release_skip85
+    jmp @release_done86
+@release_done86
+    storel 0, %t2
+@fn_end87
     ret 0
 }
 export function l $main_loop(l %rt) {
@@ -6069,39 +6033,21 @@ function $__nox_braise_0(l %rt, l %line) {
     %t18 =l add %t14, 32
     storel 0, %t18
     call $Exception___init__(l %rt, l %t14, l %t0)
-    %t19 =w call $nox_exception_pending(l %rt)
-    jnz %t19, @ctor_init_failed4, @ctor_init_cont5
-@ctor_init_failed4
-    %t20 =w ceql %t14, 0
-    jnz %t20, @release_skip7, @release6
-@release6
-    call $nox_rc_release_enqueue_dynamic(l %rt, l %t14)
-    jmp @release_done8
-@release_skip7
-    jmp @release_done8
-@release_done8
-    jmp @ctor_init_cont5
-@ctor_init_cont5
-    %t21 =l sub %rt, 48
-    %t22 =w loadub %t21
-    %t23 =l sub %rt, 64
-    %t24 =l loadl %t23
-    jnz %t22, @exc_slow9, @exc_fast10
-@exc_fast10
-    %t25 =w cnel %t24, 0
-    jmp @exc_done11
-@exc_slow9
-    %t26 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done11
-@exc_done11
-    %t27 =w phi @exc_fast10 %t25, @exc_slow9 %t26
-    jnz %t27, @exc_propagate12, @exc_continue13
-@exc_propagate12
-    ret
-@exc_continue13
-    %t28 =l add %t14, 24
-    storel %line, %t28
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
     call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
     ret
 }
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }

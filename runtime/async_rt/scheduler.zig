@@ -860,6 +860,20 @@ pub const Scheduler = struct {
 
         const epoch_before = epoch.load(.acquire);
 
+        // v2.9.10 (F5.1): park etmeden önce kısa, sınırlı bir dönme aşaması (Go'nun dönen M'leri gibi). Bu sürede `parked` false kalır, böylece
+        // çapraz-işçi bir `markReady` (ör. dolu kanaldan alan tüketicinin engellenmiş göndericiyi uyandırması) uyandırma borusuna `write` yapmaz ve
+        // bu işçi `poll`dan kalkmak zorunda kalmaz; el değiştirmeler sık olduğunda her biri bir sistem çağrısı çiftine dönüşmez. Yalnız yerel hazır
+        // listeye bakılır (çalma, boşta sayılma kuralı nedeniyle aşağıdaki döngüde kalır).
+        if (comptime !is_freestanding and !builtin.cpu.arch.isWasm()) {
+            var spin: u32 = 0;
+            while (spin < IDLE_SPIN_ROUNDS) : (spin += 1) {
+                var k: u32 = 0;
+                while (k < 32) : (k += 1) std.atomic.spinLoopHint();
+                if (self.hasLocalReadyWork()) return false;
+                if (live.load(.monotonic) == 0) return false;
+            }
+        }
+
         var attempt: usize = 0;
         while (attempt < 20) : (attempt += 1) {
             // `sleepMs(1)` yerine uyandırma borusunda bekle: yabancı bir `markReady` (çapraz-worker kanal/Task uyandırması) bir bayt yazınca işçi anında kalkar.
@@ -1084,6 +1098,10 @@ fn sleepMicros(us: i64) void {
     const ts: std.c.timespec = .{ .sec = 0, .nsec = @intCast(us * std.time.ns_per_us) };
     _ = std.c.nanosleep(&ts, null);
 }
+
+/// v2.9.10 (F5.1): boşta işçinin park etmeden önceki dönme turu sayısı (tur başına 32 `spinLoopHint` + yerel hazır liste denetimi; toplam
+/// birkaç on µs). Bkz. `poolWideDeadlockCheck`.
+const IDLE_SPIN_ROUNDS: u32 = 1024;
 
 fn sleepMs(ms: i64) void {
     // Faz F.0.7 (bkz. plan dosyası "Kritik düzeltme #3"in çözümü):

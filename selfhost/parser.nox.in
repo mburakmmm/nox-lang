@@ -2031,7 +2031,7 @@ def parse_unpack_stmt(p: P, first: int) -> int:
     line: int = p.tk[(p.pos - 1) * 5 + 1]
     p.tuple_counter = p.tuple_counter + 1
     if star_count == 0 and not any_nested:
-        tmp_name: int = num_str(a, "__nox_tup_", p.tuple_counter, len(targets))
+        tmp_name: int = num_str(a, "__nox_tup$", p.tuple_counter, len(targets))
         for i in range(len(targets)):
             te: int = a.n[targets[i] + {{O:UnpackTarget.expr}}]
             field_read: int = ex_attr(a, ex_ident(a, tmp_name), syn(a, "f" + str(i)))
@@ -2044,9 +2044,9 @@ def parse_unpack_stmt(p: P, first: int) -> int:
         return sk_var_infer(a, tmp_name, rhs)
     tmp2: int = 0
     if star_count > 0:
-        tmp2 = syn(a, "__nox_star_" + str(p.tuple_counter))
+        tmp2 = syn(a, "__nox_star$" + str(p.tuple_counter))
     else:
-        tmp2 = num_str(a, "__nox_tup_", p.tuple_counter, len(targets))
+        tmp2 = num_str(a, "__nox_tup$", p.tuple_counter, len(targets))
     before: int = len(p.extra)
     emit_unpack_reads(p, targets, tmp2, line)
     tst: int = sl(a, targets)
@@ -2094,7 +2094,7 @@ def emit_unpack_reads(p: P, targets: list[int], tmp: int, line: int) -> None:
             p.tuple_counter = p.tuple_counter + 1
             nstart: int = nx
             ncount: int = a.n[t + {{O:UnpackTarget.nested}} + 1]
-            inner: int = num_str(a, "__nox_tup_", p.tuple_counter, ncount)
+            inner: int = num_str(a, "__nox_tup$", p.tuple_counter, ncount)
             push_extra(p, stmt0(a, sk_var_infer(a, inner, read), line))
             nested_ts: list[int] = []
             for ni in range(ncount):
@@ -2147,7 +2147,7 @@ def parse_while(p: P) -> int:
 def finish_loop_else(p: P, loop_kind: int, cond_or_iter: int, var_name: int, is_async: int, orig_body: int, else_body: int, start_tok: int) -> int:
     a: Ast = p.a
     p.else_counter = p.else_counter + 1
-    flag: int = syn(a, "__nox_brk_" + str(p.else_counter))
+    flag: int = syn(a, "__nox_brk$" + str(p.else_counter))
     origin: int = mk_LoopElseOrigin(a, pkx(orig_body), pky(orig_body), pkx(else_body), pky(else_body))
     new_body: int = rewrite_breaks(p, orig_body, flag)
     k: int = 0
@@ -2263,7 +2263,7 @@ def parse_for(p: P, is_async: bool) -> int:
     asy: int = 1 if is_async else 0
     if len(unpack_names) > 1:
         p.tuple_counter = p.tuple_counter + 1
-        tmp_name: int = num_str(a, "__nox_tup_", p.tuple_counter, len(unpack_names))
+        tmp_name: int = num_str(a, "__nox_tup$", p.tuple_counter, len(unpack_names))
         line: int = p.tk[(p.pos - 1) * 5 + 1]
         nb: list[int] = []
         for i in range(len(unpack_names)):
@@ -2820,7 +2820,7 @@ def parse_match(p: P, start_tok: int) -> int:
         set_diag(p, -1, kd(p), start_tok, "a match cannot mix literal cases and enum-variant cases")
         raise ErrUnexpected("")
     p.match_counter = p.match_counter + 1
-    tmp: int = syn(a, "__match_" + str(p.match_counter))
+    tmp: int = syn(a, "__match$" + str(p.match_counter))
     line: int = p.tk[start_tok * 5 + 1]
     has_wild: bool = a.n[cases[len(cases) - 1] + {{O:MatchCase.wildcard}}] != 0
     subj_ref: int = ex_ident(a, tmp)
@@ -3286,7 +3286,7 @@ def parse_raise(p: P) -> int:
             fail_cur(p, "a bare 'raise' is only valid inside an 'except' block (outside, write 'raise <exception>')")
         if p.ex_bind == -1:
             p.else_counter = p.else_counter + 1
-            p.ex_bind = syn(a, "__nox_exc_" + str(p.else_counter))
+            p.ex_bind = syn(a, "__nox_exc$" + str(p.else_counter))
             p.ex_synth = True
         expect(p, {{K:newline}})
         return mk_StmtKind_raise_stmt(a, ex_ident(a, p.ex_bind))
@@ -3397,7 +3397,7 @@ def parse_try(p: P) -> int:
 def finish_try_else(p: P, try_body: int, excepts: int, else_body: int, finally_body: int, start_tok: int) -> int:
     a: Ast = p.a
     p.else_counter = p.else_counter + 1
-    flag: int = syn(a, "__nox_tryok_" + str(p.else_counter))
+    flag: int = syn(a, "__nox_tryok$" + str(p.else_counter))
     origin: int = mk_TryElseOrigin(a, pkx(try_body), pky(try_body), pkx(excepts), pky(excepts), pkx(else_body), pky(else_body), opt_sl_x(finally_body), opt_sl_y(finally_body))
     line: int = p.tk[start_tok * 5 + 1]
     span: int = span_toks(p, start_tok, p.pos - 1)

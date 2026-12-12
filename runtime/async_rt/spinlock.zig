@@ -34,10 +34,10 @@ const is_freestanding = (builtin.os.tag == .freestanding or builtin.os.tag == .o
 pub const SpinLock = struct {
     state: std.atomic.Value(u8) = .init(0),
 
+    /// v2.9.10 (F5.1): `lockBackoff` ile aynı (kısa üstel geri çekilme, ısrarlı çekişmede `yield`). Eskiden ilk çekişmede `sched_yield`
+    /// yapıyordu; kanal ve zamanlayıcı hazır-kuyruğu kilitleri (µs altı kritik bölümler) çok işçili yükte her çekişmeyi bir sistem çağrısına çeviriyordu.
     pub fn lock(self: *SpinLock) void {
-        while (self.state.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
-            if (comptime !is_freestanding) @import("thread_spawn.zig").yield();
-        }
+        self.lockBackoff();
     }
 
     /// Kısa kritik bölümler için (paylaşılan koleksiyonlar, Faz 9.0): önce okuma-ağırlıklı (test-and-test-and-set) kısa bir döngüde bekler,

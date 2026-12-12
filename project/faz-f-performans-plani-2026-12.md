@@ -7,7 +7,7 @@ Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süi
 Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
 QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
 
-Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10, F6 → 2.9.11, FD1–FD3 → 2.9.12–2.9.14. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10 (sentetik yerel adlarıyla birlikte), F6 → 2.9.11, FD1–FD3 → 2.9.12–2.9.14. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
 Parti akışı (kullanıcı, 2026-12-11): sürüm gönderildikten sonra CI BEKLENMEZ. Sonraki partide test-fast'ten ÖNCE bir önceki sürümün CI/Release
 sonucu kontrol edilir; kırmızı varsa önce o düzeltilir, sonra test-fast → precheck → sürüm.
 Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
@@ -133,10 +133,16 @@ Vakalar: `arc_tax_swap_storm_10m` 8.83, `arc_tax_tree_walk_10m` 5.69, `enum_payl
 
 Vakalar: `fiber_spawn_join_50k` 12.36 (Go), `frequent_raise_catch_500k` 6.52, `ffi_callback_10m` 2.43, `mn_atomic_inc_w2/w4/w8` 2.11/1.63/1.38, `deep_raise_propagate_200k` 1.91, `chan_fanout_fanin_200k` 1.52.
 
-- [ ] F5.1 Fiber oluşturma/birleştirme: görev çerçevesi ve yığın havuzu, tek görevde kilitsiz yol, küçük görevler için hafif `spawn`.
-- [ ] F5.2 `raise`/`except`: istisna nesnesi tahsisi ve sınıf zinciri denetiminin ucuzlatılması.
-- [ ] F5.3 `nox.atomic`: `load_acquire`/`store_release`; artırmada çekişme; `Event`/kanal uyandırma gecikmesi.
-- [ ] F5.4 FFI geri çağrı trampolini maliyeti.
+- [~] F5.1 Fiber oluşturma/birleştirme (2.9.10): boşta işçi park etmeden önce kısa dönme aşaması. `fiber_spawn_join_50k` 9.48 → ~10.9
+  (ölçüm gürültüsü içinde değişmedi): kıyasta 49k fiber dolu kanalda aynı anda engelli, her biri ayrı yığın sayfası tutuyor; ilk dokunuş
+  sayfa hataları (~40–58 ms / 50k) ve yığın başına `mprotect` (~17–28 ms) baskın, ilk turdan sonra aynı iş ~20 ms. Go karşılığı
+  engellenmiyor (dizi + WaitGroup). Kapatmak için küçük/büyüyen yığın (mimari karar, sorulacak).
+- [x] F5.2 `raise`/`except` (2.9.10): satır içi bekleyen istisna yazımı/alımı, tam eşleşmede statik bırakma, miras `__init__` hata
+  vermezliği. `frequent_raise_catch_500k` 7.68 → 5.73, `deep_raise_propagate_200k` 2.09 → 1.69. Kalan: istisna nesnesi tahsisi (yerel
+  yakalanan istisnada eleme işlevler arası kaçış analizi ister).
+- [x] F5.3 Kanal çekişmesi (2.9.10): `SpinLock.lock` üstel geri çekilme; `chan_fanout_fanin_200k` 1.52 → 0.65. `mn_atomic_inc_w10` zaten
+  0.88; w2/w4/w8 süitte yok.
+- [x] F5.4 FFI geri çağrı trampolini (2.9.10): `must_not_raise` hedefte denetim yok; `ffi_callback_10m` 2.33 → 1.01.
 
 ## F6 — stdlib (2.9.11)
 

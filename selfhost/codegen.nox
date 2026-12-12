@@ -4401,7 +4401,7 @@ def collect_try_locals(cg: Cg, t: int) -> None:
 
 
 def with_hidden_name(cg: Cg, w: int, line: int) -> str:
-    return "__with_ctx_L" + str(line) + "_" + str(cg.a.n[w + 6])
+    return "__with_ctx$L" + str(line) + "_" + str(cg.a.n[w + 6])
 
 def infer_with_cls(cg: Cg, e: int) -> str:
     a: Ast = cg.a
@@ -4578,7 +4578,7 @@ def gen_raise(cg: Cg, e: int) -> None:
         obj = retain_if_aliasing(cg, e, obj)
     ll_esc(cg, obj)
     exc_line_store(cg, obj.text, obj.cls, cg.raise_line)
-    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj.text, str(cg.raise_line)])
+    emit_raise_store(cg, obj.text, str(cg.raise_line))
     if moves:
         store_imm_l(cg, 0, cg.lv_slot[li])
 
@@ -4647,7 +4647,7 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
     jmp(cg, al)
     label(cg, dl)
     ep: str = new_temp(cg)
-    call(cg, ep, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+    emit_exception_take(cg, ep)
     tg: str = new_temp(cg)
     load_l(cg, tg, ep)
     nc: str = new_label(cg, "except_check")
@@ -4665,6 +4665,7 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
         else:
             fol = new_label(cg, "except_reraise")
         cn: str = ""
+        ids: list[int] = []
         if a.n[ec + 0] != -4611686018427387904:
             cn = except_class(cg, ec)
             ci: int = rc_cls(cg, cn)
@@ -4674,7 +4675,7 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
                 if cg.cis[k].name != cn and is_ancestor(cg, cn, cg.cis[k].name, 0):
                     ds.append(cg.cis[k].class_id)
             ds = sort_ints(ds)
-            ids: list[int] = [cg.cis[ci].class_id]
+            ids = [cg.cis[ci].class_id]
             for k in range(len(ds)):
                 ids.append(ds[k])
             for k in range(len(ids)):
@@ -4698,6 +4699,9 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
                 nb: TI = TI(ob.qt, ob.heap)
                 nb.cls = cn
                 cg.lv_ti[bi] = nb
+        elif cn != "" and len(ids) == 1 and not cg.in_class_release and cg.ck.cfg_profile == 0 and not is_wasm(cg):
+
+            call(cg, "", QT_NONE, "$" + cn + "_release", [QT_L, QT_L], ["%rt", ep])
         else:
             call(cg, "", QT_NONE, "$nox_rc_release_enqueue_dynamic", [QT_L, QT_L], ["%rt", ep])
         gen_stmts(cg, sl_at(a, ec, 4))
@@ -4710,7 +4714,7 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
     label(cg, nc)
     if fb != -1:
         gen_fin(cg, fb)
-    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", ep, str(cg.raise_line)])
+    emit_raise_store(cg, ep, str(cg.raise_line))
     emit_exception_check(cg)
     jmp(cg, al)
     label(cg, al)
@@ -6905,11 +6909,13 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
             release_temporary_args_except(cg, args, vals, cf)
 
         j: int = ca_find(cg, cg.ca, name + "___init__")
+
+        if j < 0 and info.init_owner != name:
+            j = ca_find(cg, cg.ca, info.init_owner + "___init__")
         if j < 0 or not cg.ca.mnr[j]:
 
             if ar_h == "" and cur_arena(cg) == "":
-                pend: str = new_temp(cg)
-                call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%rt"])
+                pend: str = emit_pending_query(cg)
                 rl: str = new_label(cg, "ctor_init_failed")
                 cl: str = new_label(cg, "ctor_init_cont")
                 jnz(cg, pend, rl, cl)
@@ -7590,7 +7596,7 @@ def gen_builtin_raise_helpers(cg: Cg) -> None:
             addr: str = new_temp(cg)
             op2imm(cg, addr, QT_L, "add", eo.text, cg.cis[ci].f_off[fi])
             store(cg, QT_L, "%line", addr)
-        call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", eo.text, "%line"])
+        emit_raise_store(cg, eo.text, "%line")
         ret(cg, False, "")
         func_end(cg)
     cg.in_fn = False
@@ -9572,6 +9578,7 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
 
 RT_HOT_PENDING_BACK: int = 64
 RT_HOT_FIBER_FLAG_BACK: int = 48
+RT_HOT_LINE_BACK: int = 56
 
 def emit_pending_query(cg: Cg) -> str:
 
@@ -9608,6 +9615,71 @@ def emit_pending_query(cg: Cg) -> str:
     pending: str = new_temp(cg)
     phi(cg, pending, QT_W, fast_l, fast, slow_l, slow)
     return pending
+
+
+
+
+def emit_raise_store(cg: Cg, obj: str, line: str) -> None:
+    if cg.ck.cfg_profile != 0 or is_wasm(cg):
+        call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj, line])
+        return
+    fa: str = new_temp(cg)
+    op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)
+    flag: str = new_temp(cg)
+    mt0: int = cg.mem_tag
+    cg.mem_tag = 4
+    load_narrow(cg, flag, fa, "ub", False)
+    cg.mem_tag = mt0
+    slow_l: str = new_label(cg, "raise_slow")
+    fast_l: str = new_label(cg, "raise_fast")
+    done_l: str = new_label(cg, "raise_done")
+    jnz(cg, flag, slow_l, fast_l)
+    label(cg, fast_l)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "sub", "%rt", RT_HOT_PENDING_BACK)
+    la: str = new_temp(cg)
+    op2imm(cg, la, QT_L, "sub", "%rt", RT_HOT_LINE_BACK)
+    cg.mem_tag = 4
+    store_l(cg, obj, sa)
+    store_l(cg, line, la)
+    cg.mem_tag = mt0
+    jmp(cg, done_l)
+    label(cg, slow_l)
+    call(cg, "", QT_NONE, "$nox_raise", [QT_L, QT_L, QT_L], ["%rt", obj, line])
+    jmp(cg, done_l)
+    label(cg, done_l)
+
+
+def emit_exception_take(cg: Cg, dst: str) -> None:
+    if cg.ck.cfg_profile != 0 or is_wasm(cg):
+        call(cg, dst, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+        return
+    fa: str = new_temp(cg)
+    op2imm(cg, fa, QT_L, "sub", "%rt", RT_HOT_FIBER_FLAG_BACK)
+    flag: str = new_temp(cg)
+    mt0: int = cg.mem_tag
+    cg.mem_tag = 4
+    load_narrow(cg, flag, fa, "ub", False)
+    cg.mem_tag = mt0
+    slow_l: str = new_label(cg, "take_slow")
+    fast_l: str = new_label(cg, "take_fast")
+    done_l: str = new_label(cg, "take_done")
+    jnz(cg, flag, slow_l, fast_l)
+    label(cg, fast_l)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "sub", "%rt", RT_HOT_PENDING_BACK)
+    fv: str = new_temp(cg)
+    cg.mem_tag = 4
+    load_l(cg, fv, sa)
+    store_imm_l(cg, 0, sa)
+    cg.mem_tag = mt0
+    jmp(cg, done_l)
+    label(cg, slow_l)
+    sv: str = new_temp(cg)
+    call(cg, sv, QT_L, "$nox_exception_take", [QT_L], ["%rt"])
+    jmp(cg, done_l)
+    label(cg, done_l)
+    phi(cg, dst, QT_L, fast_l, fv, slow_l, sv)
 
 
 def emit_exception_check(cg: Cg) -> None:
@@ -19130,6 +19202,10 @@ def gen_task_local_new(cg: Cg, g: int) -> Val:
         th: str = new_temp(cg)
         call(cg, th, QT_L, "$nox_dict_release_thunk", [QT_W], [str(combo)])
         rel = th
+
+
+    if cg.backend != BK_QBE and (rel == "$nox_rc_release_enqueue_dynamic" or rel == "$nox_str_release"):
+        ll_ensure_declared(cg, rel[1:], "void", [QT_L, QT_L], False)
     tl: str = new_temp(cg)
     call(cg, tl, QT_L, "$nox_tasklocal_new", [QT_L, QT_L], ["%rt", rel])
     v: Val = Val(tl, QT_L, HK_TASK_LOCAL)
@@ -25635,7 +25711,7 @@ def gen_cb_trampolines(cg: Cg) -> None:
             jj: int = 0
             for pos in range(len(pts) + 1):
                 if pos == ud_k:
-                    func_param(cg, QT_L, "%ctx_rt", pos == 0)
+                    func_param(cg, QT_L, "%rt", pos == 0)
                 else:
                     func_param(cg, pts[jj].qt, "%p" + str(jj), pos == 0)
                     jj = jj + 1
@@ -25644,20 +25720,25 @@ def gen_cb_trampolines(cg: Cg) -> None:
             if rt.qt != QT_NONE:
                 res = new_temp(cg)
             qs: list[int] = [QT_L]
-            ts: list[str] = ["%ctx_rt"]
+            ts: list[str] = ["%rt"]
             for j in range(len(pts)):
                 qs.append(pts[j].qt)
                 ts.append("%p" + str(j))
-            call(cg, res, rt.qt, "$" + user_fn_name(cg, nm), qs, ts)
-            pend: str = new_temp(cg)
-            call(cg, pend, QT_W, "$nox_exception_pending", [QT_L], ["%ctx_rt"])
-            al: str = new_label(cg, "cb_exc_abort")
-            ol: str = new_label(cg, "cb_exc_ok")
-            jnz(cg, pend, al, ol)
-            label(cg, al)
-            call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%ctx_rt"])
-            emit_default_return(cg, rt.qt)
-            label(cg, ol)
+            ufn: str = user_fn_name(cg, nm)
+            call(cg, res, rt.qt, "$" + ufn, qs, ts)
+
+            mj: int = -1
+            if cg.ca_ok:
+                mj = ca_find(cg, cg.ca, nm)
+            if mj < 0 or not cg.ca.mnr[mj]:
+                pend: str = emit_pending_query(cg)
+                al: str = new_label(cg, "cb_exc_abort")
+                ol: str = new_label(cg, "cb_exc_ok")
+                jnz(cg, pend, al, ol)
+                label(cg, al)
+                call(cg, "", QT_NONE, "$nox_unhandled_exception", [QT_L], ["%rt"])
+                emit_default_return(cg, rt.qt)
+                label(cg, ol)
             ret(cg, rt.qt != QT_NONE, res)
             func_end(cg)
         except CgUnsupported:
@@ -27598,7 +27679,7 @@ def explain_var_decl(cg: Cg, le: LE, body: int, i: int, vd: int, running: list[i
     ve: int = a.n[vd + 3]
     rs: list[str] = []
 
-    if name.startswith("__match_") or name.startswith("__nox_") or name == "__enum_v":
+    if name.startswith("__match$") or name.startswith("__nox_") or name == "__enum_v":
         return
 
     te: int = a.n[vd + 2]

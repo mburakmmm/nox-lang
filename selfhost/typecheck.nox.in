@@ -4340,7 +4340,7 @@ def rename_conflicting_match_bindings(ck: Ck, a: Ast, fx: Fx, st: int, pay: int)
             if se >= 0:
                 if seen.vv[se] == t:
                     continue
-                new_s: str = sref_str(a, vsr) + "__arm" + str(i)
+                new_s: str = sref_str(a, vsr) + "$arm" + str(i)
                 rn_stmts(a, body, sref_str(a, vsr), syn(a, new_s))
                 m2_put(seen, 0, sym_lit(ck, new_s), t)
             else:
@@ -4570,7 +4570,7 @@ def try_fuse_tuple_unpack(ck: Ck, a: Ast, fx: Fx, s: int, i: int, st: int) -> bo
     span: int = a.n[st + {{O:Stmt.span}}]
     tnms: list[int] = []
     for ti in range(n):
-        tnms.append(syn(a, "__nox_tv_" + str(fid) + "_" + str(ti)))
+        tnms.append(syn(a, "__nox_tv$" + str(fid) + "_" + str(ti)))
     inf_sr: int = syn(a, "__infer")
     inf_te: int = mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr))
     out_s: list[int] = []
@@ -4661,7 +4661,7 @@ def parse_trailing_int_sref(a: Ast, sr: int) -> int:
 
 def check_infer_var_decl(ck: Ck, a: Ast, fx: Fx, pay: int, nm: int, sym: int) -> None:
     nm_s: str = sref_str(a, nm)
-    is_tup: bool = len(nm_s) >= 10 and nm_s[:10] == "__nox_tup_"
+    is_tup: bool = len(nm_s) >= 10 and nm_s[:10] == "__nox_tup$"
     val_e: int = a.n[pay + {{O:VarDecl.value}}]
     t: int = -1
     if is_tup and parse_trailing_int_sref(a, nm) == 2 and a.n[val_e] == {{T:Expr.call}}:
@@ -4713,7 +4713,7 @@ def is_synthetic_unpack_read(a: Ast, tag: int, pay: int) -> bool:
     if a.n[obj] != {{T:Expr.identifier}}:
         return False
     os: str = sref_str(a, pk(a.n[obj + 1], a.n[obj + 2]))
-    return len(os) >= 10 and os[:10] == "__nox_tup_"
+    return len(os) >= 10 and os[:10] == "__nox_tup$"
 
 def is_duplicable_expr(a: Ast, e: int) -> bool:
     tag: int = a.n[e]
@@ -4775,7 +4775,7 @@ def try_check_element_grow_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
         mp(ck, "' can only be called on an element through an index expression without side effects (e.g. 'group[key].append(v)'); assign it to a variable first")
         raise mk_fail(ck, "TypeMismatch")
     ck.ext_cnt = ck.ext_cnt + 1
-    tmp_name: str = "__nox_el_" + str(ck.ext_cnt)
+    tmp_name: str = "__nox_el$" + str(ck.ext_cnt)
     tsr: int = syn(a, tmp_name)
     te: int = type_to_type_expr(ck, a, recv_t)
     s0: int = mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), te, obj, 0, 0, 0, 0)), ck.cur_line, ck.cur_span)
@@ -4811,7 +4811,7 @@ def try_check_extend_stmt(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
     if ot != obj_t:
         fail2(ck, "TypeMismatch", "the argument of 'extend' must be of the same list[T] type")
     ck.ext_cnt = ck.ext_cnt + 1
-    vname: str = "__nox_ext_" + str(ck.ext_cnt)
+    vname: str = "__nox_ext$" + str(ck.ext_cnt)
     vsr: int = syn(a, vname)
     a0: int = stmt_at(a, args, 0)
     atag: int = a.n[a0]
@@ -5007,7 +5007,7 @@ def check_stmt(ck: Ck, a: Ast, fx: Fx, st: int) -> None:
         is_local_list: bool = (not had_rewritten_it) and a.n[it] == {{T:Expr.identifier}} and sc_lookup_local(ck, fx.scope, sym_of(ck, a, pk(a.n[it + 1], a.n[it + 2]))) >= 0
         if not is_rng_it and not is_local_list and ck.last_for_it_type >= 0:
             ck.for_hoist_cnt = ck.for_hoist_cnt + 1
-            hsr_f: int = syn(a, "__nox_it_" + str(ck.for_hoist_cnt))
+            hsr_f: int = syn(a, "__nox_it$" + str(ck.for_hoist_cnt))
             m2_put(ck.rw_for_hoist, 0, pay, mk_ForHoist(a, pkx(hsr_f), pky(hsr_f), type_to_type_expr(ck, a, ck.last_for_it_type)))
         vn: int = pk(a.n[pay + {{O:ForStmt.var_name}}], a.n[pay + {{O:ForStmt.var_name}} + 1])
         declare_var_checked(ck, fx, sym_of(ck, a, vn), elem_t)
@@ -5161,7 +5161,7 @@ def check_lambda(ck: Ck, a: Ast, fx: Fx, e: int, expected: int) -> int:
         sc_declare(ck, inner, sym_of(ck, a, pk(a.l[pkx(lps) + i * 2], a.l[pkx(lps) + i * 2 + 1])), tt.fp[tt.xa[expected] + i])
     ret: int = tt.xb[expected]
     ck.lam_cnt = ck.lam_cnt + 1
-    lam_name: str = "__nox_lambda_" + str(ck.lam_cnt)
+    lam_name: str = "__nox_lambda$" + str(ck.lam_cnt)
     ifx: Fx = Fx(inner, ret, False)
     ifx.clos_path = fx.clos_path + "." + lam_name
     body: int = a.n[lam + {{O:Lambda.body}}]
@@ -5366,7 +5366,7 @@ def try_fuse_enumerate_zip_for(ck: Ck, a: Ast, fx: Fx, f: int) -> bool:
     vnsr: int = pk(a.n[f + {{O:ForStmt.var_name}}], a.n[f + {{O:ForStmt.var_name}} + 1])
     vns: str = sref_str(a, vnsr)
     fbody: int = sl_at(a, f, {{O:ForStmt.body}})
-    if len(vns) < 10 or vns[:10] != "__nox_tup_" or pky(fbody) < nnames:
+    if len(vns) < 10 or vns[:10] != "__nox_tup$" or pky(fbody) < nnames:
         return False
     if parse_trailing_int_sref(a, vnsr) != nnames:
         return False
@@ -5401,24 +5401,24 @@ def try_fuse_enumerate_zip_for(ck: Ck, a: Ast, fx: Fx, f: int) -> bool:
     outer: list[int] = []
     src_names: list[str] = []
     for k3 in range(nsrc):
-        snm: str = "__nox_fs_" + str(fid) + "_" + str(k3)
+        snm: str = "__nox_fs$" + str(fid) + "_" + str(k3)
         src_names.append(snm)
         ssr: int = syn(a, snm)
         outer.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(ssr), pky(ssr), inf_te, stmt_at(a, cargs, k3), 0, 0, 0, 0)), ck.cur_line, ck.cur_span))
-    n_name: str = "__nox_fn_" + str(fid)
+    n_name: str = "__nox_fn$" + str(fid)
     n_expr: int = mk_ident_call(a, "len", [mk_ident_node(a, src_names[0])])
     for k4 in range(1, nsrc):
         l_k: int = mk_ident_call(a, "len", [mk_ident_node(a, src_names[k4])])
         cond_k: int = mk_Expr_binary(a, mk_Binary(a, {{E:BinaryOp.lt}}, n_expr, l_k, 0, 0, 0, 0))
         l_k2: int = mk_ident_call(a, "len", [mk_ident_node(a, src_names[k4])])
         tern: int = mk_Expr_ternary(a, mk_Ternary(a, cond_k, n_expr, l_k2))
-        tmp_m: str = "__nox_fm_" + str(fid) + "_" + str(k4)
+        tmp_m: str = "__nox_fm$" + str(fid) + "_" + str(k4)
         tsr_m: int = syn(a, tmp_m)
         outer.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr_m), pky(tsr_m), inf_te, tern, 0, 0, 0, 0)), ck.cur_line, ck.cur_span))
         n_expr = mk_ident_node(a, tmp_m)
     nsr_f: int = syn(a, n_name)
     outer.append(mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(nsr_f), pky(nsr_f), inf_te, n_expr, 0, 0, 0, 0)), ck.cur_line, ck.cur_span))
-    k_name: str = "__nox_fk_" + str(fid)
+    k_name: str = "__nox_fk$" + str(fid)
     ksr: int = syn(a, k_name)
     inner_stmts: list[int] = []
     for j in range(nnames):
@@ -5448,7 +5448,7 @@ def check_async_with(ck: Ck, a: Ast, fx: Fx, w: int) -> None:
     if not fx.in_async:
         fail2(ck, "TypeMismatch", "'async with' can only be used inside an 'async def' body or at the top level")
     ck.ext_cnt = ck.ext_cnt + 1
-    mgr_name: str = "__nox_am_" + str(ck.ext_cnt)
+    mgr_name: str = "__nox_am$" + str(ck.ext_cnt)
     msr: int = syn(a, mgr_name)
     inf_sr: int = syn(a, "__infer")
     inf_te: int = mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr))
@@ -5564,8 +5564,8 @@ def is_fresh_cleanup_gen_call(ck: Ck, a: Ast, fx: Fx, e: int) -> bool:
 def check_lazy_for(ck: Ck, a: Ast, fx: Fx, st: int, f: int, it_t: int) -> None:
     ck.ext_cnt = ck.ext_cnt + 1
     eid: int = ck.ext_cnt
-    it_name: str = "__nox_lz_" + str(eid)
-    nx_name: str = "__nox_lzv_" + str(eid)
+    it_name: str = "__nox_lz$" + str(eid)
+    nx_name: str = "__nox_lzv$" + str(eid)
     itsr: int = syn(a, it_name)
     nxsr: int = syn(a, nx_name)
     inf_sr: int = syn(a, "__infer")
@@ -14196,7 +14196,7 @@ def gd_emit_list(g: GdPass, ck: Ck, a: Ast, sl: int, loop: bool, sel: str) -> tu
                 has_th: int = gd_bin(a, {{E:BinaryOp.ne}}, gd_idx0(a, g.thrown_cell), mk_Expr_none_lit(a))
                 th_cond: int = gd_bin(a, {{E:BinaryOp.and_}}, has_th, resumed)
                 g.uid = g.uid + 1
-                tmp: str = "__nox_th_" + str(g.uid)
+                tmp: str = "__nox_th$" + str(g.uid)
                 tsr: int = syn(a, tmp)
                 inf_sr: int = syn(a, "__infer")
                 s0: int = mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tsr), pky(tsr), mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr)), gd_read_of(a, g.thrown_cell, g.thrown_flag), 0, 0, 0, 0)), a.n[st + {{O:Stmt.line}}], -1)
@@ -14224,7 +14224,7 @@ def gd_emit_active(g: GdPass, ck: Ck, a: Ast, st: int, i: int, pc: str) -> list[
         arg: int = stmt_at(a, sl_at(a, a.n[pay + 1], {{O:Call.args}}), 0)
         if yk == 2:
             g.uid = g.uid + 1
-            v: str = "__nox_yf_" + str(g.uid)
+            v: str = "__nox_yf$" + str(g.uid)
             vsr: int = syn(a, v)
             ybsl: int = ast_stmt_list(a, [mk_Stmt(a, mk_StmtKind_expr_stmt(a, gd_call1(a, "__nox_yield", mk_ident_node(a, v))), g.line, -1)])
             return gd_emit_for(g, ck, a, mk_ForStmt(a, pkx(vsr), pky(vsr), arg, pkx(ybsl), pky(ybsl), 0, 0, 0), st)
@@ -14464,9 +14464,9 @@ def gd_emit_try(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
     gd_reg_reset(g, pend[0], 2)
     fl: tuple[str, int] = gd_emit_list(g, ck, a, fb_sl, False, "")
     cb_all: list[int] = gd_reset_since(g, a, mark)
-    cb_all.append(gd_assign(g, a, gd_idx0(a, pend[0]), mk_ident_node(a, "__nox_pending")))
+    cb_all.append(gd_assign(g, a, gd_idx0(a, pend[0]), mk_ident_node(a, "__nox_pending$")))
     cbs_all: int = ast_stmt_list(a, cb_all)
-    pnd_sr: int = syn(a, "__nox_pending")
+    pnd_sr: int = syn(a, "__nox_pending$")
     ca_ec: int = mk_ExceptClause(a, pkx(ex_sr2), pky(ex_sr2), pkx(pnd_sr), pky(pnd_sr), pkx(cbs_all), pky(cbs_all), 0, 0)
     ca_sl: int = list_put_slice(a, [ca_ec])
     prot: int = mk_Stmt(a, mk_StmtKind_try_stmt(a, mk_TryStmt(a, pkx(reg_sl), pky(reg_sl), pkx(ca_sl), pky(ca_sl), {{NONE}}, 0, 0)), a.n[st + {{O:Stmt.line}}], -1)
@@ -14478,7 +14478,7 @@ def gd_emit_try(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
         fblk.append(stmt_at(a, fl[1], fli))
     fblk.append(gd_set_cell(g, a, fst, 0))
     g.uid = g.uid + 1
-    tmp_pe: str = "__nox_pe_" + str(g.uid)
+    tmp_pe: str = "__nox_pe$" + str(g.uid)
     tpesr: int = syn(a, tmp_pe)
     inf_sr2: int = syn(a, "__infer")
     rt0: int = gd_stmt(g, a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(tpesr), pky(tpesr), mk_TypeExpr_simple(a, pkx(inf_sr2), pky(inf_sr2)), gd_read_of(a, pend[0], pend[1]), 0, 0, 0, 0)))
@@ -14513,7 +14513,7 @@ def gd_emit_with(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
             bcell = bc[0]
             bflag = bc[1]
         g.uid = g.uid + 1
-        tmp_w: str = "__nox_wm_" + str(g.uid)
+        tmp_w: str = "__nox_wm$" + str(g.uid)
         twsr: int = syn(a, tmp_w)
         inf_sr: int = syn(a, "__infer")
         fr_st: list[int] = [gd_stmt(g, a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(twsr), pky(twsr), mk_TypeExpr_simple(a, pkx(inf_sr), pky(inf_sr)), ctx_e, 0, 0, 0, 0)))]
@@ -14603,7 +14603,7 @@ def gd_emit_for(g: GdPass, ck: Ck, a: Ast, s: int, st: int) -> list[int]:
         out.append(gd_if_stmt(g, a, it_un, ast_stmt_list(a, [gd_assign(g, a, gd_idx0(a, it_b[0]), gd_call1(a, "__nox_for_iter", it_e))])))
         br2: tuple[str, int] = gd_emit_list(g, ck, a, sl_at(a, s, {{O:ForStmt.body}}), True, "")
         g.uid = g.uid + 1
-        nx: str = "__nox_nx_" + str(g.uid)
+        nx: str = "__nox_nx$" + str(g.uid)
         nxsr: int = syn(a, nx)
         inf_sr: int = syn(a, "__infer")
         nx_c: int = mk_attr_call_node(a, gd_call1(a, "__nox_get", mk_ident_node(a, it_b[0])), "__next__", pk(0, 0))
@@ -14849,7 +14849,7 @@ def gd_lower(g: GdPass, ck: Ck, a: Ast, fd: int, line: int) -> None:
             nsr2: int = syn(a, "None")
             spsl: int = ast_stmt_list(a, [mk_Param(a, pkx(vsr2), pky(vsr2), 0, 0, 0, 0, stype, 0, {{NONE}})])
             sbsl: int = ast_stmt_list(a, [gd_assign(g, a, gd_write_target(a, sb[0], sb[1]), mk_Expr_identifier(a, pkx(vsr2), pky(vsr2)))])
-            snd_sr: int = syn(a, "__nox_send")
+            snd_sr: int = syn(a, "__nox_send$")
             sfd: int = mk_FuncDef(a, pkx(snd_sr), pky(snd_sr), 0, 0, pkx(spsl), pky(spsl), mk_TypeExpr_simple(a, pkx(nsr2), pky(nsr2)), 0, pkx(sbsl), pky(sbsl), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, 0, line)
             g.prelude.append(gd_stmt(g, a, mk_StmtKind_func_def(a, sfd)))
         root_r: tuple[str, int] = gd_emit_list(g, ck, a, nbsl, False, "")
@@ -14858,7 +14858,7 @@ def gd_lower(g: GdPass, ck: Ck, a: Ast, fd: int, line: int) -> None:
             step_body.append(stmt_at(a, root_r[1], rci))
         step_body.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_none_lit(a))))
         st_bsl: int = ast_stmt_list(a, step_body)
-        step_sr: int = syn(a, "__nox_step")
+        step_sr: int = syn(a, "__nox_step$")
         step_fd: int = mk_FuncDef(a, pkx(step_sr), pky(step_sr), 0, 0, 0, 0, mk_TypeExpr_optional(a, g.ytype), 0, pkx(st_bsl), pky(st_bsl), 0, 0, 0, {{NONE}}, 0, 0, 0, 0, 0, was_async, line)
         out_b: list[int] = []
         for pi2 in range(len(g.prelude)):
@@ -14877,13 +14877,13 @@ def gd_lower(g: GdPass, ck: Ck, a: Ast, fd: int, line: int) -> None:
                 thsr: int = syn(a, th_n)
                 ex_sr4: int = syn(a, "Exception")
                 out_b.append(gd_stmt(g, a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(thsr), pky(thsr), gd_list_of(a, mk_TypeExpr_optional(a, mk_TypeExpr_simple(a, pkx(ex_sr4), pky(ex_sr4)))), mk_Expr_list_lit(a, 0, 0), 0, 0, 0, 0))))
-            ga_sl: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step"), mk_ident_node(a, cl_n), mk_ident_node(a, th_n), mk_ident_node(a, "__nox_send")])
+            ga_sl: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step$"), mk_ident_node(a, cl_n), mk_ident_node(a, th_n), mk_ident_node(a, "__nox_send$")])
             out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gens_from_step"), pkx(ga_sl), pky(ga_sl), 0, 0, {{NONE}}, 0, 0, 0)))))
         elif len(g.closing) > 0:
-            ga_sl2: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step"), mk_ident_node(a, g.closing), mk_ident_node(a, g.thrown_cell)])
+            ga_sl2: int = ast_expr_list(a, [mk_ident_node(a, "__nox_step$"), mk_ident_node(a, g.closing), mk_ident_node(a, g.thrown_cell)])
             out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, mk_Expr_call(a, mk_Call(a, mk_ident_node(a, "__nox_gen_from_step_closable"), pkx(ga_sl2), pky(ga_sl2), 0, 0, {{NONE}}, 0, 0, 0)))))
         else:
-            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, gd_call1(a, "__nox_gen_from_step", mk_ident_node(a, "__nox_step")))))
+            out_b.append(gd_stmt(g, a, mk_StmtKind_return_stmt(a, gd_call1(a, "__nox_gen_from_step", mk_ident_node(a, "__nox_step$")))))
         fbsl: int = ast_stmt_list(a, out_b)
         a.n[fd + {{O:FuncDef.body}}] = pkx(fbsl)
         a.n[fd + {{O:FuncDef.body}} + 1] = pky(fbsl)
@@ -15298,7 +15298,7 @@ def try_desugar_prelude_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int
                 is_rng_l = True
         if is_rng_l:
             ck.lam_cnt = ck.lam_cnt + 1
-            vsr: int = syn(a, "__nox_lc_" + str(ck.lam_cnt))
+            vsr: int = syn(a, "__nox_lc$" + str(ck.lam_cnt))
             velem: int = mk_Expr_identifier(a, pkx(vsr), pky(vsr))
             fcl: int = mk_CompClause_for_clause(a, mk_CompForClause(a, pkx(vsr), pky(vsr), arg0))
             csl: int = list_put_slice(a, [fcl])

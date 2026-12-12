@@ -279,13 +279,13 @@ def is_aug_op(op: int) -> bool:
     return op == {{E:BinaryOp.add}} or op == {{E:BinaryOp.sub}} or op == {{E:BinaryOp.mul}} or op == {{E:BinaryOp.div}} or op == {{E:BinaryOp.floordiv}} or op == {{E:BinaryOp.mod}} or op == {{E:BinaryOp.pow}} or op == {{E:BinaryOp.bit_and}} or op == {{E:BinaryOp.bit_or}} or op == {{E:BinaryOp.bit_xor}} or op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}}
 
 # --- tuple açma geri çevirme yardımcıları ---
-# `__nox_tup_N_K: __infer = ...` ise K, değilse -1.
+# `__nox_tup$N_K: __infer = ...` ise K, değilse -1.
 def tuple_temp_count(a: Ast, st: int) -> int:
     if s_tag(a, st) != {{T:StmtKind.var_decl}}:
         return -1
     v: int = s_pay(a, st)
     name: int = sref_at(a, v, {{O:VarDecl.name}})
-    if not starts_with(a, name, "__nox_tup_"):
+    if not starts_with(a, name, "__nox_tup$"):
         return -1
     te: int = a.n[v + {{O:VarDecl.type_expr}}]
     if a.n[te] != {{T:TypeExpr.simple}} or not sref_eq(a, pk(a.n[te + 1], a.n[te + 2]), "__infer"):
@@ -318,7 +318,7 @@ def is_unpack_sequence(a: Ast, rest: int, tmp: int, k: int) -> bool:
 
 # `for` gövdesindeki gizli tuple değişkeni: K ya da -1 (gövde dilimi `body`).
 def for_unpack_count(a: Ast, var_name: int, body: int) -> int:
-    if not starts_with(a, var_name, "__nox_tup_"):
+    if not starts_with(a, var_name, "__nox_tup$"):
         return -1
     k: int = last_us_int(a, var_name)
     if k < 0:
@@ -815,7 +815,7 @@ def print_stmt(pr: Pr, st: int, depth: int) -> None:
         indent_to(pr, depth)
         e2: int = pay
         done2: bool = False
-        if a.n[e2] == {{T:Expr.identifier}} and starts_with(a, pk(a.n[e2 + 1], a.n[e2 + 2]), "__nox_exc_"):
+        if a.n[e2] == {{T:Expr.identifier}} and starts_with(a, pk(a.n[e2 + 1], a.n[e2 + 2]), "__nox_exc$"):
             w(pr, "raise")
             done2 = True
         elif a.n[e2] == {{T:Expr.call}}:

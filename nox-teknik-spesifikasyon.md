@@ -30907,6 +30907,43 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.669 v2.9.10 — Faz F5 (eşzamanlılık ve hata yolu) + sentetik yerel adları (2026-12-12)
+
+**Sentetik yerel adları.** Derleyicinin ayrıştırıcı ve tip denetleyici açılımlarında, kullanıcı işlevinin yerel kapsamına giren
+yardımcı adları `$` içerir; `$` kullanıcı tanımlayıcısında geçemediğinden bu adlar hiçbir kullanıcı yereli, parametresi ya da modül
+adıyla çakışamaz: `match` geçicisi `__match$N`, tuple açma `__nox_tup$N_K` / `__nox_star$N`, `for ... else` bayrağı `__nox_brk$N`,
+`try ... else` bayrağı `__nox_tryok$N`, `except ... as` bağlaması `__nox_exc$N`, lambda `__nox_lambda$N` ve lambda kavraması
+`__nox_lc$N`, `with` bağlamı `__with_ctx$L<satır>_<uid>`, yineleyici yükseltme `__nox_it$N`, dış/uzantı geçicileri `__nox_el$N` /
+`__nox_ext$N` / `__nox_am$N`, işlev değerleri `__nox_fn$` / `__nox_fs$` / `__nox_fm$` / `__nox_fk$`, tembel yineleyiciler `__nox_lz$` /
+`__nox_lzv$`, üreteç durumu `__nox_th$` / `__nox_yf$` / `__nox_pe$` / `__nox_wm$` / `__nox_nx$` / `__nox_step$` / `__nox_send$` /
+`__nox_pending$`, tip değişkenleri `__nox_tv$`, `case` kalıp bağlamaları `<ad>$armN`, `nonlocal` hücresi `__nl$x` (§3.668). Yerleşik
+çağrı adları (`__nox_yield`, `__nox_payload` ...), sınıf/yöntem simgeleri (`__init__` ...) ve kullanıcı koduna görünmeyen dışa aktarılmış
+simgeler değişmedi. Biçimlendirici `$`li tuple geçicilerini tanır; IR'daki sembol adları buna göre değişir (davranış aynı).
+
+**Hata yolu (F5.2).** Bekleyen istisna 64-bit barındırılan yerel hedeflerde, fiber hiç etkinleşmediyse (sıcak blok `rt - 48` baytı 0)
+satır içi yazılır (`rt - 64` nesne, `rt - 56` satır) ve okunup sıfırlanır; fiber etkinse `nox_raise` / `nox_exception_take` çağrılır
+(çalışma zamanının `pendingException`ı aynı ayrımı yapar). Yazımlar sıcak blok TBAA sınıfındadır, böylece aynı sınıftaki bekleyen-istisna
+okumaları onları geçemez. wasm ve freestanding eski çağrıları kullanır. Alt sınıfsız sınıfta (`except ValueError:`, bağlamasız) etiket
+tam eşleşince istisna `<Sınıf>_release` ile doğrudan bırakılır; alt sınıflı yakalamada dinamik bırakma kalır. Kendi `__init__`i olmayan
+sınıfın kurucusu, `must_not_raise` kararını miras alınan `__init__`ten okur.
+
+**FFI geri çağrı (F5.4).** `<ad>__cbtramp` hedef `must_not_raise` ise bekleyen istisna denetimi yapmaz; aksi halde denetim satır içi
+hızlı yoldur (yakalanmamış istisnada `nox_unhandled_exception`, değişmedi).
+
+**Çalışma zamanı (F5.1/F5.3).** `SpinLock.lock` kısa üstel geri çekilmeyle bekler, ısrarlı çekişmede `yield` eder (eskiden ilk
+çekişmede `sched_yield`). Boşta M:N işçisi, park etmeden önce sınırlı bir dönme aşamasında (1024 tur × 32 `spinLoopHint`) yerel hazır
+listesine bakar; bu sürede `parked` false kaldığından çapraz-işçi `markReady` uyandırma borusuna yazmaz.
+
+**Ölçüm (Nox / en iyi derlenen dil).** `frequent_raise_catch_500k` 7.68 → 5.73, `deep_raise_propagate_200k` 2.09 → 1.69,
+`ffi_callback_10m` 2.33 → 1.01, `chan_fanout_fanin_200k` 1.52 → 0.65 (Go). `fiber_spawn_join_50k` ~10.9 (Go) kalır: kıyasta 49k fiber dolu
+kanalda aynı anda engellidir, her biri ayrı bir yığın sayfası tutar; ilk dokunuştaki sayfa hataları ve yığın başına `mprotect` süreyi
+belirler (havuzdan yeniden kullanılan yığınlarla aynı iş ~4 kat hızlıdır). Kapatmak yığın modelinde mimari bir değişiklik gerektirir.
+Kalan `raise` maliyeti istisna nesnesinin tahsisi ve kurulumudur; yerel olarak yakalanan istisnada nesneyi elemek işlevler arası kaçış
+analizi gerektirir.
+
+Testler: `tests/golden/codegen_cases/synthetic_name_collision.nox`, `tests/golden/codegen_cases/exc_fast_path_f5.nox` (+
+`tests/golden/ir_checks/exc_fast_path_f5.ircheck`), `tests/compat/clients/extern_ffi.py` `ffi_callback_may_raise`.
+
 ### 3.668 v2.9.9 — `nonlocal` hücre adı çakışmasının düzeltilmesi (2026-12-12)
 
 `nonlocal x` açılımının sahip işlevde oluşturduğu hücre `__nl$x: list[T] = [x]` adını alır (eskiden `__nl_x`). `$` kullanıcı
@@ -30916,8 +30953,8 @@ Ad kullanıcıya kapalı olduğundan §3.667'deki sınır denetimi elemesi her h
 
 Test: `tests/golden/codegen_cases/nonlocal_cell_name_collision.nox` (liste, `str` ve parametre çakışması; Python çıktısıyla birebir).
 
-**Açık konu.** Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` vb.) hâlâ kullanıcının yazabileceği biçimdedir ve aynı
-türden çakışmaya açıktır. Bütün sentetik adlar için ortak bir kural (ör. `$` içeren adlar ya da `__` önekinin ayrılması) bir dil kararıdır.
+**Açık konu (2.9.10'da kapandı, §3.669).** Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` vb.) hâlâ kullanıcının
+yazabileceği biçimdeydi ve aynı türden çakışmaya açıktı; 2.9.10'da hepsi `$`li adlara geçti.
 
 ### 3.667 v2.9.8 — Faz F4 devamı: `match` konusu ödünç, `nonlocal` hücresi, yakalamasız kapanış yerelleri (2026-12-12)
 

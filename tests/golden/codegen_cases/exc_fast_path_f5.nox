@@ -1,0 +1,152 @@
+# v2.9.10 (F5.2): `raise` ve `except` dağıtımı bekleyen istisna yuvasına satır içi yazar/okur (fiber hiç etkinleşmediyse çalışma
+# zamanının sıcak bloğu; etkinse eski çağrı). Alt sınıfsız sınıfta etiket tam eşleşince istisna doğrudan `<Sınıf>_release` ile bırakılır;
+# kendi `__init__`i olmayan yerleşik sınıfın kurucusu miras alınan `__init__`in hata vermezlik kararını kullanır. Kapsam: tam eşleşme,
+# alt sınıf eşleşmesi (dinamik bırakma), bağlı ad, eşleşmeyip dış `try`ye yeniden fırlatma, derin yayılım, `finally`, döngü içi sık yakalama,
+# fiber içinde yükseltme (yavaş yol) ve sızıntı denetimi.
+
+import nox.mem
+
+
+class AppError(Exception):
+    code: int
+
+    def __init__(self, message: str, code: int) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class NotFound(AppError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, 404)
+
+
+def may_fail(x: int) -> int:
+    if (x & 1) == 0:
+        raise ValueError("even")
+    return x + 3
+
+
+def deep3(x: int) -> int:
+    if x % 3 == 0:
+        raise KeyError("k")
+    return x
+def deep2(x: int) -> int:
+    return deep3(x) + 1
+def deep1(x: int) -> int:
+    return deep2(x) + 1
+
+
+def frequent(n: int) -> int:
+    s: int = 0
+    caught: int = 0
+    i: int = 0
+    while i < n:
+        try:
+            s = (s + may_fail(i)) & 0x3FFFFFFF
+        except ValueError:
+            caught = caught + 1
+        i = i + 1
+    return s * 1000 + caught
+
+
+def deep(n: int) -> int:
+    s: int = 0
+    k: int = 0
+    i: int = 0
+    while i < n:
+        try:
+            s = s + deep1(i)
+        except KeyError:
+            k = k + 1
+        i = i + 1
+    return s * 1000 + k
+
+
+def hier(x: int) -> str:
+    try:
+        if x == 0:
+            raise NotFound("missing")
+        if x == 1:
+            raise AppError("bad", 500)
+        return "ok"
+    except AppError as e:
+        return str(e.code) + ":" + str(e)
+
+
+def inner_reraise(x: int) -> int:
+    try:
+        if x > 0:
+            raise RuntimeError("rt")
+        raise ValueError("v")
+    except ValueError:
+        return 1
+
+
+def outer(x: int) -> str:
+    try:
+        return "r" + str(inner_reraise(x))
+    except RuntimeError as e:
+        return "outer:" + str(e)
+
+
+def with_finally(x: int) -> str:
+    log: list[str] = []
+    try:
+        try:
+            log.append("body")
+            if x > 0:
+                raise IndexError("ix")
+            log.append("no-raise")
+        finally:
+            log.append("fin")
+    except IndexError:
+        log.append("caught")
+    return ",".join(log)
+
+
+async def fiber_raise(x: int) -> int:
+    try:
+        if x > 2:
+            raise ValueError("fiber")
+        return x
+    except ValueError:
+        return -x
+
+
+async def fiber_main() -> None:
+    t: int = 0
+    i: int = 0
+    while i < 6:
+        tk: Task[int] = spawn fiber_raise(i)
+        v: int = await tk
+        t = t * 10 + (v + 10)
+        i = i + 1
+    print(t)
+
+
+def score() -> int:
+    t: int = frequent(200) + deep(60)
+    t = t * 31 + len(hier(0)) + len(hier(1)) + len(hier(2))
+    t = t * 31 + len(outer(1)) + len(outer(0))
+    t = t * 31 + len(with_finally(0)) + len(with_finally(1))
+    return t
+
+
+print(frequent(1000))
+print(deep(300))
+print(hier(0))
+print(hier(1))
+print(hier(2))
+print(outer(1))
+print(outer(0))
+print(with_finally(0))
+print(with_finally(1))
+nox.mem.stats()
+r0: int = score()
+m1: nox.mem.MemStats = nox.mem.stats()
+r1: int = score()
+r2: int = score()
+m2: nox.mem.MemStats = nox.mem.stats()
+print(r0 == r1 and r1 == r2)
+print(m2.live - m1.live)
+mt: Task[None] = spawn fiber_main()

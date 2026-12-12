@@ -61,7 +61,10 @@ ios)
     SIMCTL_CHILD_NOX_NET_FIBER=$fiber_mode SIMCTL_CHILD_NOX_NET_URL="$1" SIMCTL_CHILD_NOX_NET_TIMEOUT_MS=$2 SIMCTL_CHILD_NOX_NET_AFTER_URL="$3" SIMCTL_CHILD_NOX_MOBILE_ROOT=/tmp/nox-net-root \
       xcrun simctl spawn "$udid" "$work/probe" 2>/dev/null
   }
-  pid_of() { pgrep -f "$work/probe" | head -1; }
+  # v2.9.10: desen sabitlendi — `xcrun simctl spawn <udid> $work/probe` sürecinin komut satırı da yolu içerir; sabitsiz `pgrep` (en küçük PID)
+  # çoğu kez `simctl`in kendisini seçiyordu. XPC bağlantısı açık `simctl`i SIGSTOP ile durdurmak, alt sürecin çıkışını kaçırıp sonsuza dek
+  # beklemesine yol açabiliyordu (CI'da `background_resume` aralıklı olarak 50+ dk takılıp işi zaman aşımına soktu).
+  pid_of() { pgrep -f "^$work/probe" | head -1; }
   stop_pid() { kill -STOP "$1"; }
   cont_pid() { kill -CONT "$1"; }
   airplane() { :; }
@@ -128,7 +131,13 @@ pid=""; n=0
 while [ -z "$pid" ] && [ $n -lt 80 ]; do pid=$(pid_of); [ -n "$pid" ] || { sleep 0.25; n=$((n+1)); }; done
 sleep 2.5
 if [ -n "$pid" ]; then stop_pid "$pid"; sleep 3; cont_pid "$pid"; fi
+# v2.9.10: bekçi — sürdürülen istek (20 sn zaman aşımı + sonraki istek) 120 sn içinde bitmezse süreç öldürülür ve senaryo FAIL sayılır;
+# bir takılma işin 75 dk'lık zaman aşımına dönüşmez.
+# `cont_pid` platforma göre (Android'de cihazdaki PID); ana makinede yalnız arka plandaki `run_probe` alt kabuğu öldürülür.
+( sleep 120; [ -n "$pid" ] && cont_pid "$pid" >/dev/null 2>&1; kill "$bg" 2>/dev/null ) &
+wd=$!
 wait $bg
+kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
 first=$(grep -v '^after ' "$work/suspend.out" | head -1); aft=$(grep '^after ' "$work/suspend.out" | head -1)
 if printf '%s' "$first" | grep -Eq '^(ok|error|timeout) ' && printf '%s' "$aft" | grep -Eq '^after ok '; then echo "ok   background_resume: $first | $aft (pid ${pid:-?} durdurulup sürdürüldü)"; else echo "FAIL background_resume: [$first] [$aft]"; fail=$((fail+1)); fi
 

@@ -127,6 +127,26 @@ print(nox_test_invoke_callback(add_ints, 3, 4))
 ''' % obj("util"), "7\n")
 
 
+@test("ffi_callback_may_raise")
+def _():
+    # v2.9.10: hata verebilen hedefte trampolin bekleyen-istisna denetimini korur (satır içi hızlı yol); burada istisna hedefin
+    # içinde yakalanır, denetim temiz görür ve değer döner.
+    golden('''def guarded(a: int, b: int) -> int:
+    try:
+        if a > b:
+            raise ValueError("big")
+        return a + b
+    except ValueError:
+        return -1
+
+@ffi.callback("cb", "userdata")
+extern def nox_test_invoke_callback(cb: (int, int, ptr) -> int, a: int, b: int, userdata: ptr) -> int from "%s"
+
+print(nox_test_invoke_callback(guarded, 3, 4))
+print(nox_test_invoke_callback(guarded, 9, 4))
+''' % obj("util"), "7\n-1\n")
+
+
 @test("list_str_return")
 def _():
     golden('''extern def nox_test_make_list(n: int) -> list[str] from "%s" with_rt

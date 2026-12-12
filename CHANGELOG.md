@@ -11,6 +11,27 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.10] - 2026-12-12
+
+Faz F5 (eşzamanlılık ve hata yolu) + sentetik yerel adlarının kullanıcı adlarından ayrılması. Spesifikasyon §3.669.
+
+### Düzeltildi
+- **Sentetik yerel adı çakışması:** derleyicinin açılımlarda ürettiği yardımcı yereller (`match` geçicisi `__match_N`, tuple açma `__nox_tup_N_K`, `for`/`try` `else` bayrakları, `except ... as` bağlaması, lambda ve lambda kavraması, `with` bağlamı, yineleyici yükseltme, üreteç durum yerelleri, `case` kalıp bağlamaları `<ad>__armN` ...) artık kullanıcı tanımlayıcısında geçemeyen `$`li adlar alır (`__match$N`, `__nox_tup$N_K`, `<ad>$armN` ...). Aynı işlevde bu eski adlarla tanımlanan kullanıcı yerelleri eskiden sessizce eziliyor ya da "already defined" tip hatası veriyordu.
+- **LLVM: işaretçi olarak geçen çalışma zamanı bırakıcısının bildirimi:** `TaskLocal[Sınıf]()` / `TaskLocal[str]()` bırakıcıyı (`nox_rc_release_enqueue_dynamic` / `nox_str_release`) işlev işaretçisi olarak geçirir; bildirim eskiden yalnız modüldeki başka bir çağrıdan tesadüfen geliyordu (bu sürümün `except` değişikliğiyle `task_local_basic` LLVM'de "use of undefined value" verdi). Artık açıkça bildirilir.
+- **CI (mobil):** iOS ağ probe'unun `background_resume` senaryosu aralıklı olarak 50+ dk takılıp `ios-simulator` işini zaman aşımına sokuyordu (v2.9.6 ve v2.9.9 koşuları). `pgrep` deseni yalnız probe sürecini seçecek biçimde sabitlendi (eskiden `xcrun simctl spawn` sürecinin kendisi durdurulabiliyordu) ve beklemeye 120 sn'lik bir bekçi eklendi.
+
+### Değişti
+- **Performans — `raise`/`except`:** bekleyen istisna, fiber hiç etkinleşmediyse çalışma zamanının sıcak bloğuna satır içi yazılır/okunur (`nox_raise`/`nox_exception_take` çağrıları yalnız fiber etkinken). Alt sınıfsız sınıfta etiket tam eşleşince istisna dinamik dağıtım yerine doğrudan `<Sınıf>_release` ile bırakılır. Kendi `__init__`i olmayan yerleşik hata sınıfının kurucusu, miras alınan `__init__`in hata vermezlik kararını kullanır (`raise ValueError("...")` yardımcısındaki iki çalışma zamanı denetimi kalktı). `frequent_raise_catch_500k` C'ye 7.68 → 5.73, `deep_raise_propagate_200k` 2.09 → 1.69.
+- **Performans — FFI geri çağrı trampolini:** hedef işlev hata veremiyorsa (`must_not_raise`) trampolin bekleyen istisna denetimi yapmaz; veremiyorsa denetim satır içi hızlı yolla yapılır (`ffi_callback_10m` 2.33 → 1.01).
+- **Performans — çalışma zamanı kilitleri:** `SpinLock.lock` ilk çekişmede `sched_yield` yapmak yerine kısa üstel geri çekilmeyle bekler (`lockBackoff` ile aynı). Kanal ve zamanlayıcı hazır-kuyruğu kilitlerinde çok işçili çekişme sistem çağrısına dönüşmez (`chan_fanout_fanin_200k` Go'ya 1.52 → 0.65).
+- **Performans — boşta işçi:** M:N işçisi park etmeden önce kısa, sınırlı bir dönme aşamasında yerel hazır listesine bakar; bu sürede gelen çapraz-işçi uyandırması uyandırma borusuna yazmaz.
+
+### Eklendi
+- Golden: `synthetic_name_collision` (`match`, tuple açma, `for`/`try` `else`, `except`, lambda, `with`, yineleyici yükseltme; Python ile birebir), `exc_fast_path_f5` (+ IR denetimi; tam/alt sınıf eşleşmesi, bağlı ad, yeniden fırlatma, derin yayılım, `finally`, fiber içinde yükseltme, sızıntı denetimi). Uyumluluk: `extern_ffi: ffi_callback_may_raise`.
+
+### Bilinen sınır
+- `fiber_spawn_join_50k` (Go'ya ~10.9): kıyasta 49k fiber dolu kanalda aynı anda engelli bekler; her biri ayrı bir yığın sayfası tutar ve ilk dokunuştaki sayfa hataları + yığın başına `mprotect` süreyi belirler (yığınlar havuzdan yeniden kullanıldığında aynı iş ~4 kat hızlı). Go karşılığı engellenmez. Kapatmak küçük/büyüyen yığın gibi bir mimari değişiklik gerektirir.
+
 ## [2.9.9] - 2026-12-12
 
 Düzeltme. Spesifikasyon §3.668.
@@ -22,7 +43,7 @@ Düzeltme. Spesifikasyon §3.668.
 - Golden: `nonlocal_cell_name_collision` (iki backend, Python çıktısıyla birebir).
 
 ### Bilinen sorun
-- Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` ve benzerleri) hâlâ kullanıcının yazabileceği biçimdedir; örneğin aynı işlevde `__match_1` adlı bir yerel, `match` deyiminin geçicisiyle çakışır.
+- Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` ve benzerleri) hâlâ kullanıcının yazabileceği biçimdedir; örneğin aynı işlevde `__match_1` adlı bir yerel, `match` deyiminin geçicisiyle çakışır. 2.9.10'da düzeltildi.
 
 ## [2.9.8] - 2026-12-12
 

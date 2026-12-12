@@ -1,0 +1,115 @@
+# v2.9.10: derleyicinin açılımlarda ürettiği yardımcı yereller (`match` geçicisi, tuple açma, `for`/`try` `else` bayrakları, `except`
+# bağlaması, lambda, `with` bağlamı, yineleyici yükseltme) artık kullanıcı tanımlayıcısında geçemeyen `$`li adlar alır. Aynı işlevde
+# eski adlarla (`__match_1`, `__nox_tup_1_2` ...) tanımlanan kullanıcı yerelleri ezilmez; çıktı Python ile birebir aynıdır.
+
+
+class Ctx:
+    log: list[str]
+
+    def __init__(self) -> None:
+        self.log = []
+
+    def __enter__(self) -> Ctx:
+        self.log.append("enter")
+        return self
+
+    def __exit__(self) -> None:
+        self.log.append("exit")
+
+
+def match_temp(x: int) -> int:
+    __match_1: int = 40
+    __match_2: int = 500
+    r: int = 0
+    match x:
+        case 1:
+            r = 1
+        case _:
+            r = 2
+    match x + 1:
+        case 2:
+            r = r + 10
+        case _:
+            r = r + 20
+    return r + __match_1 + __match_2
+
+
+def tuple_unpack() -> int:
+    __nox_tup_1_2: int = 7
+    __nox_tup_0_2: int = 8
+    a, b = 3, 4
+    c, d = b, a
+    return a * 1000 + b * 100 + c * 10 + d + __nox_tup_1_2 * 10000 + __nox_tup_0_2 * 100000
+
+
+def for_else(xs: list[int]) -> int:
+    __nox_brk_1: int = 9
+    __nox_brk_0: int = 6
+    t: int = 0
+    for v in xs:
+        if v > 100:
+            break
+        t = t + v
+    else:
+        t = t + 1000
+    return t + __nox_brk_1 * 10 + __nox_brk_0
+
+
+def try_else(k: int) -> int:
+    __nox_tryok_1: int = 3
+    __nox_tryok_0: int = 4
+    __nox_exc_1: int = 5
+    __nox_exc_0: int = 6
+    r: int = 0
+    try:
+        if k < 0:
+            raise ValueError("neg")
+        r = k
+    except ValueError as e:
+        r = -len(str(e))
+    else:
+        r = r + 100
+    return r * 10000 + __nox_tryok_1 * 1000 + __nox_tryok_0 * 100 + __nox_exc_1 * 10 + __nox_exc_0
+
+
+def lambdas(n: int) -> int:
+    __nox_lambda_1: int = 11
+    __nox_lambda_0: int = 12
+    f: (int) -> int = lambda x: x * 2 + 1
+    s: int = 0
+    i: int = 0
+    while i < n:
+        s = s + f(i)
+        i = i + 1
+    return s * 100 + __nox_lambda_1 + __nox_lambda_0
+
+
+def with_ctx() -> str:
+    __with_ctx_L1_0: int = 1
+    c: Ctx = Ctx()
+    with c as cc:
+        cc.log.append("body")
+    return ",".join(c.log) + "|" + str(__with_ctx_L1_0)
+
+
+def iter_hoist(xs: list[int]) -> int:
+    __nox_it_0: int = 70
+    __nox_it_1: int = 80
+    t: int = 0
+    for v in xs:
+        t = t + v
+    for w in [x * 2 for x in xs]:
+        t = t + w
+    return t + __nox_it_0 + __nox_it_1
+
+
+print(match_temp(1))
+print(match_temp(5))
+print(tuple_unpack())
+print(for_else([1, 2, 3]))
+print(for_else([1, 200, 3]))
+print(try_else(7))
+print(try_else(-1))
+print(lambdas(10))
+print(with_ctx())
+print(iter_hoist([1, 2, 3]))
