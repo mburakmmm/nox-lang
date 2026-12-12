@@ -314,7 +314,7 @@ class Ck:
     rw_stmt: Map2
     rw_comp: Map2
     rw_lambda: Map2
-    # v2.9.8 (F4.5): `nonlocal` hücre erişimine (`__nl_x[0]`) dönüştürülen ifade düğümleri; hücre hep tek elemanlı, kod üreteci sınır denetimini atlar.
+    # v2.9.8 (F4.5): `nonlocal` hücre erişimine (`__nl$x[0]`) dönüştürülen ifade düğümleri; hücre hep tek elemanlı, kod üreteci sınır denetimini atlar.
     nl_cell: Map2
     nl_mark: bool
     last_eval_order: str
@@ -13033,7 +13033,7 @@ def stmts_assign_name_ints(a: Ast, s: int, xs: list[int]) -> bool:
                 return True
     return False
 
-# `nonlocal_desugar` (`compiler/typecheck/nonlocal_desugar.zig`): `nonlocal` bildiren değişkenleri sahip işlevde `__nl_x: list[T] = [x]` hücresine çevirir.
+# `nonlocal_desugar` (`compiler/typecheck/nonlocal_desugar.zig`): `nonlocal` bildiren değişkenleri sahip işlevde `__nl$x: list[T] = [x]` hücresine çevirir.
 def nl_declared_stmts(ck: Ck, a: Ast, s: int, out: Map2) -> None:
     for i in range(pky(s)):
         st: int = stmt_at(a, s, i)
@@ -13402,46 +13402,18 @@ def nl_rewrite_stmts(ck: Ck, a: Ast, s: int, xsym: int, cell_s: str, te: int) ->
             for di in range(pky(dargs)):
                 nl_rewrite_expr(ck, a, a.l[pkx(dargs) + di], xsym, cell_s)
 
-def bytes_have(base: int, n: int, s: str) -> bool:
-    m: int = len(s)
-    if m == 0 or base == 0:
-        return False
-    c0: int = ord(s[0])
-    for i in range(n - m + 1):
-        if tat(base, i) == c0:
-            same: bool = True
-            for k in range(1, m):
-                if tat(base, i + k) != ord(s[k]):
-                    same = False
-                    break
-            if same:
-                return True
-    return False
-
-def list_has_bytes(xs: list[int], s: str) -> bool:
-    m: int = len(s)
-    for i in range(len(xs) - m + 1):
-        if xs[i] == ord(s[0]):
-            same: bool = True
-            for k in range(1, m):
-                if xs[i + k] != ord(s[k]):
-                    same = False
-                    break
-            if same:
-                return True
-    return False
-
 def nl_convert_cell(ck: Ck, a: Ast, fd: int, xsym: int, te: int) -> None:
     x_s: str = sym_to_str(ck, xsym)
-    cell_s: str = "__nl_" + x_s
+    # v2.9.9: `$` kullanıcı tanımlayıcısında geçemez; hücre adı kullanıcının bir yereliyle (eskiden `__nl_x`) çakışamaz.
+    cell_s: str = "__nl$" + x_s
     is_param: bool = False
     ps: int = sl_at(a, fd, 4)
     for i in range(pky(ps)):
         p: int = stmt_at(a, ps, i)
         if sym_of(ck, a, pk(a.n[p + 0], a.n[p + 0 + 1])) == xsym:
             is_param = True
-    # Hücre adı kullanıcı kaynağında / sentez baytlarında hiç geçmiyorsa ona yalnız üretilen `[0]` erişimleri dokunur (uzunluk hep 1).
-    ck.nl_mark = not bytes_have(a.src, a.src_len, cell_s) and not list_has_bytes(a.sb, cell_s)
+    # Hücreye yalnız üretilen `[0]` erişimleri dokunur (ad kullanıcıya kapalı), uzunluk hep 1.
+    ck.nl_mark = True
     nl_rewrite_stmts(ck, a, sl_at(a, fd, 8), xsym, cell_s, te)
     ck.nl_mark = False
     if is_param:

@@ -11,6 +11,19 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.9] - 2026-12-12
+
+Düzeltme. Spesifikasyon §3.668.
+
+### Düzeltildi
+- **`nonlocal` hücre adı çakışması:** `nonlocal x` için üretilen hücre `__nl_x` adını alıyordu; aynı işlevde kullanıcının `__nl_x` adlı bir yereli ya da parametresi varsa hücre onu eziyordu (`list[int]` tipinde sessizce yanlış sonuç, başka tiplerde anlaşılmaz bir "already defined" tip hatası). Hücre artık kullanıcı tanımlayıcısında geçemeyen `__nl$x` adını alır.
+
+### Eklendi
+- Golden: `nonlocal_cell_name_collision` (iki backend, Python çıktısıyla birebir).
+
+### Bilinen sorun
+- Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` ve benzerleri) hâlâ kullanıcının yazabileceği biçimdedir; örneğin aynı işlevde `__match_1` adlı bir yerel, `match` deyiminin geçicisiyle çakışır.
+
 ## [2.9.8] - 2026-12-12
 
 Faz F4 (ARC, sahiplik, soyutlamalar) devamı. Spesifikasyon §3.667.
@@ -24,7 +37,7 @@ Faz F4 (ARC, sahiplik, soyutlamalar) devamı. Spesifikasyon §3.667.
 - Golden: `arc_match_closure_f4b` (iki backend, sızıntı denetimi); IR denetimi `arc_match_closure_f4b.ircheck`.
 
 ### Bilinen sorun
-- Kullanıcı `__nl_<ad>` adlı bir yerel tanımlar ve aynı işlevde `<ad>` için `nonlocal` kullanılırsa, üretilen hücre kullanıcının yereliyle aynı adı alır ve onu ezer (önceki sürümlerde de böyle; bu sürüm davranışı değiştirmez, sınır denetimi çakışmada korunur).
+- Kullanıcı `__nl_<ad>` adlı bir yerel tanımlar ve aynı işlevde `<ad>` için `nonlocal` kullanılırsa, üretilen hücre kullanıcının yereliyle aynı adı alır ve onu ezer (önceki sürümlerde de böyle; bu sürüm davranışı değiştirmez, sınır denetimi çakışmada korunur). 2.9.9'da düzeltildi.
 
 ## [2.9.7] - 2026-12-12
 

@@ -7647,7 +7647,7 @@ def gen_index(cg: Cg, ix: int) -> Val:
         return finish_list_index_locked(cg, oe, obj, it, bfl)
     return finish_list_index(cg, oe, obj, it)
 
-# v2.9.8 (F4.5): `nonlocal` hücre erişimi (`__nl_x[0]`, denetleyicinin `nl_cell` kaydı): hücre tek elemanlı ve kullanıcı koduna kapalı,
+# v2.9.8 (F4.5): `nonlocal` hücre erişimi (`__nl$x[0]`, denetleyicinin `nl_cell` kaydı): hücre tek elemanlı ve kullanıcı koduna kapalı,
 # indeks sabit 0 — sınır denetimi gereksiz. Yalnız skaler elemanlı, paylaşılmayan hücrelerde.
 def nl_cell_ok(cg: Cg, ix: int, obj: Val) -> bool:
     if cg.sg_locks or cg.conc or obj.heap != HK_LIST or obj.elem_is_str or list_heap_elems(cg, obj):
@@ -20890,7 +20890,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     if not has_nested_fd(cg, body) and not cg.dbg and not cg.sg_locks and not cg.sg_owned and not cg.conc:
         mark_region_borrows(cg, body, body)
     if not cg.dbg and not cg.conc and not cg.sg_locks:
-        # İç içe işlev `o`yu yalnız `nonlocal` ile yeniden atayabilir; o zaman `o` hücreye (`__nl_o[0]`) dönüşür ve düz ad olmaz.
+        # İç içe işlev `o`yu yalnız `nonlocal` ile yeniden atayabilir; o zaman `o` hücreye (`__nl$o[0]`) dönüşür ve düz ad olmaz.
         if not cg.sg_owned:
             mark_match_borrows(cg, body, body)
         mark_static_closure_locals(cg, body, body)

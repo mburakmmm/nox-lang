@@ -1,0 +1,48 @@
+# v2.9.9: `nonlocal x` hücresi kullanıcının `__nl_x` adlı yereliyle çakışmaz (eskiden hücre `__nl_x` adını alıp o yereli eziyordu).
+# Hücre artık kullanıcı tanımlayıcısında geçemeyen `__nl$x` adını alır; çıktı Python ile birebir aynıdır.
+
+
+def cell_collision() -> int:
+    __nl_total: list[int] = [5, 6]
+    total: int = 1
+
+    def bump(d: int) -> int:
+        nonlocal total
+        total = total + d
+        return total
+
+    bump(3)
+    bump(4)
+    __nl_total.append(total)
+    return total * 100 + len(__nl_total) * 10 + __nl_total[2]
+
+
+def str_collision(n: int) -> str:
+    __nl_label: str = "user"
+    label: str = "a"
+
+    def grow(c: str) -> None:
+        nonlocal label
+        label = label + c
+
+    i: int = 0
+    while i < n:
+        grow(str(i))
+        i = i + 1
+    return label + "|" + __nl_label
+
+
+def param_collision(seed: int, __nl_seed: int) -> int:
+    def step() -> int:
+        nonlocal seed
+        seed = seed * 3 + 1
+        return seed
+
+    step()
+    step()
+    return seed * 1000 + __nl_seed
+
+
+print(cell_collision())
+print(str_collision(5))
+print(param_collision(2, 7))

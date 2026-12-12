@@ -30907,6 +30907,18 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.668 v2.9.9 — `nonlocal` hücre adı çakışmasının düzeltilmesi (2026-12-12)
+
+`nonlocal x` açılımının sahip işlevde oluşturduğu hücre `__nl$x: list[T] = [x]` adını alır (eskiden `__nl_x`). `$` kullanıcı
+tanımlayıcısında geçemediğinden hücre, aynı işlevdeki hiçbir kullanıcı yereli ya da parametresiyle çakışamaz. Eskiden kullanıcının
+`__nl_x` adlı bir yereli hücre tarafından eziliyordu (aynı tipte sessizce yanlış sonuç, farklı tipte "already defined" tip hatası).
+Ad kullanıcıya kapalı olduğundan §3.667'deki sınır denetimi elemesi her hücreye uygulanır; kaynak taraması kalktı.
+
+Test: `tests/golden/codegen_cases/nonlocal_cell_name_collision.nox` (liste, `str` ve parametre çakışması; Python çıktısıyla birebir).
+
+**Açık konu.** Derleyicinin ürettiği diğer bazı yardımcı adlar (`__match_N` vb.) hâlâ kullanıcının yazabileceği biçimdedir ve aynı
+türden çakışmaya açıktır. Bütün sentetik adlar için ortak bir kural (ör. `$` içeren adlar ya da `__` önekinin ayrılması) bir dil kararıdır.
+
 ### 3.667 v2.9.8 — Faz F4 devamı: `match` konusu ödünç, `nonlocal` hücresi, yakalamasız kapanış yerelleri (2026-12-12)
 
 Derleyici iç kararlarıdır; sonuçlar, hata yerleri ve serbest bırakma sırası değişmez (AGENTS §2.1, §8).
@@ -30930,8 +30942,8 @@ Testler: `tests/golden/codegen_cases/arc_match_closure_f4b.nox` (iki backend; pa
 ve okuyan `match`, `nonlocal` sayaç, döngüde lambda, döndürülen/listede saklanan/yeniden bağlanan iç `def`; iki tur arası canlı nesne
 farkı), `tests/golden/ir_checks/arc_match_closure_f4b.ircheck`.
 
-**Bilinen sorun (önceden var).** Kullanıcı aynı işlevde `__nl_x` adlı bir yerel tanımlar ve `x` için `nonlocal` kullanırsa üretilen
-hücre o yerelle aynı adı alır. Bu durumda hücre işaretlenmez, sınır denetimi korunur.
+**Bilinen sorun (önceden var, 2.9.9'da düzeltildi, §3.668).** Kullanıcı aynı işlevde `__nl_x` adlı bir yerel tanımlar ve `x` için
+`nonlocal` kullanırsa üretilen hücre o yerelle aynı adı alıyordu. Bu sürümde böyle bir hücre işaretlenmez, sınır denetimi korunur.
 
 ### 3.666 v2.9.7 — Faz F4 birinci kısım: döngü bölgesinde ödünç yereller, kurucu taşıması, liste takası, küçük nesne dilimleri (2026-12-12)
 
