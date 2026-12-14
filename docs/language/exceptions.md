@@ -224,8 +224,33 @@ again: inner
 
 ## `defer`
 
-`defer call(args)` (Go-style) schedules a call for when the enclosing function exits by any route; several `defer`s run **last in,
-first out**. Only a call expression is accepted. Deferred arguments are evaluated at the `defer` statement.
+`defer call(args)` (Go-style) schedules a call for when the enclosing function exits by any route (normal end, `return`, an
+exception); several `defer`s run **last in, first out**. The scope is always the whole function: a `defer` inside an `if`, `try` or
+`with` block still runs when the function exits, and only if it was reached. As in Go, the receiver (`obj` in `defer obj.close()`) and
+the arguments are evaluated at the `defer` statement; constant arguments (`defer show(2 + 3)`) are left in place.
+
+`defer` also takes a single simple statement: an assignment, an augmented assignment, `del` or an expression. Unlike the call form, a
+statement runs at exit with the values the variables have **then**:
+
+```nox
+def count(out: list[int]) -> int:
+    n: int = 1
+    defer out[0] = n        # runs at exit: n is 7 by then
+    defer out.append(n)     # call: n is read now (1)
+    n = 7
+    return n
+
+out: list[int] = [0]
+print(count(out), out)
+```
+
+```output
+7 [7, 1]
+```
+
+`return`, `raise`, `break`, `continue`, compound statements, declarations (`defer x: int = 1`) and tuple unpacking (`defer a, b = b, a`) cannot be deferred. A `defer`
+outside a loop costs the same as `finally` (no allocation). A `defer` inside a loop is kept on a per-call runtime stack; a function
+that has one cannot also use the statement form, nor can a generator or `async` function.
 
 ```nox
 def cleanup(s: str) -> None:

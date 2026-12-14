@@ -171,7 +171,7 @@ Kullanıcı kararları (2026-12-14): (1.1) tip-çok-biçimli içseller — `wrap
 Ayrıca 2.9.12: gecelik perf kapıları koşucuya göre ayarlandı (`benchmarks/lang_perf/baseline-ci-macos.json`, `gc_pause_gate.py --repeat/--max-*`; kullanıcı kararı).
 - [x] FD1.1 (2.9.12) `nox.bits`: `wrapping_add/sub/mul`, `popcount`, `ctz`, `clz`, `rotl/rotr` (LLVM intrinsikleri; QBE'de satır içi) ve mantıksal sağa kaydırma operatörü `>>>` (`>>>=` dahil).
 - [x] FD1.2 (2.9.12) Varsayılan parametrede modül düzeyi sabit (`def f(n: int = LIMIT)`): değerlendirme zamanı ve izin verilen ifade sınıfı spesifikasyonda tanımlanır.
-- [ ] FD1.3 (2.9.13; ek kullanıcı kararı 2026-12-14: `defer f(args)` Go anlamında kalır — f ve argümanlar defer anında; çağrı olmayan deyim çıkışta, o anki değerlerle) `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
+- [x] FD1.3 (2.9.13; v2.9.13'te yapıldı — statik açılım tip denetleyicide `try/finally`ye, döngü içinde `defer` olan işlevin TÜMÜ çalışma zamanı yığınında; ek kullanıcı kararı 2026-12-14: `defer f(args)` Go anlamında kalır — f ve argümanlar defer anında; çağrı olmayan deyim çıkışta, o anki değerlerle) `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
 - [x] FD1.4 (2.9.12) `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
 
 ### FD2 — değer tipleri ve diziler (2.9.14)

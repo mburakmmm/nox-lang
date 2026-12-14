@@ -2361,28 +2361,39 @@ def d_DeferStmt(a: Ast, id: int) -> None:
     put(a, "{")
     put(a, "call=")
     d_Call(a, a.n[id + 0])
+    put(a, " ")
+    put(a, "body=")
+    s209: int = a.n[id + 1]
+    n210: int = a.n[(id + 1) + 1]
+    put(a, "[")
+    for i211 in range(n210):
+        put(a, "\n")
+        d_Stmt(a, a.l[s209 + i211 * 1])
+    put(a, "]")
     put(a, "}")
 
-def mk_DeferStmt(a: Ast, call: int) -> int:
+def mk_DeferStmt(a: Ast, call: int, body_0: int, body_1: int) -> int:
     id: int = len(a.n)
     a.n.append(call)
+    a.n.append(body_0)
+    a.n.append(body_1)
     return id
 
 def d_ImportStmt(a: Ast, id: int) -> None:
     put(a, "{")
     put(a, "segments=")
-    s209: int = a.n[id + 0]
-    n210: int = a.n[(id + 0) + 1]
+    s212: int = a.n[id + 0]
+    n213: int = a.n[(id + 0) + 1]
     put(a, "[")
-    for i211 in range(n210):
-        if i211 > 0:
+    for i214 in range(n213):
+        if i214 > 0:
             put(a, " ")
-        put_str(a, a.l[s209 + i211 * 2], a.l[(s209 + i211 * 2) + 1])
+        put_str(a, a.l[s212 + i214 * 2], a.l[(s212 + i214 * 2) + 1])
     put(a, "]")
     put(a, " ")
     put(a, "alias=")
-    v212: int = a.n[id + 2]
-    if v212 == -4611686018427387904:
+    v215: int = a.n[id + 2]
+    if v215 == -4611686018427387904:
         put(a, "null")
     else:
         put_str(a, a.n[id + 2], a.n[(id + 2) + 1])
@@ -2402,8 +2413,8 @@ def d_FromImportName(a: Ast, id: int) -> None:
     put_str(a, a.n[id + 0], a.n[(id + 0) + 1])
     put(a, " ")
     put(a, "alias=")
-    v213: int = a.n[id + 2]
-    if v213 == -4611686018427387904:
+    v216: int = a.n[id + 2]
+    if v216 == -4611686018427387904:
         put(a, "null")
     else:
         put_str(a, a.n[id + 2], a.n[(id + 2) + 1])
@@ -2420,23 +2431,23 @@ def mk_FromImportName(a: Ast, name_0: int, name_1: int, alias_0: int, alias_1: i
 def d_FromImportStmt(a: Ast, id: int) -> None:
     put(a, "{")
     put(a, "segments=")
-    s214: int = a.n[id + 0]
-    n215: int = a.n[(id + 0) + 1]
-    put(a, "[")
-    for i216 in range(n215):
-        if i216 > 0:
-            put(a, " ")
-        put_str(a, a.l[s214 + i216 * 2], a.l[(s214 + i216 * 2) + 1])
-    put(a, "]")
-    put(a, " ")
-    put(a, "names=")
-    s217: int = a.n[id + 2]
-    n218: int = a.n[(id + 2) + 1]
+    s217: int = a.n[id + 0]
+    n218: int = a.n[(id + 0) + 1]
     put(a, "[")
     for i219 in range(n218):
         if i219 > 0:
             put(a, " ")
-        d_FromImportName(a, a.l[s217 + i219 * 1])
+        put_str(a, a.l[s217 + i219 * 2], a.l[(s217 + i219 * 2) + 1])
+    put(a, "]")
+    put(a, " ")
+    put(a, "names=")
+    s220: int = a.n[id + 2]
+    n221: int = a.n[(id + 2) + 1]
+    put(a, "[")
+    for i222 in range(n221):
+        if i222 > 0:
+            put(a, " ")
+        d_FromImportName(a, a.l[s220 + i222 * 1])
     put(a, "]")
     put(a, "}")
 
@@ -2519,8 +2530,8 @@ def d_StmtKind(a: Ast, id: int) -> None:
     if tag == 11:
         put(a, "(return_stmt")
         put(a, " ")
-        v220: int = a.n[id + 1]
-        if v220 < 0:
+        v223: int = a.n[id + 1]
+        if v223 < 0:
             put(a, "null")
         else:
             d_Expr(a, a.n[id + 1])
@@ -2748,13 +2759,13 @@ def d_ModuleExports(a: Ast, id: int) -> None:
     put_str(a, a.n[id + 0], a.n[(id + 0) + 1])
     put(a, " ")
     put(a, "names=")
-    s221: int = a.n[id + 2]
-    n222: int = a.n[(id + 2) + 1]
+    s224: int = a.n[id + 2]
+    n225: int = a.n[(id + 2) + 1]
     put(a, "[")
-    for i223 in range(n222):
-        if i223 > 0:
+    for i226 in range(n225):
+        if i226 > 0:
             put(a, " ")
-        put_str(a, a.l[s221 + i223 * 2], a.l[(s221 + i223 * 2) + 1])
+        put_str(a, a.l[s224 + i226 * 2], a.l[(s224 + i226 * 2) + 1])
     put(a, "]")
     put(a, "}")
 
@@ -2787,143 +2798,133 @@ def cp_sy(x: int, y: int) -> int:
     return y
 
 def cp_Span(d: Ast, s: Ast, id: int) -> int:
-    c224: int = s.n[id + 0]
-    c225: int = s.n[id + 1]
-    c226: int = s.n[id + 2]
-    c227: int = s.n[id + 3]
-    c228: int = s.n[id + 4]
-    c229: int = s.n[id + 5]
+    c227: int = s.n[id + 0]
+    c228: int = s.n[id + 1]
+    c229: int = s.n[id + 2]
+    c230: int = s.n[id + 3]
+    c231: int = s.n[id + 4]
+    c232: int = s.n[id + 5]
     nid: int = len(d.n)
-    d.n.append(c224)
-    d.n.append(c225)
-    d.n.append(c226)
     d.n.append(c227)
     d.n.append(c228)
     d.n.append(c229)
+    d.n.append(c230)
+    d.n.append(c231)
+    d.n.append(c232)
     return nid
 
 def cp_TypeExpr(d: Ast, s: Ast, id: int) -> int:
     tag: int = s.n[id]
     if tag == 0:
-        c230: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-        c231: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
+        c233: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+        c234: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
         nid: int = len(d.n)
         d.n.append(0)
-        d.n.append(c230)
-        d.n.append(c231)
-        return nid
-    if tag == 1:
-        c232: int = cp_Generic(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(1)
-        d.n.append(c232)
-        return nid
-    if tag == 2:
-        c233: int = cp_FuncTypeExpr(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(2)
         d.n.append(c233)
-        return nid
-    if tag == 3:
-        c234: int = cp_TypeExpr(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(3)
         d.n.append(c234)
         return nid
+    if tag == 1:
+        c235: int = cp_Generic(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(1)
+        d.n.append(c235)
+        return nid
+    if tag == 2:
+        c236: int = cp_FuncTypeExpr(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(2)
+        d.n.append(c236)
+        return nid
+    if tag == 3:
+        c237: int = cp_TypeExpr(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(3)
+        d.n.append(c237)
+        return nid
     if tag == 4:
-        c235: int = s.n[id + 1]
-        c236: int = s.n[(id + 1) + 1]
-        c238: list[int] = []
-        for c237 in range(c236):
-            c240: int = cp_sx(d, s, s.l[c235 + c237 * 2], s.l[(c235 + c237 * 2) + 1])
-            c241: int = cp_sy(s.l[c235 + c237 * 2], s.l[(c235 + c237 * 2) + 1])
-            c238.append(c240)
-            c238.append(c241)
-        c239: int = len(d.l)
-        for c242 in range(len(c238)):
-            d.l.append(c238[c242])
+        c238: int = s.n[id + 1]
+        c239: int = s.n[(id + 1) + 1]
+        c241: list[int] = []
+        for c240 in range(c239):
+            c243: int = cp_sx(d, s, s.l[c238 + c240 * 2], s.l[(c238 + c240 * 2) + 1])
+            c244: int = cp_sy(s.l[c238 + c240 * 2], s.l[(c238 + c240 * 2) + 1])
+            c241.append(c243)
+            c241.append(c244)
+        c242: int = len(d.l)
+        for c245 in range(len(c241)):
+            d.l.append(c241[c245])
         nid: int = len(d.n)
         d.n.append(4)
+        d.n.append(c242)
         d.n.append(c239)
-        d.n.append(c236)
         return nid
     return -1
 
 def cp_Generic(d: Ast, s: Ast, id: int) -> int:
-    c243: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c244: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c245: int = s.n[id + 2]
-    c246: int = s.n[(id + 2) + 1]
-    c248: list[int] = []
-    for c247 in range(c246):
-        c250: int = cp_TypeExpr(d, s, s.l[c245 + c247 * 1])
-        c248.append(c250)
-    c249: int = len(d.l)
-    for c251 in range(len(c248)):
-        d.l.append(c248[c251])
+    c246: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c247: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c248: int = s.n[id + 2]
+    c249: int = s.n[(id + 2) + 1]
+    c251: list[int] = []
+    for c250 in range(c249):
+        c253: int = cp_TypeExpr(d, s, s.l[c248 + c250 * 1])
+        c251.append(c253)
+    c252: int = len(d.l)
+    for c254 in range(len(c251)):
+        d.l.append(c251[c254])
     nid: int = len(d.n)
-    d.n.append(c243)
-    d.n.append(c244)
-    d.n.append(c249)
     d.n.append(c246)
+    d.n.append(c247)
+    d.n.append(c252)
+    d.n.append(c249)
     return nid
 
 def cp_FuncTypeExpr(d: Ast, s: Ast, id: int) -> int:
-    c252: int = s.n[id + 0]
-    c253: int = s.n[(id + 0) + 1]
-    c255: list[int] = []
-    for c254 in range(c253):
-        c257: int = cp_TypeExpr(d, s, s.l[c252 + c254 * 1])
-        c255.append(c257)
-    c256: int = len(d.l)
-    for c258 in range(len(c255)):
-        d.l.append(c255[c258])
-    c259: int = cp_TypeExpr(d, s, s.n[id + 2])
+    c255: int = s.n[id + 0]
+    c256: int = s.n[(id + 0) + 1]
+    c258: list[int] = []
+    for c257 in range(c256):
+        c260: int = cp_TypeExpr(d, s, s.l[c255 + c257 * 1])
+        c258.append(c260)
+    c259: int = len(d.l)
+    for c261 in range(len(c258)):
+        d.l.append(c258[c261])
+    c262: int = cp_TypeExpr(d, s, s.n[id + 2])
     nid: int = len(d.n)
-    d.n.append(c256)
-    d.n.append(c253)
     d.n.append(c259)
+    d.n.append(c256)
+    d.n.append(c262)
     return nid
 
 def cp_Param(d: Ast, s: Ast, id: int) -> int:
-    c260: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c261: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c262: int = s.n[id + 2]
-    c263: int = s.n[id + 3]
-    c264: int = s.n[id + 4]
-    c265: int = s.n[id + 5]
-    c266: int = cp_TypeExpr(d, s, s.n[id + 6])
-    c267: int = s.n[id + 7]
-    c269: int = s.n[id + 8]
-    c268: int = -1
-    if c269 >= 0:
-        c270: int = cp_Expr(d, s, s.n[id + 8])
-        c268 = c270
+    c263: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c264: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c265: int = s.n[id + 2]
+    c266: int = s.n[id + 3]
+    c267: int = s.n[id + 4]
+    c268: int = s.n[id + 5]
+    c269: int = cp_TypeExpr(d, s, s.n[id + 6])
+    c270: int = s.n[id + 7]
+    c272: int = s.n[id + 8]
+    c271: int = -1
+    if c272 >= 0:
+        c273: int = cp_Expr(d, s, s.n[id + 8])
+        c271 = c273
     nid: int = len(d.n)
-    d.n.append(c260)
-    d.n.append(c261)
-    d.n.append(c262)
     d.n.append(c263)
     d.n.append(c264)
     d.n.append(c265)
     d.n.append(c266)
     d.n.append(c267)
     d.n.append(c268)
+    d.n.append(c269)
+    d.n.append(c270)
+    d.n.append(c271)
     return nid
 
 def cp_Kwarg(d: Ast, s: Ast, id: int) -> int:
-    c271: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c272: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c273: int = cp_Expr(d, s, s.n[id + 2])
-    nid: int = len(d.n)
-    d.n.append(c271)
-    d.n.append(c272)
-    d.n.append(c273)
-    return nid
-
-def cp_Ternary(d: Ast, s: Ast, id: int) -> int:
-    c274: int = cp_Expr(d, s, s.n[id + 0])
-    c275: int = cp_Expr(d, s, s.n[id + 1])
+    c274: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c275: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
     c276: int = cp_Expr(d, s, s.n[id + 2])
     nid: int = len(d.n)
     d.n.append(c274)
@@ -2931,1579 +2932,1600 @@ def cp_Ternary(d: Ast, s: Ast, id: int) -> int:
     d.n.append(c276)
     return nid
 
-def cp_Slice(d: Ast, s: Ast, id: int) -> int:
+def cp_Ternary(d: Ast, s: Ast, id: int) -> int:
     c277: int = cp_Expr(d, s, s.n[id + 0])
-    c279: int = s.n[id + 1]
-    c278: int = -1
-    if c279 >= 0:
-        c280: int = cp_Expr(d, s, s.n[id + 1])
-        c278 = c280
-    c282: int = s.n[id + 2]
-    c281: int = -1
-    if c282 >= 0:
-        c283: int = cp_Expr(d, s, s.n[id + 2])
-        c281 = c283
-    c285: int = s.n[id + 3]
-    c284: int = -1
-    if c285 >= 0:
-        c286: int = cp_Expr(d, s, s.n[id + 3])
-        c284 = c286
+    c278: int = cp_Expr(d, s, s.n[id + 1])
+    c279: int = cp_Expr(d, s, s.n[id + 2])
     nid: int = len(d.n)
     d.n.append(c277)
     d.n.append(c278)
+    d.n.append(c279)
+    return nid
+
+def cp_Slice(d: Ast, s: Ast, id: int) -> int:
+    c280: int = cp_Expr(d, s, s.n[id + 0])
+    c282: int = s.n[id + 1]
+    c281: int = -1
+    if c282 >= 0:
+        c283: int = cp_Expr(d, s, s.n[id + 1])
+        c281 = c283
+    c285: int = s.n[id + 2]
+    c284: int = -1
+    if c285 >= 0:
+        c286: int = cp_Expr(d, s, s.n[id + 2])
+        c284 = c286
+    c288: int = s.n[id + 3]
+    c287: int = -1
+    if c288 >= 0:
+        c289: int = cp_Expr(d, s, s.n[id + 3])
+        c287 = c289
+    nid: int = len(d.n)
+    d.n.append(c280)
     d.n.append(c281)
     d.n.append(c284)
+    d.n.append(c287)
     return nid
 
 def cp_CompForClause(d: Ast, s: Ast, id: int) -> int:
-    c287: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c288: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c289: int = cp_Expr(d, s, s.n[id + 2])
+    c290: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c291: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c292: int = cp_Expr(d, s, s.n[id + 2])
     nid: int = len(d.n)
-    d.n.append(c287)
-    d.n.append(c288)
-    d.n.append(c289)
+    d.n.append(c290)
+    d.n.append(c291)
+    d.n.append(c292)
     return nid
 
 def cp_CompClause(d: Ast, s: Ast, id: int) -> int:
     tag: int = s.n[id]
     if tag == 0:
-        c290: int = cp_CompForClause(d, s, s.n[id + 1])
+        c293: int = cp_CompForClause(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(0)
-        d.n.append(c290)
+        d.n.append(c293)
         return nid
     if tag == 1:
-        c291: int = cp_Expr(d, s, s.n[id + 1])
+        c294: int = cp_Expr(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(1)
-        d.n.append(c291)
+        d.n.append(c294)
         return nid
     return -1
 
 def cp_Lambda(d: Ast, s: Ast, id: int) -> int:
-    c292: int = s.n[id + 0]
-    c293: int = s.n[(id + 0) + 1]
-    c295: list[int] = []
-    for c294 in range(c293):
-        c297: int = cp_sx(d, s, s.l[c292 + c294 * 2], s.l[(c292 + c294 * 2) + 1])
-        c298: int = cp_sy(s.l[c292 + c294 * 2], s.l[(c292 + c294 * 2) + 1])
-        c295.append(c297)
-        c295.append(c298)
-    c296: int = len(d.l)
-    for c299 in range(len(c295)):
-        d.l.append(c295[c299])
-    c300: int = cp_Expr(d, s, s.n[id + 2])
+    c295: int = s.n[id + 0]
+    c296: int = s.n[(id + 0) + 1]
+    c298: list[int] = []
+    for c297 in range(c296):
+        c300: int = cp_sx(d, s, s.l[c295 + c297 * 2], s.l[(c295 + c297 * 2) + 1])
+        c301: int = cp_sy(s.l[c295 + c297 * 2], s.l[(c295 + c297 * 2) + 1])
+        c298.append(c300)
+        c298.append(c301)
+    c299: int = len(d.l)
+    for c302 in range(len(c298)):
+        d.l.append(c298[c302])
+    c303: int = cp_Expr(d, s, s.n[id + 2])
     nid: int = len(d.n)
+    d.n.append(c299)
     d.n.append(c296)
-    d.n.append(c293)
-    d.n.append(c300)
+    d.n.append(c303)
     return nid
 
 def cp_ListComp(d: Ast, s: Ast, id: int) -> int:
-    c301: int = cp_Expr(d, s, s.n[id + 0])
-    c302: int = s.n[id + 1]
-    c303: int = s.n[(id + 1) + 1]
-    c305: list[int] = []
-    for c304 in range(c303):
-        c307: int = cp_CompClause(d, s, s.l[c302 + c304 * 1])
-        c305.append(c307)
-    c306: int = len(d.l)
-    for c308 in range(len(c305)):
-        d.l.append(c305[c308])
-    c310: int = s.n[id + 3]
-    c309: int = -1
-    if c310 >= 0:
-        c311: int = cp_TypeExpr(d, s, s.n[id + 3])
-        c309 = c311
-    c312: int = s.n[id + 4]
+    c304: int = cp_Expr(d, s, s.n[id + 0])
+    c305: int = s.n[id + 1]
+    c306: int = s.n[(id + 1) + 1]
+    c308: list[int] = []
+    for c307 in range(c306):
+        c310: int = cp_CompClause(d, s, s.l[c305 + c307 * 1])
+        c308.append(c310)
+    c309: int = len(d.l)
+    for c311 in range(len(c308)):
+        d.l.append(c308[c311])
+    c313: int = s.n[id + 3]
+    c312: int = -1
+    if c313 >= 0:
+        c314: int = cp_TypeExpr(d, s, s.n[id + 3])
+        c312 = c314
+    c315: int = s.n[id + 4]
     nid: int = len(d.n)
-    d.n.append(c301)
-    d.n.append(c306)
-    d.n.append(c303)
+    d.n.append(c304)
     d.n.append(c309)
+    d.n.append(c306)
     d.n.append(c312)
+    d.n.append(c315)
     return nid
 
 def cp_DictComp(d: Ast, s: Ast, id: int) -> int:
-    c313: int = cp_Expr(d, s, s.n[id + 0])
-    c314: int = cp_Expr(d, s, s.n[id + 1])
-    c315: int = s.n[id + 2]
-    c316: int = s.n[(id + 2) + 1]
-    c318: list[int] = []
-    for c317 in range(c316):
-        c320: int = cp_CompClause(d, s, s.l[c315 + c317 * 1])
-        c318.append(c320)
-    c319: int = len(d.l)
-    for c321 in range(len(c318)):
-        d.l.append(c318[c321])
-    c323: int = s.n[id + 4]
-    c322: int = -1
-    if c323 >= 0:
-        c324: int = cp_TypeExpr(d, s, s.n[id + 4])
-        c322 = c324
+    c316: int = cp_Expr(d, s, s.n[id + 0])
+    c317: int = cp_Expr(d, s, s.n[id + 1])
+    c318: int = s.n[id + 2]
+    c319: int = s.n[(id + 2) + 1]
+    c321: list[int] = []
+    for c320 in range(c319):
+        c323: int = cp_CompClause(d, s, s.l[c318 + c320 * 1])
+        c321.append(c323)
+    c322: int = len(d.l)
+    for c324 in range(len(c321)):
+        d.l.append(c321[c324])
+    c326: int = s.n[id + 4]
+    c325: int = -1
+    if c326 >= 0:
+        c327: int = cp_TypeExpr(d, s, s.n[id + 4])
+        c325 = c327
     nid: int = len(d.n)
-    d.n.append(c313)
-    d.n.append(c314)
-    d.n.append(c319)
     d.n.append(c316)
+    d.n.append(c317)
     d.n.append(c322)
+    d.n.append(c319)
+    d.n.append(c325)
     return nid
 
 def cp_Expr(d: Ast, s: Ast, id: int) -> int:
     tag: int = s.n[id]
     if tag == 0:
-        c325: int = s.n[id + 1]
+        c328: int = s.n[id + 1]
         nid: int = len(d.n)
         d.n.append(0)
-        d.n.append(c325)
+        d.n.append(c328)
         return nid
     if tag == 1:
-        c326: int = s.n[id + 1]
+        c329: int = s.n[id + 1]
         nid: int = len(d.n)
         d.n.append(1)
-        d.n.append(c326)
+        d.n.append(c329)
         return nid
     if tag == 2:
-        c327: int = s.n[id + 1]
+        c330: int = s.n[id + 1]
         nid: int = len(d.n)
         d.n.append(2)
-        d.n.append(c327)
+        d.n.append(c330)
         return nid
     if tag == 3:
-        c328: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-        c329: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
+        c331: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+        c332: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
         nid: int = len(d.n)
         d.n.append(3)
-        d.n.append(c328)
-        d.n.append(c329)
+        d.n.append(c331)
+        d.n.append(c332)
         return nid
     if tag == 4:
         nid: int = len(d.n)
         d.n.append(4)
         return nid
     if tag == 5:
-        c330: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-        c331: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
+        c333: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+        c334: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
         nid: int = len(d.n)
         d.n.append(5)
-        d.n.append(c330)
-        d.n.append(c331)
-        return nid
-    if tag == 6:
-        c332: int = cp_Unary(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(6)
-        d.n.append(c332)
-        return nid
-    if tag == 7:
-        c333: int = cp_Binary(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(7)
         d.n.append(c333)
-        return nid
-    if tag == 8:
-        c334: int = cp_Call(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(8)
         d.n.append(c334)
         return nid
-    if tag == 9:
-        c335: int = cp_Attribute(d, s, s.n[id + 1])
+    if tag == 6:
+        c335: int = cp_Unary(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(9)
+        d.n.append(6)
         d.n.append(c335)
         return nid
-    if tag == 10:
-        c336: int = cp_Index(d, s, s.n[id + 1])
+    if tag == 7:
+        c336: int = cp_Binary(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(10)
+        d.n.append(7)
         d.n.append(c336)
         return nid
-    if tag == 11:
-        c337: int = s.n[id + 1]
-        c338: int = s.n[(id + 1) + 1]
-        c340: list[int] = []
-        for c339 in range(c338):
-            c342: int = cp_Expr(d, s, s.l[c337 + c339 * 1])
-            c340.append(c342)
-        c341: int = len(d.l)
-        for c343 in range(len(c340)):
-            d.l.append(c340[c343])
+    if tag == 8:
+        c337: int = cp_Call(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(11)
-        d.n.append(c341)
+        d.n.append(8)
+        d.n.append(c337)
+        return nid
+    if tag == 9:
+        c338: int = cp_Attribute(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(9)
         d.n.append(c338)
         return nid
+    if tag == 10:
+        c339: int = cp_Index(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(10)
+        d.n.append(c339)
+        return nid
+    if tag == 11:
+        c340: int = s.n[id + 1]
+        c341: int = s.n[(id + 1) + 1]
+        c343: list[int] = []
+        for c342 in range(c341):
+            c345: int = cp_Expr(d, s, s.l[c340 + c342 * 1])
+            c343.append(c345)
+        c344: int = len(d.l)
+        for c346 in range(len(c343)):
+            d.l.append(c343[c346])
+        nid: int = len(d.n)
+        d.n.append(11)
+        d.n.append(c344)
+        d.n.append(c341)
+        return nid
     if tag == 12:
-        c344: int = s.n[id + 1]
-        c345: int = s.n[(id + 1) + 1]
-        c347: list[int] = []
-        for c346 in range(c345):
-            c349: int = cp_DictPair(d, s, s.l[c344 + c346 * 1])
-            c347.append(c349)
-        c348: int = len(d.l)
-        for c350 in range(len(c347)):
-            d.l.append(c347[c350])
+        c347: int = s.n[id + 1]
+        c348: int = s.n[(id + 1) + 1]
+        c350: list[int] = []
+        for c349 in range(c348):
+            c352: int = cp_DictPair(d, s, s.l[c347 + c349 * 1])
+            c350.append(c352)
+        c351: int = len(d.l)
+        for c353 in range(len(c350)):
+            d.l.append(c350[c353])
         nid: int = len(d.n)
         d.n.append(12)
+        d.n.append(c351)
         d.n.append(c348)
-        d.n.append(c345)
         return nid
     if tag == 13:
-        c351: int = cp_Expr(d, s, s.n[id + 1])
+        c354: int = cp_Expr(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(13)
-        d.n.append(c351)
-        return nid
-    if tag == 14:
-        c352: int = cp_Expr(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(14)
-        d.n.append(c352)
-        return nid
-    if tag == 15:
-        c353: int = cp_GenericConstruct(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(15)
-        d.n.append(c353)
-        return nid
-    if tag == 16:
-        c354: int = cp_Ternary(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(16)
         d.n.append(c354)
         return nid
-    if tag == 17:
-        c355: int = cp_Kwarg(d, s, s.n[id + 1])
+    if tag == 14:
+        c355: int = cp_Expr(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(17)
+        d.n.append(14)
         d.n.append(c355)
         return nid
-    if tag == 18:
-        c356: int = cp_Slice(d, s, s.n[id + 1])
+    if tag == 15:
+        c356: int = cp_GenericConstruct(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(18)
+        d.n.append(15)
         d.n.append(c356)
         return nid
-    if tag == 19:
-        c357: int = cp_Lambda(d, s, s.n[id + 1])
+    if tag == 16:
+        c357: int = cp_Ternary(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(19)
+        d.n.append(16)
         d.n.append(c357)
         return nid
-    if tag == 20:
-        c358: int = s.n[id + 1]
-        c359: int = s.n[(id + 1) + 1]
-        c361: list[int] = []
-        for c360 in range(c359):
-            c363: int = cp_Expr(d, s, s.l[c358 + c360 * 1])
-            c361.append(c363)
-        c362: int = len(d.l)
-        for c364 in range(len(c361)):
-            d.l.append(c361[c364])
+    if tag == 17:
+        c358: int = cp_Kwarg(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(20)
-        d.n.append(c362)
+        d.n.append(17)
+        d.n.append(c358)
+        return nid
+    if tag == 18:
+        c359: int = cp_Slice(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(18)
         d.n.append(c359)
         return nid
+    if tag == 19:
+        c360: int = cp_Lambda(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(19)
+        d.n.append(c360)
+        return nid
+    if tag == 20:
+        c361: int = s.n[id + 1]
+        c362: int = s.n[(id + 1) + 1]
+        c364: list[int] = []
+        for c363 in range(c362):
+            c366: int = cp_Expr(d, s, s.l[c361 + c363 * 1])
+            c364.append(c366)
+        c365: int = len(d.l)
+        for c367 in range(len(c364)):
+            d.l.append(c364[c367])
+        nid: int = len(d.n)
+        d.n.append(20)
+        d.n.append(c365)
+        d.n.append(c362)
+        return nid
     if tag == 21:
-        c365: int = cp_ListComp(d, s, s.n[id + 1])
+        c368: int = cp_ListComp(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(21)
-        d.n.append(c365)
+        d.n.append(c368)
         return nid
     if tag == 22:
-        c366: int = cp_DictComp(d, s, s.n[id + 1])
+        c369: int = cp_DictComp(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(22)
-        d.n.append(c366)
+        d.n.append(c369)
         return nid
     if tag == 23:
-        c367: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-        c368: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
+        c370: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+        c371: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
         nid: int = len(d.n)
         d.n.append(23)
-        d.n.append(c367)
-        d.n.append(c368)
+        d.n.append(c370)
+        d.n.append(c371)
         return nid
     return -1
 
 def cp_Unary(d: Ast, s: Ast, id: int) -> int:
-    c369: int = s.n[id + 0]
-    c370: int = cp_Expr(d, s, s.n[id + 1])
+    c372: int = s.n[id + 0]
+    c373: int = cp_Expr(d, s, s.n[id + 1])
     nid: int = len(d.n)
-    d.n.append(c369)
-    d.n.append(c370)
+    d.n.append(c372)
+    d.n.append(c373)
     return nid
 
 def cp_Binary(d: Ast, s: Ast, id: int) -> int:
-    c371: int = s.n[id + 0]
-    c372: int = cp_Expr(d, s, s.n[id + 1])
-    c373: int = cp_Expr(d, s, s.n[id + 2])
-    c374: int = s.n[id + 3]
-    c375: int = s.n[id + 4]
-    c376: int = s.n[id + 5]
-    c377: int = s.n[id + 6]
+    c374: int = s.n[id + 0]
+    c375: int = cp_Expr(d, s, s.n[id + 1])
+    c376: int = cp_Expr(d, s, s.n[id + 2])
+    c377: int = s.n[id + 3]
+    c378: int = s.n[id + 4]
+    c379: int = s.n[id + 5]
+    c380: int = s.n[id + 6]
     nid: int = len(d.n)
-    d.n.append(c371)
-    d.n.append(c372)
-    d.n.append(c373)
     d.n.append(c374)
     d.n.append(c375)
     d.n.append(c376)
     d.n.append(c377)
+    d.n.append(c378)
+    d.n.append(c379)
+    d.n.append(c380)
     return nid
 
 def cp_Call(d: Ast, s: Ast, id: int) -> int:
-    c378: int = cp_Expr(d, s, s.n[id + 0])
-    c379: int = s.n[id + 1]
-    c380: int = s.n[(id + 1) + 1]
-    c382: list[int] = []
-    for c381 in range(c380):
-        c384: int = cp_Expr(d, s, s.l[c379 + c381 * 1])
-        c382.append(c384)
-    c383: int = len(d.l)
-    for c385 in range(len(c382)):
-        d.l.append(c382[c385])
-    c386: int = s.n[id + 3]
-    c387: int = s.n[id + 4]
-    c388: int = s.n[id + 5]
-    c389: int = s.n[(id + 5) + 1]
-    if c388 != -4611686018427387904:
-        c390: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
-        c391: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
-        c388 = c390
-        c389 = c391
-    c392: int = s.n[id + 7]
-    c393: int = s.n[id + 8]
+    c381: int = cp_Expr(d, s, s.n[id + 0])
+    c382: int = s.n[id + 1]
+    c383: int = s.n[(id + 1) + 1]
+    c385: list[int] = []
+    for c384 in range(c383):
+        c387: int = cp_Expr(d, s, s.l[c382 + c384 * 1])
+        c385.append(c387)
+    c386: int = len(d.l)
+    for c388 in range(len(c385)):
+        d.l.append(c385[c388])
+    c389: int = s.n[id + 3]
+    c390: int = s.n[id + 4]
+    c391: int = s.n[id + 5]
+    c392: int = s.n[(id + 5) + 1]
+    if c391 != -4611686018427387904:
+        c393: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
+        c394: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
+        c391 = c393
+        c392 = c394
+    c395: int = s.n[id + 7]
+    c396: int = s.n[id + 8]
     nid: int = len(d.n)
-    d.n.append(c378)
-    d.n.append(c383)
-    d.n.append(c380)
+    d.n.append(c381)
     d.n.append(c386)
-    d.n.append(c387)
-    d.n.append(c388)
+    d.n.append(c383)
     d.n.append(c389)
+    d.n.append(c390)
+    d.n.append(c391)
     d.n.append(c392)
-    d.n.append(c393)
-    return nid
-
-def cp_Attribute(d: Ast, s: Ast, id: int) -> int:
-    c394: int = cp_Expr(d, s, s.n[id + 0])
-    c395: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-    c396: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
-    nid: int = len(d.n)
-    d.n.append(c394)
     d.n.append(c395)
     d.n.append(c396)
     return nid
 
-def cp_Index(d: Ast, s: Ast, id: int) -> int:
+def cp_Attribute(d: Ast, s: Ast, id: int) -> int:
     c397: int = cp_Expr(d, s, s.n[id + 0])
-    c398: int = cp_Expr(d, s, s.n[id + 1])
+    c398: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+    c399: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
     nid: int = len(d.n)
     d.n.append(c397)
     d.n.append(c398)
+    d.n.append(c399)
+    return nid
+
+def cp_Index(d: Ast, s: Ast, id: int) -> int:
+    c400: int = cp_Expr(d, s, s.n[id + 0])
+    c401: int = cp_Expr(d, s, s.n[id + 1])
+    nid: int = len(d.n)
+    d.n.append(c400)
+    d.n.append(c401)
     return nid
 
 def cp_GenericConstruct(d: Ast, s: Ast, id: int) -> int:
-    c399: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c400: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c401: int = s.n[id + 2]
-    c402: int = s.n[(id + 2) + 1]
-    c404: list[int] = []
-    for c403 in range(c402):
-        c406: int = cp_TypeExpr(d, s, s.l[c401 + c403 * 1])
-        c404.append(c406)
-    c405: int = len(d.l)
-    for c407 in range(len(c404)):
-        d.l.append(c404[c407])
-    c408: int = s.n[id + 4]
-    c409: int = s.n[(id + 4) + 1]
-    c411: list[int] = []
-    for c410 in range(c409):
-        c413: int = cp_Expr(d, s, s.l[c408 + c410 * 1])
-        c411.append(c413)
-    c412: int = len(d.l)
-    for c414 in range(len(c411)):
-        d.l.append(c411[c414])
-    c415: int = s.n[id + 6]
-    c416: int = s.n[(id + 6) + 1]
-    if c415 != -4611686018427387904:
-        c417: int = cp_sx(d, s, s.n[id + 6], s.n[(id + 6) + 1])
-        c418: int = cp_sy(s.n[id + 6], s.n[(id + 6) + 1])
-        c415 = c417
-        c416 = c418
+    c402: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c403: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c404: int = s.n[id + 2]
+    c405: int = s.n[(id + 2) + 1]
+    c407: list[int] = []
+    for c406 in range(c405):
+        c409: int = cp_TypeExpr(d, s, s.l[c404 + c406 * 1])
+        c407.append(c409)
+    c408: int = len(d.l)
+    for c410 in range(len(c407)):
+        d.l.append(c407[c410])
+    c411: int = s.n[id + 4]
+    c412: int = s.n[(id + 4) + 1]
+    c414: list[int] = []
+    for c413 in range(c412):
+        c416: int = cp_Expr(d, s, s.l[c411 + c413 * 1])
+        c414.append(c416)
+    c415: int = len(d.l)
+    for c417 in range(len(c414)):
+        d.l.append(c414[c417])
+    c418: int = s.n[id + 6]
+    c419: int = s.n[(id + 6) + 1]
+    if c418 != -4611686018427387904:
+        c420: int = cp_sx(d, s, s.n[id + 6], s.n[(id + 6) + 1])
+        c421: int = cp_sy(s.n[id + 6], s.n[(id + 6) + 1])
+        c418 = c420
+        c419 = c421
     nid: int = len(d.n)
-    d.n.append(c399)
-    d.n.append(c400)
-    d.n.append(c405)
     d.n.append(c402)
-    d.n.append(c412)
-    d.n.append(c409)
+    d.n.append(c403)
+    d.n.append(c408)
+    d.n.append(c405)
     d.n.append(c415)
-    d.n.append(c416)
+    d.n.append(c412)
+    d.n.append(c418)
+    d.n.append(c419)
     return nid
 
 def cp_DictPair(d: Ast, s: Ast, id: int) -> int:
-    c419: int = cp_Expr(d, s, s.n[id + 0])
-    c420: int = cp_Expr(d, s, s.n[id + 1])
+    c422: int = cp_Expr(d, s, s.n[id + 0])
+    c423: int = cp_Expr(d, s, s.n[id + 1])
     nid: int = len(d.n)
-    d.n.append(c419)
-    d.n.append(c420)
-    return nid
-
-def cp_ElifClause(d: Ast, s: Ast, id: int) -> int:
-    c421: int = cp_Expr(d, s, s.n[id + 0])
-    c422: int = s.n[id + 1]
-    c423: int = s.n[(id + 1) + 1]
-    c425: list[int] = []
-    for c424 in range(c423):
-        c427: int = cp_Stmt(d, s, s.l[c422 + c424 * 1])
-        c425.append(c427)
-    c426: int = len(d.l)
-    for c428 in range(len(c425)):
-        d.l.append(c425[c428])
-    nid: int = len(d.n)
-    d.n.append(c421)
-    d.n.append(c426)
+    d.n.append(c422)
     d.n.append(c423)
     return nid
 
-def cp_IfStmt(d: Ast, s: Ast, id: int) -> int:
-    c429: int = cp_Expr(d, s, s.n[id + 0])
-    c430: int = s.n[id + 1]
-    c431: int = s.n[(id + 1) + 1]
-    c433: list[int] = []
-    for c432 in range(c431):
-        c435: int = cp_Stmt(d, s, s.l[c430 + c432 * 1])
-        c433.append(c435)
-    c434: int = len(d.l)
-    for c436 in range(len(c433)):
-        d.l.append(c433[c436])
-    c437: int = s.n[id + 3]
-    c438: int = s.n[(id + 3) + 1]
-    c440: list[int] = []
-    for c439 in range(c438):
-        c442: int = cp_ElifClause(d, s, s.l[c437 + c439 * 1])
-        c440.append(c442)
-    c441: int = len(d.l)
-    for c443 in range(len(c440)):
-        d.l.append(c440[c443])
-    c444: int = s.n[id + 5]
-    c445: int = s.n[(id + 5) + 1]
-    if c444 != -4611686018427387904:
-        c446: int = s.n[id + 5]
-        c447: int = s.n[(id + 5) + 1]
-        c449: list[int] = []
-        for c448 in range(c447):
-            c451: int = cp_Stmt(d, s, s.l[c446 + c448 * 1])
-            c449.append(c451)
-        c450: int = len(d.l)
-        for c452 in range(len(c449)):
-            d.l.append(c449[c452])
-        c444 = c450
-        c445 = c447
-    c453: int = s.n[id + 7]
-    c455: int = s.n[id + 8]
-    c454: int = -1
-    if c455 >= 0:
-        c456: int = cp_MatchOrigin(d, s, s.n[id + 8])
-        c454 = c456
-    c457: int = s.n[id + 9]
+def cp_ElifClause(d: Ast, s: Ast, id: int) -> int:
+    c424: int = cp_Expr(d, s, s.n[id + 0])
+    c425: int = s.n[id + 1]
+    c426: int = s.n[(id + 1) + 1]
+    c428: list[int] = []
+    for c427 in range(c426):
+        c430: int = cp_Stmt(d, s, s.l[c425 + c427 * 1])
+        c428.append(c430)
+    c429: int = len(d.l)
+    for c431 in range(len(c428)):
+        d.l.append(c428[c431])
     nid: int = len(d.n)
+    d.n.append(c424)
     d.n.append(c429)
+    d.n.append(c426)
+    return nid
+
+def cp_IfStmt(d: Ast, s: Ast, id: int) -> int:
+    c432: int = cp_Expr(d, s, s.n[id + 0])
+    c433: int = s.n[id + 1]
+    c434: int = s.n[(id + 1) + 1]
+    c436: list[int] = []
+    for c435 in range(c434):
+        c438: int = cp_Stmt(d, s, s.l[c433 + c435 * 1])
+        c436.append(c438)
+    c437: int = len(d.l)
+    for c439 in range(len(c436)):
+        d.l.append(c436[c439])
+    c440: int = s.n[id + 3]
+    c441: int = s.n[(id + 3) + 1]
+    c443: list[int] = []
+    for c442 in range(c441):
+        c445: int = cp_ElifClause(d, s, s.l[c440 + c442 * 1])
+        c443.append(c445)
+    c444: int = len(d.l)
+    for c446 in range(len(c443)):
+        d.l.append(c443[c446])
+    c447: int = s.n[id + 5]
+    c448: int = s.n[(id + 5) + 1]
+    if c447 != -4611686018427387904:
+        c449: int = s.n[id + 5]
+        c450: int = s.n[(id + 5) + 1]
+        c452: list[int] = []
+        for c451 in range(c450):
+            c454: int = cp_Stmt(d, s, s.l[c449 + c451 * 1])
+            c452.append(c454)
+        c453: int = len(d.l)
+        for c455 in range(len(c452)):
+            d.l.append(c452[c455])
+        c447 = c453
+        c448 = c450
+    c456: int = s.n[id + 7]
+    c458: int = s.n[id + 8]
+    c457: int = -1
+    if c458 >= 0:
+        c459: int = cp_MatchOrigin(d, s, s.n[id + 8])
+        c457 = c459
+    c460: int = s.n[id + 9]
+    nid: int = len(d.n)
+    d.n.append(c432)
+    d.n.append(c437)
     d.n.append(c434)
-    d.n.append(c431)
-    d.n.append(c441)
-    d.n.append(c438)
     d.n.append(c444)
-    d.n.append(c445)
-    d.n.append(c453)
-    d.n.append(c454)
+    d.n.append(c441)
+    d.n.append(c447)
+    d.n.append(c448)
+    d.n.append(c456)
     d.n.append(c457)
+    d.n.append(c460)
     return nid
 
 def cp_MatchPatternArg(d: Ast, s: Ast, id: int) -> int:
-    c458: int = s.n[id + 0]
-    c459: int = s.n[(id + 0) + 1]
-    if c458 != -4611686018427387904:
-        c460: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-        c461: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-        c458 = c460
-        c459 = c461
-    c462: int = s.n[id + 2]
-    c463: int = s.n[(id + 2) + 1]
-    if c462 != -4611686018427387904:
-        c464: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
-        c465: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+    c461: int = s.n[id + 0]
+    c462: int = s.n[(id + 0) + 1]
+    if c461 != -4611686018427387904:
+        c463: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+        c464: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+        c461 = c463
         c462 = c464
-        c463 = c465
-    c467: int = s.n[id + 4]
-    c466: int = -1
-    if c467 >= 0:
-        c468: int = cp_MatchCase(d, s, s.n[id + 4])
+    c465: int = s.n[id + 2]
+    c466: int = s.n[(id + 2) + 1]
+    if c465 != -4611686018427387904:
+        c467: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
+        c468: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+        c465 = c467
         c466 = c468
-    c470: int = s.n[id + 5]
+    c470: int = s.n[id + 4]
     c469: int = -1
     if c470 >= 0:
-        c471: int = cp_Expr(d, s, s.n[id + 5])
+        c471: int = cp_MatchCase(d, s, s.n[id + 4])
         c469 = c471
+    c473: int = s.n[id + 5]
+    c472: int = -1
+    if c473 >= 0:
+        c474: int = cp_Expr(d, s, s.n[id + 5])
+        c472 = c474
     nid: int = len(d.n)
-    d.n.append(c458)
-    d.n.append(c459)
+    d.n.append(c461)
     d.n.append(c462)
-    d.n.append(c463)
+    d.n.append(c465)
     d.n.append(c466)
     d.n.append(c469)
+    d.n.append(c472)
     return nid
 
 def cp_MatchCase(d: Ast, s: Ast, id: int) -> int:
-    c472: int = s.n[id + 0]
-    c473: int = s.n[(id + 0) + 1]
-    c475: list[int] = []
-    for c474 in range(c473):
-        c477: int = cp_sx(d, s, s.l[c472 + c474 * 2], s.l[(c472 + c474 * 2) + 1])
-        c478: int = cp_sy(s.l[c472 + c474 * 2], s.l[(c472 + c474 * 2) + 1])
-        c475.append(c477)
-        c475.append(c478)
-    c476: int = len(d.l)
-    for c479 in range(len(c475)):
-        d.l.append(c475[c479])
-    c480: int = s.n[id + 2]
-    c481: int = s.n[(id + 2) + 1]
-    c483: list[int] = []
-    for c482 in range(c481):
-        c485: int = cp_MatchPatternArg(d, s, s.l[c480 + c482 * 1])
-        c483.append(c485)
-    c484: int = len(d.l)
-    for c486 in range(len(c483)):
-        d.l.append(c483[c486])
-    c487: int = s.n[id + 4]
-    c488: int = s.n[id + 5]
-    c489: int = s.n[id + 6]
-    c490: int = s.n[(id + 6) + 1]
-    c492: list[int] = []
-    for c491 in range(c490):
-        c494: int = cp_Expr(d, s, s.l[c489 + c491 * 1])
-        c492.append(c494)
-    c493: int = len(d.l)
-    for c495 in range(len(c492)):
-        d.l.append(c492[c495])
-    c496: int = s.n[id + 8]
-    c497: int = s.n[(id + 8) + 1]
-    if c496 != -4611686018427387904:
-        c498: int = cp_sx(d, s, s.n[id + 8], s.n[(id + 8) + 1])
-        c499: int = cp_sy(s.n[id + 8], s.n[(id + 8) + 1])
-        c496 = c498
-        c497 = c499
-    c501: int = s.n[id + 10]
-    c500: int = -1
-    if c501 >= 0:
-        c502: int = cp_Expr(d, s, s.n[id + 10])
+    c475: int = s.n[id + 0]
+    c476: int = s.n[(id + 0) + 1]
+    c478: list[int] = []
+    for c477 in range(c476):
+        c480: int = cp_sx(d, s, s.l[c475 + c477 * 2], s.l[(c475 + c477 * 2) + 1])
+        c481: int = cp_sy(s.l[c475 + c477 * 2], s.l[(c475 + c477 * 2) + 1])
+        c478.append(c480)
+        c478.append(c481)
+    c479: int = len(d.l)
+    for c482 in range(len(c478)):
+        d.l.append(c478[c482])
+    c483: int = s.n[id + 2]
+    c484: int = s.n[(id + 2) + 1]
+    c486: list[int] = []
+    for c485 in range(c484):
+        c488: int = cp_MatchPatternArg(d, s, s.l[c483 + c485 * 1])
+        c486.append(c488)
+    c487: int = len(d.l)
+    for c489 in range(len(c486)):
+        d.l.append(c486[c489])
+    c490: int = s.n[id + 4]
+    c491: int = s.n[id + 5]
+    c492: int = s.n[id + 6]
+    c493: int = s.n[(id + 6) + 1]
+    c495: list[int] = []
+    for c494 in range(c493):
+        c497: int = cp_Expr(d, s, s.l[c492 + c494 * 1])
+        c495.append(c497)
+    c496: int = len(d.l)
+    for c498 in range(len(c495)):
+        d.l.append(c495[c498])
+    c499: int = s.n[id + 8]
+    c500: int = s.n[(id + 8) + 1]
+    if c499 != -4611686018427387904:
+        c501: int = cp_sx(d, s, s.n[id + 8], s.n[(id + 8) + 1])
+        c502: int = cp_sy(s.n[id + 8], s.n[(id + 8) + 1])
+        c499 = c501
         c500 = c502
-    c503: int = s.n[id + 11]
-    c504: int = s.n[id + 12]
-    c505: int = s.n[id + 13]
-    c506: int = s.n[(id + 13) + 1]
-    c508: list[int] = []
-    for c507 in range(c506):
-        c510: int = cp_MatchCase(d, s, s.l[c505 + c507 * 1])
-        c508.append(c510)
-    c509: int = len(d.l)
-    for c511 in range(len(c508)):
-        d.l.append(c508[c511])
+    c504: int = s.n[id + 10]
+    c503: int = -1
+    if c504 >= 0:
+        c505: int = cp_Expr(d, s, s.n[id + 10])
+        c503 = c505
+    c506: int = s.n[id + 11]
+    c507: int = s.n[id + 12]
+    c508: int = s.n[id + 13]
+    c509: int = s.n[(id + 13) + 1]
+    c511: list[int] = []
+    for c510 in range(c509):
+        c513: int = cp_MatchCase(d, s, s.l[c508 + c510 * 1])
+        c511.append(c513)
+    c512: int = len(d.l)
+    for c514 in range(len(c511)):
+        d.l.append(c511[c514])
     nid: int = len(d.n)
+    d.n.append(c479)
     d.n.append(c476)
-    d.n.append(c473)
-    d.n.append(c484)
-    d.n.append(c481)
     d.n.append(c487)
-    d.n.append(c488)
-    d.n.append(c493)
+    d.n.append(c484)
     d.n.append(c490)
+    d.n.append(c491)
     d.n.append(c496)
-    d.n.append(c497)
+    d.n.append(c493)
+    d.n.append(c499)
     d.n.append(c500)
     d.n.append(c503)
-    d.n.append(c504)
-    d.n.append(c509)
     d.n.append(c506)
+    d.n.append(c507)
+    d.n.append(c512)
+    d.n.append(c509)
     return nid
 
 def cp_MatchOrigin(d: Ast, s: Ast, id: int) -> int:
-    c512: int = cp_Expr(d, s, s.n[id + 0])
-    c513: int = s.n[id + 1]
-    c514: int = s.n[(id + 1) + 1]
-    c516: list[int] = []
-    for c515 in range(c514):
-        c518: int = cp_MatchCase(d, s, s.l[c513 + c515 * 1])
-        c516.append(c518)
-    c517: int = len(d.l)
-    for c519 in range(len(c516)):
-        d.l.append(c516[c519])
+    c515: int = cp_Expr(d, s, s.n[id + 0])
+    c516: int = s.n[id + 1]
+    c517: int = s.n[(id + 1) + 1]
+    c519: list[int] = []
+    for c518 in range(c517):
+        c521: int = cp_MatchCase(d, s, s.l[c516 + c518 * 1])
+        c519.append(c521)
+    c520: int = len(d.l)
+    for c522 in range(len(c519)):
+        d.l.append(c519[c522])
     nid: int = len(d.n)
-    d.n.append(c512)
+    d.n.append(c515)
+    d.n.append(c520)
     d.n.append(c517)
-    d.n.append(c514)
     return nid
 
 def cp_WhileStmt(d: Ast, s: Ast, id: int) -> int:
-    c520: int = cp_Expr(d, s, s.n[id + 0])
-    c521: int = s.n[id + 1]
-    c522: int = s.n[(id + 1) + 1]
-    c524: list[int] = []
-    for c523 in range(c522):
-        c526: int = cp_Stmt(d, s, s.l[c521 + c523 * 1])
-        c524.append(c526)
-    c525: int = len(d.l)
-    for c527 in range(len(c524)):
-        d.l.append(c524[c527])
-    c529: int = s.n[id + 3]
-    c528: int = -1
-    if c529 >= 0:
-        c530: int = cp_LoopElseOrigin(d, s, s.n[id + 3])
-        c528 = c530
+    c523: int = cp_Expr(d, s, s.n[id + 0])
+    c524: int = s.n[id + 1]
+    c525: int = s.n[(id + 1) + 1]
+    c527: list[int] = []
+    for c526 in range(c525):
+        c529: int = cp_Stmt(d, s, s.l[c524 + c526 * 1])
+        c527.append(c529)
+    c528: int = len(d.l)
+    for c530 in range(len(c527)):
+        d.l.append(c527[c530])
+    c532: int = s.n[id + 3]
+    c531: int = -1
+    if c532 >= 0:
+        c533: int = cp_LoopElseOrigin(d, s, s.n[id + 3])
+        c531 = c533
     nid: int = len(d.n)
-    d.n.append(c520)
-    d.n.append(c525)
-    d.n.append(c522)
+    d.n.append(c523)
     d.n.append(c528)
+    d.n.append(c525)
+    d.n.append(c531)
     return nid
 
 def cp_LoopElseOrigin(d: Ast, s: Ast, id: int) -> int:
-    c531: int = s.n[id + 0]
-    c532: int = s.n[(id + 0) + 1]
-    c534: list[int] = []
-    for c533 in range(c532):
-        c536: int = cp_Stmt(d, s, s.l[c531 + c533 * 1])
-        c534.append(c536)
-    c535: int = len(d.l)
-    for c537 in range(len(c534)):
-        d.l.append(c534[c537])
-    c538: int = s.n[id + 2]
-    c539: int = s.n[(id + 2) + 1]
-    c541: list[int] = []
-    for c540 in range(c539):
-        c543: int = cp_Stmt(d, s, s.l[c538 + c540 * 1])
-        c541.append(c543)
-    c542: int = len(d.l)
-    for c544 in range(len(c541)):
-        d.l.append(c541[c544])
+    c534: int = s.n[id + 0]
+    c535: int = s.n[(id + 0) + 1]
+    c537: list[int] = []
+    for c536 in range(c535):
+        c539: int = cp_Stmt(d, s, s.l[c534 + c536 * 1])
+        c537.append(c539)
+    c538: int = len(d.l)
+    for c540 in range(len(c537)):
+        d.l.append(c537[c540])
+    c541: int = s.n[id + 2]
+    c542: int = s.n[(id + 2) + 1]
+    c544: list[int] = []
+    for c543 in range(c542):
+        c546: int = cp_Stmt(d, s, s.l[c541 + c543 * 1])
+        c544.append(c546)
+    c545: int = len(d.l)
+    for c547 in range(len(c544)):
+        d.l.append(c544[c547])
     nid: int = len(d.n)
+    d.n.append(c538)
     d.n.append(c535)
-    d.n.append(c532)
+    d.n.append(c545)
     d.n.append(c542)
-    d.n.append(c539)
     return nid
 
 def cp_TryElseOrigin(d: Ast, s: Ast, id: int) -> int:
-    c545: int = s.n[id + 0]
-    c546: int = s.n[(id + 0) + 1]
-    c548: list[int] = []
-    for c547 in range(c546):
-        c550: int = cp_Stmt(d, s, s.l[c545 + c547 * 1])
-        c548.append(c550)
-    c549: int = len(d.l)
-    for c551 in range(len(c548)):
-        d.l.append(c548[c551])
-    c552: int = s.n[id + 2]
-    c553: int = s.n[(id + 2) + 1]
-    c555: list[int] = []
-    for c554 in range(c553):
-        c557: int = cp_ExceptClause(d, s, s.l[c552 + c554 * 1])
-        c555.append(c557)
-    c556: int = len(d.l)
-    for c558 in range(len(c555)):
-        d.l.append(c555[c558])
-    c559: int = s.n[id + 4]
-    c560: int = s.n[(id + 4) + 1]
-    c562: list[int] = []
-    for c561 in range(c560):
-        c564: int = cp_Stmt(d, s, s.l[c559 + c561 * 1])
-        c562.append(c564)
-    c563: int = len(d.l)
-    for c565 in range(len(c562)):
-        d.l.append(c562[c565])
-    c566: int = s.n[id + 6]
-    c567: int = s.n[(id + 6) + 1]
-    if c566 != -4611686018427387904:
-        c568: int = s.n[id + 6]
-        c569: int = s.n[(id + 6) + 1]
-        c571: list[int] = []
-        for c570 in range(c569):
-            c573: int = cp_Stmt(d, s, s.l[c568 + c570 * 1])
-            c571.append(c573)
-        c572: int = len(d.l)
-        for c574 in range(len(c571)):
-            d.l.append(c571[c574])
-        c566 = c572
-        c567 = c569
+    c548: int = s.n[id + 0]
+    c549: int = s.n[(id + 0) + 1]
+    c551: list[int] = []
+    for c550 in range(c549):
+        c553: int = cp_Stmt(d, s, s.l[c548 + c550 * 1])
+        c551.append(c553)
+    c552: int = len(d.l)
+    for c554 in range(len(c551)):
+        d.l.append(c551[c554])
+    c555: int = s.n[id + 2]
+    c556: int = s.n[(id + 2) + 1]
+    c558: list[int] = []
+    for c557 in range(c556):
+        c560: int = cp_ExceptClause(d, s, s.l[c555 + c557 * 1])
+        c558.append(c560)
+    c559: int = len(d.l)
+    for c561 in range(len(c558)):
+        d.l.append(c558[c561])
+    c562: int = s.n[id + 4]
+    c563: int = s.n[(id + 4) + 1]
+    c565: list[int] = []
+    for c564 in range(c563):
+        c567: int = cp_Stmt(d, s, s.l[c562 + c564 * 1])
+        c565.append(c567)
+    c566: int = len(d.l)
+    for c568 in range(len(c565)):
+        d.l.append(c565[c568])
+    c569: int = s.n[id + 6]
+    c570: int = s.n[(id + 6) + 1]
+    if c569 != -4611686018427387904:
+        c571: int = s.n[id + 6]
+        c572: int = s.n[(id + 6) + 1]
+        c574: list[int] = []
+        for c573 in range(c572):
+            c576: int = cp_Stmt(d, s, s.l[c571 + c573 * 1])
+            c574.append(c576)
+        c575: int = len(d.l)
+        for c577 in range(len(c574)):
+            d.l.append(c574[c577])
+        c569 = c575
+        c570 = c572
     nid: int = len(d.n)
+    d.n.append(c552)
     d.n.append(c549)
-    d.n.append(c546)
+    d.n.append(c559)
     d.n.append(c556)
-    d.n.append(c553)
-    d.n.append(c563)
-    d.n.append(c560)
     d.n.append(c566)
-    d.n.append(c567)
+    d.n.append(c563)
+    d.n.append(c569)
+    d.n.append(c570)
     return nid
 
 def cp_ForHoist(d: Ast, s: Ast, id: int) -> int:
-    c575: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c576: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c577: int = cp_TypeExpr(d, s, s.n[id + 2])
-    nid: int = len(d.n)
-    d.n.append(c575)
-    d.n.append(c576)
-    d.n.append(c577)
-    return nid
-
-def cp_ForStmt(d: Ast, s: Ast, id: int) -> int:
     c578: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
     c579: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c580: int = cp_Expr(d, s, s.n[id + 2])
-    c581: int = s.n[id + 3]
-    c582: int = s.n[(id + 3) + 1]
-    c584: list[int] = []
-    for c583 in range(c582):
-        c586: int = cp_Stmt(d, s, s.l[c581 + c583 * 1])
-        c584.append(c586)
-    c585: int = len(d.l)
-    for c587 in range(len(c584)):
-        d.l.append(c584[c587])
-    c589: int = s.n[id + 5]
-    c588: int = -1
-    if c589 >= 0:
-        c590: int = cp_ForHoist(d, s, s.n[id + 5])
-        c588 = c590
-    c591: int = s.n[id + 6]
-    c593: int = s.n[id + 7]
-    c592: int = -1
-    if c593 >= 0:
-        c594: int = cp_LoopElseOrigin(d, s, s.n[id + 7])
-        c592 = c594
+    c580: int = cp_TypeExpr(d, s, s.n[id + 2])
     nid: int = len(d.n)
     d.n.append(c578)
     d.n.append(c579)
     d.n.append(c580)
-    d.n.append(c585)
+    return nid
+
+def cp_ForStmt(d: Ast, s: Ast, id: int) -> int:
+    c581: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c582: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c583: int = cp_Expr(d, s, s.n[id + 2])
+    c584: int = s.n[id + 3]
+    c585: int = s.n[(id + 3) + 1]
+    c587: list[int] = []
+    for c586 in range(c585):
+        c589: int = cp_Stmt(d, s, s.l[c584 + c586 * 1])
+        c587.append(c589)
+    c588: int = len(d.l)
+    for c590 in range(len(c587)):
+        d.l.append(c587[c590])
+    c592: int = s.n[id + 5]
+    c591: int = -1
+    if c592 >= 0:
+        c593: int = cp_ForHoist(d, s, s.n[id + 5])
+        c591 = c593
+    c594: int = s.n[id + 6]
+    c596: int = s.n[id + 7]
+    c595: int = -1
+    if c596 >= 0:
+        c597: int = cp_LoopElseOrigin(d, s, s.n[id + 7])
+        c595 = c597
+    nid: int = len(d.n)
+    d.n.append(c581)
     d.n.append(c582)
+    d.n.append(c583)
     d.n.append(c588)
+    d.n.append(c585)
     d.n.append(c591)
-    d.n.append(c592)
+    d.n.append(c594)
+    d.n.append(c595)
     return nid
 
 def cp_Decorator(d: Ast, s: Ast, id: int) -> int:
-    c595: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c596: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c597: int = s.n[id + 2]
-    c598: int = s.n[(id + 2) + 1]
-    c600: list[int] = []
-    for c599 in range(c598):
-        c602: int = cp_Expr(d, s, s.l[c597 + c599 * 1])
-        c600.append(c602)
-    c601: int = len(d.l)
-    for c603 in range(len(c600)):
-        d.l.append(c600[c603])
-    c604: int = s.n[id + 4]
+    c598: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c599: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c600: int = s.n[id + 2]
+    c601: int = s.n[(id + 2) + 1]
+    c603: list[int] = []
+    for c602 in range(c601):
+        c605: int = cp_Expr(d, s, s.l[c600 + c602 * 1])
+        c603.append(c605)
+    c604: int = len(d.l)
+    for c606 in range(len(c603)):
+        d.l.append(c603[c606])
+    c607: int = s.n[id + 4]
     nid: int = len(d.n)
-    d.n.append(c595)
-    d.n.append(c596)
-    d.n.append(c601)
     d.n.append(c598)
+    d.n.append(c599)
     d.n.append(c604)
+    d.n.append(c601)
+    d.n.append(c607)
     return nid
 
 def cp_FuncDef(d: Ast, s: Ast, id: int) -> int:
-    c605: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c606: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c607: int = s.n[id + 2]
-    c608: int = s.n[(id + 2) + 1]
-    c610: list[int] = []
-    for c609 in range(c608):
-        c612: int = cp_sx(d, s, s.l[c607 + c609 * 2], s.l[(c607 + c609 * 2) + 1])
-        c613: int = cp_sy(s.l[c607 + c609 * 2], s.l[(c607 + c609 * 2) + 1])
-        c610.append(c612)
-        c610.append(c613)
-    c611: int = len(d.l)
-    for c614 in range(len(c610)):
-        d.l.append(c610[c614])
-    c615: int = s.n[id + 4]
-    c616: int = s.n[(id + 4) + 1]
-    c618: list[int] = []
-    for c617 in range(c616):
-        c620: int = cp_Param(d, s, s.l[c615 + c617 * 1])
-        c618.append(c620)
-    c619: int = len(d.l)
-    for c621 in range(len(c618)):
-        d.l.append(c618[c621])
-    c622: int = cp_TypeExpr(d, s, s.n[id + 6])
-    c623: int = s.n[id + 7]
-    c624: int = s.n[id + 8]
-    c625: int = s.n[(id + 8) + 1]
-    c627: list[int] = []
-    for c626 in range(c625):
-        c629: int = cp_Stmt(d, s, s.l[c624 + c626 * 1])
-        c627.append(c629)
-    c628: int = len(d.l)
-    for c630 in range(len(c627)):
-        d.l.append(c627[c630])
-    c631: int = s.n[id + 10]
-    c632: int = s.n[id + 11]
-    c633: int = s.n[(id + 11) + 1]
-    c635: list[int] = []
-    for c634 in range(c633):
-        c637: int = cp_Decorator(d, s, s.l[c632 + c634 * 1])
-        c635.append(c637)
-    c636: int = len(d.l)
-    for c638 in range(len(c635)):
-        d.l.append(c635[c638])
-    c639: int = s.n[id + 13]
-    c640: int = s.n[(id + 13) + 1]
-    if c639 != -4611686018427387904:
-        c641: int = cp_sx(d, s, s.n[id + 13], s.n[(id + 13) + 1])
-        c642: int = cp_sy(s.n[id + 13], s.n[(id + 13) + 1])
-        c639 = c641
-        c640 = c642
-    c643: int = s.n[id + 15]
-    c644: int = s.n[(id + 15) + 1]
-    c646: list[int] = []
-    for c645 in range(c644):
-        c648: int = cp_sx(d, s, s.l[c643 + c645 * 2], s.l[(c643 + c645 * 2) + 1])
-        c649: int = cp_sy(s.l[c643 + c645 * 2], s.l[(c643 + c645 * 2) + 1])
-        c646.append(c648)
-        c646.append(c649)
-    c647: int = len(d.l)
-    for c650 in range(len(c646)):
-        d.l.append(c646[c650])
-    c651: int = s.n[id + 17]
-    c652: int = s.n[(id + 17) + 1]
-    c654: list[int] = []
-    for c653 in range(c652):
-        c656: int = cp_sx(d, s, s.l[c651 + c653 * 2], s.l[(c651 + c653 * 2) + 1])
-        c657: int = cp_sy(s.l[c651 + c653 * 2], s.l[(c651 + c653 * 2) + 1])
-        c654.append(c656)
-        c654.append(c657)
-    c655: int = len(d.l)
-    for c658 in range(len(c654)):
-        d.l.append(c654[c658])
-    c659: int = s.n[id + 19]
-    c660: int = s.n[id + 20]
+    c608: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c609: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c610: int = s.n[id + 2]
+    c611: int = s.n[(id + 2) + 1]
+    c613: list[int] = []
+    for c612 in range(c611):
+        c615: int = cp_sx(d, s, s.l[c610 + c612 * 2], s.l[(c610 + c612 * 2) + 1])
+        c616: int = cp_sy(s.l[c610 + c612 * 2], s.l[(c610 + c612 * 2) + 1])
+        c613.append(c615)
+        c613.append(c616)
+    c614: int = len(d.l)
+    for c617 in range(len(c613)):
+        d.l.append(c613[c617])
+    c618: int = s.n[id + 4]
+    c619: int = s.n[(id + 4) + 1]
+    c621: list[int] = []
+    for c620 in range(c619):
+        c623: int = cp_Param(d, s, s.l[c618 + c620 * 1])
+        c621.append(c623)
+    c622: int = len(d.l)
+    for c624 in range(len(c621)):
+        d.l.append(c621[c624])
+    c625: int = cp_TypeExpr(d, s, s.n[id + 6])
+    c626: int = s.n[id + 7]
+    c627: int = s.n[id + 8]
+    c628: int = s.n[(id + 8) + 1]
+    c630: list[int] = []
+    for c629 in range(c628):
+        c632: int = cp_Stmt(d, s, s.l[c627 + c629 * 1])
+        c630.append(c632)
+    c631: int = len(d.l)
+    for c633 in range(len(c630)):
+        d.l.append(c630[c633])
+    c634: int = s.n[id + 10]
+    c635: int = s.n[id + 11]
+    c636: int = s.n[(id + 11) + 1]
+    c638: list[int] = []
+    for c637 in range(c636):
+        c640: int = cp_Decorator(d, s, s.l[c635 + c637 * 1])
+        c638.append(c640)
+    c639: int = len(d.l)
+    for c641 in range(len(c638)):
+        d.l.append(c638[c641])
+    c642: int = s.n[id + 13]
+    c643: int = s.n[(id + 13) + 1]
+    if c642 != -4611686018427387904:
+        c644: int = cp_sx(d, s, s.n[id + 13], s.n[(id + 13) + 1])
+        c645: int = cp_sy(s.n[id + 13], s.n[(id + 13) + 1])
+        c642 = c644
+        c643 = c645
+    c646: int = s.n[id + 15]
+    c647: int = s.n[(id + 15) + 1]
+    c649: list[int] = []
+    for c648 in range(c647):
+        c651: int = cp_sx(d, s, s.l[c646 + c648 * 2], s.l[(c646 + c648 * 2) + 1])
+        c652: int = cp_sy(s.l[c646 + c648 * 2], s.l[(c646 + c648 * 2) + 1])
+        c649.append(c651)
+        c649.append(c652)
+    c650: int = len(d.l)
+    for c653 in range(len(c649)):
+        d.l.append(c649[c653])
+    c654: int = s.n[id + 17]
+    c655: int = s.n[(id + 17) + 1]
+    c657: list[int] = []
+    for c656 in range(c655):
+        c659: int = cp_sx(d, s, s.l[c654 + c656 * 2], s.l[(c654 + c656 * 2) + 1])
+        c660: int = cp_sy(s.l[c654 + c656 * 2], s.l[(c654 + c656 * 2) + 1])
+        c657.append(c659)
+        c657.append(c660)
+    c658: int = len(d.l)
+    for c661 in range(len(c657)):
+        d.l.append(c657[c661])
+    c662: int = s.n[id + 19]
+    c663: int = s.n[id + 20]
     nid: int = len(d.n)
-    d.n.append(c605)
-    d.n.append(c606)
-    d.n.append(c611)
     d.n.append(c608)
-    d.n.append(c619)
-    d.n.append(c616)
+    d.n.append(c609)
+    d.n.append(c614)
+    d.n.append(c611)
     d.n.append(c622)
-    d.n.append(c623)
-    d.n.append(c628)
+    d.n.append(c619)
     d.n.append(c625)
+    d.n.append(c626)
     d.n.append(c631)
-    d.n.append(c636)
-    d.n.append(c633)
+    d.n.append(c628)
+    d.n.append(c634)
     d.n.append(c639)
-    d.n.append(c640)
+    d.n.append(c636)
+    d.n.append(c642)
+    d.n.append(c643)
+    d.n.append(c650)
     d.n.append(c647)
-    d.n.append(c644)
+    d.n.append(c658)
     d.n.append(c655)
-    d.n.append(c652)
-    d.n.append(c659)
-    d.n.append(c660)
+    d.n.append(c662)
+    d.n.append(c663)
     return nid
 
 def cp_FieldDecl(d: Ast, s: Ast, id: int) -> int:
-    c661: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c662: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c663: int = cp_TypeExpr(d, s, s.n[id + 2])
-    c664: int = s.n[id + 3]
+    c664: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c665: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c666: int = cp_TypeExpr(d, s, s.n[id + 2])
+    c667: int = s.n[id + 3]
     nid: int = len(d.n)
-    d.n.append(c661)
-    d.n.append(c662)
-    d.n.append(c663)
     d.n.append(c664)
-    return nid
-
-def cp_ConstDecl(d: Ast, s: Ast, id: int) -> int:
-    c665: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c666: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c667: int = cp_TypeExpr(d, s, s.n[id + 2])
-    c668: int = cp_Expr(d, s, s.n[id + 3])
-    c669: int = s.n[id + 4]
-    c670: int = s.n[id + 5]
-    c671: int = s.n[(id + 5) + 1]
-    if c670 != -4611686018427387904:
-        c672: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
-        c673: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
-        c670 = c672
-        c671 = c673
-    c674: int = s.n[id + 7]
-    nid: int = len(d.n)
     d.n.append(c665)
     d.n.append(c666)
     d.n.append(c667)
+    return nid
+
+def cp_ConstDecl(d: Ast, s: Ast, id: int) -> int:
+    c668: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c669: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c670: int = cp_TypeExpr(d, s, s.n[id + 2])
+    c671: int = cp_Expr(d, s, s.n[id + 3])
+    c672: int = s.n[id + 4]
+    c673: int = s.n[id + 5]
+    c674: int = s.n[(id + 5) + 1]
+    if c673 != -4611686018427387904:
+        c675: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
+        c676: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
+        c673 = c675
+        c674 = c676
+    c677: int = s.n[id + 7]
+    nid: int = len(d.n)
     d.n.append(c668)
     d.n.append(c669)
     d.n.append(c670)
     d.n.append(c671)
+    d.n.append(c672)
+    d.n.append(c673)
     d.n.append(c674)
+    d.n.append(c677)
     return nid
 
 def cp_EnumVariant(d: Ast, s: Ast, id: int) -> int:
-    c675: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c676: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c677: int = s.n[id + 2]
-    c678: int = s.n[id + 3]
-    c679: int = s.n[(id + 3) + 1]
-    c681: list[int] = []
-    for c680 in range(c679):
-        c683: int = cp_FieldDecl(d, s, s.l[c678 + c680 * 1])
-        c681.append(c683)
-    c682: int = len(d.l)
-    for c684 in range(len(c681)):
-        d.l.append(c681[c684])
-    c685: int = s.n[id + 5]
-    c686: int = s.n[id + 6]
+    c678: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c679: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c680: int = s.n[id + 2]
+    c681: int = s.n[id + 3]
+    c682: int = s.n[(id + 3) + 1]
+    c684: list[int] = []
+    for c683 in range(c682):
+        c686: int = cp_FieldDecl(d, s, s.l[c681 + c683 * 1])
+        c684.append(c686)
+    c685: int = len(d.l)
+    for c687 in range(len(c684)):
+        d.l.append(c684[c687])
+    c688: int = s.n[id + 5]
+    c689: int = s.n[id + 6]
     nid: int = len(d.n)
-    d.n.append(c675)
-    d.n.append(c676)
-    d.n.append(c677)
-    d.n.append(c682)
+    d.n.append(c678)
     d.n.append(c679)
+    d.n.append(c680)
     d.n.append(c685)
-    d.n.append(c686)
+    d.n.append(c682)
+    d.n.append(c688)
+    d.n.append(c689)
     return nid
 
 def cp_ClassDef(d: Ast, s: Ast, id: int) -> int:
-    c687: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c688: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c689: int = s.n[id + 2]
-    c690: int = s.n[(id + 2) + 1]
-    c692: list[int] = []
-    for c691 in range(c690):
-        c694: int = cp_ConstDecl(d, s, s.l[c689 + c691 * 1])
-        c692.append(c694)
-    c693: int = len(d.l)
-    for c695 in range(len(c692)):
-        d.l.append(c692[c695])
-    c696: int = s.n[id + 4]
-    c697: int = s.n[(id + 4) + 1]
-    if c696 != -4611686018427387904:
-        c698: int = cp_sx(d, s, s.n[id + 4], s.n[(id + 4) + 1])
-        c699: int = cp_sy(s.n[id + 4], s.n[(id + 4) + 1])
-        c696 = c698
-        c697 = c699
-    c700: int = s.n[id + 6]
-    c701: int = s.n[(id + 6) + 1]
-    if c700 != -4611686018427387904:
-        c702: int = cp_sx(d, s, s.n[id + 6], s.n[(id + 6) + 1])
-        c703: int = cp_sy(s.n[id + 6], s.n[(id + 6) + 1])
+    c690: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c691: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c692: int = s.n[id + 2]
+    c693: int = s.n[(id + 2) + 1]
+    c695: list[int] = []
+    for c694 in range(c693):
+        c697: int = cp_ConstDecl(d, s, s.l[c692 + c694 * 1])
+        c695.append(c697)
+    c696: int = len(d.l)
+    for c698 in range(len(c695)):
+        d.l.append(c695[c698])
+    c699: int = s.n[id + 4]
+    c700: int = s.n[(id + 4) + 1]
+    if c699 != -4611686018427387904:
+        c701: int = cp_sx(d, s, s.n[id + 4], s.n[(id + 4) + 1])
+        c702: int = cp_sy(s.n[id + 4], s.n[(id + 4) + 1])
+        c699 = c701
         c700 = c702
-        c701 = c703
-    c704: int = s.n[id + 8]
-    c705: int = s.n[(id + 8) + 1]
-    c707: list[int] = []
-    for c706 in range(c705):
-        c709: int = cp_sx(d, s, s.l[c704 + c706 * 2], s.l[(c704 + c706 * 2) + 1])
-        c710: int = cp_sy(s.l[c704 + c706 * 2], s.l[(c704 + c706 * 2) + 1])
-        c707.append(c709)
-        c707.append(c710)
-    c708: int = len(d.l)
-    for c711 in range(len(c707)):
-        d.l.append(c707[c711])
-    c712: int = s.n[id + 10]
-    c713: int = s.n[(id + 10) + 1]
-    c715: list[int] = []
-    for c714 in range(c713):
-        c717: int = cp_TypeExpr(d, s, s.l[c712 + c714 * 1])
-        c715.append(c717)
-    c716: int = len(d.l)
-    for c718 in range(len(c715)):
-        d.l.append(c715[c718])
-    c719: int = s.n[id + 12]
-    c720: int = s.n[(id + 12) + 1]
-    c722: list[int] = []
-    for c721 in range(c720):
-        c724: int = cp_sx(d, s, s.l[c719 + c721 * 2], s.l[(c719 + c721 * 2) + 1])
-        c725: int = cp_sy(s.l[c719 + c721 * 2], s.l[(c719 + c721 * 2) + 1])
-        c722.append(c724)
-        c722.append(c725)
-    c723: int = len(d.l)
-    for c726 in range(len(c722)):
-        d.l.append(c722[c726])
-    c727: int = s.n[id + 14]
-    c728: int = s.n[(id + 14) + 1]
-    c730: list[int] = []
-    for c729 in range(c728):
-        c732: int = cp_sx(d, s, s.l[c727 + c729 * 2], s.l[(c727 + c729 * 2) + 1])
-        c733: int = cp_sy(s.l[c727 + c729 * 2], s.l[(c727 + c729 * 2) + 1])
-        c730.append(c732)
-        c730.append(c733)
-    c731: int = len(d.l)
-    for c734 in range(len(c730)):
-        d.l.append(c730[c734])
-    c735: int = s.n[id + 16]
-    c736: int = s.n[(id + 16) + 1]
-    c738: list[int] = []
-    for c737 in range(c736):
-        c740: int = cp_FuncDef(d, s, s.l[c735 + c737 * 1])
-        c738.append(c740)
-    c739: int = len(d.l)
-    for c741 in range(len(c738)):
-        d.l.append(c738[c741])
-    c742: int = s.n[id + 18]
-    c743: int = s.n[(id + 18) + 1]
-    c745: list[int] = []
-    for c744 in range(c743):
-        c747: int = cp_FieldDecl(d, s, s.l[c742 + c744 * 1])
-        c745.append(c747)
-    c746: int = len(d.l)
-    for c748 in range(len(c745)):
-        d.l.append(c745[c748])
-    c749: int = s.n[id + 20]
-    c750: int = s.n[(id + 20) + 1]
-    c752: list[int] = []
-    for c751 in range(c750):
-        c754: int = cp_Decorator(d, s, s.l[c749 + c751 * 1])
-        c752.append(c754)
-    c753: int = len(d.l)
-    for c755 in range(len(c752)):
-        d.l.append(c752[c755])
-    c756: int = s.n[id + 22]
-    c757: int = s.n[(id + 22) + 1]
-    c759: list[int] = []
-    for c758 in range(c757):
-        c761: int = cp_EnumVariant(d, s, s.l[c756 + c758 * 1])
-        c759.append(c761)
-    c760: int = len(d.l)
-    for c762 in range(len(c759)):
-        d.l.append(c759[c762])
+    c703: int = s.n[id + 6]
+    c704: int = s.n[(id + 6) + 1]
+    if c703 != -4611686018427387904:
+        c705: int = cp_sx(d, s, s.n[id + 6], s.n[(id + 6) + 1])
+        c706: int = cp_sy(s.n[id + 6], s.n[(id + 6) + 1])
+        c703 = c705
+        c704 = c706
+    c707: int = s.n[id + 8]
+    c708: int = s.n[(id + 8) + 1]
+    c710: list[int] = []
+    for c709 in range(c708):
+        c712: int = cp_sx(d, s, s.l[c707 + c709 * 2], s.l[(c707 + c709 * 2) + 1])
+        c713: int = cp_sy(s.l[c707 + c709 * 2], s.l[(c707 + c709 * 2) + 1])
+        c710.append(c712)
+        c710.append(c713)
+    c711: int = len(d.l)
+    for c714 in range(len(c710)):
+        d.l.append(c710[c714])
+    c715: int = s.n[id + 10]
+    c716: int = s.n[(id + 10) + 1]
+    c718: list[int] = []
+    for c717 in range(c716):
+        c720: int = cp_TypeExpr(d, s, s.l[c715 + c717 * 1])
+        c718.append(c720)
+    c719: int = len(d.l)
+    for c721 in range(len(c718)):
+        d.l.append(c718[c721])
+    c722: int = s.n[id + 12]
+    c723: int = s.n[(id + 12) + 1]
+    c725: list[int] = []
+    for c724 in range(c723):
+        c727: int = cp_sx(d, s, s.l[c722 + c724 * 2], s.l[(c722 + c724 * 2) + 1])
+        c728: int = cp_sy(s.l[c722 + c724 * 2], s.l[(c722 + c724 * 2) + 1])
+        c725.append(c727)
+        c725.append(c728)
+    c726: int = len(d.l)
+    for c729 in range(len(c725)):
+        d.l.append(c725[c729])
+    c730: int = s.n[id + 14]
+    c731: int = s.n[(id + 14) + 1]
+    c733: list[int] = []
+    for c732 in range(c731):
+        c735: int = cp_sx(d, s, s.l[c730 + c732 * 2], s.l[(c730 + c732 * 2) + 1])
+        c736: int = cp_sy(s.l[c730 + c732 * 2], s.l[(c730 + c732 * 2) + 1])
+        c733.append(c735)
+        c733.append(c736)
+    c734: int = len(d.l)
+    for c737 in range(len(c733)):
+        d.l.append(c733[c737])
+    c738: int = s.n[id + 16]
+    c739: int = s.n[(id + 16) + 1]
+    c741: list[int] = []
+    for c740 in range(c739):
+        c743: int = cp_FuncDef(d, s, s.l[c738 + c740 * 1])
+        c741.append(c743)
+    c742: int = len(d.l)
+    for c744 in range(len(c741)):
+        d.l.append(c741[c744])
+    c745: int = s.n[id + 18]
+    c746: int = s.n[(id + 18) + 1]
+    c748: list[int] = []
+    for c747 in range(c746):
+        c750: int = cp_FieldDecl(d, s, s.l[c745 + c747 * 1])
+        c748.append(c750)
+    c749: int = len(d.l)
+    for c751 in range(len(c748)):
+        d.l.append(c748[c751])
+    c752: int = s.n[id + 20]
+    c753: int = s.n[(id + 20) + 1]
+    c755: list[int] = []
+    for c754 in range(c753):
+        c757: int = cp_Decorator(d, s, s.l[c752 + c754 * 1])
+        c755.append(c757)
+    c756: int = len(d.l)
+    for c758 in range(len(c755)):
+        d.l.append(c755[c758])
+    c759: int = s.n[id + 22]
+    c760: int = s.n[(id + 22) + 1]
+    c762: list[int] = []
+    for c761 in range(c760):
+        c764: int = cp_EnumVariant(d, s, s.l[c759 + c761 * 1])
+        c762.append(c764)
+    c763: int = len(d.l)
+    for c765 in range(len(c762)):
+        d.l.append(c762[c765])
     nid: int = len(d.n)
-    d.n.append(c687)
-    d.n.append(c688)
-    d.n.append(c693)
     d.n.append(c690)
+    d.n.append(c691)
     d.n.append(c696)
-    d.n.append(c697)
+    d.n.append(c693)
+    d.n.append(c699)
     d.n.append(c700)
-    d.n.append(c701)
+    d.n.append(c703)
+    d.n.append(c704)
+    d.n.append(c711)
     d.n.append(c708)
-    d.n.append(c705)
+    d.n.append(c719)
     d.n.append(c716)
-    d.n.append(c713)
+    d.n.append(c726)
     d.n.append(c723)
-    d.n.append(c720)
+    d.n.append(c734)
     d.n.append(c731)
-    d.n.append(c728)
+    d.n.append(c742)
     d.n.append(c739)
-    d.n.append(c736)
+    d.n.append(c749)
     d.n.append(c746)
-    d.n.append(c743)
+    d.n.append(c756)
     d.n.append(c753)
-    d.n.append(c750)
+    d.n.append(c763)
     d.n.append(c760)
-    d.n.append(c757)
     return nid
 
 def cp_ProtocolDef(d: Ast, s: Ast, id: int) -> int:
-    c763: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c764: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c765: int = s.n[id + 2]
-    c766: int = s.n[(id + 2) + 1]
-    c768: list[int] = []
-    for c767 in range(c766):
-        c770: int = cp_FuncDef(d, s, s.l[c765 + c767 * 1])
-        c768.append(c770)
-    c769: int = len(d.l)
-    for c771 in range(len(c768)):
-        d.l.append(c768[c771])
+    c766: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c767: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c768: int = s.n[id + 2]
+    c769: int = s.n[(id + 2) + 1]
+    c771: list[int] = []
+    for c770 in range(c769):
+        c773: int = cp_FuncDef(d, s, s.l[c768 + c770 * 1])
+        c771.append(c773)
+    c772: int = len(d.l)
+    for c774 in range(len(c771)):
+        d.l.append(c771[c774])
     nid: int = len(d.n)
-    d.n.append(c763)
-    d.n.append(c764)
-    d.n.append(c769)
     d.n.append(c766)
+    d.n.append(c767)
+    d.n.append(c772)
+    d.n.append(c769)
     return nid
 
 def cp_ExternDef(d: Ast, s: Ast, id: int) -> int:
-    c772: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c773: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c774: int = s.n[id + 2]
-    c775: int = s.n[(id + 2) + 1]
-    c777: list[int] = []
-    for c776 in range(c775):
-        c779: int = cp_Param(d, s, s.l[c774 + c776 * 1])
-        c777.append(c779)
-    c778: int = len(d.l)
-    for c780 in range(len(c777)):
-        d.l.append(c777[c780])
-    c781: int = cp_TypeExpr(d, s, s.n[id + 4])
-    c782: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
-    c783: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
-    c784: int = s.n[id + 7]
-    c785: int = s.n[id + 8]
-    c786: int = s.n[(id + 8) + 1]
-    c788: list[int] = []
-    for c787 in range(c786):
-        c790: int = cp_sx(d, s, s.l[c785 + c787 * 2], s.l[(c785 + c787 * 2) + 1])
-        c791: int = cp_sy(s.l[c785 + c787 * 2], s.l[(c785 + c787 * 2) + 1])
-        c788.append(c790)
-        c788.append(c791)
-    c789: int = len(d.l)
-    for c792 in range(len(c788)):
-        d.l.append(c788[c792])
-    c793: int = s.n[id + 10]
-    c794: int = s.n[(id + 10) + 1]
-    c796: list[int] = []
-    for c795 in range(c794):
-        c798: int = cp_Decorator(d, s, s.l[c793 + c795 * 1])
-        c796.append(c798)
-    c797: int = len(d.l)
-    for c799 in range(len(c796)):
-        d.l.append(c796[c799])
+    c775: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c776: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c777: int = s.n[id + 2]
+    c778: int = s.n[(id + 2) + 1]
+    c780: list[int] = []
+    for c779 in range(c778):
+        c782: int = cp_Param(d, s, s.l[c777 + c779 * 1])
+        c780.append(c782)
+    c781: int = len(d.l)
+    for c783 in range(len(c780)):
+        d.l.append(c780[c783])
+    c784: int = cp_TypeExpr(d, s, s.n[id + 4])
+    c785: int = cp_sx(d, s, s.n[id + 5], s.n[(id + 5) + 1])
+    c786: int = cp_sy(s.n[id + 5], s.n[(id + 5) + 1])
+    c787: int = s.n[id + 7]
+    c788: int = s.n[id + 8]
+    c789: int = s.n[(id + 8) + 1]
+    c791: list[int] = []
+    for c790 in range(c789):
+        c793: int = cp_sx(d, s, s.l[c788 + c790 * 2], s.l[(c788 + c790 * 2) + 1])
+        c794: int = cp_sy(s.l[c788 + c790 * 2], s.l[(c788 + c790 * 2) + 1])
+        c791.append(c793)
+        c791.append(c794)
+    c792: int = len(d.l)
+    for c795 in range(len(c791)):
+        d.l.append(c791[c795])
+    c796: int = s.n[id + 10]
+    c797: int = s.n[(id + 10) + 1]
+    c799: list[int] = []
+    for c798 in range(c797):
+        c801: int = cp_Decorator(d, s, s.l[c796 + c798 * 1])
+        c799.append(c801)
+    c800: int = len(d.l)
+    for c802 in range(len(c799)):
+        d.l.append(c799[c802])
     nid: int = len(d.n)
-    d.n.append(c772)
-    d.n.append(c773)
-    d.n.append(c778)
     d.n.append(c775)
+    d.n.append(c776)
     d.n.append(c781)
-    d.n.append(c782)
-    d.n.append(c783)
+    d.n.append(c778)
     d.n.append(c784)
-    d.n.append(c789)
+    d.n.append(c785)
     d.n.append(c786)
+    d.n.append(c787)
+    d.n.append(c792)
+    d.n.append(c789)
+    d.n.append(c800)
     d.n.append(c797)
-    d.n.append(c794)
     return nid
 
 def cp_VarDecl(d: Ast, s: Ast, id: int) -> int:
-    c800: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c801: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c802: int = cp_TypeExpr(d, s, s.n[id + 2])
-    c803: int = cp_Expr(d, s, s.n[id + 3])
-    c805: int = s.n[id + 4]
-    c804: int = -1
-    if c805 >= 0:
-        c806: int = cp_ClassAttrRef(d, s, s.n[id + 4])
-        c804 = c806
-    c807: int = s.n[id + 5]
-    c809: int = s.n[id + 6]
-    c808: int = -1
-    if c809 >= 0:
-        c810: int = cp_UnpackOrigin(d, s, s.n[id + 6])
-        c808 = c810
-    c811: int = s.n[id + 7]
+    c803: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c804: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c805: int = cp_TypeExpr(d, s, s.n[id + 2])
+    c806: int = cp_Expr(d, s, s.n[id + 3])
+    c808: int = s.n[id + 4]
+    c807: int = -1
+    if c808 >= 0:
+        c809: int = cp_ClassAttrRef(d, s, s.n[id + 4])
+        c807 = c809
+    c810: int = s.n[id + 5]
+    c812: int = s.n[id + 6]
+    c811: int = -1
+    if c812 >= 0:
+        c813: int = cp_UnpackOrigin(d, s, s.n[id + 6])
+        c811 = c813
+    c814: int = s.n[id + 7]
     nid: int = len(d.n)
-    d.n.append(c800)
-    d.n.append(c801)
-    d.n.append(c802)
     d.n.append(c803)
     d.n.append(c804)
+    d.n.append(c805)
+    d.n.append(c806)
     d.n.append(c807)
-    d.n.append(c808)
+    d.n.append(c810)
     d.n.append(c811)
+    d.n.append(c814)
     return nid
 
 def cp_UnpackTarget(d: Ast, s: Ast, id: int) -> int:
-    c813: int = s.n[id + 0]
-    c812: int = -1
-    if c813 >= 0:
-        c814: int = cp_Expr(d, s, s.n[id + 0])
-        c812 = c814
-    c815: int = s.n[id + 1]
-    c816: int = s.n[id + 2]
-    c817: int = s.n[(id + 2) + 1]
-    if c816 != -4611686018427387904:
-        c818: int = s.n[id + 2]
-        c819: int = s.n[(id + 2) + 1]
-        c821: list[int] = []
-        for c820 in range(c819):
-            c823: int = cp_UnpackTarget(d, s, s.l[c818 + c820 * 1])
-            c821.append(c823)
-        c822: int = len(d.l)
-        for c824 in range(len(c821)):
-            d.l.append(c821[c824])
-        c816 = c822
-        c817 = c819
+    c816: int = s.n[id + 0]
+    c815: int = -1
+    if c816 >= 0:
+        c817: int = cp_Expr(d, s, s.n[id + 0])
+        c815 = c817
+    c818: int = s.n[id + 1]
+    c819: int = s.n[id + 2]
+    c820: int = s.n[(id + 2) + 1]
+    if c819 != -4611686018427387904:
+        c821: int = s.n[id + 2]
+        c822: int = s.n[(id + 2) + 1]
+        c824: list[int] = []
+        for c823 in range(c822):
+            c826: int = cp_UnpackTarget(d, s, s.l[c821 + c823 * 1])
+            c824.append(c826)
+        c825: int = len(d.l)
+        for c827 in range(len(c824)):
+            d.l.append(c824[c827])
+        c819 = c825
+        c820 = c822
     nid: int = len(d.n)
-    d.n.append(c812)
     d.n.append(c815)
-    d.n.append(c816)
-    d.n.append(c817)
+    d.n.append(c818)
+    d.n.append(c819)
+    d.n.append(c820)
     return nid
 
 def cp_UnpackOrigin(d: Ast, s: Ast, id: int) -> int:
-    c825: int = s.n[id + 0]
-    c826: int = s.n[(id + 0) + 1]
-    c828: list[int] = []
-    for c827 in range(c826):
-        c830: int = cp_UnpackTarget(d, s, s.l[c825 + c827 * 1])
-        c828.append(c830)
-    c829: int = len(d.l)
-    for c831 in range(len(c828)):
-        d.l.append(c828[c831])
-    c832: int = cp_Expr(d, s, s.n[id + 2])
-    c833: int = s.n[id + 3]
+    c828: int = s.n[id + 0]
+    c829: int = s.n[(id + 0) + 1]
+    c831: list[int] = []
+    for c830 in range(c829):
+        c833: int = cp_UnpackTarget(d, s, s.l[c828 + c830 * 1])
+        c831.append(c833)
+    c832: int = len(d.l)
+    for c834 in range(len(c831)):
+        d.l.append(c831[c834])
+    c835: int = cp_Expr(d, s, s.n[id + 2])
+    c836: int = s.n[id + 3]
     nid: int = len(d.n)
-    d.n.append(c829)
-    d.n.append(c826)
     d.n.append(c832)
-    d.n.append(c833)
-    return nid
-
-def cp_TypeAliasStmt(d: Ast, s: Ast, id: int) -> int:
-    c834: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c835: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c836: int = cp_TypeExpr(d, s, s.n[id + 2])
-    nid: int = len(d.n)
-    d.n.append(c834)
+    d.n.append(c829)
     d.n.append(c835)
     d.n.append(c836)
     return nid
 
-def cp_ClassAttrRef(d: Ast, s: Ast, id: int) -> int:
+def cp_TypeAliasStmt(d: Ast, s: Ast, id: int) -> int:
     c837: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
     c838: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c839: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
-    c840: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+    c839: int = cp_TypeExpr(d, s, s.n[id + 2])
     nid: int = len(d.n)
     d.n.append(c837)
     d.n.append(c838)
     d.n.append(c839)
-    d.n.append(c840)
     return nid
 
-def cp_Assign(d: Ast, s: Ast, id: int) -> int:
-    c841: int = cp_Expr(d, s, s.n[id + 0])
-    c842: int = cp_Expr(d, s, s.n[id + 1])
-    c844: int = s.n[id + 2]
-    c843: int = -1
-    if c844 >= 0:
-        c845: int = cp_TypeExpr(d, s, s.n[id + 2])
-        c843 = c845
+def cp_ClassAttrRef(d: Ast, s: Ast, id: int) -> int:
+    c840: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c841: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c842: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
+    c843: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
     nid: int = len(d.n)
+    d.n.append(c840)
     d.n.append(c841)
     d.n.append(c842)
     d.n.append(c843)
     return nid
 
-def cp_ExceptClause(d: Ast, s: Ast, id: int) -> int:
-    c846: int = s.n[id + 0]
-    c847: int = s.n[(id + 0) + 1]
-    if c846 != -4611686018427387904:
-        c848: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-        c849: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+def cp_Assign(d: Ast, s: Ast, id: int) -> int:
+    c844: int = cp_Expr(d, s, s.n[id + 0])
+    c845: int = cp_Expr(d, s, s.n[id + 1])
+    c847: int = s.n[id + 2]
+    c846: int = -1
+    if c847 >= 0:
+        c848: int = cp_TypeExpr(d, s, s.n[id + 2])
         c846 = c848
-        c847 = c849
-    c850: int = s.n[id + 2]
-    c851: int = s.n[(id + 2) + 1]
-    if c850 != -4611686018427387904:
-        c852: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
-        c853: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
-        c850 = c852
-        c851 = c853
-    c854: int = s.n[id + 4]
-    c855: int = s.n[(id + 4) + 1]
-    c857: list[int] = []
-    for c856 in range(c855):
-        c859: int = cp_Stmt(d, s, s.l[c854 + c856 * 1])
-        c857.append(c859)
-    c858: int = len(d.l)
-    for c860 in range(len(c857)):
-        d.l.append(c857[c860])
-    c861: int = s.n[id + 6]
-    c862: int = s.n[id + 7]
     nid: int = len(d.n)
+    d.n.append(c844)
+    d.n.append(c845)
     d.n.append(c846)
-    d.n.append(c847)
+    return nid
+
+def cp_ExceptClause(d: Ast, s: Ast, id: int) -> int:
+    c849: int = s.n[id + 0]
+    c850: int = s.n[(id + 0) + 1]
+    if c849 != -4611686018427387904:
+        c851: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+        c852: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+        c849 = c851
+        c850 = c852
+    c853: int = s.n[id + 2]
+    c854: int = s.n[(id + 2) + 1]
+    if c853 != -4611686018427387904:
+        c855: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
+        c856: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+        c853 = c855
+        c854 = c856
+    c857: int = s.n[id + 4]
+    c858: int = s.n[(id + 4) + 1]
+    c860: list[int] = []
+    for c859 in range(c858):
+        c862: int = cp_Stmt(d, s, s.l[c857 + c859 * 1])
+        c860.append(c862)
+    c861: int = len(d.l)
+    for c863 in range(len(c860)):
+        d.l.append(c860[c863])
+    c864: int = s.n[id + 6]
+    c865: int = s.n[id + 7]
+    nid: int = len(d.n)
+    d.n.append(c849)
     d.n.append(c850)
-    d.n.append(c851)
-    d.n.append(c858)
-    d.n.append(c855)
+    d.n.append(c853)
+    d.n.append(c854)
     d.n.append(c861)
-    d.n.append(c862)
+    d.n.append(c858)
+    d.n.append(c864)
+    d.n.append(c865)
     return nid
 
 def cp_TryStmt(d: Ast, s: Ast, id: int) -> int:
-    c863: int = s.n[id + 0]
-    c864: int = s.n[(id + 0) + 1]
-    c866: list[int] = []
-    for c865 in range(c864):
-        c868: int = cp_Stmt(d, s, s.l[c863 + c865 * 1])
-        c866.append(c868)
-    c867: int = len(d.l)
-    for c869 in range(len(c866)):
-        d.l.append(c866[c869])
-    c870: int = s.n[id + 2]
-    c871: int = s.n[(id + 2) + 1]
-    c873: list[int] = []
-    for c872 in range(c871):
-        c875: int = cp_ExceptClause(d, s, s.l[c870 + c872 * 1])
-        c873.append(c875)
-    c874: int = len(d.l)
-    for c876 in range(len(c873)):
-        d.l.append(c873[c876])
-    c877: int = s.n[id + 4]
-    c878: int = s.n[(id + 4) + 1]
-    if c877 != -4611686018427387904:
-        c879: int = s.n[id + 4]
-        c880: int = s.n[(id + 4) + 1]
-        c882: list[int] = []
-        for c881 in range(c880):
-            c884: int = cp_Stmt(d, s, s.l[c879 + c881 * 1])
-            c882.append(c884)
-        c883: int = len(d.l)
-        for c885 in range(len(c882)):
-            d.l.append(c882[c885])
-        c877 = c883
-        c878 = c880
-    c887: int = s.n[id + 6]
-    c886: int = -1
-    if c887 >= 0:
-        c888: int = cp_TryElseOrigin(d, s, s.n[id + 6])
-        c886 = c888
+    c866: int = s.n[id + 0]
+    c867: int = s.n[(id + 0) + 1]
+    c869: list[int] = []
+    for c868 in range(c867):
+        c871: int = cp_Stmt(d, s, s.l[c866 + c868 * 1])
+        c869.append(c871)
+    c870: int = len(d.l)
+    for c872 in range(len(c869)):
+        d.l.append(c869[c872])
+    c873: int = s.n[id + 2]
+    c874: int = s.n[(id + 2) + 1]
+    c876: list[int] = []
+    for c875 in range(c874):
+        c878: int = cp_ExceptClause(d, s, s.l[c873 + c875 * 1])
+        c876.append(c878)
+    c877: int = len(d.l)
+    for c879 in range(len(c876)):
+        d.l.append(c876[c879])
+    c880: int = s.n[id + 4]
+    c881: int = s.n[(id + 4) + 1]
+    if c880 != -4611686018427387904:
+        c882: int = s.n[id + 4]
+        c883: int = s.n[(id + 4) + 1]
+        c885: list[int] = []
+        for c884 in range(c883):
+            c887: int = cp_Stmt(d, s, s.l[c882 + c884 * 1])
+            c885.append(c887)
+        c886: int = len(d.l)
+        for c888 in range(len(c885)):
+            d.l.append(c885[c888])
+        c880 = c886
+        c881 = c883
+    c890: int = s.n[id + 6]
+    c889: int = -1
+    if c890 >= 0:
+        c891: int = cp_TryElseOrigin(d, s, s.n[id + 6])
+        c889 = c891
     nid: int = len(d.n)
+    d.n.append(c870)
     d.n.append(c867)
-    d.n.append(c864)
-    d.n.append(c874)
-    d.n.append(c871)
     d.n.append(c877)
-    d.n.append(c878)
-    d.n.append(c886)
+    d.n.append(c874)
+    d.n.append(c880)
+    d.n.append(c881)
+    d.n.append(c889)
     return nid
 
 def cp_LowLevelStmt(d: Ast, s: Ast, id: int) -> int:
-    c889: int = s.n[id + 0]
-    c890: int = s.n[(id + 0) + 1]
-    c892: list[int] = []
-    for c891 in range(c890):
-        c894: int = cp_Stmt(d, s, s.l[c889 + c891 * 1])
-        c892.append(c894)
-    c893: int = len(d.l)
-    for c895 in range(len(c892)):
-        d.l.append(c892[c895])
+    c892: int = s.n[id + 0]
+    c893: int = s.n[(id + 0) + 1]
+    c895: list[int] = []
+    for c894 in range(c893):
+        c897: int = cp_Stmt(d, s, s.l[c892 + c894 * 1])
+        c895.append(c897)
+    c896: int = len(d.l)
+    for c898 in range(len(c895)):
+        d.l.append(c895[c898])
     nid: int = len(d.n)
+    d.n.append(c896)
     d.n.append(c893)
-    d.n.append(c890)
     return nid
 
 def cp_WithStmt(d: Ast, s: Ast, id: int) -> int:
-    c896: int = cp_Expr(d, s, s.n[id + 0])
-    c897: int = s.n[id + 1]
-    c898: int = s.n[(id + 1) + 1]
-    if c897 != -4611686018427387904:
-        c899: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
-        c900: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
-        c897 = c899
-        c898 = c900
-    c901: int = s.n[id + 3]
-    c902: int = s.n[(id + 3) + 1]
-    c904: list[int] = []
-    for c903 in range(c902):
-        c906: int = cp_Stmt(d, s, s.l[c901 + c903 * 1])
-        c904.append(c906)
-    c905: int = len(d.l)
-    for c907 in range(len(c904)):
-        d.l.append(c904[c907])
-    c908: int = s.n[id + 5]
-    c909: int = s.n[id + 6]
+    c899: int = cp_Expr(d, s, s.n[id + 0])
+    c900: int = s.n[id + 1]
+    c901: int = s.n[(id + 1) + 1]
+    if c900 != -4611686018427387904:
+        c902: int = cp_sx(d, s, s.n[id + 1], s.n[(id + 1) + 1])
+        c903: int = cp_sy(s.n[id + 1], s.n[(id + 1) + 1])
+        c900 = c902
+        c901 = c903
+    c904: int = s.n[id + 3]
+    c905: int = s.n[(id + 3) + 1]
+    c907: list[int] = []
+    for c906 in range(c905):
+        c909: int = cp_Stmt(d, s, s.l[c904 + c906 * 1])
+        c907.append(c909)
+    c908: int = len(d.l)
+    for c910 in range(len(c907)):
+        d.l.append(c907[c910])
+    c911: int = s.n[id + 5]
+    c912: int = s.n[id + 6]
     nid: int = len(d.n)
-    d.n.append(c896)
-    d.n.append(c897)
-    d.n.append(c898)
-    d.n.append(c905)
-    d.n.append(c902)
+    d.n.append(c899)
+    d.n.append(c900)
+    d.n.append(c901)
     d.n.append(c908)
-    d.n.append(c909)
+    d.n.append(c905)
+    d.n.append(c911)
+    d.n.append(c912)
     return nid
 
 def cp_DeferStmt(d: Ast, s: Ast, id: int) -> int:
-    c910: int = cp_Call(d, s, s.n[id + 0])
+    c913: int = cp_Call(d, s, s.n[id + 0])
+    c914: int = s.n[id + 1]
+    c915: int = s.n[(id + 1) + 1]
+    c917: list[int] = []
+    for c916 in range(c915):
+        c919: int = cp_Stmt(d, s, s.l[c914 + c916 * 1])
+        c917.append(c919)
+    c918: int = len(d.l)
+    for c920 in range(len(c917)):
+        d.l.append(c917[c920])
     nid: int = len(d.n)
-    d.n.append(c910)
+    d.n.append(c913)
+    d.n.append(c918)
+    d.n.append(c915)
     return nid
 
 def cp_ImportStmt(d: Ast, s: Ast, id: int) -> int:
-    c911: int = s.n[id + 0]
-    c912: int = s.n[(id + 0) + 1]
-    c914: list[int] = []
-    for c913 in range(c912):
-        c916: int = cp_sx(d, s, s.l[c911 + c913 * 2], s.l[(c911 + c913 * 2) + 1])
-        c917: int = cp_sy(s.l[c911 + c913 * 2], s.l[(c911 + c913 * 2) + 1])
-        c914.append(c916)
-        c914.append(c917)
-    c915: int = len(d.l)
-    for c918 in range(len(c914)):
-        d.l.append(c914[c918])
-    c919: int = s.n[id + 2]
-    c920: int = s.n[(id + 2) + 1]
-    if c919 != -4611686018427387904:
-        c921: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
-        c922: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
-        c919 = c921
-        c920 = c922
+    c921: int = s.n[id + 0]
+    c922: int = s.n[(id + 0) + 1]
+    c924: list[int] = []
+    for c923 in range(c922):
+        c926: int = cp_sx(d, s, s.l[c921 + c923 * 2], s.l[(c921 + c923 * 2) + 1])
+        c927: int = cp_sy(s.l[c921 + c923 * 2], s.l[(c921 + c923 * 2) + 1])
+        c924.append(c926)
+        c924.append(c927)
+    c925: int = len(d.l)
+    for c928 in range(len(c924)):
+        d.l.append(c924[c928])
+    c929: int = s.n[id + 2]
+    c930: int = s.n[(id + 2) + 1]
+    if c929 != -4611686018427387904:
+        c931: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
+        c932: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+        c929 = c931
+        c930 = c932
     nid: int = len(d.n)
-    d.n.append(c915)
-    d.n.append(c912)
-    d.n.append(c919)
-    d.n.append(c920)
+    d.n.append(c925)
+    d.n.append(c922)
+    d.n.append(c929)
+    d.n.append(c930)
     return nid
 
 def cp_FromImportName(d: Ast, s: Ast, id: int) -> int:
-    c923: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c924: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c925: int = s.n[id + 2]
-    c926: int = s.n[(id + 2) + 1]
-    if c925 != -4611686018427387904:
-        c927: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
-        c928: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
-        c925 = c927
-        c926 = c928
+    c933: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c934: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c935: int = s.n[id + 2]
+    c936: int = s.n[(id + 2) + 1]
+    if c935 != -4611686018427387904:
+        c937: int = cp_sx(d, s, s.n[id + 2], s.n[(id + 2) + 1])
+        c938: int = cp_sy(s.n[id + 2], s.n[(id + 2) + 1])
+        c935 = c937
+        c936 = c938
     nid: int = len(d.n)
-    d.n.append(c923)
-    d.n.append(c924)
-    d.n.append(c925)
-    d.n.append(c926)
+    d.n.append(c933)
+    d.n.append(c934)
+    d.n.append(c935)
+    d.n.append(c936)
     return nid
 
 def cp_FromImportStmt(d: Ast, s: Ast, id: int) -> int:
-    c929: int = s.n[id + 0]
-    c930: int = s.n[(id + 0) + 1]
-    c932: list[int] = []
-    for c931 in range(c930):
-        c934: int = cp_sx(d, s, s.l[c929 + c931 * 2], s.l[(c929 + c931 * 2) + 1])
-        c935: int = cp_sy(s.l[c929 + c931 * 2], s.l[(c929 + c931 * 2) + 1])
-        c932.append(c934)
-        c932.append(c935)
-    c933: int = len(d.l)
-    for c936 in range(len(c932)):
-        d.l.append(c932[c936])
-    c937: int = s.n[id + 2]
-    c938: int = s.n[(id + 2) + 1]
-    c940: list[int] = []
-    for c939 in range(c938):
-        c942: int = cp_FromImportName(d, s, s.l[c937 + c939 * 1])
-        c940.append(c942)
-    c941: int = len(d.l)
-    for c943 in range(len(c940)):
-        d.l.append(c940[c943])
+    c939: int = s.n[id + 0]
+    c940: int = s.n[(id + 0) + 1]
+    c942: list[int] = []
+    for c941 in range(c940):
+        c944: int = cp_sx(d, s, s.l[c939 + c941 * 2], s.l[(c939 + c941 * 2) + 1])
+        c945: int = cp_sy(s.l[c939 + c941 * 2], s.l[(c939 + c941 * 2) + 1])
+        c942.append(c944)
+        c942.append(c945)
+    c943: int = len(d.l)
+    for c946 in range(len(c942)):
+        d.l.append(c942[c946])
+    c947: int = s.n[id + 2]
+    c948: int = s.n[(id + 2) + 1]
+    c950: list[int] = []
+    for c949 in range(c948):
+        c952: int = cp_FromImportName(d, s, s.l[c947 + c949 * 1])
+        c950.append(c952)
+    c951: int = len(d.l)
+    for c953 in range(len(c950)):
+        d.l.append(c950[c953])
     nid: int = len(d.n)
-    d.n.append(c933)
-    d.n.append(c930)
-    d.n.append(c941)
-    d.n.append(c938)
+    d.n.append(c943)
+    d.n.append(c940)
+    d.n.append(c951)
+    d.n.append(c948)
     return nid
 
 def cp_StmtKind(d: Ast, s: Ast, id: int) -> int:
     tag: int = s.n[id]
     if tag == 0:
-        c944: int = cp_Expr(d, s, s.n[id + 1])
+        c954: int = cp_Expr(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(0)
-        d.n.append(c944)
-        return nid
-    if tag == 1:
-        c945: int = cp_VarDecl(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(1)
-        d.n.append(c945)
-        return nid
-    if tag == 2:
-        c946: int = cp_TypeAliasStmt(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(2)
-        d.n.append(c946)
-        return nid
-    if tag == 3:
-        c947: int = cp_Assign(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(3)
-        d.n.append(c947)
-        return nid
-    if tag == 4:
-        c948: int = cp_IfStmt(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(4)
-        d.n.append(c948)
-        return nid
-    if tag == 5:
-        c949: int = cp_WhileStmt(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(5)
-        d.n.append(c949)
-        return nid
-    if tag == 6:
-        c950: int = cp_ForStmt(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(6)
-        d.n.append(c950)
-        return nid
-    if tag == 7:
-        c951: int = cp_FuncDef(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(7)
-        d.n.append(c951)
-        return nid
-    if tag == 8:
-        c952: int = cp_ClassDef(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(8)
-        d.n.append(c952)
-        return nid
-    if tag == 9:
-        c953: int = cp_ProtocolDef(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(9)
-        d.n.append(c953)
-        return nid
-    if tag == 10:
-        c954: int = cp_ExternDef(d, s, s.n[id + 1])
-        nid: int = len(d.n)
-        d.n.append(10)
         d.n.append(c954)
         return nid
-    if tag == 11:
-        c956: int = s.n[id + 1]
-        c955: int = -1
-        if c956 >= 0:
-            c957: int = cp_Expr(d, s, s.n[id + 1])
-            c955 = c957
+    if tag == 1:
+        c955: int = cp_VarDecl(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(11)
+        d.n.append(1)
         d.n.append(c955)
         return nid
-    if tag == 12:
-        c958: int = cp_Expr(d, s, s.n[id + 1])
+    if tag == 2:
+        c956: int = cp_TypeAliasStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(12)
+        d.n.append(2)
+        d.n.append(c956)
+        return nid
+    if tag == 3:
+        c957: int = cp_Assign(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(3)
+        d.n.append(c957)
+        return nid
+    if tag == 4:
+        c958: int = cp_IfStmt(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(4)
         d.n.append(c958)
         return nid
-    if tag == 13:
-        c959: int = cp_TryStmt(d, s, s.n[id + 1])
+    if tag == 5:
+        c959: int = cp_WhileStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(13)
+        d.n.append(5)
         d.n.append(c959)
         return nid
-    if tag == 14:
-        c960: int = cp_LowLevelStmt(d, s, s.n[id + 1])
+    if tag == 6:
+        c960: int = cp_ForStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(14)
+        d.n.append(6)
         d.n.append(c960)
         return nid
-    if tag == 15:
-        c961: int = cp_ImportStmt(d, s, s.n[id + 1])
+    if tag == 7:
+        c961: int = cp_FuncDef(d, s, s.n[id + 1])
         nid: int = len(d.n)
-        d.n.append(15)
+        d.n.append(7)
         d.n.append(c961)
         return nid
+    if tag == 8:
+        c962: int = cp_ClassDef(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(8)
+        d.n.append(c962)
+        return nid
+    if tag == 9:
+        c963: int = cp_ProtocolDef(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(9)
+        d.n.append(c963)
+        return nid
+    if tag == 10:
+        c964: int = cp_ExternDef(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(10)
+        d.n.append(c964)
+        return nid
+    if tag == 11:
+        c966: int = s.n[id + 1]
+        c965: int = -1
+        if c966 >= 0:
+            c967: int = cp_Expr(d, s, s.n[id + 1])
+            c965 = c967
+        nid: int = len(d.n)
+        d.n.append(11)
+        d.n.append(c965)
+        return nid
+    if tag == 12:
+        c968: int = cp_Expr(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(12)
+        d.n.append(c968)
+        return nid
+    if tag == 13:
+        c969: int = cp_TryStmt(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(13)
+        d.n.append(c969)
+        return nid
+    if tag == 14:
+        c970: int = cp_LowLevelStmt(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(14)
+        d.n.append(c970)
+        return nid
+    if tag == 15:
+        c971: int = cp_ImportStmt(d, s, s.n[id + 1])
+        nid: int = len(d.n)
+        d.n.append(15)
+        d.n.append(c971)
+        return nid
     if tag == 16:
-        c962: int = cp_FromImportStmt(d, s, s.n[id + 1])
+        c972: int = cp_FromImportStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(16)
-        d.n.append(c962)
+        d.n.append(c972)
         return nid
     if tag == 17:
         nid: int = len(d.n)
@@ -4518,54 +4540,54 @@ def cp_StmtKind(d: Ast, s: Ast, id: int) -> int:
         d.n.append(19)
         return nid
     if tag == 20:
-        c963: int = cp_Expr(d, s, s.n[id + 1])
+        c973: int = cp_Expr(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(20)
-        d.n.append(c963)
+        d.n.append(c973)
         return nid
     if tag == 21:
-        c964: int = cp_WithStmt(d, s, s.n[id + 1])
+        c974: int = cp_WithStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(21)
-        d.n.append(c964)
+        d.n.append(c974)
         return nid
     if tag == 22:
-        c965: int = cp_DeferStmt(d, s, s.n[id + 1])
+        c975: int = cp_DeferStmt(d, s, s.n[id + 1])
         nid: int = len(d.n)
         d.n.append(22)
-        d.n.append(c965)
+        d.n.append(c975)
         return nid
     return -1
 
 def cp_Stmt(d: Ast, s: Ast, id: int) -> int:
-    c966: int = cp_StmtKind(d, s, s.n[id + 0])
-    c967: int = s.n[id + 1]
-    c968: int = cp_Span(d, s, s.n[id + 2])
+    c976: int = cp_StmtKind(d, s, s.n[id + 0])
+    c977: int = s.n[id + 1]
+    c978: int = cp_Span(d, s, s.n[id + 2])
     nid: int = len(d.n)
-    d.n.append(c966)
-    d.n.append(c967)
-    d.n.append(c968)
+    d.n.append(c976)
+    d.n.append(c977)
+    d.n.append(c978)
     return nid
 
 def cp_ModuleExports(d: Ast, s: Ast, id: int) -> int:
-    c969: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
-    c970: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
-    c971: int = s.n[id + 2]
-    c972: int = s.n[(id + 2) + 1]
-    c974: list[int] = []
-    for c973 in range(c972):
-        c976: int = cp_sx(d, s, s.l[c971 + c973 * 2], s.l[(c971 + c973 * 2) + 1])
-        c977: int = cp_sy(s.l[c971 + c973 * 2], s.l[(c971 + c973 * 2) + 1])
-        c974.append(c976)
-        c974.append(c977)
-    c975: int = len(d.l)
-    for c978 in range(len(c974)):
-        d.l.append(c974[c978])
+    c979: int = cp_sx(d, s, s.n[id + 0], s.n[(id + 0) + 1])
+    c980: int = cp_sy(s.n[id + 0], s.n[(id + 0) + 1])
+    c981: int = s.n[id + 2]
+    c982: int = s.n[(id + 2) + 1]
+    c984: list[int] = []
+    for c983 in range(c982):
+        c986: int = cp_sx(d, s, s.l[c981 + c983 * 2], s.l[(c981 + c983 * 2) + 1])
+        c987: int = cp_sy(s.l[c981 + c983 * 2], s.l[(c981 + c983 * 2) + 1])
+        c984.append(c986)
+        c984.append(c987)
+    c985: int = len(d.l)
+    for c988 in range(len(c984)):
+        d.l.append(c984[c988])
     nid: int = len(d.n)
-    d.n.append(c969)
-    d.n.append(c970)
-    d.n.append(c975)
-    d.n.append(c972)
+    d.n.append(c979)
+    d.n.append(c980)
+    d.n.append(c985)
+    d.n.append(c982)
     return nid
 
 # Modül dökümü (Zig `dumpModuleFull`): `{body=[...] exports=[...]}` + satır sonu. Kökler: gövde (l içinde başlangıç, uzunluk) ve exports (başlangıç, uzunluk).
@@ -4623,7 +4645,7 @@ def nox_ast_out_buffer() -> int:
 
 
 # `noxc ast --schema` (Aşama 7.4): şema metni, selfhost/ast_schema.txt ile aynı.
-AST_SCHEMA_TEXT: str = "struct Span\n  start_byte u64 = 0\n  end_byte u64 = 0\n  start_line u32 = 0\n  start_col u32 = 0\n  end_line u32 = 0\n  end_col u32 = 0\nunion TypeExpr\n  simple str\n  generic Generic\n  func_type FuncTypeExpr\n  optional ptr(TypeExpr)\n  qualified slice(str)\nstruct Generic\n  name str\n  args slice(TypeExpr)\nstruct FuncTypeExpr\n  params slice(TypeExpr)\n  return_type ptr(TypeExpr)\nstruct Param\n  name str\n  variadic bool = false\n  var_kw bool = false\n  kw_only bool = false\n  pos_only bool = false\n  type_expr TypeExpr\n  self_inferred bool = false\n  default opt(Expr) = null\nenum UnaryOp neg not_ invert\nenum BinaryOp add sub mul div floordiv mod pow eq ne lt le gt ge and_ or_ bit_and bit_or bit_xor shl shr in_ not_in ushr\nstruct Kwarg\n  name str\n  value ptr(Expr)\nstruct Ternary\n  cond ptr(Expr)\n  then_expr ptr(Expr)\n  else_expr ptr(Expr)\nstruct Slice\n  obj ptr(Expr)\n  lo opt(ptr(Expr))\n  hi opt(ptr(Expr))\n  step opt(ptr(Expr))\nstruct CompForClause\n  var_name str\n  iterable Expr\nunion CompClause\n  for_clause CompForClause\n  if_clause Expr\nstruct Lambda\n  params slice(str)\n  body ptr(Expr)\nstruct ListComp\n  elem ptr(Expr)\n  clauses slice(CompClause)\n  result_type opt(TypeExpr) = null\n  is_genexpr bool = false\nstruct DictComp\n  key ptr(Expr)\n  value ptr(Expr)\n  clauses slice(CompClause)\n  result_type opt(TypeExpr) = null\nunion Expr\n  int_lit i64\n  float_lit f64\n  bool_lit bool\n  string_lit str\n  none_lit void\n  identifier str\n  unary Unary\n  binary Binary\n  call Call\n  attribute Attribute\n  index Index\n  list_lit slice(Expr)\n  dict_lit slice(DictPair)\n  await_expr ptr(Expr)\n  spawn_expr ptr(Expr)\n  generic_construct GenericConstruct\n  ternary Ternary\n  kwarg Kwarg\n  slice Slice\n  lambda Lambda\n  tuple_lit slice(Expr)\n  list_comp ListComp\n  dict_comp DictComp\n  bytes_lit str\nstruct Unary\n  op UnaryOp\n  operand ptr(Expr)\nstruct Binary\n  op BinaryOp\n  left ptr(Expr)\n  right ptr(Expr)\n  is_form bool = false\n  fstring bool = false\n  opt_eq bool = false\n  spread bool = false\nstruct Call\n  callee ptr(Expr)\n  args slice(Expr)\n  fstring bool = false\n  set_lit bool = false\n  eval_order opt(str) = null\n  raise_from bool = false\n  spread_lit bool = false\nstruct Attribute\n  obj ptr(Expr)\n  attr str\nstruct Index\n  obj ptr(Expr)\n  index ptr(Expr)\nstruct GenericConstruct\n  name str\n  type_args slice(TypeExpr)\n  args slice(Expr)\n  resolved_class_name ptr(opt(str))\nstruct DictPair\n  key Expr\n  value Expr\nstruct ElifClause\n  cond Expr\n  body slice(Stmt)\nstruct IfStmt\n  cond Expr\n  then_body slice(Stmt)\n  elif_clauses slice(ElifClause)\n  else_body opt(slice(Stmt))\n  is_assert bool = false\n  match_origin opt(ptr(MatchOrigin)) = null\n  is_else_tail bool = false\nstruct MatchPatternArg\n  keyword opt(str) = null\n  bind opt(str) = null\n  sub opt(ptr(MatchCase)) = null\n  literal opt(Expr) = null\nstruct MatchCase\n  path slice(str) = []\n  args slice(MatchPatternArg) = []\n  has_parens bool = false\n  wildcard bool = false\n  scalars slice(Expr) = []\n  capture opt(str) = null\n  guard opt(Expr) = null\n  prefix u64 = 0\n  line u32 = 0\n  alts slice(MatchCase) = []\nstruct MatchOrigin\n  subject Expr\n  cases slice(MatchCase)\nstruct WhileStmt\n  cond Expr\n  body slice(Stmt)\n  else_origin opt(ptr(LoopElseOrigin)) = null\nstruct LoopElseOrigin\n  body slice(Stmt)\n  else_body slice(Stmt)\nstruct TryElseOrigin\n  try_body slice(Stmt)\n  except_clauses slice(ExceptClause)\n  else_body slice(Stmt)\n  finally_body opt(slice(Stmt))\nstruct ForHoist\n  name str\n  type_expr TypeExpr\nstruct ForStmt\n  var_name str\n  iterable Expr\n  body slice(Stmt)\n  hoist opt(ForHoist) = null\n  is_async bool = false\n  else_origin opt(ptr(LoopElseOrigin)) = null\nstruct Decorator\n  name str\n  args slice(Expr)\n  line u32 = 0\nstruct FuncDef\n  name str\n  type_params slice(str) = []\n  params slice(Param)\n  return_type TypeExpr\n  ret_omitted bool = false\n  body slice(Stmt)\n  is_async bool = false\n  decorators slice(Decorator) = []\n  link_name opt(str) = null\n  nonlocals slice(str) = []\n  globals slice(str) = []\n  allow_await bool = false\n  line u32 = 0\nstruct FieldDecl\n  name str\n  type_expr TypeExpr\n  line u32 = 0\nstruct ConstDecl\n  name str\n  type_expr TypeExpr\n  value Expr\n  line u32 = 0\n  owner opt(str) = null\n  promoted bool = false\nstruct EnumVariant\n  name str\n  tag i64\n  fields slice(FieldDecl) = []\n  has_parens bool = false\n  line u32 = 0\nstruct ClassDef\n  name str\n  consts slice(ConstDecl) = []\n  doc opt(str) = null\n  base opt(str) = null\n  extra_bases slice(str) = []\n  base_args slice(TypeExpr) = []\n  mixins slice(str) = []\n  type_params slice(str) = []\n  methods slice(FuncDef)\n  fields slice(FieldDecl) = []\n  decorators slice(Decorator) = []\n  enum_variants slice(EnumVariant) = []\nstruct ProtocolDef\n  name str\n  methods slice(FuncDef)\nstruct ExternDef\n  name str\n  params slice(Param)\n  return_type TypeExpr\n  from_lib str\n  needs_rt bool = false\n  retains slice(str) = []\n  decorators slice(Decorator) = []\nstruct VarDecl\n  name str\n  type_expr TypeExpr\n  value Expr\n  class_attr opt(ClassAttrRef) = null\n  is_match_temp bool = false\n  unpack_origin opt(ptr(UnpackOrigin)) = null\n  infer_assign bool = false\nstruct UnpackTarget\n  expr opt(Expr) = null\n  star bool = false\n  nested opt(slice(UnpackTarget)) = null\nstruct UnpackOrigin\n  targets slice(UnpackTarget)\n  rhs Expr\n  skip u32\nstruct TypeAliasStmt\n  name str\n  target TypeExpr\nstruct ClassAttrRef\n  class str\n  name str\nstruct Assign\n  target Expr\n  value Expr\n  ann opt(TypeExpr) = null\nstruct ExceptClause\n  class_name opt(str)\n  bind_name opt(str)\n  body slice(Stmt)\n  synth_bind bool = false\n  synth_class bool = false\nstruct TryStmt\n  try_body slice(Stmt)\n  except_clauses slice(ExceptClause)\n  finally_body opt(slice(Stmt))\n  else_origin opt(ptr(TryElseOrigin)) = null\nstruct LowLevelStmt\n  body slice(Stmt)\nstruct WithStmt\n  ctx_expr Expr\n  binding opt(str)\n  body slice(Stmt)\n  is_async bool = false\n  uid u32 = 0\nstruct DeferStmt\n  call Call\nstruct ImportStmt\n  segments slice(str)\n  alias opt(str) = null\nstruct FromImportName\n  name str\n  alias opt(str) = null\nstruct FromImportStmt\n  segments slice(str)\n  names slice(FromImportName)\nunion StmtKind\n  expr_stmt Expr\n  var_decl VarDecl\n  type_alias TypeAliasStmt\n  assign Assign\n  if_stmt IfStmt\n  while_stmt WhileStmt\n  for_stmt ForStmt\n  func_def FuncDef\n  class_def ClassDef\n  protocol_def ProtocolDef\n  extern_def ExternDef\n  return_stmt opt(Expr)\n  raise_stmt Expr\n  try_stmt TryStmt\n  lowlevel_stmt LowLevelStmt\n  import_stmt ImportStmt\n  from_import_stmt FromImportStmt\n  pass_stmt void\n  break_stmt void\n  continue_stmt void\n  del_stmt Expr\n  with_stmt WithStmt\n  defer_stmt DeferStmt\nstruct Stmt\n  kind StmtKind\n  line u32 = 0\n  span Span = zero\nstruct ModuleExports\n  module str\n  names slice(str)\nstruct Module\n  body slice(Stmt)\n  expr_spans skip = zero\n  exports slice(ModuleExports) = []\n"
+AST_SCHEMA_TEXT: str = "struct Span\n  start_byte u64 = 0\n  end_byte u64 = 0\n  start_line u32 = 0\n  start_col u32 = 0\n  end_line u32 = 0\n  end_col u32 = 0\nunion TypeExpr\n  simple str\n  generic Generic\n  func_type FuncTypeExpr\n  optional ptr(TypeExpr)\n  qualified slice(str)\nstruct Generic\n  name str\n  args slice(TypeExpr)\nstruct FuncTypeExpr\n  params slice(TypeExpr)\n  return_type ptr(TypeExpr)\nstruct Param\n  name str\n  variadic bool = false\n  var_kw bool = false\n  kw_only bool = false\n  pos_only bool = false\n  type_expr TypeExpr\n  self_inferred bool = false\n  default opt(Expr) = null\nenum UnaryOp neg not_ invert\nenum BinaryOp add sub mul div floordiv mod pow eq ne lt le gt ge and_ or_ bit_and bit_or bit_xor shl shr in_ not_in ushr\nstruct Kwarg\n  name str\n  value ptr(Expr)\nstruct Ternary\n  cond ptr(Expr)\n  then_expr ptr(Expr)\n  else_expr ptr(Expr)\nstruct Slice\n  obj ptr(Expr)\n  lo opt(ptr(Expr))\n  hi opt(ptr(Expr))\n  step opt(ptr(Expr))\nstruct CompForClause\n  var_name str\n  iterable Expr\nunion CompClause\n  for_clause CompForClause\n  if_clause Expr\nstruct Lambda\n  params slice(str)\n  body ptr(Expr)\nstruct ListComp\n  elem ptr(Expr)\n  clauses slice(CompClause)\n  result_type opt(TypeExpr) = null\n  is_genexpr bool = false\nstruct DictComp\n  key ptr(Expr)\n  value ptr(Expr)\n  clauses slice(CompClause)\n  result_type opt(TypeExpr) = null\nunion Expr\n  int_lit i64\n  float_lit f64\n  bool_lit bool\n  string_lit str\n  none_lit void\n  identifier str\n  unary Unary\n  binary Binary\n  call Call\n  attribute Attribute\n  index Index\n  list_lit slice(Expr)\n  dict_lit slice(DictPair)\n  await_expr ptr(Expr)\n  spawn_expr ptr(Expr)\n  generic_construct GenericConstruct\n  ternary Ternary\n  kwarg Kwarg\n  slice Slice\n  lambda Lambda\n  tuple_lit slice(Expr)\n  list_comp ListComp\n  dict_comp DictComp\n  bytes_lit str\nstruct Unary\n  op UnaryOp\n  operand ptr(Expr)\nstruct Binary\n  op BinaryOp\n  left ptr(Expr)\n  right ptr(Expr)\n  is_form bool = false\n  fstring bool = false\n  opt_eq bool = false\n  spread bool = false\nstruct Call\n  callee ptr(Expr)\n  args slice(Expr)\n  fstring bool = false\n  set_lit bool = false\n  eval_order opt(str) = null\n  raise_from bool = false\n  spread_lit bool = false\nstruct Attribute\n  obj ptr(Expr)\n  attr str\nstruct Index\n  obj ptr(Expr)\n  index ptr(Expr)\nstruct GenericConstruct\n  name str\n  type_args slice(TypeExpr)\n  args slice(Expr)\n  resolved_class_name ptr(opt(str))\nstruct DictPair\n  key Expr\n  value Expr\nstruct ElifClause\n  cond Expr\n  body slice(Stmt)\nstruct IfStmt\n  cond Expr\n  then_body slice(Stmt)\n  elif_clauses slice(ElifClause)\n  else_body opt(slice(Stmt))\n  is_assert bool = false\n  match_origin opt(ptr(MatchOrigin)) = null\n  is_else_tail bool = false\nstruct MatchPatternArg\n  keyword opt(str) = null\n  bind opt(str) = null\n  sub opt(ptr(MatchCase)) = null\n  literal opt(Expr) = null\nstruct MatchCase\n  path slice(str) = []\n  args slice(MatchPatternArg) = []\n  has_parens bool = false\n  wildcard bool = false\n  scalars slice(Expr) = []\n  capture opt(str) = null\n  guard opt(Expr) = null\n  prefix u64 = 0\n  line u32 = 0\n  alts slice(MatchCase) = []\nstruct MatchOrigin\n  subject Expr\n  cases slice(MatchCase)\nstruct WhileStmt\n  cond Expr\n  body slice(Stmt)\n  else_origin opt(ptr(LoopElseOrigin)) = null\nstruct LoopElseOrigin\n  body slice(Stmt)\n  else_body slice(Stmt)\nstruct TryElseOrigin\n  try_body slice(Stmt)\n  except_clauses slice(ExceptClause)\n  else_body slice(Stmt)\n  finally_body opt(slice(Stmt))\nstruct ForHoist\n  name str\n  type_expr TypeExpr\nstruct ForStmt\n  var_name str\n  iterable Expr\n  body slice(Stmt)\n  hoist opt(ForHoist) = null\n  is_async bool = false\n  else_origin opt(ptr(LoopElseOrigin)) = null\nstruct Decorator\n  name str\n  args slice(Expr)\n  line u32 = 0\nstruct FuncDef\n  name str\n  type_params slice(str) = []\n  params slice(Param)\n  return_type TypeExpr\n  ret_omitted bool = false\n  body slice(Stmt)\n  is_async bool = false\n  decorators slice(Decorator) = []\n  link_name opt(str) = null\n  nonlocals slice(str) = []\n  globals slice(str) = []\n  allow_await bool = false\n  line u32 = 0\nstruct FieldDecl\n  name str\n  type_expr TypeExpr\n  line u32 = 0\nstruct ConstDecl\n  name str\n  type_expr TypeExpr\n  value Expr\n  line u32 = 0\n  owner opt(str) = null\n  promoted bool = false\nstruct EnumVariant\n  name str\n  tag i64\n  fields slice(FieldDecl) = []\n  has_parens bool = false\n  line u32 = 0\nstruct ClassDef\n  name str\n  consts slice(ConstDecl) = []\n  doc opt(str) = null\n  base opt(str) = null\n  extra_bases slice(str) = []\n  base_args slice(TypeExpr) = []\n  mixins slice(str) = []\n  type_params slice(str) = []\n  methods slice(FuncDef)\n  fields slice(FieldDecl) = []\n  decorators slice(Decorator) = []\n  enum_variants slice(EnumVariant) = []\nstruct ProtocolDef\n  name str\n  methods slice(FuncDef)\nstruct ExternDef\n  name str\n  params slice(Param)\n  return_type TypeExpr\n  from_lib str\n  needs_rt bool = false\n  retains slice(str) = []\n  decorators slice(Decorator) = []\nstruct VarDecl\n  name str\n  type_expr TypeExpr\n  value Expr\n  class_attr opt(ClassAttrRef) = null\n  is_match_temp bool = false\n  unpack_origin opt(ptr(UnpackOrigin)) = null\n  infer_assign bool = false\nstruct UnpackTarget\n  expr opt(Expr) = null\n  star bool = false\n  nested opt(slice(UnpackTarget)) = null\nstruct UnpackOrigin\n  targets slice(UnpackTarget)\n  rhs Expr\n  skip u32\nstruct TypeAliasStmt\n  name str\n  target TypeExpr\nstruct ClassAttrRef\n  class str\n  name str\nstruct Assign\n  target Expr\n  value Expr\n  ann opt(TypeExpr) = null\nstruct ExceptClause\n  class_name opt(str)\n  bind_name opt(str)\n  body slice(Stmt)\n  synth_bind bool = false\n  synth_class bool = false\nstruct TryStmt\n  try_body slice(Stmt)\n  except_clauses slice(ExceptClause)\n  finally_body opt(slice(Stmt))\n  else_origin opt(ptr(TryElseOrigin)) = null\nstruct LowLevelStmt\n  body slice(Stmt)\nstruct WithStmt\n  ctx_expr Expr\n  binding opt(str)\n  body slice(Stmt)\n  is_async bool = false\n  uid u32 = 0\nstruct DeferStmt\n  call Call\n  body slice(Stmt) = []\nstruct ImportStmt\n  segments slice(str)\n  alias opt(str) = null\nstruct FromImportName\n  name str\n  alias opt(str) = null\nstruct FromImportStmt\n  segments slice(str)\n  names slice(FromImportName)\nunion StmtKind\n  expr_stmt Expr\n  var_decl VarDecl\n  type_alias TypeAliasStmt\n  assign Assign\n  if_stmt IfStmt\n  while_stmt WhileStmt\n  for_stmt ForStmt\n  func_def FuncDef\n  class_def ClassDef\n  protocol_def ProtocolDef\n  extern_def ExternDef\n  return_stmt opt(Expr)\n  raise_stmt Expr\n  try_stmt TryStmt\n  lowlevel_stmt LowLevelStmt\n  import_stmt ImportStmt\n  from_import_stmt FromImportStmt\n  pass_stmt void\n  break_stmt void\n  continue_stmt void\n  del_stmt Expr\n  with_stmt WithStmt\n  defer_stmt DeferStmt\nstruct Stmt\n  kind StmtKind\n  line u32 = 0\n  span Span = zero\nstruct ModuleExports\n  module str\n  names slice(str)\nstruct Module\n  body slice(Stmt)\n  expr_spans skip = zero\n  exports slice(ModuleExports) = []\n"
 
 
 def ast_schema_text() -> str:

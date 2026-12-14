@@ -1,0 +1,143 @@
+# FD1.3 (v2.9.13): döngü dışı `defer` derleme zamanında try/finally'ye açılır. Çağrı biçimi Go anlamında (alıcı ve
+# argümanlar defer anında), deyim biçimi çıkışta o anki değerlerle; işlev kapsamı, LIFO; istisna yolunda da çalışır.
+
+class Res:
+    name: str
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def close(self, log: list[str]) -> None:
+        log.append("close " + self.name)
+
+def show(log: list[str], tag: str, v: int) -> None:
+    log.append(tag + "=" + str(v))
+
+def lifo(log: list[str]) -> None:
+    x := 1
+    defer show(log, "a", x)
+    x = 2
+    defer show(log, "b", x)
+    x = 3
+    log.append("body x=" + str(x))
+
+def stmt_form(out: list[int]) -> int:
+    n := 1
+    defer out[0] = n
+    defer out.append(n)
+    n = 7
+    return n
+
+def cond(c: bool, log: list[str]) -> None:
+    log.append("start")
+    if c:
+        v := "yes"
+        defer log.append("cond " + v)
+        v = "changed"
+    defer log.append("top")
+    log.append("body")
+
+def boom(log: list[str]) -> int:
+    defer log.append("cleanup")
+    log.append("before raise")
+    raise ValueError("x")
+
+def recv(log: list[str]) -> None:
+    r := Res("first")
+    defer r.close(log)
+    r = Res("second")
+    log.append("using " + r.name)
+
+def tick(log: list[str], s: str) -> str:
+    log.append("eval " + s)
+    return s
+
+def argtime(log: list[str]) -> None:
+    defer log.append(tick(log, "A"))
+    log.append("body")
+
+def deltest(d: dict[str, int]) -> int:
+    d["tmp"] = 1
+    defer del d["tmp"]
+    return len(d)
+
+def exc_defer(log: list[str]) -> None:
+    try:
+        raise ValueError("v")
+    except ValueError:
+        defer log.append("from except")
+        log.append("handled")
+    log.append("after")
+
+def early(c: bool, log: list[str]) -> str:
+    defer log.append("outer")
+    if c:
+        defer log.append("inner")
+        return "early"
+    log.append("late path")
+    return "late"
+
+def gen_defer[T](x: T, log: list[str]) -> T:
+    defer log.append("gen " + str(x))
+    return x
+
+def only_defer(log: list[str]) -> None:
+    defer log.append("last statement")
+
+def literal_args(log: list[str]) -> None:
+    k := 4
+    defer show(log, "lit", 2 + 3)
+    defer log.extend(["p", str(k)])
+    k = 9
+
+def dump(title: str, log: list[str]) -> None:
+    print(title + ": " + ", ".join(log))
+
+def run_all() -> None:
+    l1: list[str] = []
+    lifo(l1)
+    dump("lifo", l1)
+    out: list[int] = [0]
+    r: int = stmt_form(out)
+    print("stmt_form", r, out)
+    l2: list[str] = []
+    cond(True, l2)
+    dump("cond True", l2)
+    l3: list[str] = []
+    cond(False, l3)
+    dump("cond False", l3)
+    l4: list[str] = []
+    try:
+        boom(l4)
+    except ValueError:
+        l4.append("caught")
+    dump("boom", l4)
+    l5: list[str] = []
+    recv(l5)
+    dump("recv", l5)
+    l6: list[str] = []
+    argtime(l6)
+    dump("argtime", l6)
+    d: dict[str, int] = {"keep": 5}
+    print("deltest", deltest(d), len(d), "tmp" in d)
+    l7: list[str] = []
+    exc_defer(l7)
+    dump("exc_defer", l7)
+    l8: list[str] = []
+    print(early(True, l8))
+    dump("early True", l8)
+    l9: list[str] = []
+    print(early(False, l9))
+    dump("early False", l9)
+    l10: list[str] = []
+    print(gen_defer(42, l10))
+    print(gen_defer("s", l10))
+    dump("gen", l10)
+    l11: list[str] = []
+    only_defer(l11)
+    dump("only", l11)
+    l12: list[str] = []
+    literal_args(l12)
+    dump("literal", l12)
+
+run_all()

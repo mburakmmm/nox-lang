@@ -11,6 +11,21 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.13] - 2026-12-15
+
+FD1 devamı (FD1.3): `defer` deyim biçimi ve döngü dışı `defer`in statik açılımı. Spesifikasyon §3.672.
+
+### Eklendi
+- **`defer <deyim>`:** `defer` artık çağrının yanında tek bir basit deyim de alır: atama, artırılmış atama, `del` ya da ifade (`defer out[0] = n`, `defer n += 1`, `defer del d["tmp"]`). Deyim işlev çıkışında, değişkenlerin O ANKİ değerleriyle çalışır. `return`/`raise`/`break`/`continue`, bileşik deyimler, bildirimler ve tuple açma kabul edilmez (sözdizimi hatası).
+
+### Değişti
+- **Döngü dışı `defer` statik açılır:** döngü içinde `defer` olmayan, üreteç/`async` olmayan işlevlerde her `defer` tip denetiminde `try/finally`ye açılır (iç bloktakiler için `bool` bayrak); sentetik kapanış, çalışma zamanı defer yığını ve heap tahsisi yoktur, iki backend de `finally` yolunu kullanır. İşlev kapsamı ve LIFO sırası değişmez.
+- **Çağrı biçiminde argümanlar defer anında (Go):** yerel köklü alıcı ve sabit olmayan argümanlar `defer` satırında değerlendirilir; argümandaki bir çağrının yan etkisi artık çıkışta değil o anda olur (`defer log.append(tick())`). Sabit argümanlar, lambda, kavramalar ve sözlük literalleri yerinde kalır; liste/tuple literallerinin öğeleri tek tek yakalanır.
+
+### Bilinen
+- Döngü içinde `defer` olan işlev (ve üreteç/`async` işlev) çalışma zamanı yığınını kullanmaya devam eder; böyle bir işlevde deyim biçimli `defer` tip hatasıdır.
+- Golden: `defer_static_fd13` (iki backend + IR denetimi: defer yığını çağrısı yok), typecheck `err_defer_stmt_in_loop`, `ok_defer_stmt_forms`. Ayrıştırıcı fikstürü `err_defer_noncall` (`defer x` artık geçerli bir deyim biçimi) `err_defer_control` (`defer return 1`) ile değiştirildi. `defer` kullanan 6 QBE IR anlık görüntüsü güncellendi (yalnız `nox_defer_stack_*` çağrıları ve sentetik kapanışlar kalktı); bu fikstürler Debug çalışma zamanıyla da yeşil.
+
 ## [2.9.12] - 2026-12-14
 
 FD1 birinci kısım (küçük dil eklemeleri). `defer <deyim>` ve defer'in statik açılımı (FD1.3) 2.9.13'e kaldı.

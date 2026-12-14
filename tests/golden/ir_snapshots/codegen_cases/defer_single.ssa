@@ -3541,34 +3541,98 @@ export function $cleanup(l %rt) {
 }
 export function $run_test(l %rt) {
 @start
-    %t0 =l call $nox_defer_stack_new(l %rt)
-    %t1 =l add $closure_run_test___defer$1__sclo, 8
-    %t2 =w ceql %t1, 0
-    jnz %t2, @retain_skip1, @retain0
-@retain0
-    %t3 =l sub %t1, 8
-    %t4 =l loadl %t3
-    %t5 =l add %t4, 1
-    storel %t5, %t3
-    jmp @retain_done2
-@retain_skip1
-    jmp @retain_done2
-@retain_done2
-    call $nox_defer_stack_push(l %rt, l %t0, l %t1)
-    %t6 =l add $str5, 16
-    %t7 =w ceql %t6, 0
-    jnz %t7, @print_none3, @print_some4
+    %t0 =l add $str5, 16
+    %t1 =w ceql %t0, 0
+    jnz %t1, @print_none3, @print_some4
 @print_none3
     call $printf(l $fmt_lit1)
     call $printf(l $fmt_newline)
     jmp @print_opt_done5
 @print_some4
-    call $nox_print_str(l %t6)
+    call $nox_print_str(l %t0)
     call $printf(l $fmt_newline)
     jmp @print_opt_done5
 @print_opt_done5
-    call $nox_defer_stack_run_all(l %rt, l %t0)
-@fn_end6
+    %t2 =l add $str6, 16
+    %t3 =w ceql %t2, 0
+    jnz %t3, @print_none7, @print_some8
+@print_none7
+    call $printf(l $fmt_lit2)
+    call $printf(l $fmt_newline)
+    jmp @print_opt_done9
+@print_some8
+    call $nox_print_str(l %t2)
+    call $printf(l $fmt_newline)
+    jmp @print_opt_done9
+@print_opt_done9
+    jmp @inline_done6
+@inline_done6
+    jmp @try_after1
+@try_dispatch0
+    %t5 =l sub %rt, 48
+    %t6 =w loadub %t5
+    jnz %t6, @take_slow10, @take_fast11
+@take_fast11
+    %t7 =l sub %rt, 64
+    %t8 =l loadl %t7
+    storel 0, %t7
+    jmp @take_done12
+@take_slow10
+    %t9 =l call $nox_exception_take(l %rt)
+    jmp @take_done12
+@take_done12
+    %t4 =l phi @take_fast11 %t8, @take_slow10 %t9
+    %t10 =l loadl %t4
+    jmp @except_check13
+@except_check13
+    %t11 =l add $str7, 16
+    %t12 =w ceql %t11, 0
+    jnz %t12, @print_none15, @print_some16
+@print_none15
+    call $printf(l $fmt_lit3)
+    call $printf(l $fmt_newline)
+    jmp @print_opt_done17
+@print_some16
+    call $nox_print_str(l %t11)
+    call $printf(l $fmt_newline)
+    jmp @print_opt_done17
+@print_opt_done17
+    jmp @inline_done14
+@inline_done14
+    %t13 =l sub %rt, 48
+    %t14 =w loadub %t13
+    jnz %t14, @raise_slow18, @raise_fast19
+@raise_fast19
+    %t15 =l sub %rt, 64
+    %t16 =l sub %rt, 56
+    storel %t4, %t15
+    storel 5, %t16
+    jmp @raise_done20
+@raise_slow18
+    call $nox_raise(l %rt, l %t4, l 5)
+    jmp @raise_done20
+@raise_done20
+    %t17 =l sub %rt, 48
+    %t18 =w loadub %t17
+    %t19 =l sub %rt, 64
+    %t20 =l loadl %t19
+    jnz %t18, @exc_slow21, @exc_fast22
+@exc_fast22
+    %t21 =w cnel %t20, 0
+    jmp @exc_done23
+@exc_slow21
+    %t22 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done23
+@exc_done23
+    %t23 =w phi @exc_fast22 %t21, @exc_slow21 %t22
+    jnz %t23, @exc_propagate24, @exc_continue25
+@exc_propagate24
+    ret
+@exc_continue25
+    jmp @try_after1
+@try_after1
+@try_end2
+@fn_end26
     ret
 }
 export function w $main(w %argc, l %argv) {
@@ -3577,26 +3641,8 @@ export function w $main(w %argc, l %argv) {
     call $nox_os_init(w %argc, l %argv)
     call $nox_register_dispatch_table(l $nox_trace_dispatch, l $nox_gc_free_dispatch, l $nox_class_release_dispatch, l $nox_class_name_dispatch, l $nox_json_make_json_value)
     call $run_test(l %rt)
-    %t0 =l sub %rt, 48
-    %t1 =w loadub %t0
-    %t2 =l sub %rt, 64
-    %t3 =l loadl %t2
-    jnz %t1, @exc_slow0, @exc_fast1
-@exc_fast1
-    %t4 =w cnel %t3, 0
-    jmp @exc_done2
-@exc_slow0
-    %t5 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done2
-@exc_done2
-    %t6 =w phi @exc_fast1 %t4, @exc_slow0 %t5
-    jnz %t6, @exc_propagate3, @exc_continue4
-@exc_propagate3
-    call $nox_unhandled_exception(l %rt)
-    ret 0
-@exc_continue4
     call $nox_runtime_deinit(l %rt)
-@fn_end5
+@fn_end0
     ret 0
 }
 export function $List_str_release(l %rt, l %p) {
@@ -3761,39 +3807,6 @@ export function w $List_JsonValue_eq(l %rt, l %a, l %b) {
 @listeq_lendiff0
     ret 0
 }
-export function $closure_run_test___defer$1(l %rt, l %env) {
-@start
-    %t0 =l add $str6, 16
-    %t1 =w ceql %t0, 0
-    jnz %t1, @print_none1, @print_some2
-@print_none1
-    call $printf(l $fmt_lit2)
-    call $printf(l $fmt_newline)
-    jmp @print_opt_done3
-@print_some2
-    call $nox_print_str(l %t0)
-    call $printf(l $fmt_newline)
-    jmp @print_opt_done3
-@print_opt_done3
-    jmp @inline_done0
-@inline_done0
-@fn_end4
-    ret
-}
-export function $closure_run_test___defer$1_release(l %rt, l %p) {
-@start
-    %t0 =l sub %p, 8
-    %t1 =l loadl %t0
-    %t2 =l sub %t1, 1
-    storel %t2, %t0
-    %t3 =w cslel %t2, 0
-    jnz %t3, @release_free0, @release_done1
-@release_free0
-    call $nox_rc_free_payload(l %rt, l %p, l 16)
-    jmp @release_done1
-@release_done1
-    ret
-}
 export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
 @start
     %t0 =l alloc8 8
@@ -3834,7 +3847,7 @@ export function $Exception___init___c(l %rt, l %p_self, l %p_message) {
     %t15 =l add %t14, 24
     storel 0, %t15
     %t16 =l loadl %t0
-    %t17 =l add $str7, 16
+    %t17 =l add $str8, 16
     %t18 =l add %t16, 32
     %t19 =l loadl %t18
     storel %t17, %t18
@@ -3910,7 +3923,7 @@ export function l $__nox_reflect_decorator_arg(l %rt, l %i, l %j) {
     %t8 =w ceql %t7, 0
     jnz %t8, @dec_arg_is_string0, @dec_arg_not_string1
 @dec_arg_not_string1
-    %t9 =l add $str8, 16
+    %t9 =l add $str9, 16
     ret %t9
 @dec_arg_is_string0
     %t10 =l mul %i, 40
@@ -4025,7 +4038,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t8 =w ceql %t7, 3
     jnz %t8, @dec_arg_list_item_match0, @dec_arg_list_item_mismatch1
 @dec_arg_list_item_mismatch1
-    %t9 =l add $str9, 16
+    %t9 =l add $str10, 16
     ret %t9
 @dec_arg_list_item_match0
     %t10 =l mul %i, 40
@@ -4040,7 +4053,7 @@ export function l $__nox_reflect_decorator_arg_list_item(l %rt, l %i, l %j, l %k
     %t19 =w cultl %k, %t18
     jnz %t19, @dec_arg_list_item_bounds_ok2, @dec_arg_list_item_bounds_bad3
 @dec_arg_list_item_bounds_bad3
-    %t20 =l add $str10, 16
+    %t20 =l add $str11, 16
     ret %t20
 @dec_arg_list_item_bounds_ok2
     %t21 =l shr %t17, 32
@@ -4066,7 +4079,7 @@ export function l $__nox_reflect_decorator_handler(l %rt, l %i) {
 function $__nox_braise_0(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
-    %t0 =l add $str11, 16
+    %t0 =l add $str12, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -4125,12 +4138,13 @@ data $str3 = { l 1073741824, l 2305843009213693978, b "invalid format specifier:
 data $str4 = { l 1073741824, l 2305843009213693959, b "cleanup", b 0 }
 data $str5 = { l 1073741824, l 2305843009213693956, b "body", b 0 }
 data $str6 = { l 1073741824, l 2305843009213693959, b "cleanup", b 0 }
-data $str7 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str7 = { l 1073741824, l 2305843009213693959, b "cleanup", b 0 }
 data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str11 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
+data $str12 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }
-data $closure_run_test___defer$1__sclo = { l 1152921504606846976, l $closure_run_test___defer$1, l $closure_run_test___defer$1_release }
+data $fmt_lit3 = { b "None", b 0 }

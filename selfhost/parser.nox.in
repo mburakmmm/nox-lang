@@ -3451,15 +3451,36 @@ def parse_with(p: P, is_async: bool) -> int:
     p.with_counter = p.with_counter + 1
     return mk_StmtKind_with_stmt(a, mk_WithStmt(a, ctxs[0], opt_sl_x(binds[0]), opt_sl_y(binds[0]), pkx(body), pky(body), asy, p.with_counter))
 
+# v2.9.12+ (FD1.3): `defer çağrı(...)` (Go anlamı: çağrılan ve argümanlar defer anında) ya da `defer <basit deyim>` (atama, artırılmış
+# atama, `del`, çağrı olmayan ifade; işlev çıkışında o anki değerlerle). Deyim biçiminde `call` alanı kukla `__nox_defer_stmt()` çağrısıdır,
+# deyim `body`dedir (tek öğe). Bileşik deyim, `return`/`raise`/`break`/`continue` ve bildirim kabul edilmez.
 def parse_defer(p: P) -> int:
     a: Ast = p.a
     expect(p, {{K:kw_defer}})
-    expr: int = parse_expr(p)
-    if a.n[expr] != {{T:Expr.call}}:
-        set_diag(p, -1, kd(p), p.pos, "")
-        raise ErrUnexpected("")
-    expect(p, {{K:newline}})
-    return mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, a.n[expr + 1]))
+    save: int = p.pos
+    line0: int = p.tk[p.pos * 5 + 1]
+    k: int = kd(p)
+    if k == {{K:kw_return}} or k == {{K:kw_raise}} or k == {{K:kw_break}} or k == {{K:kw_continue}} or k == {{K:kw_if}} or k == {{K:kw_for}} or k == {{K:kw_while}} or k == {{K:kw_try}} or k == {{K:kw_with}} or k == {{K:kw_def}} or k == {{K:kw_defer}} or k == {{K:kw_class}}:
+        fail_cur(p, "'defer' takes a call or a single simple statement (assignment, augmented assignment, 'del' or an expression)")
+    kind: int = -1
+    if k == {{K:kw_del}}:
+        adv(p)
+        target: int = parse_expr(p)
+        expect(p, {{K:newline}})
+        kind = mk_StmtKind_del_stmt(a, target)
+    else:
+        kind = parse_simple_stmt(p)
+        if a.n[kind] == {{T:StmtKind.var_decl}}:
+            p.pos = save
+            fail_cur(p, "'defer' cannot declare a variable or unpack a tuple")
+        if a.n[kind] == {{T:StmtKind.expr_stmt}} and a.n[a.n[kind + 1]] == {{T:Expr.call}}:
+            return mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, a.n[a.n[kind + 1] + 1], {{NONE}}, 0))
+    st: int = mk_Stmt(a, kind, line0, span_toks(p, save, p.pos - 1))
+    bsl: int = sl_of(a, [st])
+    dsr: int = syn(a, "__nox_defer_stmt")
+    dce: int = mk_Expr_identifier(a, pkx(dsr), pky(dsr))
+    dcall: int = mk_Call(a, dce, {{NONE}}, 0, 0, 0, {{NONE}}, 0, 0, 0)
+    return mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, dcall, pkx(bsl), pky(bsl)))
 
 def parse_lowlevel(p: P) -> int:
     a: Ast = p.a

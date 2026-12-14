@@ -667,7 +667,8 @@ def rn_stmt(d: Ast, s: Ast, stmt: int, m: dict[str, str]) -> int:
         wbody: int = opt_slice_stmts(d, s, p, {{O:WithStmt.body}}, m)
         nk = mk_StmtKind_with_stmt(d, mk_WithStmt(d, wcx, wbx, wby, wbody, s.n[p + {{O:WithStmt.body}} + 1], s.n[p + {{O:WithStmt.is_async}}], 0))
     elif tag == {{T:StmtKind.defer_stmt}}:
-        nk = mk_StmtKind_defer_stmt(d, mk_DeferStmt(d, rn_call(d, s, s.n[p + {{O:DeferStmt.call}}], m)))
+        dfb: int = opt_slice_stmts(d, s, p, {{O:DeferStmt.body}}, m)
+        nk = mk_StmtKind_defer_stmt(d, mk_DeferStmt(d, rn_call(d, s, s.n[p + {{O:DeferStmt.call}}], m), dfb, s.n[p + {{O:DeferStmt.body}} + 1]))
     else:
         return cp_Stmt(d, s, stmt)
     sp: int = s.n[stmt + {{O:Stmt.span}}]

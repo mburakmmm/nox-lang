@@ -30907,6 +30907,16 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.672 v2.9.13 — FD1.3: `defer <deyim>` ve döngü dışı `defer`in statik açılımı (2026-12-15)
+
+Kullanıcı kararları (2026-12-14): `defer` İŞLEV kapsamında kalır (LIFO); `defer f(args)` Go anlamındadır (alıcı ve argümanlar defer anında), çağrı olmayan deyim çıkışta o anki değerlerle çalışır; döngü dışındaki `defer`ler `finally` gibi statik açılır, döngü içindekiler çalışma zamanı yığınında kalır.
+
+- **Sözdizimi:** `defer` ardından bir çağrı ya da tek basit deyim (atama, artırılmış atama, `del`, ifade). Ayrıştırıcı deyim biçimini `DeferStmt.body` (tek öğe) olarak, `call` alanında kukla `__nox_defer_stmt()` ile tutar; biçimlendirici yazılan biçimi korur.
+- **Açılım (tip denetleyici, `defer_static_run`, `nonlocal_desugar_run`dan sonra):** üst düzey `defer` → sonraki deyimler `try:` gövdesine, iş `finally:`e; iç bloktaki (`if`/`try`/`with`/`lowlevel`) `defer` → içeren üst düzey deyimden önce `__df$N: bool = False`, yerinde `__df$N = True`, o deyimden itibaren `try/finally`de `if __df$N: iş` (ters metin sırası). Döngü olmadığından her `defer` en çok bir kez kaydolur; böylece LIFO metin sırasının tersine eşittir. Çağrı biçiminde yerel köklü alıcı ve sabit olmayan argümanlar `__df$N := ...` geçicilerine alınır (Nox işlev kapsamlı olduğundan geçici `finally`de görünür). Codegen değişmedi: statik kipte `defer` düğümü kalmaz.
+- **Çalışma zamanı kipi:** işlevde döngü içinde bir `defer` varsa (ya da işlev üreteç/`async` ise) TÜM `defer`ler eski sentetik kapanış + `nox_defer_stack_*` yolundadır (iki yol karışırsa LIFO bozulurdu); bu kipte deyim biçimi tip hatasıdır.
+- Değişmez İlkeler: unwind tablosu yok (açılım `finally`nin örtük hata zinciri yolunu kullanır, İlke #3); sahiplik sözdizimi yok.
+- Testler: `defer_static_fd13` (+ `.ircheck`), `err_defer_stmt_in_loop`, `ok_defer_stmt_forms`.
+
 ### 3.671 v2.9.12 — FD1 birinci kısım: `>>>`, `nox.bits` içselleri, varsayılanda modül sabiti, `@inline`/`@noinline` (2026-12-14)
 
 Kullanıcı kararları 2026-12-14 (`project/faz-f-performans-plani-2026-12.md` §FD1). FD1.3 (`defer <deyim>` + statik açılım) FD1 devamına (2.9.13) kaldı.

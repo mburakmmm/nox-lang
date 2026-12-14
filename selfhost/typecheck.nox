@@ -7,7 +7,7 @@
 # (R2-G.1/G.2: dize anahtarlı sözlük ≈6× pahalı). Tablolar tek `Ck` nesnesindedir; kapsamlar derleme boyunca yaşar (Zig'in arena'sı gibi; tek tek serbest bırakılmaz).
 from ast_schema import Ast, at, dump_module, mk_Assign, mk_Attribute, mk_Binary, mk_Call, mk_ClassDef, mk_CompClause_for_clause, mk_CompClause_if_clause, mk_CompForClause, mk_ConstDecl, mk_Decorator, mk_DeferStmt, mk_DictComp, mk_DictPair, mk_ElifClause, mk_ExceptClause, mk_Expr_attribute, mk_Expr_await_expr, mk_Expr_binary, mk_Expr_bool_lit, mk_Expr_bytes_lit, mk_Expr_call, mk_Expr_dict_comp, mk_Expr_dict_lit, mk_Expr_float_lit, mk_Expr_generic_construct, mk_Expr_identifier, mk_Expr_index, mk_Expr_int_lit, mk_Expr_kwarg, mk_Expr_lambda, mk_Expr_list_comp, mk_Expr_list_lit, mk_Expr_none_lit, mk_Expr_slice, mk_Expr_spawn_expr, mk_Expr_string_lit, mk_Expr_ternary, mk_Expr_tuple_lit, mk_Expr_unary, mk_FieldDecl, mk_ForHoist, mk_ForStmt, mk_FuncDef, mk_FuncTypeExpr, mk_Generic, mk_GenericConstruct, mk_IfStmt, mk_Index, mk_Kwarg, mk_Lambda, mk_ListComp, mk_LowLevelStmt, mk_Param, mk_Slice, mk_Stmt, mk_StmtKind_assign, mk_StmtKind_break_stmt, mk_StmtKind_defer_stmt, mk_StmtKind_del_stmt, mk_StmtKind_expr_stmt, mk_StmtKind_for_stmt, mk_StmtKind_func_def, mk_StmtKind_if_stmt, mk_StmtKind_lowlevel_stmt, mk_StmtKind_pass_stmt, mk_StmtKind_raise_stmt, mk_StmtKind_return_stmt, mk_StmtKind_try_stmt, mk_StmtKind_var_decl, mk_StmtKind_while_stmt, mk_StmtKind_with_stmt, mk_Ternary, mk_TryStmt, mk_TypeExpr_func_type, mk_TypeExpr_generic, mk_TypeExpr_optional, mk_TypeExpr_qualified, mk_TypeExpr_simple, mk_Unary, mk_VarDecl, mk_WhileStmt, mk_WithStmt, mk_attr_call_node, mk_dunder_call, mk_fail, mk_flat_receiver, mk_ident_call, mk_ident_node, put
 from ast_schema import build_sp_idx, loaded_ast
-from parser import pk, pkx, pky, syn, parse_ast, parse_body, sref_eq, sref_len, sref_byte, utf8_bytes
+from parser import pk, pkx, pky, syn, te_lit, parse_ast, parse_body, sref_eq, sref_len, sref_byte, utf8_bytes
 from types import TT, ty_global, tat, sym_hash_step, cls_set_nonarc, cls_set_base, cls_add_mixin, lcg, sym_intern, sym_intern_list, ty_format, ty_mangle, ty_func_begin, ty_func_param, ty_func_end, ty_assignable, fx_fits, fx_signed, ty_mk, ty_list, ty_dict, ty_optional, ty_class, cls_register, is_subclass
 
 # ---- (k1, k2) -> değer tablosu: açık adresleme, ekleme sırası korunur, silme = ölü işareti (yeniden `put` canlandırır) ----
@@ -7059,7 +7059,8 @@ def subst_stmt(ck: Ck, a: Ast, s: int, bnd: Map2) -> int:
         dc_: int = a.n[pay + 0]
         dcal: int = subst_expr(ck, a, a.n[dc_ + 0], bnd)
         dasl: int = subst_exprs(ck, a, sl_at(a, dc_, 1), bnd)
-        nkn = mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, mk_Call(a, dcal, pkx(dasl), pky(dasl), a.n[dc_ + 3], a.n[dc_ + 4], a.n[dc_ + 5], a.n[dc_ + 5 + 1], a.n[dc_ + 7], a.n[dc_ + 8])))
+        dfb2: int = subst_stmts(ck, a, sl_at(a, pay, 1), bnd)
+        nkn = mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, mk_Call(a, dcal, pkx(dasl), pky(dasl), a.n[dc_ + 3], a.n[dc_ + 4], a.n[dc_ + 5], a.n[dc_ + 5 + 1], a.n[dc_ + 7], a.n[dc_ + 8]), pkx(dfb2), pky(dfb2)))
     else:
         return s
     return mk_Stmt(a, nkn, ln, -1)
@@ -15194,6 +15195,346 @@ def nonlocal_desugar_run(ck: Ck, a: Ast, body: int) -> None:
             for q in range(pky(ms)):
                 nl_process_func(ck, a, stmt_at(a, ms, q), False)
 
+# ---- FD1.3 (v2.9.13): `defer`in statik açılımı ----
+# Döngü içinde `defer` olmayan, üreteç/async olmayan işlevlerde her `defer` derleme zamanında `try/finally`ye açılır (kapanış, çalışma
+# zamanı yığını, heap yok; `finally`/`with` ile aynı kapsam-çıkışı mekanizması, AGENTS §9). Üst düzey `defer`: sonraki deyimler `try:`
+# içine, ertelenen iş `finally:`e (LIFO kendiliğinden). İç bloktaki (`if`/`try`/`with`/`lowlevel`) `defer`: içeren üst düzey deyimden önce
+# `__df$N: bool = False`, yerinde `__df$N = True`, o deyimden itibaren `try/finally`de `if __df$N: iş` (ters metin sırası). Çağrı biçimi Go
+# anlamındadır: yerel köklü alıcı ve sabit olmayan argümanlar defer anında `__df$N := ...` geçicilerine alınır (kap literallerinin öğeleri
+# tek tek). Deyim biçimi çıkışta o anki değerlerle çalışır. Döngü içinde `defer` olan (ya da üreteç/async) işlev çalışma zamanı yığınında
+# kalır; orada deyim biçimi derleme hatasıdır.
+def df_sub_refs(a: Ast, kn: int) -> list[int]:
+    tag: int = a.n[kn]
+    pay: int = a.n[kn + 1]
+    out: list[int] = []
+    if tag == 4:
+        out.append(pay)
+        out.append(1)
+        ecs: int = sl_at(a, pay, 3)
+        for j in range(pky(ecs)):
+            out.append(a.l[pkx(ecs) + j])
+            out.append(1)
+        if a.n[pay + 5] != -4611686018427387904:
+            out.append(pay)
+            out.append(5)
+    elif tag == 5:
+        out.append(pay)
+        out.append(1)
+    elif tag == 6:
+        out.append(pay)
+        out.append(3)
+    elif tag == 13:
+        out.append(pay)
+        out.append(0)
+        exs: int = sl_at(a, pay, 2)
+        for k in range(pky(exs)):
+            out.append(a.l[pkx(exs) + k])
+            out.append(4)
+        if a.n[pay + 4] != -4611686018427387904:
+            out.append(pay)
+            out.append(4)
+    elif tag == 21:
+        out.append(pay)
+        out.append(3)
+    elif tag == 14:
+        out.append(pay)
+        out.append(0)
+    return out
+
+# İlk eşleşen `defer` deyiminin düğümü (yoksa -1); iç içe `def`/`class`a inmez. kip 0: herhangi; 1: döngü içinde; 2: deyim biçimi.
+def df_scan(a: Ast, s: int, in_loop: bool, mode: int) -> int:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        if tag == 22:
+            if mode == 0:
+                return st
+            if mode == 1 and in_loop:
+                return st
+            if mode == 2 and pky(sl_at(a, a.n[kn + 1], 1)) > 0:
+                return st
+        lp: bool = in_loop or tag == 5 or tag == 6
+        refs: list[int] = df_sub_refs(a, kn)
+        q: int = 0
+        while q < len(refs):
+            r: int = df_scan(a, sl_at(a, refs[q], refs[q + 1]), lp, mode)
+            if r >= 0:
+                return r
+            q = q + 2
+    return -1
+
+def df_add_local(locs: list[str], nm: str) -> None:
+    for x in locs:
+        if x == nm:
+            return
+    locs.append(nm)
+
+def df_collect_locals(a: Ast, s: int, locs: list[str]) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 1:
+            df_add_local(locs, sref_str(a, pk(a.n[pay + 0], a.n[pay + 0 + 1])))
+        elif tag == 3:
+            tg: int = a.n[pay + 0]
+            if a.n[tg] == 5:
+                df_add_local(locs, sref_str(a, pk(a.n[tg + 1], a.n[tg + 2])))
+        elif tag == 6:
+            df_add_local(locs, sref_str(a, pk(a.n[pay + 0], a.n[pay + 0 + 1])))
+        elif tag == 21:
+            if a.n[pay + 1] != -4611686018427387904:
+                df_add_local(locs, sref_str(a, pk(a.n[pay + 1], a.n[pay + 1 + 1])))
+        elif tag == 13:
+            exs: int = sl_at(a, pay, 2)
+            for k in range(pky(exs)):
+                xc: int = a.l[pkx(exs) + k]
+                if a.n[xc + 2] != -4611686018427387904:
+                    df_add_local(locs, sref_str(a, pk(a.n[xc + 2], a.n[xc + 2 + 1])))
+        refs: list[int] = df_sub_refs(a, kn)
+        q: int = 0
+        while q < len(refs):
+            df_collect_locals(a, sl_at(a, refs[q], refs[q + 1]), locs)
+            q = q + 2
+
+def df_is_local(a: Ast, e: int, locs: list[str]) -> bool:
+    nm: str = sref_str(a, pk(a.n[e + 1], a.n[e + 2]))
+    for x in locs:
+        if x == nm:
+            return True
+    return False
+
+# Yan etkisiz, yerel okumayan sabit ifade (literal, bunların tekli/ikili/üçlü bileşimi): yerinde bırakılır (beklenen tip bağlamı korunur).
+def df_pure(a: Ast, e: int) -> bool:
+    t: int = a.n[e]
+    if t == 0 or t == 1 or t == 2 or t == 3 or t == 4 or t == 23:
+        return True
+    if t == 6:
+        return df_pure(a, a.n[a.n[e + 1] + 1])
+    if t == 7:
+        bn: int = a.n[e + 1]
+        if a.n[bn + 6] != 0:
+            return False
+        return df_pure(a, a.n[bn + 1]) and df_pure(a, a.n[bn + 2])
+    if t == 16:
+        tn: int = a.n[e + 1]
+        return df_pure(a, a.n[tn + 0]) and df_pure(a, a.n[tn + 1]) and df_pure(a, a.n[tn + 2])
+    return False
+
+def df_decl(a: Ast, nm: str, te_s: str, val: int, line: int, infer: int) -> int:
+    sr: int = syn(a, nm)
+    return mk_Stmt(a, mk_StmtKind_var_decl(a, mk_VarDecl(a, pkx(sr), pky(sr), te_lit(a, te_s), val, -1, 0, -1, infer)), line, -1)
+
+# Argüman/alıcı ifadesini defer anında değerlendirmek üzere geçiciye alır; çıkışta kullanılacak ifadeyi döndürür.
+def df_cap_expr(ck: Ck, a: Ast, e: int, locs: list[str], pre: list[int], line: int) -> int:
+    t: int = a.n[e]
+    if df_pure(a, e) or t == 19 or t == 21 or t == 22 or t == 12:
+        return e
+    if t == 5 and not df_is_local(a, e, locs):
+        return e
+    if t == 7 and a.n[a.n[e + 1] + 6] != 0:
+        return e
+    if t == 17:
+        kw: int = a.n[e + 1]
+        nv: int = df_cap_expr(ck, a, a.n[kw + 2], locs, pre, line)
+        return mk_Expr_kwarg(a, mk_Kwarg(a, a.n[kw + 0], a.n[kw + 0 + 1], nv))
+    if t == 11 or t == 20:
+        els: int = pk(a.n[e + 1], a.n[e + 2])
+        nes: list[int] = []
+        for i in range(pky(els)):
+            nes.append(df_cap_expr(ck, a, a.l[pkx(els) + i], locs, pre, line))
+        nsl: int = ast_stmt_list(a, nes)
+        if t == 11:
+            return mk_Expr_list_lit(a, pkx(nsl), pky(nsl))
+        return mk_Expr_tuple_lit(a, pkx(nsl), pky(nsl))
+    ck.defer_cnt = ck.defer_cnt + 1
+    nm: str = "__df$" + str(ck.defer_cnt)
+    pre.append(df_decl(a, nm, "__infer", e, line, 1))
+    return mk_ident_node(a, nm)
+
+# Alıcı yerel köklü bir yol mu (`x.a.b`, `self.f`); modül/genel köklü (`os.path`) değil.
+def df_recv_local(a: Ast, e: int, locs: list[str]) -> bool:
+    cur: int = e
+    while a.n[cur] == 9:
+        cur = a.n[a.n[cur + 1] + 0]
+    if a.n[cur] == 5:
+        return df_is_local(a, cur, locs)
+    return True
+
+# `defer` deyiminden çıkışta çalışacak deyimi kurar; çağrı biçiminde defer anı geçicileri `pre`ye eklenir.
+def df_capture(ck: Ck, a: Ast, dpay: int, locs: list[str], pre: list[int], line: int) -> int:
+    dbs: int = sl_at(a, dpay, 1)
+    if pky(dbs) > 0:
+        return a.l[pkx(dbs)]
+    c: int = a.n[dpay + 0]
+    callee: int = a.n[c + 0]
+    if a.n[callee] == 9:
+        at: int = a.n[callee + 1]
+        obj: int = a.n[at + 0]
+        if df_recv_local(a, obj, locs):
+            nobj: int = df_cap_expr(ck, a, obj, locs, pre, line)
+            callee = mk_Expr_attribute(a, mk_Attribute(a, nobj, a.n[at + 1], a.n[at + 1 + 1]))
+    args: int = sl_at(a, c, 1)
+    nargs: list[int] = []
+    for i in range(pky(args)):
+        nargs.append(df_cap_expr(ck, a, a.l[pkx(args) + i], locs, pre, line))
+    asl: int = ast_stmt_list(a, nargs)
+    nc: int = mk_Call(a, callee, pkx(asl), pky(asl), a.n[c + 3], a.n[c + 4], a.n[c + 5], a.n[c + 5 + 1], a.n[c + 7], a.n[c + 8])
+    return mk_Stmt(a, mk_StmtKind_expr_stmt(a, mk_Expr_call(a, nc)), line, -1)
+
+def df_try(a: Ast, body: list[int], fin: list[int], line: int) -> int:
+    if len(body) == 0:
+        body.append(mk_Stmt(a, mk_StmtKind_pass_stmt(a), line, -1))
+    tb: int = ast_stmt_list(a, body)
+    fb: int = ast_stmt_list(a, fin)
+    es: int = ast_stmt_list(a, [])
+    return mk_Stmt(a, mk_StmtKind_try_stmt(a, mk_TryStmt(a, pkx(tb), pky(tb), pkx(es), pky(es), pkx(fb), pky(fb), -1)), line, -1)
+
+# İç bloklardaki `defer`leri bayrak atamasına çevirir (yerinde); bayrak adları ve çıkış işleri metin sırasıyla `flags`/`fins`e.
+def df_nested_rw(ck: Ck, a: Ast, s: int, locs: list[str], flags: list[str], fins: list[int]) -> int:
+    out: list[int] = []
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        if tag == 22:
+            ln: int = a.n[st + 1]
+            pre: list[int] = []
+            fin: int = df_capture(ck, a, a.n[kn + 1], locs, pre, ln)
+            ck.defer_cnt = ck.defer_cnt + 1
+            fl: str = "__df$" + str(ck.defer_cnt)
+            for p in pre:
+                out.append(p)
+            out.append(mk_Stmt(a, mk_StmtKind_assign(a, mk_Assign(a, mk_ident_node(a, fl), mk_Expr_bool_lit(a, 1), -4611686018427387904)), ln, -1))
+            flags.append(fl)
+            fins.append(fin)
+            continue
+        refs: list[int] = df_sub_refs(a, kn)
+        q: int = 0
+        while q < len(refs):
+            sub: int = sl_at(a, refs[q], refs[q + 1])
+            if df_scan(a, sub, False, 0) >= 0:
+                nsub: int = df_nested_rw(ck, a, sub, locs, flags, fins)
+                a.n[refs[q] + refs[q + 1]] = pkx(nsub)
+                a.n[refs[q] + refs[q + 1] + 1] = pky(nsub)
+            q = q + 2
+        out.append(st)
+    return ast_stmt_list(a, out)
+
+def df_top(ck: Ck, a: Ast, body: int, start: int, locs: list[str]) -> list[int]:
+    out: list[int] = []
+    i: int = start
+    while i < pky(body):
+        st: int = stmt_at(a, body, i)
+        kn: int = a.n[st + 0]
+        ln: int = a.n[st + 1]
+        if a.n[kn] == 22:
+            pre: list[int] = []
+            fin: int = df_capture(ck, a, a.n[kn + 1], locs, pre, ln)
+            for p in pre:
+                out.append(p)
+            out.append(df_try(a, df_top(ck, a, body, i + 1, locs), [fin], ln))
+            return out
+        one: int = ast_stmt_list(a, [st])
+        if df_scan(a, one, False, 0) >= 0:
+            flags: list[str] = []
+            fins: list[int] = []
+            df_nested_rw(ck, a, one, locs, flags, fins)
+            for fl in flags:
+                out.append(df_decl(a, fl, "bool", mk_Expr_bool_lit(a, 0), ln, 0))
+            rest: list[int] = [st]
+            for r in df_top(ck, a, body, i + 1, locs):
+                rest.append(r)
+            fs: list[int] = []
+            j: int = len(flags) - 1
+            while j >= 0:
+                tb: int = ast_stmt_list(a, [fins[j]])
+                es: int = ast_stmt_list(a, [])
+                fs.append(mk_Stmt(a, mk_StmtKind_if_stmt(a, mk_IfStmt(a, mk_ident_node(a, flags[j]), pkx(tb), pky(tb), pkx(es), pky(es), -4611686018427387904, 0, 0, -1, 0)), ln, -1))
+                j = j - 1
+            out.append(df_try(a, rest, fs, ln))
+            return out
+        out.append(st)
+        i = i + 1
+    return out
+
+def df_nested_funcs(ck: Ck, a: Ast, s: int) -> None:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 7:
+            df_func(ck, a, pay)
+        elif tag == 8:
+            ms: int = sl_at(a, pay, 16)
+            for q in range(pky(ms)):
+                df_func(ck, a, stmt_at(a, ms, q))
+        else:
+            refs: list[int] = df_sub_refs(a, kn)
+            r: int = 0
+            while r < len(refs):
+                df_nested_funcs(ck, a, sl_at(a, refs[r], refs[r + 1]))
+                r = r + 2
+
+def df_func(ck: Ck, a: Ast, fd: int) -> None:
+    body: int = sl_at(a, fd, 8)
+    df_nested_funcs(ck, a, body)
+    if df_scan(a, body, False, 0) < 0:
+        return
+    if a.n[fd + 10] != 0 or stmts_have_yield(a, body) or df_scan(a, body, False, 1) >= 0:
+        bad: int = df_scan(a, body, False, 2)
+        if bad >= 0:
+            ck.cur_line = a.n[bad + 1]
+            ck.cur_span = a.n[bad + 2]
+            fail2(ck, "TypeMismatch", "a 'defer' with a statement (not a call) cannot be used in a function that has a 'defer' inside a loop, nor in a generator or async function; use 'defer f(...)'")
+        return
+    locs: list[str] = []
+    ps: int = sl_at(a, fd, 4)
+    for i in range(pky(ps)):
+        pn: int = a.l[pkx(ps) + i]
+        df_add_local(locs, sref_str(a, pk(a.n[pn + 0], a.n[pn + 0 + 1])))
+    df_collect_locals(a, body, locs)
+    nb: int = ast_stmt_list(a, df_top(ck, a, body, 0, locs))
+    a.n[fd + 8] = pkx(nb)
+    a.n[fd + 8 + 1] = pky(nb)
+
+def defer_static_run(ck: Ck, a: Ast, body: int) -> None:
+    if df_scan_all(a, body) < 0:
+        return
+    df_nested_funcs(ck, a, body)
+
+# Modülde (iç içe tanımlar dahil) herhangi bir `defer` var mı (hızlı çıkış).
+def df_scan_all(a: Ast, s: int) -> int:
+    for i in range(pky(s)):
+        st: int = stmt_at(a, s, i)
+        kn: int = a.n[st + 0]
+        tag: int = a.n[kn]
+        pay: int = a.n[kn + 1]
+        if tag == 22:
+            return st
+        if tag == 7:
+            r: int = df_scan_all(a, sl_at(a, pay, 8))
+            if r >= 0:
+                return r
+        elif tag == 8:
+            ms: int = sl_at(a, pay, 16)
+            for q in range(pky(ms)):
+                r2: int = df_scan_all(a, sl_at(a, stmt_at(a, ms, q), 8))
+                if r2 >= 0:
+                    return r2
+        else:
+            refs: list[int] = df_sub_refs(a, kn)
+            k: int = 0
+            while k < len(refs):
+                r3: int = df_scan_all(a, sl_at(a, refs[k], refs[k + 1]))
+                if r3 >= 0:
+                    return r3
+                k = k + 2
+    return -1
+
 # ---- 3.6d: prelude jenerikleri/çağrıları + protocol_def (Zig `tryDesugarPreludeCall`, `shortCircuitAnyAll`, `collectProtocols`, `satisfiesProtocol`, `ensureProtocolBase`, `ensureProtocolBox`, `assignableOrCoerce`) ----
 def sym_to_str(ck: Ck, sym: int) -> str:
     tt: TT = ck.tt
@@ -18663,6 +19004,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         type_alias_run(ck, a, body)
         generator_desugar_run(ck, a, body)
         nonlocal_desugar_run(ck, a, body)
+        defer_static_run(ck, a, body)
         guard_normalize_run(a, body)
         reserved_methods_run(a, body)
         collect_imports(ck, a, body)

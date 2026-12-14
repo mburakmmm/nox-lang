@@ -20,7 +20,7 @@ simple_stmt    = var_decl | infer_decl | assignment | aug_assignment | tuple_ass
                | "raise" [ expr [ "from" expr ] ]
                | "del" target
                | "assert" expr [ "," expr ]
-               | "defer" call
+               | "defer" ( call | assignment | aug_assignment | "del" target | expr )
                | import_stmt ;
 
 var_decl       = NAME ":" type "=" expr ;
