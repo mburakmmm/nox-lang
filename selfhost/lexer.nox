@@ -571,11 +571,11 @@ def lex(st: Lx) -> int:
             top: int = indent_stack[len(indent_stack) - 1]
             if indent > top:
                 indent_stack.append(indent)
-                emit(st, 90, line, 1, i, i)
+                emit(st, 92, line, 1, i, i)
             elif indent < top:
                 while indent_stack[len(indent_stack) - 1] > indent:
                     indent_stack.pop()
-                    emit(st, 91, line, 1, i, i)
+                    emit(st, 93, line, 1, i, i)
                 if indent_stack[len(indent_stack) - 1] != indent:
                     return fail(st, 3, line, i, line_start)
             at_line_start = False
@@ -600,7 +600,7 @@ def lex(st: Lx) -> int:
             i = i + 1
             if paren == 0:
                 if line_has_content:
-                    emit(st, 89, line, col, i - 1, i - 1)
+                    emit(st, 91, line, col, i - 1, i - 1)
                     line_has_content = False
                 at_line_start = True
             line = line + 1
@@ -725,10 +725,10 @@ def lex(st: Lx) -> int:
                 i = i + 1
         elif c == 61:
             if peek(base, n, i + 1) == 61:
-                emit(st, 70, line, col, i, i + 2)
+                emit(st, 71, line, col, i, i + 2)
                 i = i + 2
             else:
-                emit(st, 76, line, col, i, i + 1)
+                emit(st, 77, line, col, i, i + 1)
                 i = i + 1
         elif c == 91:
             paren = paren + 1
@@ -756,42 +756,28 @@ def lex(st: Lx) -> int:
             i = i + 1
         elif c == 43:
             if peek(base, n, i + 1) == 61:
-                emit(st, 77, line, col, i, i + 2)
+                emit(st, 78, line, col, i, i + 2)
                 i = i + 2
             else:
-                emit(st, 63, line, col, i, i + 1)
+                emit(st, 64, line, col, i, i + 1)
                 i = i + 1
         elif c == 45:
             if peek(base, n, i + 1) == 62:
                 emit(st, 55, line, col, i, i + 2)
                 i = i + 2
             elif peek(base, n, i + 1) == 61:
-                emit(st, 78, line, col, i, i + 2)
-                i = i + 2
-            else:
-                emit(st, 64, line, col, i, i + 1)
-                i = i + 1
-        elif c == 42:
-            if peek(base, n, i + 1) == 42:
-                if peek(base, n, i + 2) == 61:
-                    emit(st, 83, line, col, i, i + 3)
-                    i = i + 3
-                else:
-                    emit(st, 69, line, col, i, i + 2)
-                    i = i + 2
-            elif peek(base, n, i + 1) == 61:
                 emit(st, 79, line, col, i, i + 2)
                 i = i + 2
             else:
                 emit(st, 65, line, col, i, i + 1)
                 i = i + 1
-        elif c == 47:
-            if peek(base, n, i + 1) == 47:
+        elif c == 42:
+            if peek(base, n, i + 1) == 42:
                 if peek(base, n, i + 2) == 61:
-                    emit(st, 81, line, col, i, i + 3)
+                    emit(st, 84, line, col, i, i + 3)
                     i = i + 3
                 else:
-                    emit(st, 67, line, col, i, i + 2)
+                    emit(st, 70, line, col, i, i + 2)
                     i = i + 2
             elif peek(base, n, i + 1) == 61:
                 emit(st, 80, line, col, i, i + 2)
@@ -799,30 +785,44 @@ def lex(st: Lx) -> int:
             else:
                 emit(st, 66, line, col, i, i + 1)
                 i = i + 1
-        elif c == 37:
-            if peek(base, n, i + 1) == 61:
-                emit(st, 82, line, col, i, i + 2)
+        elif c == 47:
+            if peek(base, n, i + 1) == 47:
+                if peek(base, n, i + 2) == 61:
+                    emit(st, 82, line, col, i, i + 3)
+                    i = i + 3
+                else:
+                    emit(st, 68, line, col, i, i + 2)
+                    i = i + 2
+            elif peek(base, n, i + 1) == 61:
+                emit(st, 81, line, col, i, i + 2)
                 i = i + 2
             else:
-                emit(st, 68, line, col, i, i + 1)
+                emit(st, 67, line, col, i, i + 1)
+                i = i + 1
+        elif c == 37:
+            if peek(base, n, i + 1) == 61:
+                emit(st, 83, line, col, i, i + 2)
+                i = i + 2
+            else:
+                emit(st, 69, line, col, i, i + 1)
                 i = i + 1
         elif c == 124:
             if peek(base, n, i + 1) == 61:
-                emit(st, 85, line, col, i, i + 2)
+                emit(st, 86, line, col, i, i + 2)
                 i = i + 2
             else:
                 emit(st, 56, line, col, i, i + 1)
                 i = i + 1
         elif c == 38:
             if peek(base, n, i + 1) == 61:
-                emit(st, 84, line, col, i, i + 2)
+                emit(st, 85, line, col, i, i + 2)
                 i = i + 2
             else:
                 emit(st, 57, line, col, i, i + 1)
                 i = i + 1
         elif c == 94:
             if peek(base, n, i + 1) == 61:
-                emit(st, 86, line, col, i, i + 2)
+                emit(st, 87, line, col, i, i + 2)
                 i = i + 2
             else:
                 emit(st, 58, line, col, i, i + 1)
@@ -831,51 +831,58 @@ def lex(st: Lx) -> int:
             emit(st, 59, line, col, i, i + 1)
             i = i + 1
         elif c == 64:
-            emit(st, 62, line, col, i, i + 1)
+            emit(st, 63, line, col, i, i + 1)
             i = i + 1
         elif c == 33:
             if peek(base, n, i + 1) == 61:
-                emit(st, 71, line, col, i, i + 2)
+                emit(st, 72, line, col, i, i + 2)
                 i = i + 2
             else:
                 return fail(st, 1, line, i, line_start)
         elif c == 60:
             if peek(base, n, i + 1) == 60:
                 if peek(base, n, i + 2) == 61:
-                    emit(st, 87, line, col, i, i + 3)
+                    emit(st, 88, line, col, i, i + 3)
                     i = i + 3
                 else:
                     emit(st, 60, line, col, i, i + 2)
                     i = i + 2
             elif peek(base, n, i + 1) == 61:
-                emit(st, 73, line, col, i, i + 2)
+                emit(st, 74, line, col, i, i + 2)
                 i = i + 2
             else:
-                emit(st, 72, line, col, i, i + 1)
+                emit(st, 73, line, col, i, i + 1)
                 i = i + 1
         elif c == 62:
             if peek(base, n, i + 1) == 62:
-                if peek(base, n, i + 2) == 61:
-                    emit(st, 88, line, col, i, i + 3)
+                if peek(base, n, i + 2) == 62:
+                    if peek(base, n, i + 3) == 61:
+                        emit(st, 90, line, col, i, i + 4)
+                        i = i + 4
+                    else:
+                        emit(st, 62, line, col, i, i + 3)
+                        i = i + 3
+                elif peek(base, n, i + 2) == 61:
+                    emit(st, 89, line, col, i, i + 3)
                     i = i + 3
                 else:
                     emit(st, 61, line, col, i, i + 2)
                     i = i + 2
             elif peek(base, n, i + 1) == 61:
-                emit(st, 75, line, col, i, i + 2)
+                emit(st, 76, line, col, i, i + 2)
                 i = i + 2
             else:
-                emit(st, 74, line, col, i, i + 1)
+                emit(st, 75, line, col, i, i + 1)
                 i = i + 1
         else:
             return fail(st, 1, line, i, line_start)
 
     if line_has_content:
-        emit(st, 89, line, 1, i, i)
+        emit(st, 91, line, 1, i, i)
     while len(indent_stack) > 1:
         indent_stack.pop()
-        emit(st, 91, line, 1, i, i)
-    emit(st, 92, line, 1, i, i)
+        emit(st, 93, line, 1, i, i)
+    emit(st, 94, line, 1, i, i)
 
     # `protocol` yalnızca bir satırın ilk belirteci ve ardından bir ad geldiğinde anahtar sözcüktür; başka yerde sıradan tanımlayıcı (Zig sonrası geçiş).
     count: int = len(st.out) // 5
@@ -885,7 +892,7 @@ def lex(st: Lx) -> int:
         at_start: bool = ti == 0
         if ti > 0:
             pk: int = st.out[(ti - 1) * 5]
-            at_start = pk == 89 or pk == 90 or pk == 91
+            at_start = pk == 91 or pk == 92 or pk == 93
         next_is_name: bool = ti + 1 < count and st.out[(ti + 1) * 5] == 4
         if not (at_start and next_is_name):
             st.out[ti * 5] = 4

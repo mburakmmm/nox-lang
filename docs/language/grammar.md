@@ -27,7 +27,7 @@ var_decl       = NAME ":" type "=" expr ;
 infer_decl     = NAME ":=" expr ;            (* function/method locals only *)
 assignment     = target "=" expr ;
 aug_assignment = target aug_op expr ;
-aug_op         = "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+aug_op         = "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" ;
 tuple_assignment = target "," target { "," target } "=" expr { "," expr } ;
 unpack_assign  = unpack_target { "," unpack_target } "=" expr ;   (* one "*name"; "(a, b)" nests *)
 unpack_target  = [ "*" ] target | "(" unpack_target { "," unpack_target } ")" ;

@@ -11,6 +11,23 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.12] - 2026-12-14
+
+FD1 birinci kısım (küçük dil eklemeleri). `defer <deyim>` ve defer'in statik açılımı (FD1.3) 2.9.13'e kaldı.
+
+### Eklendi
+- **`>>>` ve `>>>=`**: tipin kendi genişliğinde mantıksal (sıfır dolgulu) sağa kaydırma (`i8(-1) >>> 4 == 15`, `-16 >>> 60 == 15`); işaretsiz tiplerde `>>` ile aynı. Geçersiz miktar `>>` gibi `ValueError`.
+- **`nox.bits` içselleri** `popcount`, `ctz`, `clz`, `rotl`, `rotr`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`: `int` ve her sabit genişlikli tamsayı tipi için, genişlik tipten (`ctz(0)`/`clz(0)` = genişlik). LLVM'de `llvm.ctpop/cttz/ctlz`, QBE'de dallanmasız satır içi dizi. `rotl_u8..rotr_u64` bunlara yönlendi.
+- **Varsayılan parametrede modül sabiti**: `def f(n: int = LIMIT)` — hiç yeniden atanmayan, literal (ya da literallerden ve böyle adlardan tamsayı ifadesi) ile bildirilmiş modül düzeyi ad derleme zamanında değerine katlanır.
+- **`@inline` / `@noinline`** ipuçları: ortak satır içi genişleticinin boyut eşiğini atlar / genişleticiyi kapatır (iki backend), LLVM'de ek olarak `alwaysinline` / `noinline`. Davranışı değiştirmez.
+
+### Değişti
+- Gecelik perf kapıları paylaşımlı koşucuya göre ayarlandı: macOS `lang_perf` artık koşucuda ölçülmüş `baseline-ci-macos.json`a karşı (aynı commit yerelde tabanın çok altında, koşucuda üstündeydi — 2 haftadır süren yanlış kırmızı), `gc_pause_gate.py` 3 koşunun medyanıyla ve koşucu eşikleriyle (1200 ns / 100 ms). Yerel taban ve varsayılan eşikler değişmedi.
+- `err_default_not_literal` tip denetimi testi artık yeniden atanan modül değişkenini sınar (yeni ileti: "... or a module-level constant that is never reassigned").
+
+### Bilinen
+- tree-sitter grameri (`editors/tree-sitter-nox`) bit operatörlerini hâlâ tanımıyor; `>>>` de eklenmedi (üreteç bu ortamda yok).
+
 ## [2.9.11] - 2026-12-12
 
 Faz F6 (stdlib). Ölçümler Nox / Python (perf süiti, 3-7 tekrar medyanı, Apple M4); önce → sonra.

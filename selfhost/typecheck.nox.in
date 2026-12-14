@@ -3323,6 +3323,53 @@ def check_bind_method(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
     raise mk_fail(ck, "UndefinedAttribute")
 
 # -1: `cv` bu dilimin yerleşiklerinden biri değil (normal çağrı yolu sürer); aksi halde sonuç tipi.
+# v2.9.12 (FD1.1): `nox.bits` içselleri. 0..2 popcount/ctz/clz (x: T) -> int; 3..4 rotl/rotr (x: T, n: int) -> T;
+# 5..7 wrapping_add/sub/mul (a: T, b: T) -> T; T = int ya da sabit genişlikli tamsayı (genişlik tipten).
+BITS_BUILTINS: list[str] = ["__nox_bits_popcount", "__nox_bits_ctz", "__nox_bits_clz", "__nox_bits_rotl", "__nox_bits_rotr", "__nox_bits_wrapping_add", "__nox_bits_wrapping_sub", "__nox_bits_wrapping_mul"]
+
+def bits_builtin_kind(a: Ast, cv: int) -> int:
+    for i in range(len(BITS_BUILTINS)):
+        if sref_eq(a, cv, BITS_BUILTINS[i]):
+            return i
+    return -1
+
+def check_bits_builtin(ck: Ck, a: Ast, fx: Fx, c: int, k: int) -> int:
+    args: int = sl_at(a, c, {{O:Call.args}})
+    want: int = 2
+    if k <= 2:
+        want = 1
+    if pky(args) != want:
+        mp(ck, "'")
+        mp(ck, BITS_BUILTINS[k][11:])
+        mp(ck, "' takes exactly ")
+        mp(ck, str(want))
+        mp(ck, " argument(s)")
+        raise mk_fail(ck, "ArgumentCountMismatch")
+    x: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
+    if not is_bitwise_t(ck, x):
+        mp(ck, "'")
+        mp(ck, BITS_BUILTINS[k][11:])
+        mp(ck, "' takes an int or a fixed-width integer")
+        raise mk_fail(ck, "TypeMismatch")
+    if k <= 2:
+        return 0
+    yexp: int = 0
+    if k >= 5:
+        yexp = x
+    y: int = check_expr_expected(ck, a, fx, stmt_at(a, args, 1), yexp)
+    if k <= 4:
+        if y != 0:
+            mp(ck, "the rotate amount must be an 'int'")
+            raise mk_fail(ck, "TypeMismatch")
+        return x
+    require_same_fixed(ck, x, y)
+    if x != y:
+        mp(ck, "'")
+        mp(ck, BITS_BUILTINS[k][11:])
+        mp(ck, "' needs two operands of the same integer type")
+        raise mk_fail(ck, "TypeMismatch")
+    return x
+
 def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
     args: int = sl_at(a, c, {{O:Call.args}})
     n: int = pky(args)
@@ -3350,6 +3397,9 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             raise mk_fail(ck, "ArgumentCountMismatch")
         check_expr(ck, a, fx, stmt_at(a, args, 0))
         return 0
+    bbk: int = bits_builtin_kind(a, cv)
+    if bbk >= 0:
+        return check_bits_builtin(ck, a, fx, c, bbk)
     rbt: int = check_reflect_builtin(ck, a, fx, c, cv)
     if rbt >= 0:
         return rbt
@@ -8889,7 +8939,7 @@ def validate_param_defaults(ck: Ck, a: Ast, fn_sr: int, ps: int, start_i: int, s
             mp_sref(ck, a, fn_sr)
             mp(ck, "', parameter '")
             mp_sref(ck, a, pn)
-            mp(ck, "': the default value can only be a constant literal (int/float/bool/str/None, a negative number)")
+            mp(ck, "': the default value can only be a constant literal (int/float/bool/str/None, a negative number) or a module-level constant that is never reassigned")
             raise mk_fail(ck, "TypeMismatch")
         if skip_types:
             continue
@@ -12919,6 +12969,130 @@ def class_attr_promote_run(ck: Ck, a: Ast, body: int) -> None:
                 if m2_get(assigned, 0, vsym3) < 0:
                     m2_put(ck.skip_vdecl, 0, st3, 1)
                     a.n[kn3] = {{T:StmtKind.pass_stmt}}
+
+# ---- v2.9.12 (FD1.2): varsayılan parametrede modül sabiti ----
+# Modül düzeyinde literal (int/float/bool/str/bytes, negatif sayı), böyle bir ada takma ad ya da yalnız tamsayı sabitlerinden
+# `+ - * | & ^ << >> ~` ile kurulu ifadeyle bildirilen ve modülün HİÇBİR yerinde yeniden atanmayan ad, işlev/metot varsayılanında
+# derleme zamanında değerine katlanır: `Param.default` literal düğümüyle değiştirilir, aşağı akış (doğrulama, çağrı genişletme,
+# iki backend) yalnız literal görür. Paylaşılan değişebilir varsayılan doğmaz; değerlendirme zamanı sorusu yoktur.
+def cdef_is_lit(a: Ast, e: int) -> bool:
+    t: int = a.n[e]
+    if t == {{T:Expr.int_lit}} or t == {{T:Expr.float_lit}} or t == {{T:Expr.bool_lit}} or t == {{T:Expr.string_lit}} or t == {{T:Expr.bytes_lit}}:
+        return True
+    if t == {{T:Expr.unary}}:
+        up: int = a.n[e + 1]
+        od: int = a.n[up + {{O:Unary.operand}}]
+        return a.n[up + {{O:Unary.op}}] == {{E:UnaryOp.neg}} and (a.n[od] == {{T:Expr.int_lit}} or a.n[od] == {{T:Expr.float_lit}})
+    return False
+
+def cdef_fold_int(ck: Ck, a: Ast, cands: Map2, e: int, depth: int) -> bool:
+    if depth > 32:
+        return False
+    t: int = a.n[e]
+    if t == {{T:Expr.int_lit}}:
+        ck.cv = a.n[e + 1]
+        return True
+    if t == {{T:Expr.identifier}}:
+        ei: int = m2_get(cands, 0, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])))
+        if ei < 0:
+            return False
+        return cdef_fold_int(ck, a, cands, cands.vv[ei], depth + 1)
+    if t == {{T:Expr.unary}}:
+        up: int = a.n[e + 1]
+        uo: int = a.n[up + {{O:Unary.op}}]
+        if uo != {{E:UnaryOp.neg}} and uo != {{E:UnaryOp.invert}}:
+            return False
+        if not cdef_fold_int(ck, a, cands, a.n[up + {{O:Unary.operand}}], depth + 1):
+            return False
+        if uo == {{E:UnaryOp.neg}}:
+            ck.cv = 0 - ck.cv
+        else:
+            ck.cv = ~ck.cv
+        return True
+    if t != {{T:Expr.binary}}:
+        return False
+    b: int = a.n[e + 1]
+    if not cdef_fold_int(ck, a, cands, a.n[b + {{O:Binary.left}}], depth + 1):
+        return False
+    l: int = ck.cv
+    if not cdef_fold_int(ck, a, cands, a.n[b + {{O:Binary.right}}], depth + 1):
+        return False
+    r: int = ck.cv
+    op: int = a.n[b + {{O:Binary.op}}]
+    if op == {{E:BinaryOp.add}}:
+        ck.cv = l + r
+    elif op == {{E:BinaryOp.sub}}:
+        ck.cv = l - r
+    elif op == {{E:BinaryOp.mul}}:
+        ck.cv = l * r
+    elif op == {{E:BinaryOp.bit_or}}:
+        ck.cv = l | r
+    elif op == {{E:BinaryOp.bit_and}}:
+        ck.cv = l & r
+    elif op == {{E:BinaryOp.bit_xor}}:
+        ck.cv = l ^ r
+    elif op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}}:
+        if r < 0 or r >= 63:
+            return False
+        if op == {{E:BinaryOp.shl}}:
+            ck.cv = l << r
+        else:
+            ck.cv = l >> r
+    else:
+        return False
+    return True
+
+# Katlanmış literal düğümü ya da -1.
+def cdef_resolve(ck: Ck, a: Ast, cands: Map2, e: int, depth: int) -> int:
+    if depth > 32:
+        return -1
+    if cdef_is_lit(a, e):
+        return e
+    if a.n[e] == {{T:Expr.identifier}}:
+        ei: int = m2_get(cands, 0, sym_of(ck, a, pk(a.n[e + 1], a.n[e + 2])))
+        if ei < 0:
+            return -1
+        return cdef_resolve(ck, a, cands, cands.vv[ei], depth + 1)
+    if cdef_fold_int(ck, a, cands, e, depth):
+        return mk_Expr_int_lit(a, ck.cv)
+    return -1
+
+def cdef_fold_params(ck: Ck, a: Ast, cands: Map2, ps: int) -> None:
+    for i in range(pky(ps)):
+        p: int = stmt_at(a, ps, i)
+        d: int = a.n[p + {{O:Param.default}}]
+        if d < 0 or a.n[d] != {{T:Expr.identifier}}:
+            continue
+        v: int = cdef_resolve(ck, a, cands, d, 0)
+        if v >= 0:
+            a.n[p + {{O:Param.default}}] = v
+
+def fold_const_defaults_run(ck: Ck, a: Ast, body: int) -> None:
+    cands: Map2 = Map2()
+    for i in range(pky(body)):
+        kn: int = a.n[stmt_at(a, body, i) + {{O:Stmt.kind}}]
+        if a.n[kn] != {{T:StmtKind.var_decl}}:
+            continue
+        v: int = a.n[kn + 1]
+        te: int = a.n[v + {{O:VarDecl.type_expr}}]
+        if a.n[te] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[te + 1], a.n[te + 2]), "__infer"):
+            continue
+        m2_put(cands, 0, sym_of(ck, a, pk(a.n[v + {{O:VarDecl.name}}], a.n[v + {{O:VarDecl.name}} + 1])), a.n[v + {{O:VarDecl.value}}])
+    if cands.live == 0:
+        return
+    tt: TT = ck.tt
+    for e in range(len(cands.k1)):
+        if cands.dead[e] == 0 and stmts_assign_name_sym(a, body, tt, cands.k2[e]):
+            cands.dead[e] = 1
+            cands.live = cands.live - 1
+    for j in range(pky(body)):
+        kn2: int = a.n[stmt_at(a, body, j) + {{O:Stmt.kind}}]
+        if a.n[kn2] == {{T:StmtKind.func_def}}:
+            cdef_fold_params(ck, a, cands, sl_at(a, a.n[kn2 + 1], {{O:FuncDef.params}}))
+        elif a.n[kn2] == {{T:StmtKind.class_def}}:
+            ms: int = sl_at(a, a.n[kn2 + 1], {{O:ClassDef.methods}})
+            for mi in range(pky(ms)):
+                cdef_fold_params(ck, a, cands, sl_at(a, stmt_at(a, ms, mi), {{O:FuncDef.params}}))
 
 # `collectModuleGlobals`: üst-düzey `var_decl`ların bildirilen tipleri (+ değişmez tamsayı sabitleri). `__infer` bildirimleri terfi etmez.
 def collect_module_globals(ck: Ck, a: Ast, body: int) -> None:
@@ -18492,6 +18666,7 @@ def check_module(ck: Ck, a: Ast, body: int) -> int:
         collect_imports(ck, a, body)
         mixin_flatten_run(ck, a, body)
         class_attr_promote_run(ck, a, body)
+        fold_const_defaults_run(ck, a, body)
         derive_run(ck, a, body)
         check_base_cycles(ck, a, body)
         collect_class_names(ck, a, body)

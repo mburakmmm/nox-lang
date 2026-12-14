@@ -28,8 +28,10 @@ Functions can be defined at module level, inside other functions (nested functio
 ## Default parameter values
 
 A parameter may have a default. The default must be a **constant literal** — an `int`, `float`, `bool`, `str`, a negative number,
-`None` for an optional parameter, or a variant without fields of a (non-generic) enum (`mode: Mode = Mode.Gzip`) — and parameters with
-defaults come last:
+`None` for an optional parameter, or a variant without fields of a (non-generic) enum (`mode: Mode = Mode.Gzip`) — or the name of a
+**module-level constant**: a module variable initialised with such a literal (or with an integer expression of literals and other such
+names, like `MASK: int = (1 << BITS) - 1`) and never reassigned anywhere in the module. The name is replaced by its value at compile time,
+so `def f(n: int = LIMIT)` behaves exactly like `def f(n: int = 10)`. Parameters with defaults come last:
 
 ```nox
 def connect(host: str, port: int = 8080, label: str | None = None) -> str:
@@ -452,6 +454,11 @@ print(depth(10000))
 
 `@name` and `@name("arg")` before a top-level function attach **metadata** that tools can query with `nox.reflect`; they do not wrap the
 function. See [Decorators and reflection](decorators.md).
+
+Two decorators are optimisation hints: `@inline` asks the compiler to expand calls to the function at the call site even when its body is
+larger than the usual limit, and `@noinline` keeps every call a real call. They never change what the program does: a call that cannot be
+expanded (recursion, `async`, an unsupported body shape) silently stays an ordinary call, on both backends. With the LLVM backend they also
+become the `alwaysinline` / `noinline` function attributes. If both are given, `@noinline` wins.
 
 ## Object-file symbol names: `@link_name`
 

@@ -86,6 +86,8 @@ pub const TokenKind = enum {
     tilde, // ~
     lt_lt, // <<
     gt_gt, // >>
+    /// v2.9.12 (FD1.1): mantıksal (işaretsiz) sağa kaydırma `>>>`.
+    gt_gt_gt, // >>>
     /// Faz 1 (bkz. nox-teknik-spesifikasyon.md decorator bölümü): `@isim`
     /// decorator satırının başlatıcısı. Dilde BAŞKA HİÇBİR yerde
     /// kullanılmadığından SIFIR çakışma riski taşır.
@@ -124,6 +126,7 @@ pub const TokenKind = enum {
     caret_eq, // ^=
     lt_lt_eq, // <<=
     gt_gt_eq, // >>=
+    gt_gt_gt_eq, // >>>=
 
     // structure
     newline,

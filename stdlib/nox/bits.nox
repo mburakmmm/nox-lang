@@ -9,7 +9,7 @@
 # (kernel kodu TAM DA rotate/endian/mask işlemlerinin en SIK KULLANILDIĞI
 # yer: sayfa tablosu bayrakları, ağ paketi/dosya-sistemi başlıkları, vb.).
 #
-# **Kaydırma miktarı GEÇERSİZLİĞİ (bkz. §3.199):** `>>`/`<<` MİKTARI
+# **Kaydırma miktarı GEÇERSİZLİĞİ (bkz. §3.199):** `>>`/`<<`/`>>>` MİKTARI
 # tipin bit genişliğine EŞİT/FAZLA İSE `ValueError` fırlatır — `rotl_*`/
 # `rotr_*` bu YÜZDEN `n`i ÖNCE `% genişlik`e indirger (Python'un KENDİ
 # floor-mod semantiği, NEGATİF `n` İçİn de HER ZAMAN [0, genişlik)
@@ -17,53 +17,63 @@
 # AYRI ele alır (aksi halde `genişlik - 0 = genişlik` GEÇERSİZ bir
 # kaydırma miktarı OLURDU).
 
+# v2.9.12 (FD1.1): tip-çok-biçimli içseller — `T` = `int` ya da sabit genişlikli tamsayı
+# (`u8`..`i64`, `usize`/`isize`); genişlik tipten gelir. Gövdedeki `__nox_bits_*` içselini
+# derleyici tipe göre açar (LLVM: `llvm.ctpop/cttz/ctlz`; QBE: dallanmasız bit dizisi).
+# - `popcount(x)`: 1 olan bit sayısı (işaretli tipte ikiye tümleyen bit kalıbı sayılır).
+# - `ctz(x)` / `clz(x)`: sondaki / baştaki sıfır sayısı; `x == 0` iken tipin genişliği.
+# - `rotl(x, n)` / `rotr(x, n)`: genişlik içinde döndürme; `n` tabana göre `% genişlik`
+#   (negatif `n` ters yönde döndürür), geçersiz kaydırma hatası YOKTUR.
+# - `wrapping_add/sub/mul(a, b)`: sabit genişlikli tipte taşmada programı sonlandırmak
+#   yerine genişlikte sarar (`int` zaten sarar). İki işlenen aynı tipte olmalıdır.
+def popcount[T](x: T) -> int:
+    return __nox_bits_popcount(x)
+
+def ctz[T](x: T) -> int:
+    return __nox_bits_ctz(x)
+
+def clz[T](x: T) -> int:
+    return __nox_bits_clz(x)
+
+def rotl[T](x: T, n: int) -> T:
+    return __nox_bits_rotl(x, n)
+
+def rotr[T](x: T, n: int) -> T:
+    return __nox_bits_rotr(x, n)
+
+def wrapping_add[T](a: T, b: T) -> T:
+    return __nox_bits_wrapping_add(a, b)
+
+def wrapping_sub[T](a: T, b: T) -> T:
+    return __nox_bits_wrapping_sub(a, b)
+
+def wrapping_mul[T](a: T, b: T) -> T:
+    return __nox_bits_wrapping_mul(a, b)
+
+# Eski adlar (v4 Faz A) korunur: yukarıdaki içsellere yönlenir.
 def rotl_u8(x: u8, n: int) -> u8:
-    shift: int = n % 8
-    if shift == 0:
-        return x
-    return (x << shift) | (x >> (8 - shift))
+    return rotl(x, n)
 
 def rotr_u8(x: u8, n: int) -> u8:
-    shift: int = n % 8
-    if shift == 0:
-        return x
-    return (x >> shift) | (x << (8 - shift))
+    return rotr(x, n)
 
 def rotl_u16(x: u16, n: int) -> u16:
-    shift: int = n % 16
-    if shift == 0:
-        return x
-    return (x << shift) | (x >> (16 - shift))
+    return rotl(x, n)
 
 def rotr_u16(x: u16, n: int) -> u16:
-    shift: int = n % 16
-    if shift == 0:
-        return x
-    return (x >> shift) | (x << (16 - shift))
+    return rotr(x, n)
 
 def rotl_u32(x: u32, n: int) -> u32:
-    shift: int = n % 32
-    if shift == 0:
-        return x
-    return (x << shift) | (x >> (32 - shift))
+    return rotl(x, n)
 
 def rotr_u32(x: u32, n: int) -> u32:
-    shift: int = n % 32
-    if shift == 0:
-        return x
-    return (x >> shift) | (x << (32 - shift))
+    return rotr(x, n)
 
 def rotl_u64(x: u64, n: int) -> u64:
-    shift: int = n % 64
-    if shift == 0:
-        return x
-    return (x << shift) | (x >> (64 - shift))
+    return rotl(x, n)
 
 def rotr_u64(x: u64, n: int) -> u64:
-    shift: int = n % 64
-    if shift == 0:
-        return x
-    return (x >> shift) | (x << (64 - shift))
+    return rotr(x, n)
 
 # Bayt sırasını TERSİNE çevirir (endian SWAP) — `to_be_*`/`from_be_*`nin
 # (AŞAĞIDA) temel yapı taşı.

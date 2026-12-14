@@ -56,7 +56,7 @@ print(over)
 ```nox
 x: int = 1
 x = x + 1                 # plain
-x += 3                    # augmented: += -= *= /= //= %= **= &= |= ^= <<= >>=
+x += 3                    # augmented: += -= *= /= //= %= **= &= |= ^= <<= >>= >>>=
 xs: list[int] = [1, 2, 3]
 xs[0] = 10                # subscript target
 xs[1] *= 5

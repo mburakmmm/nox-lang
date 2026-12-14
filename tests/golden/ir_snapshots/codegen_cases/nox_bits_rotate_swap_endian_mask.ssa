@@ -3526,304 +3526,214 @@ export function w $nox_bits_rotl_u8(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 7
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extub %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 7
+    %t11 =l sub 8, %t10
+    %t12 =l and %t11, 7
+    %t13 =l shl %t8, %t10
+    %t14 =l shr %t8, %t12
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    %t17 =w extub %t16
+    storew %t17, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t18 =w loadw %t4
+    ret %t18
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 8
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shl %t8, %t13
-    %t15 =w extub %t14
-    %t16 =w loadw %t0
-    %t17 =l loadl %t2
-    %t18 =l sub 8, %t17
-    %t19 =w csltl %t18, 0
-    %t20 =w csgel %t18, 8
-    %t21 =w or %t19, %t20
-    jnz %t21, @shift_err5, @shift_ok6
-@shift_ok6
-    %t22 =w copy %t18
-    %t23 =w shr %t16, %t22
-    %t24 =w or %t15, %t23
-    ret %t24
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 24)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 24)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_rotr_u8(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 7
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extub %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 7
+    %t11 =l sub 8, %t10
+    %t12 =l and %t11, 7
+    %t13 =l shl %t8, %t12
+    %t14 =l shr %t8, %t10
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    %t17 =w extub %t16
+    storew %t17, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t18 =w loadw %t4
+    ret %t18
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 8
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shr %t8, %t13
-    %t15 =w loadw %t0
-    %t16 =l loadl %t2
-    %t17 =l sub 8, %t16
-    %t18 =w csltl %t17, 0
-    %t19 =w csgel %t17, 8
-    %t20 =w or %t18, %t19
-    jnz %t20, @shift_err5, @shift_ok6
-@shift_ok6
-    %t21 =w copy %t17
-    %t22 =w shl %t15, %t21
-    %t23 =w extub %t22
-    %t24 =w or %t14, %t23
-    ret %t24
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 30)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 30)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_rotl_u16(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 15
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extuh %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 15
+    %t11 =l sub 16, %t10
+    %t12 =l and %t11, 15
+    %t13 =l shl %t8, %t10
+    %t14 =l shr %t8, %t12
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    %t17 =w extuh %t16
+    storew %t17, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t18 =w loadw %t4
+    ret %t18
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 16
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shl %t8, %t13
-    %t15 =w extuh %t14
-    %t16 =w loadw %t0
-    %t17 =l loadl %t2
-    %t18 =l sub 16, %t17
-    %t19 =w csltl %t18, 0
-    %t20 =w csgel %t18, 16
-    %t21 =w or %t19, %t20
-    jnz %t21, @shift_err5, @shift_ok6
-@shift_ok6
-    %t22 =w copy %t18
-    %t23 =w shr %t16, %t22
-    %t24 =w or %t15, %t23
-    ret %t24
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 36)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 36)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_rotr_u16(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 15
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extuh %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 15
+    %t11 =l sub 16, %t10
+    %t12 =l and %t11, 15
+    %t13 =l shl %t8, %t12
+    %t14 =l shr %t8, %t10
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    %t17 =w extuh %t16
+    storew %t17, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t18 =w loadw %t4
+    ret %t18
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 16
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shr %t8, %t13
-    %t15 =w loadw %t0
-    %t16 =l loadl %t2
-    %t17 =l sub 16, %t16
-    %t18 =w csltl %t17, 0
-    %t19 =w csgel %t17, 16
-    %t20 =w or %t18, %t19
-    jnz %t20, @shift_err5, @shift_ok6
-@shift_ok6
-    %t21 =w copy %t17
-    %t22 =w shl %t15, %t21
-    %t23 =w extuh %t22
-    %t24 =w or %t14, %t23
-    ret %t24
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 42)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 42)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_rotl_u32(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 31
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extuw %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 31
+    %t11 =l sub 32, %t10
+    %t12 =l and %t11, 31
+    %t13 =l shl %t8, %t10
+    %t14 =l shr %t8, %t12
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    storew %t16, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t17 =w loadw %t4
+    ret %t17
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 32
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shl %t8, %t13
-    %t15 =w loadw %t0
-    %t16 =l loadl %t2
-    %t17 =l sub 32, %t16
-    %t18 =w csltl %t17, 0
-    %t19 =w csgel %t17, 32
-    %t20 =w or %t18, %t19
-    jnz %t20, @shift_err5, @shift_ok6
-@shift_ok6
-    %t21 =w copy %t17
-    %t22 =w shr %t15, %t21
-    %t23 =w or %t14, %t22
-    ret %t23
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 48)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 48)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_rotr_u32(l %rt, w %p_x, l %p_n) {
 @start
     %t0 =l alloc4 4
     %t1 =l alloc8 8
-    %t2 =l alloc8 8
+    %t2 =l alloc4 4
+    %t3 =l alloc8 8
+    %t4 =l alloc4 4
     storew %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 31
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =w loadw %t0
-    ret %t7
+    %t5 =w loadw %t0
+    storew %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storew 0, %t4
+    %t7 =w loadw %t2
+    %t8 =l extuw %t7
+    %t9 =l loadl %t3
+    %t10 =l and %t9, 31
+    %t11 =l sub 32, %t10
+    %t12 =l and %t11, 31
+    %t13 =l shl %t8, %t12
+    %t14 =l shr %t8, %t10
+    %t15 =l or %t13, %t14
+    %t16 =w copy %t15
+    storew %t16, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t17 =w loadw %t4
+    ret %t17
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =w loadw %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 32
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =w copy %t9
-    %t14 =w shr %t8, %t13
-    %t15 =w loadw %t0
-    %t16 =l loadl %t2
-    %t17 =l sub 32, %t16
-    %t18 =w csltl %t17, 0
-    %t19 =w csgel %t17, 32
-    %t20 =w or %t18, %t19
-    jnz %t20, @shift_err5, @shift_ok6
-@shift_ok6
-    %t21 =w copy %t17
-    %t22 =w shl %t15, %t21
-    %t23 =w or %t14, %t22
-    ret %t23
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 54)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 54)
+@fn_end3
     ret 0
 }
 export function l $nox_bits_rotl_u64(l %rt, l %p_x, l %p_n) {
@@ -3831,47 +3741,32 @@ export function l $nox_bits_rotl_u64(l %rt, l %p_x, l %p_n) {
     %t0 =l alloc8 8
     %t1 =l alloc8 8
     %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    %t4 =l alloc8 8
     storel %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 63
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =l loadl %t0
-    ret %t7
+    %t5 =l loadl %t0
+    storel %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storel 0, %t4
+    %t7 =l loadl %t2
+    %t8 =l loadl %t3
+    %t9 =l and %t8, 63
+    %t10 =l sub 64, %t9
+    %t11 =l and %t10, 63
+    %t12 =l shl %t7, %t9
+    %t13 =l shr %t7, %t11
+    %t14 =l or %t12, %t13
+    storel %t14, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t15 =l loadl %t4
+    ret %t15
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =l loadl %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 64
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =l shl %t8, %t9
-    %t14 =l loadl %t0
-    %t15 =l loadl %t2
-    %t16 =l sub 64, %t15
-    %t17 =w csltl %t16, 0
-    %t18 =w csgel %t16, 64
-    %t19 =w or %t17, %t18
-    jnz %t19, @shift_err5, @shift_ok6
-@shift_ok6
-    %t20 =l shr %t14, %t16
-    %t21 =l or %t13, %t20
-    ret %t21
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 60)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 60)
+@fn_end3
     ret 0
 }
 export function l $nox_bits_rotr_u64(l %rt, l %p_x, l %p_n) {
@@ -3879,47 +3774,32 @@ export function l $nox_bits_rotr_u64(l %rt, l %p_x, l %p_n) {
     %t0 =l alloc8 8
     %t1 =l alloc8 8
     %t2 =l alloc8 8
+    %t3 =l alloc8 8
+    %t4 =l alloc8 8
     storel %p_x, %t0
     storel %p_n, %t1
-    %t3 =l loadl %t1
-    %t4 =l and %t3, 63
-    storel %t4, %t2
-    %t5 =l loadl %t2
-    %t6 =w ceql %t5, 0
-    jnz %t6, @if_then1, @if_end0
-@if_then1
-    %t7 =l loadl %t0
-    ret %t7
+    %t5 =l loadl %t0
+    storel %t5, %t2
+    %t6 =l loadl %t1
+    storel %t6, %t3
+    storel 0, %t4
+    %t7 =l loadl %t2
+    %t8 =l loadl %t3
+    %t9 =l and %t8, 63
+    %t10 =l sub 64, %t9
+    %t11 =l and %t10, 63
+    %t12 =l shl %t7, %t11
+    %t13 =l shr %t7, %t9
+    %t14 =l or %t12, %t13
+    storel %t14, %t4
+    jmp @inline_done0
+@after_inline_return1
+    jmp @inline_done0
+@inline_done0
+    %t15 =l loadl %t4
+    ret %t15
 @after_return2
-    jmp @if_end0
-@if_end0
-    %t8 =l loadl %t0
-    %t9 =l loadl %t2
-    %t10 =w csltl %t9, 0
-    %t11 =w csgel %t9, 64
-    %t12 =w or %t10, %t11
-    jnz %t12, @shift_err3, @shift_ok4
-@shift_ok4
-    %t13 =l shr %t8, %t9
-    %t14 =l loadl %t0
-    %t15 =l loadl %t2
-    %t16 =l sub 64, %t15
-    %t17 =w csltl %t16, 0
-    %t18 =w csgel %t16, 64
-    %t19 =w or %t17, %t18
-    jnz %t19, @shift_err5, @shift_ok6
-@shift_ok6
-    %t20 =l shl %t14, %t16
-    %t21 =l or %t13, %t20
-    ret %t21
-@after_return7
-@fn_end8
-    ret 0
-@shift_err3
-    call $__nox_braise_1(l %rt, l 66)
-    ret 0
-@shift_err5
-    call $__nox_braise_1(l %rt, l 66)
+@fn_end3
     ret 0
 }
 export function w $nox_bits_swap16(l %rt, w %p_x) {
@@ -3959,10 +3839,10 @@ export function w $nox_bits_swap16(l %rt, w %p_x) {
 @fn_end7
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 @shift_err2
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 }
 export function w $nox_bits_swap32(l %rt, w %p_x) {
@@ -4061,16 +3941,16 @@ export function w $nox_bits_swap32(l %rt, w %p_x) {
 @fn_end17
     ret 0
 @shift_err2
-    call $__nox_braise_1(l %rt, l 74)
+    call $__nox_braise_1(l %rt, l 84)
     ret 0
 @shift_err6
-    call $__nox_braise_1(l %rt, l 75)
+    call $__nox_braise_1(l %rt, l 85)
     ret 0
 @shift_err10
-    call $__nox_braise_1(l %rt, l 76)
+    call $__nox_braise_1(l %rt, l 86)
     ret 0
 @shift_err14
-    call $__nox_braise_1(l %rt, l 77)
+    call $__nox_braise_1(l %rt, l 87)
     ret 0
 }
 export function l $nox_bits_swap64(l %rt, l %p_x) {
@@ -4234,31 +4114,31 @@ export function l $nox_bits_swap64(l %rt, l %p_x) {
 @fn_end35
     ret 0
 @shift_err2
-    call $__nox_braise_1(l %rt, l 81)
+    call $__nox_braise_1(l %rt, l 91)
     ret 0
 @shift_err6
-    call $__nox_braise_1(l %rt, l 82)
-    ret 0
-@shift_err10
-    call $__nox_braise_1(l %rt, l 83)
-    ret 0
-@shift_err14
-    call $__nox_braise_1(l %rt, l 84)
-    ret 0
-@shift_err18
-    call $__nox_braise_1(l %rt, l 85)
-    ret 0
-@shift_err22
-    call $__nox_braise_1(l %rt, l 86)
-    ret 0
-@shift_err26
-    call $__nox_braise_1(l %rt, l 87)
-    ret 0
-@shift_err30
     call $__nox_braise_1(l %rt, l 92)
     ret 0
-@shift_err32
+@shift_err10
     call $__nox_braise_1(l %rt, l 93)
+    ret 0
+@shift_err14
+    call $__nox_braise_1(l %rt, l 94)
+    ret 0
+@shift_err18
+    call $__nox_braise_1(l %rt, l 95)
+    ret 0
+@shift_err22
+    call $__nox_braise_1(l %rt, l 96)
+    ret 0
+@shift_err26
+    call $__nox_braise_1(l %rt, l 97)
+    ret 0
+@shift_err30
+    call $__nox_braise_1(l %rt, l 102)
+    ret 0
+@shift_err32
+    call $__nox_braise_1(l %rt, l 103)
     ret 0
 }
 export function w $nox_bits_to_le16(l %rt, w %p_x) {
@@ -4369,10 +4249,10 @@ export function w $nox_bits_to_be16(l %rt, w %p_x) {
 @fn_end9
     ret 0
 @shift_err1
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 @shift_err3
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 }
 export function w $nox_bits_from_be16(l %rt, w %p_x) {
@@ -4423,10 +4303,10 @@ export function w $nox_bits_from_be16(l %rt, w %p_x) {
 @fn_end9
     ret 0
 @shift_err1
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 @shift_err3
-    call $__nox_braise_1(l %rt, l 71)
+    call $__nox_braise_1(l %rt, l 81)
     ret 0
 }
 export function w $nox_bits_to_be32(l %rt, w %p_x) {
@@ -4536,16 +4416,16 @@ export function w $nox_bits_to_be32(l %rt, w %p_x) {
 @fn_end19
     ret 0
 @shift_err3
-    call $__nox_braise_1(l %rt, l 74)
+    call $__nox_braise_1(l %rt, l 84)
     ret 0
 @shift_err7
-    call $__nox_braise_1(l %rt, l 75)
+    call $__nox_braise_1(l %rt, l 85)
     ret 0
 @shift_err11
-    call $__nox_braise_1(l %rt, l 76)
+    call $__nox_braise_1(l %rt, l 86)
     ret 0
 @shift_err15
-    call $__nox_braise_1(l %rt, l 77)
+    call $__nox_braise_1(l %rt, l 87)
     ret 0
 }
 export function w $nox_bits_from_be32(l %rt, w %p_x) {
@@ -4655,16 +4535,16 @@ export function w $nox_bits_from_be32(l %rt, w %p_x) {
 @fn_end19
     ret 0
 @shift_err3
-    call $__nox_braise_1(l %rt, l 74)
+    call $__nox_braise_1(l %rt, l 84)
     ret 0
 @shift_err7
-    call $__nox_braise_1(l %rt, l 75)
+    call $__nox_braise_1(l %rt, l 85)
     ret 0
 @shift_err11
-    call $__nox_braise_1(l %rt, l 76)
+    call $__nox_braise_1(l %rt, l 86)
     ret 0
 @shift_err15
-    call $__nox_braise_1(l %rt, l 77)
+    call $__nox_braise_1(l %rt, l 87)
     ret 0
 }
 export function l $nox_bits_to_be64(l %rt, l %p_x) {
@@ -4740,7 +4620,7 @@ export function l $nox_bits_mask(l %rt, l %p_n) {
 @fn_end3
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 145)
+    call $__nox_braise_1(l %rt, l 155)
     ret 0
 }
 export function w $nox_bits_test_bit(l %rt, l %p_x, l %p_pos) {
@@ -4764,7 +4644,7 @@ export function w $nox_bits_test_bit(l %rt, l %p_x, l %p_pos) {
 @fn_end3
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 148)
+    call $__nox_braise_1(l %rt, l 158)
     ret 0
 }
 export function l $nox_bits_set_bit(l %rt, l %p_x, l %p_pos) {
@@ -4787,7 +4667,7 @@ export function l $nox_bits_set_bit(l %rt, l %p_x, l %p_pos) {
 @fn_end3
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 151)
+    call $__nox_braise_1(l %rt, l 161)
     ret 0
 }
 export function l $nox_bits_clear_bit(l %rt, l %p_x, l %p_pos) {
@@ -4811,7 +4691,7 @@ export function l $nox_bits_clear_bit(l %rt, l %p_x, l %p_pos) {
 @fn_end3
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 154)
+    call $__nox_braise_1(l %rt, l 164)
     ret 0
 }
 export function l $nox_bits_toggle_bit(l %rt, l %p_x, l %p_pos) {
@@ -4834,7 +4714,175 @@ export function l $nox_bits_toggle_bit(l %rt, l %p_x, l %p_pos) {
 @fn_end3
     ret 0
 @shift_err0
-    call $__nox_braise_1(l %rt, l 157)
+    call $__nox_braise_1(l %rt, l 167)
+    ret 0
+}
+export function w $nox_bits_rotl__u8(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extub %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 7
+    %t6 =l sub 8, %t5
+    %t7 =l and %t6, 7
+    %t8 =l shl %t3, %t5
+    %t9 =l shr %t3, %t7
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    %t12 =w extub %t11
+    ret %t12
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_bits_rotr__u8(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extub %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 7
+    %t6 =l sub 8, %t5
+    %t7 =l and %t6, 7
+    %t8 =l shl %t3, %t7
+    %t9 =l shr %t3, %t5
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    %t12 =w extub %t11
+    ret %t12
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_bits_rotl__u16(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extuh %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 15
+    %t6 =l sub 16, %t5
+    %t7 =l and %t6, 15
+    %t8 =l shl %t3, %t5
+    %t9 =l shr %t3, %t7
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    %t12 =w extuh %t11
+    ret %t12
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_bits_rotr__u16(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extuh %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 15
+    %t6 =l sub 16, %t5
+    %t7 =l and %t6, 15
+    %t8 =l shl %t3, %t7
+    %t9 =l shr %t3, %t5
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    %t12 =w extuh %t11
+    ret %t12
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_bits_rotl__u32(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extuw %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 31
+    %t6 =l sub 32, %t5
+    %t7 =l and %t6, 31
+    %t8 =l shl %t3, %t5
+    %t9 =l shr %t3, %t7
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    ret %t11
+@after_return0
+@fn_end1
+    ret 0
+}
+export function w $nox_bits_rotr__u32(l %rt, w %p_x, l %p_n) {
+@start
+    %t0 =l alloc4 4
+    %t1 =l alloc8 8
+    storew %p_x, %t0
+    storel %p_n, %t1
+    %t2 =w loadw %t0
+    %t3 =l extuw %t2
+    %t4 =l loadl %t1
+    %t5 =l and %t4, 31
+    %t6 =l sub 32, %t5
+    %t7 =l and %t6, 31
+    %t8 =l shl %t3, %t7
+    %t9 =l shr %t3, %t5
+    %t10 =l or %t8, %t9
+    %t11 =w copy %t10
+    ret %t11
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_bits_rotl__u64(l %rt, l %p_x, l %p_n) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    storel %p_x, %t0
+    storel %p_n, %t1
+    %t2 =l loadl %t0
+    %t3 =l loadl %t1
+    %t4 =l and %t3, 63
+    %t5 =l sub 64, %t4
+    %t6 =l and %t5, 63
+    %t7 =l shl %t2, %t4
+    %t8 =l shr %t2, %t6
+    %t9 =l or %t7, %t8
+    ret %t9
+@after_return0
+@fn_end1
+    ret 0
+}
+export function l $nox_bits_rotr__u64(l %rt, l %p_x, l %p_n) {
+@start
+    %t0 =l alloc8 8
+    %t1 =l alloc8 8
+    storel %p_x, %t0
+    storel %p_n, %t1
+    %t2 =l loadl %t0
+    %t3 =l loadl %t1
+    %t4 =l and %t3, 63
+    %t5 =l sub 64, %t4
+    %t6 =l and %t5, 63
+    %t7 =l shl %t2, %t6
+    %t8 =l shr %t2, %t4
+    %t9 =l or %t7, %t8
+    ret %t9
+@after_return0
+@fn_end1
     ret 0
 }
 export function w $main(w %argc, l %argv) {

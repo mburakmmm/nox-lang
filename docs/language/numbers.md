@@ -75,8 +75,9 @@ caught: sifira bolme
 
 ### Bitwise operators
 
-`&`, `|`, `^`, `~`, `<<`, `>>` work on `int` and on fixed-width integers. `>>` is an arithmetic shift for signed values. A shift count
-outside `[0, width)` raises `ValueError`.
+`&`, `|`, `^`, `~`, `<<`, `>>`, `>>>` work on `int` and on fixed-width integers. `>>` is an arithmetic shift for signed values;
+`>>>` (and `>>>=`) is a logical shift that fills with zeros within the type's own width, so `i8(-1) >>> 4` is `15` and `-16 >>> 60` is
+`15`. For unsigned types `>>>` and `>>` are the same. A shift count outside `[0, width)` raises `ValueError`.
 
 ```nox
 print(1 << 4, 256 >> 2, 6 & 3, 6 | 3, 6 ^ 3, ~5)

@@ -568,7 +568,14 @@ def lex(st: Lx) -> int:
                 i = i + 1
         elif c == 62:
             if peek(base, n, i + 1) == 62:
-                if peek(base, n, i + 2) == 61:
+                if peek(base, n, i + 2) == 62:
+                    if peek(base, n, i + 3) == 61:
+                        emit(st, {{K:gt_gt_gt_eq}}, line, col, i, i + 4)
+                        i = i + 4
+                    else:
+                        emit(st, {{K:gt_gt_gt}}, line, col, i, i + 3)
+                        i = i + 3
+                elif peek(base, n, i + 2) == 61:
                     emit(st, {{K:gt_gt_eq}}, line, col, i, i + 3)
                     i = i + 3
                 else:

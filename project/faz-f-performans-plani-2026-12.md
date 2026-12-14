@@ -7,7 +7,7 @@ Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süi
 Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
 QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
 
-Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10 (sentetik yerel adlarıyla birlikte), F6 → 2.9.11, FD1–FD3 → 2.9.12–2.9.14. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10 (sentetik yerel adlarıyla birlikte), F6 → 2.9.11, FD1 ikiye bölündü (2.9.12 + FD1.3 2.9.13), FD2 → 2.9.14, FD3 → 2.9.15. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
 Parti akışı (kullanıcı, 2026-12-11): sürüm gönderildikten sonra CI BEKLENMEZ. Sonraki partide test-fast'ten ÖNCE bir önceki sürümün CI/Release
 sonucu kontrol edilir; kırmızı varsa önce o düzeltilir, sonra test-fast → precheck → sürüm.
 Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
@@ -166,18 +166,20 @@ Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, 
 
 Her yeni özellik AGENTS §7 sırasıyla (gramer → tip denetimi → sahiplik etkisi → İKİ backend → golden → spesifikasyon) ve tohum kuralıyla; derleyicinin kendisi bunları ancak yayımlandıktan sonra kullanır.
 
-### FD1 — küçük dil eklemeleri (2.9.12)
-- [ ] FD1.1 `nox.bits`: `wrapping_add/sub/mul`, `popcount`, `ctz`, `clz`, `rotl/rotr` (LLVM intrinsikleri; QBE'de satır içi) ve mantıksal sağa kaydırma operatörü `>>>` (`>>>=` dahil).
-- [ ] FD1.2 Varsayılan parametrede modül düzeyi sabit (`def f(n: int = LIMIT)`): değerlendirme zamanı ve izin verilen ifade sınıfı spesifikasyonda tanımlanır.
-- [ ] FD1.3 `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
-- [ ] FD1.4 `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
+### FD1 — küçük dil eklemeleri (2.9.12 birinci kısım; FD1.3 → FD1 devamı 2.9.13)
+Kullanıcı kararları (2026-12-14): (1.1) tip-çok-biçimli içseller — `wrapping_add/sub/mul(a: T, b: T) -> T`, `popcount/ctz/clz(x: T) -> int`, `rotl/rotr(x: T, n: int) -> T`, T = `int` ya da sabit genişlikli tamsayı, genişlik tipten (`ctz(0)` = genişlik); mevcut `rotl_u8..` bunlara yönlenir; `>>>` işaretli tiplerde kendi genişliğinde mantıksal kaydırma. (1.2) yalnız sabit-katlanabilir modül adı (başlatıcısı sabit literal / yalnız bu tür adlardan sabit ifade, hiç yeniden atanmayan), derleme zamanında katlanır. (1.3) `defer` İŞLEV kapsamında kalır (anlam değişmez, LIFO), `defer <deyim>` her deyimi alır; döngü dışındaki defer'ler finally gibi statik açılır (kapanış/heap yok), döngü içindekiler çalışma zamanı yığınında kalır. (1.4) `@inline`/`@noinline` ortak AST genişleticisine bağlanır (iki backend), LLVM'de ek olarak `alwaysinline`/`noinline`; genişletilemeyen durum sessizce normal çağrı.
+Ayrıca 2.9.12: gecelik perf kapıları koşucuya göre ayarlandı (`benchmarks/lang_perf/baseline-ci-macos.json`, `gc_pause_gate.py --repeat/--max-*`; kullanıcı kararı).
+- [x] FD1.1 (2.9.12) `nox.bits`: `wrapping_add/sub/mul`, `popcount`, `ctz`, `clz`, `rotl/rotr` (LLVM intrinsikleri; QBE'de satır içi) ve mantıksal sağa kaydırma operatörü `>>>` (`>>>=` dahil).
+- [x] FD1.2 (2.9.12) Varsayılan parametrede modül düzeyi sabit (`def f(n: int = LIMIT)`): değerlendirme zamanı ve izin verilen ifade sınıfı spesifikasyonda tanımlanır.
+- [ ] FD1.3 (2.9.13; ek kullanıcı kararı 2026-12-14: `defer f(args)` Go anlamında kalır — f ve argümanlar defer anında; çağrı olmayan deyim çıkışta, o anki değerlerle) `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
+- [x] FD1.4 (2.9.12) `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
 
-### FD2 — değer tipleri ve diziler (2.9.13)
+### FD2 — değer tipleri ve diziler (2.9.14)
 - [ ] FD2.1 `@value` sınıflar: kopyalanan, heap'e çıkmayan küçük yapılar (yalnız skaler/`@value` alanlar ilk sürümde; sahiplik sözdizimi yok, İlke #1). Tasarım notu önce.
 - [ ] FD2.2 Sabit boyutlu dizi `[T; N]` (yığında/yapı içinde, sınır denetimi derleme zamanında sabit indekste düşer).
 - [ ] FD2.3 SIMD vektör tipleri (`f64x2/f64x4/i64x2/i64x4/u8x16`…): öğe başına işlemler, yükleme/saklama `list`/`Buffer`'dan; LLVM vektör tipleri, QBE'de skaler açılım.
 
-### FD3 — FFI ve zamanlayıcı (2.9.14)
+### FD3 — FFI ve zamanlayıcı (2.9.15)
 - [ ] FD3.1 `@repr(C)` sınıf: yalnız C ilkel alanlar, `extern def` ile değer/işaretçi olarak geçer ve döner (İlke #4: Nox nesne düzeni sızmaz, ayrı C düzenli kopya).
 - [ ] FD3.2 Sıfır-kopya `BytesView` (`ptr + len`, yalnız senkron FFI kapsamında, salt okunur).
 - [ ] FD3.3 Zamanlayıcı kancaları: `nox.tasks.poll_ready_until(max_tasks, budget_us)` ve dış uyandırıcı kaydı (OS olay döngüsü entegrasyonu).

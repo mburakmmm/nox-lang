@@ -9,7 +9,22 @@ import nox.bits
 
 **Capability:** none.
 
-## Rotations
+## Bit counting, rotation and wrapping arithmetic
+
+These work on `int` and on every fixed-width integer type `T`; the width comes from the type. The compiler expands them in place (LLVM
+`ctpop`/`cttz`/`ctlz` intrinsics, a branch-free sequence on QBE).
+
+| Function | Result |
+|---|---|
+| `popcount(x: T) -> int` | number of 1 bits (two's-complement pattern for signed types) |
+| `ctz(x: T) -> int` / `clz(x: T) -> int` | trailing / leading zero bits; the type's width when `x == 0` |
+| `rotl(x: T, n: int) -> T` / `rotr(x: T, n: int) -> T` | rotate within the width; `n` is taken modulo the width (negative `n` rotates the other way) |
+| `wrapping_add(a: T, b: T) -> T`, `wrapping_sub`, `wrapping_mul` | arithmetic that wraps within the width instead of stopping the program on overflow (plain `int` already wraps) |
+
+Both operands of `wrapping_*` must have the same type: write `nox.bits.wrapping_add(x, u8(1))`, not `wrapping_add(x, 1)`. See also the
+logical shift operator `>>>` in [Numbers](../language/numbers.md).
+
+## Rotations (fixed names)
 
 `rotl_uN(x, n)` and `rotr_uN(x, n)` rotate the `N`-bit unsigned value `x` left or right by `n` bits (`n` is reduced modulo `N`). Available for
 `N` = 8, 16, 32, 64: `rotl_u8`, `rotr_u8`, `rotl_u16`, `rotr_u16`, `rotl_u32`, `rotr_u32`, `rotl_u64`, `rotr_u64`.

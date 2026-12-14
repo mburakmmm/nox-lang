@@ -1,0 +1,25 @@
+# v2.9.12 (FD1.4): `@inline` eşiği (8 üst düzey deyim) aşan gövdeyi de açar; `@noinline` küçük gövdeyi açmaz. Davranış değişmez.
+@inline
+def mix(x: int) -> int:
+    a: int = x + 1
+    b: int = a * 3
+    c: int = b - x
+    d: int = c ^ 5
+    e: int = d + a
+    f: int = e * 2
+    g: int = f - b
+    h: int = g + c
+    k: int = h ^ d
+    return k + e
+
+@noinline
+def bump(x: int) -> int:
+    return x + 1
+
+def use_mix(n: int) -> int:
+    return mix(n) + mix(n + 1)
+
+def use_bump(n: int) -> int:
+    return bump(n) * 2
+
+print(use_mix(3), use_bump(3))

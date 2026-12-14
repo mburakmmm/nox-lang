@@ -345,7 +345,7 @@ def parse_expr_or_tuple(p: P) -> int:
         return first
     elems: list[int] = [first]
     while mtc(p, 47):
-        if chk(p, 89):
+        if chk(p, 91):
             break
         elems.append(parse_expr(p))
     a: Ast = p.a
@@ -357,9 +357,9 @@ def parse_expr(p: P) -> int:
     a: Ast = p.a
     if chk(p, 4) and tok_is(p, p.pos, "yield") and p.pos + 1 < p.ntk:
         nk: int = nxt_kind(p)
-        if nk != 76 and nk != 48 and nk != 43:
+        if nk != 77 and nk != 48 and nk != 43:
             adv(p)
-            bare: bool = nk == 89 or nk == 50 or nk == 47 or nk == 52
+            bare: bool = nk == 91 or nk == 50 or nk == 47 or nk == 52
             arg: int = 0
             if bare:
                 arg = mk_Expr_none_lit(a)
@@ -434,17 +434,17 @@ def parse_comparison(p: P) -> int:
             continue
         k: int = kd(p)
         op: int = -1
-        if k == 70:
+        if k == 71:
             op = 7
-        elif k == 71:
-            op = 8
         elif k == 72:
-            op = 9
+            op = 8
         elif k == 73:
-            op = 10
+            op = 9
         elif k == 74:
-            op = 11
+            op = 10
         elif k == 75:
+            op = 11
+        elif k == 76:
             op = 12
         elif k == 12:
             op = 20
@@ -497,6 +497,8 @@ def parse_shift(p: P) -> int:
             op = 18
         elif k == 61:
             op = 19
+        elif k == 62:
+            op = 22
         if op < 0:
             break
         adv(p)
@@ -509,9 +511,9 @@ def parse_add_sub(p: P) -> int:
     while True:
         k: int = kd(p)
         op: int = -1
-        if k == 63:
+        if k == 64:
             op = 0
-        elif k == 64:
+        elif k == 65:
             op = 1
         if op < 0:
             break
@@ -525,13 +527,13 @@ def parse_mul_div(p: P) -> int:
     while True:
         k: int = kd(p)
         op: int = -1
-        if k == 65:
+        if k == 66:
             op = 2
-        elif k == 66:
-            op = 3
         elif k == 67:
-            op = 4
+            op = 3
         elif k == 68:
+            op = 4
+        elif k == 69:
             op = 5
         if op < 0:
             break
@@ -542,12 +544,12 @@ def parse_mul_div(p: P) -> int:
 
 def parse_unary(p: P) -> int:
     a: Ast = p.a
-    if mtc(p, 64):
+    if mtc(p, 65):
         if kd(p) == 0 and tok_is(p, p.pos, "9223372036854775808"):
-            nk: int = 92
+            nk: int = 94
             if p.pos + 1 < p.ntk:
                 nk = nxt_kind(p)
-            if nk != 69 and nk != 48 and nk != 49 and nk != 51:
+            if nk != 70 and nk != 48 and nk != 49 and nk != 51:
                 adv(p)
                 return mk_Expr_int_lit(a, -9223372036854775807 - 1)
         enter_rec(p)
@@ -573,7 +575,7 @@ def parse_unary(p: P) -> int:
 
 def parse_power(p: P) -> int:
     base: int = parse_postfix(p)
-    if mtc(p, 69):
+    if mtc(p, 70):
         exponent: int = parse_unary(p)
         return ex_bin(p.a, 6, base, exponent)
     return base
@@ -660,7 +662,7 @@ def parse_base_type_expr(p: P) -> int:
 # `sw[0]` Zig'deki `saw_kw: *bool`.
 def parse_call_arg(p: P, sw: list[int]) -> int:
     a: Ast = p.a
-    if chk(p, 65):
+    if chk(p, 66):
         if sw[0] != 0:
             set_diag(p, -1, kd(p), p.pos, "")
             raise ErrUnexpected("")
@@ -668,13 +670,13 @@ def parse_call_arg(p: P, sw: list[int]) -> int:
         inner: int = parse_expr(p)
         nm: int = syn(a, "*")
         return mk_Expr_kwarg(a, mk_Kwarg(a, pkx(nm), pky(nm), inner))
-    if chk(p, 69):
+    if chk(p, 70):
         adv(p)
         inner2: int = parse_expr(p)
         sw[0] = 1
         nm2: int = syn(a, "**")
         return mk_Expr_kwarg(a, mk_Kwarg(a, pkx(nm2), pky(nm2), inner2))
-    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 76:
+    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 77:
         nti: int = adv(p)
         adv(p)
         value: int = parse_expr(p)
@@ -865,7 +867,7 @@ def parse_dict_with_spread(p: P, existing: list[int], has_existing: bool) -> int
             run.append(v)
         expect(p, 47)
     while not chk(p, 54):
-        if mtc(p, 69):
+        if mtc(p, 70):
             if len(run) > 0:
                 operands.append(dict_lit_of(a, run))
                 run = []
@@ -1003,7 +1005,7 @@ def parse_primary(p: P) -> int:
         stars: list[int] = []
         has_star: bool = False
         if not chk(p, 52):
-            first_star: bool = mtc(p, 65)
+            first_star: bool = mtc(p, 66)
             elems2.append(parse_expr(p))
             stars.append(1 if first_star else 0)
             has_star = first_star
@@ -1015,7 +1017,7 @@ def parse_primary(p: P) -> int:
             while mtc(p, 47):
                 if chk(p, 52):
                     break
-                st2: bool = mtc(p, 65)
+                st2: bool = mtc(p, 66)
                 has_star = has_star or st2
                 elems2.append(parse_expr(p))
                 stars.append(1 if st2 else 0)
@@ -1034,7 +1036,7 @@ def parse_brace(p: P) -> int:
     a: Ast = p.a
     adv(p)
     pairs: list[int] = []
-    if chk(p, 69):
+    if chk(p, 70):
         return parse_dict_with_spread(p, pairs, False)
     if not chk(p, 54):
         first_key: int = parse_expr(p)
@@ -1064,12 +1066,12 @@ def parse_brace(p: P) -> int:
             cst2: int = sl(a, clauses2)
             return mk_Expr_dict_comp(a, mk_DictComp(a, first_key, first_value, cst2, len(clauses2), -1))
         pairs.append(mk_DictPair(a, first_key, first_value))
-        if chk(p, 47) and p.pos + 1 < p.ntk and nxt_kind(p) == 69:
+        if chk(p, 47) and p.pos + 1 < p.ntk and nxt_kind(p) == 70:
             return parse_dict_with_spread(p, pairs, True)
         while mtc(p, 47):
             if chk(p, 54):
                 break
-            if chk(p, 69):
+            if chk(p, 70):
                 set_diag(p, -1, kd(p), p.pos, "")
                 raise ErrUnexpected("")
             key: int = parse_expr(p)
@@ -1570,7 +1572,7 @@ def parse_fstring_lit(p: P, s: int, e: int) -> int:
             sub: P = P(a, toks)
             sp_n: int = len(a.sp_ids)
             sub_expr: int = parse_expr(sub)
-            if not chk(sub, 89) and not chk(sub, 92):
+            if not chk(sub, 91) and not chk(sub, 94):
                 bad_str(p, 3, "")
             while len(a.sp_ids) > sp_n:
                 a.sp_ids.pop()
@@ -1686,7 +1688,7 @@ def parse_module_body(p: P) -> int:
     p.ntk = len(p.tk) // 5
     set_pos(p, 0)
     stmts: list[int] = []
-    while not chk(p, 92):
+    while not chk(p, 94):
         stmts.append(parse_stmt(p))
         drain_extra(p, stmts)
     return inject_class_attr_storage(p, stmts)
@@ -1751,18 +1753,18 @@ def enter_blk(p: P) -> None:
         raise ErrRecursion("")
 
 def parse_block(p: P) -> int:
-    expect(p, 89)
-    expect(p, 90)
+    expect(p, 91)
+    expect(p, 92)
     enter_blk(p)
     stmts: list[int] = []
-    while not chk(p, 91):
+    while not chk(p, 93):
         if try_nonlocal(p):
             continue
         if try_global(p):
             continue
         stmts.append(parse_stmt(p))
         drain_extra(p, stmts)
-    expect(p, 91)
+    expect(p, 93)
     p.blk_depth = p.blk_depth - 1
     return sl_of(p.a, stmts)
 
@@ -1779,7 +1781,7 @@ def try_nonlocal(p: P) -> bool:
         t1: int = expect(p, 4)
         p.nonl.append(t_s(p, t1))
         p.nonl.append(t_e(p, t1))
-    expect(p, 89)
+    expect(p, 91)
     return True
 
 def try_global(p: P) -> bool:
@@ -1795,7 +1797,7 @@ def try_global(p: P) -> bool:
         t1: int = expect(p, 4)
         p.glob.append(t_s(p, t1))
         p.glob.append(t_e(p, t1))
-    expect(p, 89)
+    expect(p, 91)
     return True
 
 
@@ -1830,7 +1832,7 @@ def parse_stmt(p: P) -> int:
         kind = parse_extern_def(p)
     elif k == 6:
         kind = parse_class_def(p)
-    elif k == 62:
+    elif k == 63:
         kind = parse_decorated_def(p)
     elif k == 30:
         kind = parse_protocol_def(p)
@@ -1852,20 +1854,20 @@ def parse_stmt(p: P) -> int:
         kind = parse_from_import(p)
     elif k == 14 or k == 46:
         adv(p)
-        expect(p, 89)
+        expect(p, 91)
         kind = mk_StmtKind_pass_stmt(a)
     elif k == 15:
         adv(p)
-        expect(p, 89)
+        expect(p, 91)
         kind = mk_StmtKind_break_stmt(a)
     elif k == 17:
         adv(p)
         target: int = parse_expr(p)
-        expect(p, 89)
+        expect(p, 91)
         kind = mk_StmtKind_del_stmt(a, target)
     elif k == 16:
         adv(p)
-        expect(p, 89)
+        expect(p, 91)
         kind = mk_StmtKind_continue_stmt(a)
     else:
         kind = parse_simple_stmt(p)
@@ -1873,55 +1875,55 @@ def parse_stmt(p: P) -> int:
 
 def parse_simple_stmt(p: P) -> int:
     a: Ast = p.a
-    if chk(p, 4) and tok_is(p, p.pos, "type") and p.pos + 2 < p.ntk and nxt_kind(p) == 4 and p.tk[(p.pos + 2) * 5] == 76:
+    if chk(p, 4) and tok_is(p, p.pos, "type") and p.pos + 2 < p.ntk and nxt_kind(p) == 4 and p.tk[(p.pos + 2) * 5] == 77:
         if p.has_nonl:
             fail_cur(p, "a 'type' alias can only be declared at module level")
         adv(p)
         nt: int = adv(p)
-        expect(p, 76)
+        expect(p, 77)
         target: int = parse_type_expr(p)
-        expect(p, 89)
+        expect(p, 91)
         nm: int = tstr(p, nt)
         return mk_StmtKind_type_alias(a, mk_TypeAliasStmt(a, pkx(nm), pky(nm), target))
     if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 44:
         nt2: int = adv(p)
         expect(p, 44)
         value: int = parse_expr_or_tuple(p)
-        expect(p, 89)
+        expect(p, 91)
         return sk_var(a, tstr(p, nt2), te_lit(a, "__infer"), value, -1, 0, -1, 1)
     if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 43:
         nt3: int = adv(p)
         expect(p, 43)
         type_expr: int = parse_type_expr(p)
-        expect(p, 76)
+        expect(p, 77)
         value2: int = parse_expr_or_tuple(p)
-        expect(p, 89)
+        expect(p, 91)
         return sk_var(a, tstr(p, nt3), type_expr, value2, -1, 0, -1, 0)
     if chk(p, 4) and tok_is(p, p.pos, "yield") and p.pos + 1 < p.ntk:
         nk: int = nxt_kind(p)
-        if nk != 76 and nk != 48 and nk != 43 and nk != 47 and nk != 89 and nk != 50:
+        if nk != 77 and nk != 48 and nk != 43 and nk != 47 and nk != 91 and nk != 50:
             adv(p)
             fname: str = "__nox_yield"
             if chk(p, 32):
                 adv(p)
                 fname = "__nox_yield_from"
             arg: int = parse_expr(p)
-            expect(p, 89)
+            expect(p, 91)
             return mk_StmtKind_expr_stmt(a, ex_call1(a, fname, arg, 0))
     if chk(p, 4) and tok_is(p, p.pos, "assert") and p.pos + 1 < p.ntk:
         nk2: int = nxt_kind(p)
-        if nk2 != 76 and nk2 != 48 and nk2 != 43 and nk2 != 47 and nk2 != 89 and nk2 != 51:
+        if nk2 != 77 and nk2 != 48 and nk2 != 43 and nk2 != 47 and nk2 != 91 and nk2 != 51:
             kw_tok: int = adv(p)
             cond: int = parse_expr(p)
             msg: int = ex_str_lit(a, "assertion failed")
             if mtc(p, 47):
                 msg = parse_expr(p)
-            expect(p, 89)
+            expect(p, 91)
             rcall: int = ex_call1(a, "AssertionError", msg, 0)
             rs: int = stmt0(a, mk_StmtKind_raise_stmt(a, rcall), p.tk[kw_tok * 5 + 1])
             then_body: list[int] = [rs]
             return sk_if(a, ex_un(a, 1, cond), sl_of(a, then_body), sl_empty(a), sl_none(), 1, 0)
-    if chk(p, 65) and p.pos + 1 < p.ntk and nxt_kind(p) == 4:
+    if chk(p, 66) and p.pos + 1 < p.ntk and nxt_kind(p) == 4:
         return parse_unpack_stmt(p, -1)
     expr: int = parse_expr(p)
     if chk(p, 47):
@@ -1929,40 +1931,42 @@ def parse_simple_stmt(p: P) -> int:
     if a.n[expr] == 9 and chk(p, 43):
         adv(p)
         ann: int = parse_type_expr(p)
-        expect(p, 76)
+        expect(p, 77)
         value3: int = parse_expr_or_tuple(p)
-        expect(p, 89)
+        expect(p, 91)
         return sk_assign(a, expr, value3, ann)
-    if mtc(p, 76):
+    if mtc(p, 77):
         value4: int = parse_expr_or_tuple(p)
-        expect(p, 89)
+        expect(p, 91)
         return sk_assign(a, expr, value4, -1)
     ck: int = kd(p)
     aug: int = -1
-    if ck == 77:
+    if ck == 78:
         aug = 0
-    elif ck == 78:
-        aug = 1
     elif ck == 79:
-        aug = 2
+        aug = 1
     elif ck == 80:
-        aug = 3
+        aug = 2
     elif ck == 81:
-        aug = 4
+        aug = 3
     elif ck == 82:
-        aug = 5
+        aug = 4
     elif ck == 83:
-        aug = 6
+        aug = 5
     elif ck == 84:
-        aug = 15
+        aug = 6
     elif ck == 85:
-        aug = 16
+        aug = 15
     elif ck == 86:
-        aug = 17
+        aug = 16
     elif ck == 87:
-        aug = 18
+        aug = 17
     elif ck == 88:
+        aug = 18
+    elif ck == 89:
         aug = 19
+    elif ck == 90:
+        aug = 22
     if aug >= 0:
         et: int = a.n[expr]
         if et != 5 and not ((et == 9 or et == 10) and is_pure(a, expr)):
@@ -1970,11 +1974,11 @@ def parse_simple_stmt(p: P) -> int:
             raise ErrUnexpected("")
         adv(p)
         value5: int = parse_expr(p)
-        expect(p, 89)
+        expect(p, 91)
         left_copy: int = dup_pure(a, expr)
         bv: int = ex_bin_f(a, aug, left_copy, value5, 1, 0, 0)
         return sk_assign(a, expr, bv, -1)
-    expect(p, 89)
+    expect(p, 91)
     return mk_StmtKind_expr_stmt(a, expr)
 
 def unpack_diag(p: P, note: str) -> None:
@@ -2013,19 +2017,19 @@ def parse_unpack_stmt(p: P, first: int) -> int:
         targets.append(star_target(a, t_s(p, nm), t_e(p, nm)))
         star_count = star_count + 1
     while mtc(p, 47):
-        if chk(p, 76):
+        if chk(p, 77):
             break
-        if mtc(p, 65):
+        if mtc(p, 66):
             nm2: int = expect(p, 4)
             targets.append(star_target(a, t_s(p, nm2), t_e(p, nm2)))
             star_count = star_count + 1
         else:
             targets.append(to_unpack_target(p, parse_expr(p)))
-    expect(p, 76)
+    expect(p, 77)
     if star_count > 1:
         unpack_diag(p, "only one starred target ('*name') is allowed in an unpacking assignment")
     rhs: int = parse_expr_or_tuple(p)
-    expect(p, 89)
+    expect(p, 91)
     any_nested: bool = False
     for t in targets:
         if a.n[t + 2] != -4611686018427387904:
@@ -2346,23 +2350,23 @@ def parse_enum_def(p: P) -> int:
     is_generic: bool = len(tps) > 0
     tp_sl: int = sl2_of(a, tps)
     expect(p, 43)
-    expect(p, 89)
-    expect(p, 90)
+    expect(p, 91)
+    expect(p, 92)
     enter_blk(p)
     variants: list[int] = []
     user_methods: list[int] = []
     doc: int = -1
-    while not chk(p, 91):
+    while not chk(p, 93):
         if chk(p, 14):
             adv(p)
-            expect(p, 89)
+            expect(p, 91)
         elif chk(p, 2):
             doc_tok: int = adv(p)
             text: int = decode_string(p, doc_tok)
-            expect(p, 89)
+            expect(p, 91)
             if doc == -1 and len(variants) == 0 and len(user_methods) == 0:
                 doc = text
-        elif chk(p, 62):
+        elif chk(p, 63):
             decos: int = parse_decorators(p)
             fd: int = parse_func_def(p, name)
             set_sl(a, fd, 11, decos)
@@ -2390,12 +2394,12 @@ def parse_enum_def(p: P) -> int:
                     if not mtc(p, 47):
                         break
                 expect(p, 50)
-            expect(p, 89)
+            expect(p, 91)
             fsl: int = sl_of(a, fields)
             variants.append(mk_EnumVariant(a, pkx(vname), pky(vname), len(variants), pkx(fsl), pky(fsl), has_parens, vline))
         else:
             fail_cur(p, "an enum body contains variants (`Name` or `Name(field: Type)`) and methods")
-    expect(p, 91)
+    expect(p, 93)
     p.blk_depth = p.blk_depth - 1
     if len(variants) == 0:
         set_diag(p, -1, kd(p), enum_tok, "an enum needs at least one variant")
@@ -2468,14 +2472,14 @@ def is_match_start(p: P) -> bool:
     if p.pos + 1 >= p.ntk:
         return False
     nk: int = nxt_kind(p)
-    if nk == 76 or nk == 48 or nk == 43 or nk == 47 or nk == 89 or nk == 50:
+    if nk == 77 or nk == 48 or nk == 43 or nk == 47 or nk == 91 or nk == 50:
         return False
     j: int = p.pos + 1
-    while j < p.ntk and kd_at(p, j) != 89 and kd_at(p, j) != 92:
+    while j < p.ntk and kd_at(p, j) != 91 and kd_at(p, j) != 94:
         j = j + 1
     if j + 2 >= p.ntk or kd_at(p, j - 1) != 43:
         return False
-    return kd_at(p, j + 1) == 90 and kd_at(p, j + 2) == 4 and tok_is(p, j + 2, "case")
+    return kd_at(p, j + 1) == 92 and kd_at(p, j + 2) == 4 and tok_is(p, j + 2, "case")
 
 # `_` ise -1 (bağlama yok), değilse adın paketli dizesi.
 def parse_pattern_bind_target(p: P) -> int:
@@ -2504,12 +2508,12 @@ def new_case(a: Ast, path: int, args: int, has_parens: int, wildcard: int, scala
 def parse_match_pattern_arg(p: P) -> int:
     a: Ast = p.a
     keyword: int = -1
-    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 76:
+    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 77:
         kt: int = adv(p)
         keyword = tstr(p, kt)
         adv(p)
     k: int = kd(p)
-    if k == 0 or k == 1 or k == 2 or k == 21 or k == 22 or k == 64:
+    if k == 0 or k == 1 or k == 2 or k == 21 or k == 22 or k == 65:
         e: int = parse_unary(p)
         if not literal_ok(a, e):
             set_diag(p, -1, kd(p), p.pos - 1, "a literal pattern must be an int, float, str or bool literal")
@@ -2523,7 +2527,7 @@ def parse_match_pattern_arg(p: P) -> int:
 
 def is_scalar_pattern_start(p: P) -> bool:
     k: int = kd(p)
-    return k == 0 or k == 1 or k == 2 or k == 21 or k == 22 or k == 64
+    return k == 0 or k == 1 or k == 2 or k == 21 or k == 22 or k == 65
 
 def parse_scalar_literal(p: P) -> int:
     e: int = parse_unary(p)
@@ -2788,8 +2792,8 @@ def parse_match(p: P, start_tok: int) -> int:
     adv(p)
     subject: int = parse_expr(p)
     expect(p, 43)
-    expect(p, 89)
-    expect(p, 90)
+    expect(p, 91)
+    expect(p, 92)
     enter_blk(p)
     cases: list[int] = []
     bodies: list[int] = []
@@ -2800,7 +2804,7 @@ def parse_match(p: P, start_tok: int) -> int:
         body: int = parse_block(p)
         cases.append(pat)
         bodies.append(body)
-    expect(p, 91)
+    expect(p, 93)
     p.blk_depth = p.blk_depth - 1
     if len(cases) == 0:
         set_diag(p, -1, kd(p), start_tok, "a match needs at least one case")
@@ -2928,7 +2932,7 @@ def parse_match(p: P, start_tok: int) -> int:
 # --- dekoratör / fonksiyon / extern ---
 def parse_decorator_arg(p: P) -> int:
     a: Ast = p.a
-    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 76:
+    if chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 77:
         nt: int = adv(p)
         adv(p)
         value: int = parse_expr(p)
@@ -2939,7 +2943,7 @@ def parse_decorator_arg(p: P) -> int:
 def parse_decorators(p: P) -> int:
     a: Ast = p.a
     decorators: list[int] = []
-    while chk(p, 62):
+    while chk(p, 63):
         line: int = p.tk[p.pos * 5 + 1]
         adv(p)
         nt: int = expect(p, 4)
@@ -2957,7 +2961,7 @@ def parse_decorators(p: P) -> int:
                         break
                     args.append(parse_decorator_arg(p))
             expect(p, 50)
-        expect(p, 89)
+        expect(p, 91)
         ast_: int = sl(a, args)
         decorators.append(mk_Decorator(a, pkx(name), pky(name), ast_, len(args), line))
     return sl_of(a, decorators)
@@ -2995,7 +2999,7 @@ def parse_decorated_def(p: P) -> int:
 
 def parse_param(p: P) -> int:
     a: Ast = p.a
-    if mtc(p, 65):
+    if mtc(p, 66):
         vt: int = expect(p, 4)
         expect(p, 43)
         elem: int = parse_type_expr(p)
@@ -3004,7 +3008,7 @@ def parse_param(p: P) -> int:
         te: int = mk_TypeExpr_generic(a, mk_Generic(a, pkx(ln), pky(ln), sl(a, args), 1))
         vn: int = tstr(p, vt)
         return mk_Param(a, pkx(vn), pky(vn), 1, 0, 0, 0, te, 0, -1)
-    if mtc(p, 69):
+    if mtc(p, 70):
         kt: int = expect(p, 4)
         expect(p, 43)
         elem2: int = parse_type_expr(p)
@@ -3017,7 +3021,7 @@ def parse_param(p: P) -> int:
     expect(p, 43)
     type_expr: int = parse_type_expr(p)
     default: int = -1
-    if mtc(p, 76):
+    if mtc(p, 77):
         default = parse_expr(p)
     nm: int = tstr(p, nt)
     return mk_Param(a, pkx(nm), pky(nm), 0, 0, 0, 0, type_expr, 0, default)
@@ -3062,11 +3066,11 @@ def parse_func_def(p: P, enclosing: int) -> int:
         while mtc(p, 47):
             if chk(p, 50):
                 break
-            if chk(p, 65) and p.pos + 1 < p.ntk and nxt_kind(p) == 47:
+            if chk(p, 66) and p.pos + 1 < p.ntk and nxt_kind(p) == 47:
                 adv(p)
                 kw_only_mode = True
                 continue
-            if chk(p, 66):
+            if chk(p, 67):
                 bad_note: str = ""
                 if kw_only_mode:
                     bad_note = "'/' must come before '*' and '*args'"
@@ -3169,7 +3173,7 @@ def parse_extern_def(p: P) -> int:
                 retl.append(t_s(p, r1))
                 retl.append(t_e(p, r1))
         expect(p, 50)
-    expect(p, 89)
+    expect(p, 91)
     e: int = sl_empty(a)
     pst: int = sl_of(a, params)
     rst: int = sl2_of(a, retl)
@@ -3210,21 +3214,21 @@ def parse_class_def(p: P) -> int:
             type_params.append(t_e(p, t1))
         expect(p, 52)
     expect(p, 43)
-    expect(p, 89)
-    expect(p, 90)
+    expect(p, 91)
+    expect(p, 92)
     enter_blk(p)
     methods: list[int] = []
     fields: list[int] = []
     consts: list[int] = []
     class_doc: int = -1
-    while not chk(p, 91):
+    while not chk(p, 93):
         if chk(p, 14):
             adv(p)
-            expect(p, 89)
+            expect(p, 91)
         elif chk(p, 2):
             doc_tok: int = adv(p)
             text: int = decode_string(p, doc_tok)
-            expect(p, 89)
+            expect(p, 91)
             if class_doc == -1 and len(methods) == 0 and len(fields) == 0:
                 class_doc = text
         elif chk(p, 4) and p.pos + 1 < p.ntk and nxt_kind(p) == 43:
@@ -3233,21 +3237,21 @@ def parse_class_def(p: P) -> int:
             mname: int = tstr(p, mt)
             expect(p, 43)
             type_expr: int = parse_type_expr(p)
-            if mtc(p, 76):
+            if mtc(p, 77):
                 value: int = parse_expr(p)
-                expect(p, 89)
+                expect(p, 91)
                 consts.append(new_const(a, mname, type_expr, value, line))
             else:
-                expect(p, 89)
+                expect(p, 91)
                 fields.append(new_field(a, mname, type_expr, line))
-        elif chk(p, 62):
+        elif chk(p, 63):
             decos: int = parse_decorators(p)
             fd: int = parse_func_def(p, name)
             set_sl(a, fd, 11, decos)
             methods.append(fd)
         else:
             methods.append(parse_func_def(p, name))
-    expect(p, 91)
+    expect(p, 93)
     p.blk_depth = p.blk_depth - 1
     e: int = sl_empty(a)
     cd: int = new_class(a, name, sl_of(a, consts), class_doc, base, sl2_of(a, extra_bases), sl_of(a, base_args), e, sl2_of(a, type_params), sl_of(a, methods), sl_of(a, fields), e, e)
@@ -3259,13 +3263,13 @@ def parse_protocol_def(p: P) -> int:
     nt: int = expect(p, 4)
     name: int = tstr(p, nt)
     expect(p, 43)
-    expect(p, 89)
-    expect(p, 90)
+    expect(p, 91)
+    expect(p, 92)
     enter_blk(p)
     methods: list[int] = []
-    while not chk(p, 91):
+    while not chk(p, 93):
         methods.append(parse_func_def(p, name))
-    expect(p, 91)
+    expect(p, 93)
     p.blk_depth = p.blk_depth - 1
     ms: int = sl_of(a, methods)
     return mk_StmtKind_protocol_def(a, mk_ProtocolDef(a, pkx(name), pky(name), pkx(ms), pky(ms)))
@@ -3273,37 +3277,37 @@ def parse_protocol_def(p: P) -> int:
 def parse_return(p: P) -> int:
     a: Ast = p.a
     expect(p, 13)
-    if mtc(p, 89):
+    if mtc(p, 91):
         return mk_StmtKind_return_stmt(a, -1)
     value: int = parse_expr_or_tuple(p)
-    expect(p, 89)
+    expect(p, 91)
     return mk_StmtKind_return_stmt(a, value)
 
 # --- raise / try / with / defer / lowlevel / import ---
 def parse_raise(p: P) -> int:
     a: Ast = p.a
     expect(p, 24)
-    if chk(p, 89):
+    if chk(p, 91):
         if not p.ex_on:
             fail_cur(p, "a bare 'raise' is only valid inside an 'except' block (outside, write 'raise <exception>')")
         if p.ex_bind == -1:
             p.else_counter = p.else_counter + 1
             p.ex_bind = syn(a, "__nox_exc$" + str(p.else_counter))
             p.ex_synth = True
-        expect(p, 89)
+        expect(p, 91)
         return mk_StmtKind_raise_stmt(a, ex_ident(a, p.ex_bind))
     value: int = parse_expr(p)
     if mtc(p, 32):
         if mtc(p, 23):
-            expect(p, 89)
+            expect(p, 91)
             return mk_StmtKind_raise_stmt(a, value)
         cause: int = parse_expr(p)
-        expect(p, 89)
+        expect(p, 91)
         args: list[int] = [value, cause]
         call: int = ex_call(a, ex_ident_lit(a, "__nox_with_cause"), args, 0, 0, 0)
         a.n[a.n[call + 1] + 7] = 1
         return mk_StmtKind_raise_stmt(a, call)
-    expect(p, 89)
+    expect(p, 91)
     return mk_StmtKind_raise_stmt(a, value)
 
 def parse_except_class_name(p: P) -> int:
@@ -3456,7 +3460,7 @@ def parse_defer(p: P) -> int:
     if a.n[expr] != 8:
         set_diag(p, -1, kd(p), p.pos, "")
         raise ErrUnexpected("")
-    expect(p, 89)
+    expect(p, 91)
     return mk_StmtKind_defer_stmt(a, mk_DeferStmt(a, a.n[expr + 1]))
 
 def parse_lowlevel(p: P) -> int:
@@ -3481,7 +3485,7 @@ def parse_import(p: P) -> int:
     if mtc(p, 28):
         at_: int = expect(p, 4)
         alias = tstr(p, at_)
-    expect(p, 89)
+    expect(p, 91)
     return mk_StmtKind_import_stmt(a, mk_ImportStmt(a, sl(a, segs), len(segs) // 2, opt_sl_x(alias), opt_sl_y(alias)))
 
 def parse_from_import(p: P) -> int:
@@ -3514,7 +3518,7 @@ def parse_from_import(p: P) -> int:
         if len(names) == 0:
             raise ErrUnexpected("")
         expect(p, 50)
-    expect(p, 89)
+    expect(p, 91)
     ss: int = sl2_of(a, segs)
     ns: int = sl_of(a, names)
     return mk_StmtKind_from_import_stmt(a, mk_FromImportStmt(a, pkx(ss), pky(ss), pkx(ns), pky(ns)))
@@ -3569,11 +3573,11 @@ def normalize_tokens(p: P) -> list[int]:
         i2: int = 0
         while i2 < n:
             k: int = tk[i2 * 5]
-            if k == 89 or k == 90 or k == 91 or k == 92:
+            if k == 91 or k == 92 or k == 93 or k == 94:
                 i2 = i2 + 1
                 continue
             le: int = i2
-            while le < n and tk[le * 5] != 89 and tk[le * 5] != 92:
+            while le < n and tk[le * 5] != 91 and tk[le * 5] != 94:
                 le = le + 1
             if is_compound_header_start(k):
                 c: int = header_colon(tk, i2, le)
@@ -3587,12 +3591,12 @@ def normalize_tokens(p: P) -> list[int]:
     i3: int = 0
     while i3 < n:
         k3: int = tk[i3 * 5]
-        if k3 == 89 or k3 == 90 or k3 == 91 or k3 == 92:
+        if k3 == 91 or k3 == 92 or k3 == 93 or k3 == 94:
             push_tok(out, tk, i3, -1)
             i3 = i3 + 1
             continue
         le3: int = i3
-        while le3 < n and tk[le3 * 5] != 89 and tk[le3 * 5] != 92:
+        while le3 < n and tk[le3 * 5] != 91 and tk[le3 * 5] != 94:
             le3 = le3 + 1
         colon: int = -1
         if is_compound_header_start(k3):
@@ -3605,22 +3609,22 @@ def normalize_tokens(p: P) -> list[int]:
                 if kk + 1 >= le3:
                     kk = kk + 1
                     continue
-                push_tok(out, tk, kk, 89)
+                push_tok(out, tk, kk, 91)
                 kk = kk + 1
                 continue
             push_tok(out, tk, kk, -1)
             if inline_body and kk == colon:
-                push_tok(out, tk, kk, 89)
-                push_tok(out, tk, kk, 90)
+                push_tok(out, tk, kk, 91)
+                push_tok(out, tk, kk, 92)
             kk = kk + 1
         if inline_body:
-            if le3 < n and tk[le3 * 5] == 89:
+            if le3 < n and tk[le3 * 5] == 91:
                 push_tok(out, tk, le3, -1)
-                push_tok(out, tk, le3, 91)
+                push_tok(out, tk, le3, 93)
                 i3 = le3 + 1
             else:
-                push_tok(out, tk, le3 - 1, 89)
                 push_tok(out, tk, le3 - 1, 91)
+                push_tok(out, tk, le3 - 1, 93)
                 i3 = le3
         else:
             i3 = le3
