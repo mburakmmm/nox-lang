@@ -1745,8 +1745,10 @@ def check_generic_construct(ck: Ck, a: Ast, fx: Fx, g: int) -> int:
         if not assignable_or_coerce_slot(ck, a, tt.xa[at_t], ft, fe):
             fail2(ck, "TypeMismatch", "the fill value does not match the 'array' element type")
         et_a: int = tt.xa[at_t]
-        if (tt.tag[et_a] == 16 or et_a == 1) and et_a != ft:
-            # literal/`int` doldurma: öğe tipine açık dönüşüm (codegen öğe tipini doldurma ifadesinden çıkarır)
+        if tt.tag[et_a] == 16 or et_a == 1:
+            # literal/`int` doldurma: öğe tipine açık dönüşüm (codegen öğe tipini doldurma ifadesinden çıkarır). v2.9.20: koşulsuz —
+            # beklenen tiple denetlenen literal (`array[u8, 8](0)`) `ft == et_a` verir ama codegen onu `int` üretirdi (8 baytlık öğe;
+            # `u8` öğe boyutuyla serbest bırakılınca geçersiz serbest bırakma).
             fe = mk_ident_call(a, ty_str(ck, et_a), [fe])
             check_expr(ck, a, fx, fe)
         fl: int = ast_expr_list(a, [fe])
@@ -7286,6 +7288,10 @@ def type_to_type_expr(ck: Ck, a: Ast, t: int) -> int:
     if tag == 20:
         sr20: int = syn(a, VEC_NAMES[tt.xa[t]])
         return mk_TypeExpr_simple(a, pkx(sr20), pky(sr20))
+    if tag == 21:
+        # v2.9.21: `BytesView` (yoksa aşağıdaki varsayılan `ptr[...]` dalına düşüp jenerik örnekte `Callback[(BytesView) -> int]` bozuluyordu)
+        sr21: int = syn(a, "BytesView")
+        return mk_TypeExpr_simple(a, pkx(sr21), pky(sr21))
     if tag == 16:
         sr16: int = syn(a, fx_name_str(tt.xa[t]))
         return mk_TypeExpr_simple(a, pkx(sr16), pky(sr16))
@@ -11321,6 +11327,9 @@ def check_extern_callback_args(ck: Ck, a: Ast, fx: Fx, sid: int, c: int, ext_sym
             continue
         pt: int = ck.fpar[ck.fps[sid] + pi]
         at: int = check_expr_expected(ck, a, fx, ae, pt)
+        if ck.tt.tag[pt] == 21 and bv_source_ok(ck, at):
+            # v2.9.21: geri çağrı alan externde de `BytesView` parametresi `bytes`/`str`/`list[u8]`/`array[u8, N]` kabul eder.
+            continue
         if not assignable_or_coerce_slot(ck, a, pt, at, ae):
             mp(ck, "type mismatch for argument '")
             mp_sym(ck, ext_sym)

@@ -30907,6 +30907,31 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.679 v2.9.20 — `array` literali doğrudan, `BytesView` kapanış geri çağrısı, iki bellek düzeltmesi (2026-12-15)
+
+FD3 sonrası açık işler (kullanıcı, 2026-12-15: "kalan işleri tamamlayalım").
+
+- **`array[T, N]` literali doğrudan:** typecheck `[...]`ı `__nox_list_fix([...])` yapar; codegen argüman bir liste literaliyse
+  (`gen_list_lit_core`, `fixed`) düz heap yolunda `nox_array_new(n, esz)` ile sıfırlı sabit tamponu kurup öğeleri doğrudan tampona yazar
+  (önce: satır içi liste + `nox_list_fix` taşıma kopyası). Yığın/arena/bekleyen yuva yollarında eski yol (`nox_list_fix`) kalır.
+  Ölçüm (4 öğeli `array` döndüren işlev, 50M çağrı, 7 tekrar medyan): LLVM 0,45 → 0,37 sn, QBE 0,45 → 0,40 sn.
+- **`BytesView` kapanış geri çağrısı:** `gen_clo_trampolines` iki C parametresinden (`p, n`) görünüm kurar (`gen_cb_trampolines` ile
+  aynı); geri çağrı alan externde `BytesView` argümanı da iki C argümanına açılır (typecheck `check_extern_callback_args` kaynak
+  zorlaması, codegen geçici kaynak bırakımı). Düzeltme: `type_to_type_expr` etiket 21'i bilmiyordu (varsayılan `ptr[...]` dalı),
+  jenerik sınıf örneğinde `Callback[(BytesView) -> int]` metod imzaları bozuluyordu.
+- **Bellek düzeltmesi (2.9.14'ten beri):** `array[T, N](doldurma)` sabit genişlikli/`float` öğede doldurma değeri her zaman öğe tipine
+  dönüştürülür (`array[u8, 8](0)`: beklenen tiple denetlenen literal `int` olarak üretiliyor, 8 baytlık öğe kuruluyor, `u8` boyutuyla
+  serbest bırakılıyordu — Debug çalışma zamanında geçersiz serbest bırakma).
+- **Bellek düzeltmesi (2.9.15'ten beri):** değer yuvalı `@value` yereli olan gövde satır içi açılmaz (`inline_body_count`); açılan
+  gövde yereli yığın nesnesi sayıp `q = mk(x)` yeniden atamasında yeni heap kutusunu bırakmıyordu (sızıntı).
+- **Windows x64 değerle struct (LLVM):** `cs_arch` `win64` döner (`--target windows-x64` çapraz derleme ve olası yerel LLVM; yerel
+  Windows QBE `amd64_win` toplu tiplerini zaten kullanır). Kural: 1/2/4/8 baytlık struct aynı genişlikte tamsayı (`i8`...`i64`) olarak
+  geçer ve döner; diğerleri argümanda çağıranın geçici kopyasının adresi (`byval` yok), dönüşte gizli `sret`; 16 baytlık `BytesView`
+  dönüşü de `sret`. Bildirimler clang'ın `x86_64-w64-windows-gnu` imzalarıyla karşılaştırıldı (`extern_ffi` `cstruct_win64_abi`,
+  araç zinciri yoksa atlanır). wasm32: yerel kütüphane `.wasm`a bağlanamadığından kapsam dışı (açık hata kalır).
+- Testler: `extern_ffi` `bytesview_closure` (iki backend, Debug çalışma zamanında sızıntısız), IR `ffi_cstruct_fd31` güncellendi;
+  `array_fixed_fd2` ve `value_repr_a_fd21` Debug çalışma zamanında temiz (gece `debug-runtime` işi).
+
 ### 3.678 v2.9.19 — FD3: C struct'ları, `BytesView`, zamanlayıcı kancaları (2026-12-15)
 
 Kullanıcı kararları (2026-12-15): FD3.1-3 tek sürümde; `@repr("C")` değerle + `ptr[C]` geri kopyalı; alanlarda iç içe `@repr("C")`
@@ -30921,7 +30946,7 @@ sınıf ve `array[T, N]`; `BytesView` iki yönlü; dış uyandırıcı C işlev 
   devam eder: denetim yalnız nesne verilen çağrıda. Codegen (`cs_*`): QBE `type :c_<Sınıf>` toplu tipi (QBE kendi ABI'siyle geçer);
   LLVM elle sınıflandırma — AArch64: HFA (1-4 aynı float) `[N x float|double]`, ≤ 8 `i64`, ≤ 16 `[2 x i64]`, > 16 kopyanın işaretçisi,
   dönüş > 16 `sret`; x86-64 SysV: > 16 `byval`/`sret`, aksi halde sekiz baytlık parçalar INTEGER (`i64`) / SSE (`double`, `float`,
-  `<2 x float>`), yazmaç tükenince (6 GP / 8 SSE) `byval`. Diğer LLVM hedefleri (wasm, Windows) desteklenmiyor hatası.
+  `<2 x float>`), yazmaç tükenince (6 GP / 8 SSE) `byval`. Diğer LLVM hedefleri (wasm, Windows ARM64) desteklenmiyor hatası; Windows x64 2.9.20'de (§3.679).
   Dönüşte taze nesne ağacı: çalışma zamanı `nox_array_new` (sıfırlı sabit `array` tek tahsiste).
 - **FD3.2 `BytesView`** (denetleyici etiket 21; codegen `QT_BV` = iki `l` şeritli codegen'e özel vektör türü, QBE `:nv_bv`).
   Nox → C: parametre iki C argümanı (`const uint8_t*`, `size_t`); kaynak `bytes`/`str` (yük + bayt uzunluğu) ya da `list[u8]`/
@@ -30930,7 +30955,7 @@ sınıf ve `array[T, N]`; `BytesView` iki yönlü; dış uyandırıcı C işlev 
   İşlemler `__nox_bv_*` yerleşiklerine yeniden yazılır: `len`, `v[i]` (`int`, negatif indeks, `IndexError`), `for` (int listesi),
   `bytes(v)` (`nox_str_from_bytes_c` kopyası). Kaçış kuralları (`ty_has_bv`): yalnız yerel ve parametre; alan, modül değişkeni, kap/
   `Optional`/`Task`/işlev dönüş tipi öğesi, dönüş, kapanış yakalaması (`sc_lookup`), üreteç/async parametresi, jenerik sınıf argümanı
-  derleme hatası. Kapanış (`nox.ffi.Callback`) geri çağrısında `BytesView` henüz desteklenmez.
+  derleme hatası. Kapanış (`nox.ffi.Callback`) geri çağrısı 2.9.20'den beri desteklenir (§3.679).
 - **FD3.3 zamanlayıcı kancaları** (`nox.tasks`): `poll_ready_until(max_tasks, budget_us)` — fiber dışından `Scheduler.pollReady`
   (hazır listesi, sonra kendi deque'si; hazır yoksa G/Ç bir kez `pollNow` ile engellemeden). Fiber içinden (`spawn` kullanan programda
   üst düzey kod da görevdir) `pollReadyFromFiber`: çağıran fiber sırayı bırakır, `run()` "yoklama penceresi" boyunca çalıştırdığı

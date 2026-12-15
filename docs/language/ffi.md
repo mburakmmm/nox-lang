@@ -112,8 +112,9 @@ def demo() -> float:
 - **`@packed` classes** cross only through `ptr[T]` (the C ABI has no by-value rule for packed structs).
 - A struct class must not have a base class or mixins. `sizeof(T)` and `offsetof(T, ...)` describe the *Nox* object (which has an
   8-byte header); the C view is computed separately and needs no annotation.
-- By-value structs need the QBE backend or the LLVM backend on AArch64 / x86-64 (macOS, Linux); other LLVM targets (WebAssembly,
-  Windows) report the call as not supported.
+- By-value structs work with the QBE backend and with the LLVM backend on AArch64 / x86-64 (macOS, Linux) and Windows x64 (including
+  `--target windows-x64` cross builds, since 2.9.20). WebAssembly targets report the call as not supported (a native library cannot be
+  linked into a `.wasm` anyway).
 
 ### Byte views (`BytesView`)
 
@@ -123,7 +124,9 @@ def demo() -> float:
   `array[u8, N]` value; C reads the Nox buffer directly and must not keep the pointer after the call.
 - **C → Nox:** an extern that returns `BytesView` (C: `struct { const uint8_t *p; size_t n; }`), or an `@ffi.callback` target with a
   `BytesView` parameter (C passes `p, n`), gives Nox a read-only view of memory C owns: `len(v)`, `v[i]` (an `int`, negative indexes
-  allowed, `IndexError` outside), `for b in v`, and `bytes(v)` for a copy that outlives the view.
+  allowed, `IndexError` outside), `for b in v`, and `bytes(v)` for a copy that outlives the view. The callback can be a top-level
+  function or a closure wrapped in `nox.ffi.Callback[(BytesView) -> int]` (since 2.9.20), and the same extern can also take
+  `BytesView` arguments.
 
 ```nox
 extern def crc32(data: BytesView) -> int from "c"

@@ -45,3 +45,5 @@ BV cs_bv_blob(void) { BV v = {cs_blob, sizeof cs_blob}; return v; }
 BV cs_bv_empty(void) { BV v = {NULL, 0}; return v; }
 typedef int64_t (*bv_cb_t)(const uint8_t *, size_t, void *);
 int64_t cs_bv_feed(bv_cb_t cb, void *ud) { return cb(cs_blob + 1, 4, ud) + cb(cs_blob, 0, ud); }
+/* v2.9.21: BytesView argümanı + geri çağrı: iki yarıyı ayrı ayrı verir. */
+int64_t cs_bv_split(const uint8_t *p, size_t n, bv_cb_t cb, void *ud) { size_t h = n / 2; return cb(p, h, ud) * 1000 + cb(p + h, n - h, ud); }

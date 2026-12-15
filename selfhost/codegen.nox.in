@@ -4319,7 +4319,10 @@ def gen_call(cg: Cg, c: int) -> Val:
         lfa: int = call_args_plain(cg, c)
         if pky(lfa) != 1:
             raise unsup(cg, "call:builtin-arity")
-        lfv: Val = gen_expr(cg, stmt_at(a, lfa, 0))
+        lfe: int = stmt_at(a, lfa, 0)
+        if a.n[lfe] == {{T:Expr.list_lit}} and pky(pk(a.n[lfe + 1], a.n[lfe + 2])) > 0:
+            return gen_list_lit_core(cg, pk(a.n[lfe + 1], a.n[lfe + 2]), lfe, TI(QT_NONE, HK_NONE), False, True)
+        lfv: Val = gen_expr(cg, lfe)
         if lfv.heap != HK_LIST or lfv.ar or lfv.ga != "":
             raise unsup(cg, "array:kind")
         call(cg, "", QT_NONE, "$nox_list_fix", [QT_L, QT_L, QT_L], ["%rt", lfv.text, str(qt_size(lfv.elem_qt))])
@@ -7605,6 +7608,12 @@ def gen_list_lit(cg: Cg, el: int, key: int) -> Val:
 
 # Tur I: `genListLitHint` — `has_hint` iken her eleman `genExprForTarget(el, hint)` ile üretilir (iç boş değişmezler hedef tipten).
 def gen_list_lit_hint(cg: Cg, el: int, key: int, hint: TI, has_hint: bool) -> Val:
+    return gen_list_lit_core(cg, el, key, hint, has_hint, False)
+
+# v2.9.20: `fixed` iken sonuç `array[T, N]`dir. Düz heap yolunda (yığın/arena/bekleyen yuva yokken) `nox_array_new` sabit tamponu tek
+# tahsiste kurar ve öğeler doğrudan tampona yazılır (önce: satır içi liste + `nox_list_fix` taşıma kopyası); diğer yollarda liste
+# kurulup `nox_list_fix` çağrılır.
+def gen_list_lit_core(cg: Cg, el: int, key: int, hint: TI, has_hint: bool, fixed: bool) -> Val:
     a: Ast = cg.a
     n: int = pky(el)
     if n == 0:
@@ -7649,14 +7658,32 @@ def gen_list_lit_hint(cg: Cg, el: int, key: int, hint: TI, has_hint: bool) -> Va
     elif cur_arena(cg) != "":
         t = new_temp(cg)
         call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [cur_arena(cg), str(payload)])
+    elif fixed:
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_array_new", [QT_L, QT_L, QT_L], ["%rt", str(n), str(esz)])
     else:
         t = new_temp(cg)
         call(cg, t, QT_L, "$nox_rc_alloc", [QT_L, QT_L], ["%rt", str(payload)])
-    emit_list_header_init(cg, t, n, n)
-    for i in range(n):
-        addr: str = new_temp(cg)
-        op2imm(cg, addr, QT_L, "add", t, LIST_HEADER_SIZE + esz * i)
-        store(cg, eq, vals[i].text, addr)
+    direct: bool = fixed and pslot == "" and si < 0 and ai < 0 and cur_arena(cg) == ""
+    if direct:
+        dp: str = new_temp(cg)
+        dpa: str = new_temp(cg)
+        op2imm(cg, dpa, QT_L, "add", t, LIST_DATA_OFF)
+        load(cg, dp, QT_L, QT_L, dpa)
+        for i in range(n):
+            daddr: str = new_temp(cg)
+            op2imm(cg, daddr, QT_L, "add", dp, esz * i)
+            store(cg, eq, vals[i].text, daddr)
+    else:
+        emit_list_header_init(cg, t, n, n)
+        for i in range(n):
+            addr: str = new_temp(cg)
+            op2imm(cg, addr, QT_L, "add", t, LIST_HEADER_SIZE + esz * i)
+            store(cg, eq, vals[i].text, addr)
+        if fixed:
+            if (pslot == "" and si < 0 and ai >= 0) or cur_arena(cg) != "":
+                raise unsup(cg, "array:kind")
+            call(cg, "", QT_NONE, "$nox_list_fix", [QT_L, QT_L, QT_L], ["%rt", t, str(esz)])
     r: Val = Val(t, QT_L, HK_LIST)
     r.sa = pslot != "" or si >= 0 or ai >= 0 or cur_arena(cg) != ""
     r.ar = (pslot == "" and si < 0 and ai >= 0) or cur_arena(cg) != ""
@@ -10154,6 +10181,8 @@ def cs_arch(cg: Cg) -> str:
     t: str = cg.triple
     if t == "":
         if host_os() == "windows":
+            if host_arch() == "x86_64":
+                return "win64"
             raise unsup(cg, "ffi-struct:target")
         return host_arch()
     if str_starts(t, "aarch64") or str_starts(t, "arm64"):
@@ -10162,7 +10191,8 @@ def cs_arch(cg: Cg) -> str:
         return "aarch64"
     if str_starts(t, "x86_64"):
         if t.find("windows") >= 0:
-            raise unsup(cg, "ffi-struct:target")
+            # v2.9.20: Windows x64 C ABI (LLVM çapraz derleme; yerel Windows QBE `amd64_win` toplu tiplerini kullanır).
+            return "win64"
         return "x86_64"
     raise unsup(cg, "ffi-struct:target")
 
@@ -10255,6 +10285,7 @@ def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: lis
         sret: bool = False
         rsz: int = 0
         ral: int = 8
+        bvsr: str = ""
         if rcls != "":
             rl: CSL = cs_layout(cg, rcls, [])
             rsz = rl.size
@@ -10268,6 +10299,12 @@ def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: lis
                     rty = "i64"
                 elif rsz <= 16:
                     rty = "[2 x i64]"
+                else:
+                    sret = True
+            elif arch == "win64":
+                # Windows x64: 1/2/4/8 baytlık toplu RAX'ta (aynı genişlikte tamsayı), diğerleri gizli `sret` işaretçisiyle.
+                if rsz == 1 or rsz == 2 or rsz == 4 or rsz == 8:
+                    rty = "i" + str(rsz * 8)
                 else:
                     sret = True
             else:
@@ -10286,9 +10323,15 @@ def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: lis
                 ps = st
                 args = st + " " + ll_addr(cg, rbuf)
         elif rqt == QT_BV:
-            # C `struct { const uint8_t *p; size_t n; }` dönüşü (16 bayt, iki tamsayı yazmacı).
+            # C `struct { const uint8_t *p; size_t n; }` dönüşü (16 bayt, iki tamsayı yazmacı; Windows x64'te gizli `sret` işaretçisi).
             if arch == "aarch64":
                 rty = "[2 x i64]"
+            elif arch == "win64":
+                bvsr = new_temp(cg)
+                alloc(cg, bvsr, 8, 16)
+                st2: str = "ptr sret([16 x i8]) align 8"
+                ps = st2
+                args = st2 + " " + ll_addr(cg, bvsr)
             else:
                 rty = "{ i64, i64 }"
         elif rqt != QT_NONE:
@@ -10316,6 +10359,17 @@ def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: lis
                         w(cg, "    " + lv + " = load " + lt + ", ptr " + bp + "\n")
                         pt = lt
                         at = lt + " " + lv
+                elif arch == "win64":
+                    # Windows x64: 1/2/4/8 bayt aynı genişlikte tamsayı; diğerleri çağıranın geçici kopyasının adresi (`byval` yok).
+                    if cl.size == 1 or cl.size == 2 or cl.size == 4 or cl.size == 8:
+                        wt: str = "i" + str(cl.size * 8)
+                        wv: str = new_temp(cg)
+                        w(cg, "    " + wv + " = load " + wt + ", ptr " + bp + "\n")
+                        pt = wt
+                        at = wt + " " + wv
+                    else:
+                        pt = "ptr"
+                        at = "ptr " + bp
                 else:
                     byval: bool = cl.size > 16
                     ebs2: list[str] = []
@@ -10369,6 +10423,13 @@ def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: lis
             decl_add(cg, fname, "declare " + rty + " @" + fname + "(" + ps + ") nounwind\n")
         if rty == "void":
             w(cg, "    call void @" + fname + "(" + args + ")\n")
+            if bvsr != "":
+                bl2: list[Val] = []
+                for bk2 in range(2):
+                    xe2: str = new_temp(cg)
+                    w(cg, "    " + xe2 + " = load i64, ptr " + cs_ll_gep(cg, ll_addr(cg, bvsr), bk2 * 8) + "\n")
+                    bl2.append(val_s(xe2, QT_L))
+                res = vec_build(cg, QT_BV, bl2).text
         else:
             r0: str = new_temp(cg)
             w(cg, "    " + r0 + " = call " + rty + " @" + fname + "(" + args + ")\n")
@@ -10442,7 +10503,18 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
                 continue
             pt0: TI = resolve_type(cg, a.n[stmt_at(a, ps, pi) + {{O:Param.type_expr}}])
             if pt0.qt == QT_BV:
-                raise unsup(cg, "ffi-callback-extern:bytesview")
+                # v2.9.21: geri çağrı alan externde de `BytesView` iki C argümanı (aşağıdaki dal ile aynı).
+                abv: int = stmt_at(a, args, ai)
+                bvv: Val = gen_expr(cg, abv)
+                ll_esc(cg, bvv)
+                bpn: list[str] = bv_expand(cg, bvv)
+                for bj2 in range(2):
+                    vals.append(val_s(bpn[bj2], QT_L))
+                    rel_e.append(-1)
+                bv_rel_e.append(abv)
+                bv_rel_v.append(bvv)
+                ai = ai + 1
+                continue
             extern_ty(cg, call_val_heap(cg, pt0))
             ae: int = stmt_at(a, args, ai)
             ev0: Val = gen_expr(cg, ae)
@@ -28016,12 +28088,25 @@ def gen_clo_trampolines(cg: Cg) -> None:
             for pos in range(len(fs.params)):
                 if pos == ud_k:
                     func_param(cg, QT_L, "%ud", pos == 0)
+                elif fs.params[pos].qt == QT_BV:
+                    # v2.9.21: C `(const uint8_t *p, size_t n)` -> `BytesView` (`gen_cb_trampolines` ile aynı).
+                    func_param(cg, QT_L, "%p" + str(jj) + "a", pos == 0)
+                    func_param(cg, QT_L, "%p" + str(jj) + "b", False)
+                    jj = jj + 1
                 else:
-                    if fs.params[pos].qt == QT_BV:
-                        raise unsup(cg, "ffi-closure-callback:bytesview")
                     func_param(cg, fs.params[pos].qt, "%p" + str(jj), pos == 0)
                     jj = jj + 1
             func_header_end(cg)
+            bvs: list[str] = []
+            jj = 0
+            for pos in range(len(fs.params)):
+                if pos == ud_k:
+                    continue
+                if fs.params[pos].qt == QT_BV:
+                    bvs.append(vec_build(cg, QT_BV, [val_s("%p" + str(jj) + "a", QT_L), val_s("%p" + str(jj) + "b", QT_L)]).text)
+                else:
+                    bvs.append("%p" + str(jj))
+                jj = jj + 1
             rt: str = new_temp(cg)
             load_l(cg, rt, "%ud")
             cs: str = new_temp(cg)
@@ -28051,7 +28136,7 @@ def gen_clo_trampolines(cg: Cg) -> None:
                 if pos == ud_k:
                     continue
                 qs.append(fs.params[pos].qt)
-                ts.append("%p" + str(jj))
+                ts.append(bvs[jj])
                 jj = jj + 1
             call(cg, res, rq, fp, qs, ts)
             pend: str = new_temp(cg)
@@ -28889,6 +28974,10 @@ def inline_body_count(cg: Cg, s: int) -> int:
     for i in range(pky(s)):
         kn: int = a.n[stmt_at(a, s, i) + {{O:Stmt.kind}}]
         tag: int = a.n[kn]
+        if tag == {{T:StmtKind.var_decl}} and value_local_ci(cg, a.n[kn + 1]) >= 0:
+            # v2.9.20: değer yuvalı `@value` yereli (A temsili) satır içi açma yolunda yok — açılan gövde yereli yığın nesnesi sayıp
+            # yeniden atamada (`q = mk(x)`) yeni heap kutusunu bırakmıyordu (sızıntı). Böyle gövde açılmaz.
+            return -1
         if tag == {{T:StmtKind.var_decl}} or tag == {{T:StmtKind.assign}} or tag == {{T:StmtKind.expr_stmt}} or tag == {{T:StmtKind.return_stmt}} or tag == {{T:StmtKind.pass_stmt}} or tag == {{T:StmtKind.break_stmt}} or tag == {{T:StmtKind.continue_stmt}}:
             total = total + 1
         elif tag == {{T:StmtKind.raise_stmt}}:

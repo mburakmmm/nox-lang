@@ -295,6 +295,120 @@ BYTESVIEW_SRC = 'extern def cs_bv_sum(data: BytesView) -> int from "%(lib)s"\nex
 BYTESVIEW_OUT = "sum bytes 258\nsum str 131\nsum list 60\nsum array 11\nsum2 27\nlen 6 first 1 last 7 copy b'\\x01\\x02\\x03\\xfa\\x00\\x07'\nroundtrip 263\nloop 263\nempty 0 b''\nIndexError: BytesView index out of range\nIndexError: BytesView index out of range\nfeed 2003250004\n"
 
 
+WIN64_SRC = '''@repr("C")
+class Pt:
+    x: i32
+    y: i32
+
+    def __init__(self, x: i32, y: i32) -> None:
+        self.x = x
+        self.y = y
+
+@repr("C")
+class V2:
+    x: float
+    y: float
+
+    def __init__(self, x: float, y: float) -> None:
+        self.x = x
+        self.y = y
+
+@repr("C")
+class Seg:
+    a: Pt
+    b: Pt
+    tag: i64
+
+    def __init__(self, a: Pt, b: Pt, tag: i64) -> None:
+        self.a = a
+        self.b = b
+        self.tag = tag
+
+extern def w_pt(p: Pt) -> int from "LIB"
+extern def w_pt_make(x: i32, y: i32) -> Pt from "LIB"
+extern def w_v2(a: V2, b: V2) -> float from "LIB"
+extern def w_v2_make(k: float) -> V2 from "LIB"
+extern def w_seg_make(n: i32) -> Seg from "LIB"
+extern def w_bv(d: BytesView) -> int from "LIB"
+extern def w_bv_ret() -> BytesView from "LIB"
+
+def demo() -> None:
+    p: Pt = w_pt_make(i32(1), i32(2))
+    v: V2 = w_v2_make(2.0)
+    s: Seg = w_seg_make(i32(3))
+    print(w_pt(p), w_v2(v, v), s.tag, w_bv(b"ab"), len(w_bv_ret()))
+
+demo()
+'''
+
+# clang'ın `-target x86_64-w64-windows-gnu` ile aynı C bildirimleri için ürettiği imzalar (işaretçi argümanı Nox'ta `i64`, aynı yazmaç).
+WIN64_DECLS = [
+    "declare i64 @w_pt(i64)",
+    "declare i64 @w_pt_make(i32, i32)",
+    "declare double @w_v2(ptr, ptr)",
+    "declare void @w_v2_make(ptr sret([16 x i8]) align 8, double)",
+    "declare void @w_seg_make(ptr sret([24 x i8]) align 8, i32)",
+    "declare i64 @w_bv(i64, i64)",
+    "declare void @w_bv_ret(ptr sret([16 x i8]) align 8)",
+]
+
+
+@test("cstruct_win64_abi")
+def _():
+    # v2.9.20: Windows x64 C ABI (LLVM çapraz derleme): değerle struct ve `BytesView` bildirimleri. Bağlama başarısız olabilir
+    # (`LIB` yok); `.ll` ondan önce yazılır. Çapraz araç zinciri yoksa atlanır.
+    src = os.path.join(CTX["tmp"], "win64.nox")
+    out = os.path.join(CTX["tmp"], "win64")
+    with open(src, "w") as f:
+        f.write(WIN64_SRC)
+    r = subprocess.run([CTX["noxc"], "build", "--target", "windows-x64", "-o", out, src], capture_output=True, text=True)
+    ll = out + ".ll"
+    if not os.path.exists(ll):
+        assert "type error" not in r.stderr and "unsupported" not in r.stderr, r.stderr
+        print("SKIP: no LLVM cross toolchain for windows-x64")
+        sys.exit(77)
+    decls = [ln.split(" nounwind")[0] for ln in open(ll).read().splitlines() if ln.startswith("declare ") and "@w_" in ln]
+    for want in WIN64_DECLS:
+        assert want in decls, "eksik bildirim: %s\nbulunan:\n%s" % (want, "\n".join(decls))
+
+
+BYTESVIEW_CLO_SRC = '''import nox.ffi
+from nox.ffi import Callback
+
+@ffi.callback("cb", "ud")
+extern def cs_bv_feed(cb: (BytesView, ptr) -> int, ud: ptr) -> int from "%(lib)s"
+@ffi.callback("cb", "ud")
+extern def cs_bv_split(data: BytesView, cb: (BytesView, ptr) -> int, ud: ptr) -> int from "%(lib)s"
+
+def weigher(k: int) -> Callback[(BytesView) -> int]:
+    return Callback[(BytesView) -> int](lambda v: len(v) * k)
+
+def last_or_zero(v: BytesView) -> int:
+    if len(v) == 0:
+        return 0
+    return v[-1]
+
+def demo() -> None:
+    w: Callback[(BytesView) -> int] = weigher(7)
+    print("feed closure", cs_bv_feed(w))
+    print("split closure", cs_bv_split(b"\\x01\\x02\\x03\\x04\\x05", w))
+    s: Callback[(BytesView) -> int] = Callback[(BytesView) -> int](last_or_zero)
+    print("split fn", cs_bv_split("ABCD", s))
+    print("split list", cs_bv_split([u8(9), u8(8), u8(7)], s))
+    w.close()
+    s.close()
+
+demo()
+'''
+
+BYTESVIEW_CLO_OUT = "feed closure 28\nsplit closure 14021\nsplit fn 66068\nsplit list 9007\n"
+
+
+@test("bytesview_closure")
+def _():
+    golden(BYTESVIEW_CLO_SRC % {"lib": obj("cstruct")}, BYTESVIEW_CLO_OUT, BOTH)
+
+
 @test("bytesview")
 def _():
     golden(BYTESVIEW_SRC % {"lib": obj("cstruct")}, BYTESVIEW_OUT, BOTH)

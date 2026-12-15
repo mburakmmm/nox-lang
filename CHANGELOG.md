@@ -11,6 +11,22 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.20] - 2026-12-15
+
+FD3 sonrası açık işler. Spesifikasyon §3.679.
+
+### Eklenen
+- `BytesView` kapanış geri çağrısında (`nox.ffi.Callback[(BytesView) -> int]`) ve geri çağrı alan externin argümanında.
+- `@repr("C")` struct'ları değerle Windows x64'te de (LLVM, `--target windows-x64` çapraz derleme dahil).
+
+### Değişen
+- `array[T, N]` literali `nox_array_new` ile doğrudan sabit tampona kurulur (taşıma kopyası yok; LLVM'de ~%18 hızlı).
+
+### Düzeltilen
+- `array[u8, N](0)` gibi sabit genişlikli doldurmada geçersiz serbest bırakma (2.9.14'ten beri).
+- Değer yuvalı `@value` yereli olan işlev satır içi açıldığında yeniden atamada sızıntı (2.9.15'ten beri).
+- Jenerik sınıf örneğinde `BytesView` içeren işlev tipi argümanı (`Callback[(BytesView) -> int]`) tip hatası veriyordu.
+
 ## [2.9.19] - 2026-12-15
 
 FD3: FFI ve zamanlayıcı. Spesifikasyon §3.678.
