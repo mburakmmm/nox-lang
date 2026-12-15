@@ -11,6 +11,20 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.15] - 2026-12-15
+
+FD2 ikinci kısım (FD2.1): `@value` değer sınıfları, temsil A. Spesifikasyon §3.674.
+
+### Eklendi
+- **`@value`:** değişmez değer tipi. Alanlar yalnız `__init__`te `self.f = ...` ile atanır; taban sınıf, mixin ve türetme yoktur; alanlar `int`, `float`, `bool`, sabit genişlikli tamsayılar, `str` ya da başka bir `@value` olabilir. `__init__` yazılmazsa alanlardan üretilir. Değer her tip konumunda (yerel, parametre, dönüş, alan, liste/sözlük öğesi, `Optional`, tuple, jenerik, kapanış) çalışır.
+- **Kutusuz yereller (A temsili):** yalnız sayısal/`bool` alanlı bir `@value` yereli yığın yuvasında yaşar; yeniden atama yuvaya kopyadır, `@value` döndüren doğrudan çağrılar sonucu çağıranın yuvasına yazar (`_sr` sürümü), kaçmayan parametreye giden kurucu geçicisi yığında kurulur. `acc = acc + p` gibi sıcak döngüler tahsis ve RC işlemi yapmaz (yineleme başına 2 tahsis + 2 bırakma → 0; 200M yinelemede 0.74 sn → 0.68 sn). Heap konumunda (alan, kap, kapanış) değer kutulu kalır.
+
+### Bilinen
+- LLVM'de değer yuvası hâlâ bellekte yaşar: yuva adresi çağrılara `i64` olarak geçtiği için (`ptrtoint`) SROA onu yazmaçlara bölemez; döngü taşınan değer her yinelemede bellekten okunup yazılır (düz `float` yerelleri aynı döngüde ~6 kat hızlı). Yığın yuvaları için işaretçi tipli adresleme ayrı bir iş olarak FD2 sonrası plana eklendi.
+
+### Değişti
+- Tüketen klon seçimi (`consume_args`) yığın yuvasındaki değerleri (`ss`) artık tüketilebilir saymaz.
+
 ## [2.9.14] - 2026-12-15
 
 FD2 birinci kısım (FD2.2): sabit uzunluklu dizi `array[T, N]`. Spesifikasyon §3.673.

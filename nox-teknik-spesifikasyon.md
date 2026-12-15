@@ -30907,6 +30907,22 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.674 v2.9.15 — FD2.1: `@value` değer sınıfları ve A temsili (2026-12-15)
+
+Kullanıcı kararları (2026-12-15): temsil A (yerel/parametre/dönüş kutusuz, heap konumunda kutulu); A bu sürümde tamamlanır. Ayrıntı: `project/fd2-tasarim-notu-2026-12.md`.
+
+- **Dil kuralları (typecheck):** `@value` argümansızdır; taban sınıf/mixin yok, `@value` sınıftan türetme yok. Alan ataması yalnız aynı sınıfın `__init__`inde `self.f = ...` (artırılmış atama dahil, başka her yer `TypeMismatch`). Alan tipleri: `int`, `float`, `bool`, sabit genişlikli tamsayılar, `str`, başka bir `@value`. `__init__` yazılmamışsa alanlardan üretilir (`derive_run`, `@dataclass` yolu). `==`/`!=`/yazdırma her sınıftaki yapısal davranıştır; `is` zaten yalnız `None` ile geçerlidir.
+- **A temsili (codegen, skaler alanlı `@value`: `str`/sınıf alanı yok, varsayılan düzen):**
+  - *Değer yuvalı yerel:* işlev gövdesinin üst düzey `x := e` bildirimi, kaçış analizi `le_vci` kipinde geçerse yığın yuvası alır (GG.15 yuvası, ARC başlığı yok). Bu kipte yerelin yeniden atanması, `==`/`!=` işleneni olması, `print` argümanı olması, `return x` ve parametre kaçış özetine göre `self`i kaçmayan metodun alıcısı olması güvenlidir; diğer her kaçış (kap öğesi, alan, kapanış, `try`) yereli kutulu ARC'ye bırakır (anlam aynı).
+  - *Atama:* `x = e` / kurucu dışı `x := e` değeri geçici bir yuvada üretir (kurucu doğrudan orada kurulur; uygun kullanıcı çağrısı `_sr` sürümüyle oraya döner) ve x'in yuvasına KOPYALAR; `e` x'in eski değerini güvenle okuyabilir. Taze heap sonucu kopyadan sonra bırakılır.
+  - *`_sr` sürümleri:* skaler `@value` döndüren, gövdesi kuyruk/numara üretmeyen (spawn, pool, iş parçacığı, http, kapanış yok) işlev/metodun ikinci bir sürümü `<sembol>_sr(rt, sret, ...)` yalnız bir çağrı sitesi seçerse üretilir (`cg.defined`; tüketen klonlardan sonra sabit noktaya kadar). Gövdedeki `return e` değeri `%sret`e yazar (kurucu doğrudan, `@value` döndüren doğrudan çağrı yine `_sr` ile), `%sret` döner; hata yolu ve istisna denetimi değişmez. Çağıran yalnız sonucu bir değer yuvasına kopyalayacağı bağlamda (`x = f(...)`, `return f(...)` bir `_sr` gövdesinde) `_sr`yi seçer; sonuç sahipsizdir (`ss`).
+  - *Geçici argüman:* kullanıcı işlev/metod argümanındaki skaler `@value` kurucu çağrısı, parametre kaçış özeti kaçmadığını gösteriyorsa yığın yuvasında kurulur (bırakılmaz; tüketen klon `ss` değeri seçmez).
+  - *`return x` (değer yuvalı yerel, olağan gövde):* yük yeni bir heap kutusuna kopyalanıp taze döner.
+- **Ölçüm:** `acc = acc + P(1.0, 0.5)` döngüsünde tahsis/bırakma 2+2 → 0; 200M yinelemede 0.74 sn → 0.68 sn. Kalan maliyet LLVM'de yuvanın bellekte kalması (adres `ptrtoint` ile çağrılara geçer, SROA terfi etmez); düz `float` yerelleri 0.12 sn.
+- **Kapsam dışı (sonraki):** `@value` sözlük anahtarı/küme öğesi (sözlük anahtarları hâlâ `int`/`float`/`bool`/`str`), `str` alanlı değerin A temsili (kutulu kalır), heap konumuna yazmada kopya (kaçan yerel bu sürümde kutulu kalır).
+- Değişmez İlkeler: sahiplik sözdizimi yok (A tamamen derleyici içi bir karar); unwind yok; C sınırına iç düzen sızmaz.
+- Testler: `value_class_fd21`, `value_repr_a_fd21` (+ `.ircheck`: döngüde tahsis yok, `_sr` seçilir), `err_value_*` (5).
+
 ### 3.673 v2.9.14 — FD2.2: sabit uzunluklu dizi `array[T, N]` (2026-12-15)
 
 Kullanıcı kararları (2026-12-15): dizi tipi `array[T, N]`; anlamı referans + sabit uzunluk; dizi `list[T]` yerine aynı nesne olarak geçer, uzunluk çalışma zamanında korunur; FD2 üçe bölündü (2.9.14 `array`, 2.9.15 `@value` temsil A, 2.9.16 SIMD). Ayrıntı: `project/fd2-tasarim-notu-2026-12.md`.

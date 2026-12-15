@@ -1,0 +1,71 @@
+# FD2.1 (v2.9.15): `@value` A temsili — skaler alanlı değer yerelleri yığın yuvasında yaşar, yeniden atama yuvaya kopyadır,
+# `@value` döndüren doğrudan çağrılar `_sr` sürümüyle çağıranın yuvasına yazar. Anlam kutulu temsille aynı olmalı (kopya gözlenemez).
+
+@value
+class P:
+    x: float
+    y: float
+
+    def __add__(self, o: P) -> P:
+        return P(self.x + o.x, self.y + o.y)
+
+    def swap(self) -> P:
+        return P(self.y, self.x)
+
+    def twice(self) -> P:
+        return self + self
+
+    def me(self) -> P:
+        return self
+
+def mk(x: float) -> P:
+    if x < 0.0:
+        raise ValueError("negative: " + str(x))
+    return P(x, x * 2.0)
+
+def sum_to(n: int) -> P:
+    acc := P(0.0, 0.0)
+    for i in range(n):
+        acc = acc + P(1.0, 0.5)
+    return acc
+
+def chain(a: P, b: P) -> P:
+    return (a + b).twice()
+
+def first_x(x: float) -> float:
+    q := P(0.0, 0.0)
+    q = mk(x)
+    return q.x
+
+keep: list[P] = []
+
+def escapes() -> None:
+    e := P(7.0, 8.0)
+    keep.append(e)
+    e = P(9.0, 9.0)
+    keep.append(e)
+
+def run() -> None:
+    s := sum_to(1000)
+    print(s, s.x + s.y)
+    v := P(1.0, 2.0)
+    v = v.swap()
+    print(v)
+    v = P(v.y + 10.0, v.x)
+    print(v)
+    w := v + P(0.5, 0.5)
+    u := w
+    w = w.twice()
+    print(u, w, u == P(11.5, 2.5), w != u)
+    print(chain(P(1.0, 1.0), P(2.0, 3.0)))
+    m := P(3.0, 4.0).me()
+    print(m.me() == m)
+    print(first_x(5.0))
+    try:
+        print(first_x(-1.0))
+    except ValueError as err:
+        print("caught", err)
+    escapes()
+    print(keep)
+
+run()

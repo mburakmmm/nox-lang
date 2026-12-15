@@ -243,6 +243,8 @@ class Ck:
     fe_unsafe: dict[str, bool]
     synth_follow: bool
     cls_layout: Map2
+    # v2.9.15 (FD2.1): `@value` sınıflar (0, sınıf idx) -> 1
+    cls_value: Map2
     cls_meth_owners: Map2
     ext_cnt: int
     # Zig `derive.Pass.counter`: `@derive` adları (`__e<id>`/`__o<id>`) kendi sayacından; `ext_cnt`i (`__nox_el_N` ...) kaydırmaz.
@@ -455,6 +457,7 @@ class Ck:
         self.fe_unsafe = {}
         self.synth_follow = False
         self.cls_layout = Map2()
+        self.cls_value = Map2()
         self.cls_meth_owners = Map2()
         self.ext_cnt = 0
         self.drv_cnt = 0
@@ -8319,6 +8322,17 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
                 mp_sym(ck, csym)
                 raise mk_fail(ck, "TypeMismatch")
             saw_repr_c = True
+        elif sref_eq(a, cdn, "value"):
+            # v2.9.15 (FD2.1): değişmez değer tipi — taban sınıf/mixin yok, alanlar yalnız `__init__`te atanır.
+            if pky(cargs) != 0:
+                mp(ck, "@value takes no arguments: class ")
+                mp_sym(ck, csym)
+                raise mk_fail(ck, "TypeMismatch")
+            if has_base or pky(mxs_sl) != 0:
+                mp(ck, "a @value class cannot have a base class or mixins: class ")
+                mp_sym(ck, csym)
+                raise mk_fail(ck, "TypeMismatch")
+            m2_put(ck.cls_value, 0, idx, 1)
         elif sref_eq(a, cdn, "packed"):
             if pky(cargs) != 0:
                 mp(ck, "@packed takes no arguments: class ")
@@ -8330,6 +8344,13 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
             cls_decs.append(cdec)
     lmode: int = 2 if saw_packed else (1 if saw_repr_c else 0)
     m2_put(ck.cls_layout, 0, idx, lmode)
+    if has_base and m2_get(ck.cls_value, 0, class_idx(ck, ck.cls_base[idx])) >= 0:
+        mp(ck, "class '")
+        mp_sym(ck, csym)
+        mp(ck, "' cannot inherit from the @value class '")
+        mp_sym(ck, ck.cls_base[idx])
+        mp(ck, "' (value types have no subclasses)")
+        raise mk_fail(ck, "TypeMismatch")
     if has_base:
         bl_e: int = m2_get(ck.cls_layout, 0, class_idx(ck, ck.cls_base[idx]))
         blmode: int = ck.cls_layout.vv[bl_e] if bl_e >= 0 else 0
@@ -8628,8 +8649,35 @@ def validate_mixin_compat(ck: Ck, a: Ast, idx: int) -> None:
                     raise mk_fail(ck, "TypeMismatch")
 
 # `checkClassBody` (tekli + mixin kalıtım)
+# v2.9.15 (FD2.1)
+def is_value_class(ck: Ck, ci: int) -> bool:
+    return ci >= 0 and ck.cls_value.live > 0 and m2_get(ck.cls_value, 0, ci) >= 0
+
+def is_value_type(ck: Ck, t: int) -> bool:
+    return t >= 0 and ck.tt.tag[t] == 6 and is_value_class(ck, class_idx_of_type(ck, t))
+
 def check_class(ck: Ck, a: Ast, idx: int) -> None:
     cd: int = ck.cls_node[idx]
+    if is_value_class(ck, idx):
+        # v2.9.15 (FD2.1): `@value` alanları yalnız değer tipleri (değişken içerikli tip kopya/paylaşım farkını gözlenebilir yapar).
+        for vf in range(len(ck.cls_fields.k1)):
+            if ck.cls_fields.k1[vf] != idx or ck.cls_fields.dead[vf] != 0:
+                continue
+            vt: int = ck.cls_fields.vv[vf]
+            vg: int = ck.tt.tag[vt]
+            if not (vg == 0 or vg == 1 or vg == 2 or vg == 3 or vg == 16 or is_value_type(ck, vt)):
+                vds: int = sl_at(a, cd, {{O:ClassDef.decorators}})
+                if pky(vds) > 0:
+                    ck.cur_line = a.n[stmt_at(a, vds, 0) + {{O:Decorator.line}}]
+                mp(ck, "the field '")
+                mp_sym(ck, ck.cls_fields.k2[vf])
+                mp(ck, "' of the @value class '")
+                mp_sym(ck, ck.cls_sym[idx])
+                mp(ck, "' has type '")
+                mp_type(ck, vt)
+                mp(ck, "': @value fields can only be int, float, bool, fixed-width integers, str or another @value class")
+                mk_fail(ck, "TypeMismatch")
+                record_diag(ck, a)
     ms: int = sl_at(a, cd, {{O:ClassDef.methods}})
     before: int = len(ck.dcode)
     for i0 in range(pky(ms)):
@@ -10016,6 +10064,15 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
         raise mk_fail(ck, "TypeMismatch")
     ci: int = class_idx_of_type(ck, obj_t)
     is_self: bool = a.n[obj] == {{T:Expr.identifier}} and sref_eq(a, pk(a.n[obj + 1], a.n[obj + 2]), "self")
+    if is_value_class(ck, ci) and not (is_self and fx.is_init and fx.self_cls == ci):
+        mp(ck, "the field '")
+        mp_sref(ck, a, attr)
+        mp(ck, "' of the @value class '")
+        mp_sym(ck, ck.cls_sym[ci])
+        mp(ck, "' cannot be assigned (values are immutable; assign fields only as 'self.")
+        mp_sref(ck, a, attr)
+        mp(ck, " = ...' in __init__, or build a new value)")
+        raise mk_fail(ck, "TypeMismatch")
     fe: int = m2_get(ck.cls_fields, ci, asym)
     existing: int = -1
     if fe >= 0:
@@ -18302,6 +18359,15 @@ def derive_run(ck: Ck, a: Ast, body: int) -> None:
                         mp(ck, ")")
                         raise mk_fail(ck, "TypeMismatch")
                     w = w | 1
+                elif sref_eq(a, dn, "value"):
+                    # v2.9.15 (FD2.1): `__init__` yazılmamışsa alanlardan üretilir (@dataclass ile aynı yol).
+                    if a.n[pay + {{O:ClassDef.base}}] != {{NONE}} or pky(sl_at(a, pay, {{O:ClassDef.mixins}})) != 0:
+                        ck.cur_line = dline
+                        mp(ck, "a @value class cannot have a base class or mixins: class ")
+                        mp_sym(ck, csym)
+                        raise mk_fail(ck, "TypeMismatch")
+                    if not drv_has_method(a, pay, "__init__"):
+                        w = w | 1
                 elif sref_eq(a, dn, "derive"):
                     if pky(dargs) == 0:
                         ck.cur_line = dline

@@ -53,6 +53,11 @@ jenerik/protokol yuvası, kapanış) yük heap kutusuna kopyalanır; heap konumu
 sayesinde kopyalar gözlenemez. **Kazanç:** sıcak aritmetikte (`a + b` dönen `Vec2`) tahsis sıfır; SIMD gerçekten yazmaçta.
 **Maliyet:** codegen'de her yükleme/saklama/çağrı/dönüş noktasında yeni bir değer sınıfı; iki backend; çok büyük ve riskli bir patch.
 
+**A — uygulama durumu (v2.9.15):** skaler alanlı `@value` için yerel yuva + yuvaya kopya atama + `_sr` sürümleri + kaçmayan parametreye
+giden kurucu geçicisi yığında. Kaçan yerel ve `str` alanlı değer kutulu kalır (anlam aynı). Güvenlik GG.15 kaçış analizinin `le_vci` kipine
+dayanır (yuvaların ARC başlığı yok; retain/release onlara hiç ulaşmaz). Kalan: LLVM işaretçi tipli yuva adresleme (SROA), hash, heap
+konumunda kopya, `str` alanları. Ayrıntı: spesifikasyon §3.674.
+
 **B — Kutulu + optimizasyon (aşamalı):** `@value` normal ARC nesnesi gibi temsil edilir (her yerde hemen çalışır); kazanç değişmezlikten:
 döngü çözücü taramaz, kaçmayan örnek yığında (mevcut yol, değişmezlik sayesinde parametreye geçince de korunur), küçük metotlar
 genişletici ile açılır, alan okumaları değişmez yük (`!invariant.load`) olarak CSE'lenir. SIMD ise yalnız yerel/parametre/dönüşte

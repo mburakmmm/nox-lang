@@ -415,6 +415,52 @@ True
 missing field 'y'
 ```
 
+## Value classes: `@value`
+
+`@value` declares an **immutable value type**. Its fields are assigned only inside `__init__` (as `self.f = ...`); assigning a field anywhere
+else, including from another method, is a type error, so a value can never change after it is built. When the class writes no `__init__`, one
+taking every field in order is generated (as for `@dataclass`). A value class has no base class, no mixins and no subclasses, and its fields
+may only be `int`, `float`, `bool`, fixed-width integers, `str` or another `@value` class. `==`, `!=` and printing compare and show the fields,
+as for every class.
+
+Because nothing can observe whether two names share a value or hold copies, the compiler is free to copy. A value class whose fields are all
+numbers or `bool` keeps its local variables in stack slots: reassigning such a local copies into its slot, and a function that returns the value
+writes the result straight into the caller's slot, so arithmetic like `acc = acc + p` in a loop allocates nothing. A value that is stored
+somewhere longer-lived (a field, a list, a closure) is kept on the heap as usual. Values work in every position a class does.
+
+```nox
+@value
+class Vec2:
+    x: float
+    y: float
+
+    def __add__(self, o: Vec2) -> Vec2:
+        return Vec2(self.x + o.x, self.y + o.y)
+
+    def scale(self, k: float) -> Vec2:
+        return Vec2(self.x * k, self.y * k)
+
+def centroid(ps: list[Vec2]) -> Vec2:
+    acc := Vec2(0.0, 0.0)
+    for p in ps:
+        acc = acc + p
+    return acc.scale(1.0 / len(ps))
+
+def demo() -> None:
+    a := Vec2(1.0, 2.0)
+    b := a
+    a = a + Vec2(1.0, 1.0)
+    print(a, b, a == Vec2(2.0, 3.0))
+    print(centroid([a, b, Vec2(3.0, 4.0)]))
+
+demo()
+```
+
+```output
+Vec2(x=2.0, y=3.0) Vec2(x=1.0, y=2.0) True
+Vec2(x=2.0, y=3.0)
+```
+
 ## Layout control for foreign code
 
 `@repr("C")` lays fields out with natural C alignment and padding, `@packed` removes padding, and `sizeof(T)`, `alignof(T)` and

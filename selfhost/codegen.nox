@@ -167,6 +167,8 @@ class CI:
     si_param: list[int]
     si_lit: list[int]
 
+    is_value: bool
+
     def __init__(self, name: str, node: int) -> None:
         self.name = name
         self.node = node
@@ -183,6 +185,7 @@ class CI:
         self.next_slot = 0
         self.layout = 0
         self.del_owner = ""
+        self.is_value = False
         self.m_name = []
         self.m_owner = []
         self.m_slot = []
@@ -410,6 +413,22 @@ class Cg:
     ga_names: list[str]
     ga_h: list[str]
     fn_arena: str
+
+
+    vs_names: list[str]
+    vs_slot: list[str]
+    vs_ci: list[int]
+    sr_node: int
+    sr_slot: str
+    sr_take: str
+    sr_need: list[str]
+    sr_fd: list[int]
+    sr_pure: list[int]
+    sr_cls: list[str]
+    sr_done: list[str]
+    fn_sret: bool
+    gen_sret: bool
+    le_vci: int
     pe: PE
 
 
@@ -803,6 +822,20 @@ class Cg:
         self.st_names = []
         self.ga_names = []
         self.ga_h = []
+        self.vs_names = []
+        self.vs_slot = []
+        self.vs_ci = []
+        self.sr_node = -1
+        self.sr_slot = ""
+        self.sr_take = ""
+        self.sr_need = []
+        self.sr_fd = []
+        self.sr_pure = []
+        self.sr_cls = []
+        self.sr_done = []
+        self.fn_sret = False
+        self.gen_sret = False
+        self.le_vci = -1
         self.fn_arena = ""
         self.pe = PE()
         self.sites = []
@@ -6236,7 +6269,7 @@ def consume_args(cg: Cg, keys: list[str], flags: list[str], unk: list[bool], key
         return ""
     if unk[fi]:
         for i in range(len(vals)):
-            if is_heap_managed(vals[i].heap) and not vals[i].pinned and (vals[i].fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
+            if is_heap_managed(vals[i].heap) and not vals[i].pinned and not vals[i].ss and (vals[i].fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
                 raise unsup(cg, why)
         return ""
     fl: str = flags[fi]
@@ -6249,7 +6282,7 @@ def consume_args(cg: Cg, keys: list[str], flags: list[str], unk: list[bool], key
         v: Val = vals[i]
         if v.sa:
             raise unsup(cg, why + "-slot")
-        if not v.pinned and is_heap_managed(v.heap) and (v.fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
+        if not v.pinned and not v.ss and is_heap_managed(v.heap) and (v.fresh or is_temporary_expr(cg, stmt_at(cg.a, args, i))):
             any_fresh = True
     if not any_fresh:
         return ""
@@ -6258,7 +6291,7 @@ def consume_args(cg: Cg, keys: list[str], flags: list[str], unk: list[bool], key
             continue
         v2: Val = vals[i]
         e: int = stmt_at(cg.a, args, i)
-        if not (not v2.pinned and is_heap_managed(v2.heap) and (v2.fresh or is_temporary_expr(cg, e))):
+        if not (not v2.pinned and not v2.ss and is_heap_managed(v2.heap) and (v2.fresh or is_temporary_expr(cg, e))):
             vals[i] = retain_if_aliasing(cg, e, v2)
     return fl
 
@@ -7248,11 +7281,16 @@ def gen_method_call(cg: Cg, c: int, att: int) -> Val:
     mcls: str = obj.cls
     if flat_cls != "":
         mcls = flat_cls
+    if cg.sr_node == c and cg.sr_slot != "":
+        cg.sr_take = cg.sr_slot
+        cg.sr_node = -1
     return gen_class_method(cg, oe, obj, mcls, ast_name(cg, att, 1), args)
 
 
 def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int) -> Val:
     a: Ast = cg.a
+    srt: str = cg.sr_take
+    cg.sr_take = ""
     meo: list[int] = cg.eo_pend
     ne0: list[int] = []
     cg.eo_pend = ne0
@@ -7288,7 +7326,7 @@ def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int)
     for k in range(len(mord)):
         i: int = mord[k]
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i + 1) + 6])
-        av0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        av0: Val = gen_value_arg(cg, stmt_at(a, args, i), pt, info.has_vtable, owner + "_" + attr, i + 1)
         ll_esc(cg, av0)
         vals[i] = convert(cg, av0, pt.qt)
     rt: TI = resolve_type(cg, a.n[fd + 6])
@@ -7319,7 +7357,13 @@ def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int)
         call(cg, res, rt.qt, fp, qs, ts)
     elif mcf != "":
         call(cg, res, rt.qt, "$" + owner + "_" + attr + "_c", qs, ts)
+    elif srt != "" and sret_fd_ok(cg, fd, rt):
+        qs.insert(1, QT_L)
+        ts.insert(1, srt)
+        sret_request(cg, owner + "_" + attr, fd, owner)
+        call(cg, res, rt.qt, "$" + owner + "_" + attr + "_sr", qs, ts)
     else:
+        srt = ""
         call(cg, res, rt.qt, "$" + owner + "_" + attr, qs, ts)
     release_recv(cg, oe, obj)
     release_temporary_args_except(cg, args, vals, mcf)
@@ -7331,6 +7375,8 @@ def gen_class_method(cg: Cg, oe: int, obj: Val, mcls: str, attr: str, args: int)
             emit_exception_check(cg)
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
+    if srt != "" and not info.has_vtable and mcf == "":
+        return sret_val(res, rt)
     return call_ret_val(res, rt)
 
 def release_recv(cg: Cg, oe: int, obj: Val) -> None:
@@ -9350,6 +9396,13 @@ def register_local_stack_slots_ps(cg: Cg, stmts: list[int], ps: int) -> None:
             cg.st_key.append(key)
             cg.st_slot.append(slot)
             cg.st_names.append(name)
+            vci: int = value_local_ci(cg, vd)
+            if vci >= 0:
+                if not is_ctor_call_of(cg, ve, cg.cis[vci].name):
+                    cg.st_key[len(cg.st_key) - 1] = -2
+                cg.vs_names.append(name)
+                cg.vs_slot.append(slot)
+                cg.vs_ci.append(vci)
         else:
             if cg.fn_arena == "":
                 ah: str = new_temp(cg)
@@ -9468,6 +9521,9 @@ def gen_user_call(cg: Cg, c: int, name: str) -> Val:
     si: int = site_find(cg, a.n[c + 0])
     if si >= 0 and a.n[c + 5] == -4611686018427387904 and (not cg.sites[si].raises or raise_inline_ok(cg)):
         return gen_inlined_call(cg, c, cg.sites[si])
+    if cg.sr_node == c and cg.sr_slot != "":
+        cg.sr_take = cg.sr_slot
+        cg.sr_node = -1
     return gen_user_call_args_eo(cg, name, call_args_eo(cg, c), call_eval_order(cg, c))
 
 
@@ -9477,6 +9533,8 @@ def gen_user_call_args(cg: Cg, name: str, args: int) -> Val:
 
 def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
     a: Ast = cg.a
+    srt: str = cg.sr_take
+    cg.sr_take = ""
     fd: int = rc_get(cg.fn_fd, str_sym(cg, name))
     if fd < 0:
         raise unsup(cg, "call:unknown")
@@ -9493,7 +9551,7 @@ def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
     for k in range(len(ordr)):
         i: int = ordr[k]
         pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + 6])
-        v0: Val = gen_arg_for_target(cg, stmt_at(a, args, i), pt)
+        v0: Val = gen_value_arg(cg, stmt_at(a, args, i), pt, False, name, i)
         ll_esc(cg, v0)
         vals[i] = convert(cg, v0, pt.qt)
     rt: TI = resolve_type(cg, a.n[fd + 6])
@@ -9510,6 +9568,13 @@ def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
         cg.defined.append(fsym)
     qs: list[int] = [QT_L]
     ts: list[str] = ["%rt"]
+    if fcf == "" and srt != "" and sret_fd_ok(cg, fd, rt):
+        qs.append(QT_L)
+        ts.append(srt)
+        sret_request(cg, fsym, fd, "")
+        fsym = fsym + "_sr"
+    else:
+        srt = ""
     for i in range(len(vals)):
         qs.append(vals[i].qt)
         ts.append(vals[i].text)
@@ -9519,6 +9584,8 @@ def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
         emit_exception_check(cg)
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
+    if srt != "":
+        return sret_val(res, rt)
     return call_ret_val(res, rt)
 
 
@@ -12326,6 +12393,155 @@ def sref_is(a: Ast, v: int, s: str) -> bool:
             return False
     return True
 
+
+def vs_find(cg: Cg, name: str) -> int:
+    for i in range(len(cg.vs_names)):
+        if cg.vs_names[i] == name:
+            return i
+    return -1
+
+def is_ctor_call_of(cg: Cg, e: int, cls: str) -> bool:
+    a: Ast = cg.a
+    if a.n[e] != 8:
+        return False
+    ce: int = a.n[a.n[e + 1] + 0]
+    return a.n[ce] == 5 and ast_name(cg, ce, 1) == cls
+
+
+
+def copy_value_payload(cg: Cg, dst: str, src: str, info: CI, tag: bool) -> None:
+    if tag:
+        store_imm_l(cg, info.class_id, dst)
+    for k in range(len(info.f_name)):
+        qt: int = info.f_ti[k].qt
+        sa_: str = new_temp(cg)
+        op2imm(cg, sa_, QT_L, "add", src, info.f_off[k])
+        da_: str = new_temp(cg)
+        op2imm(cg, da_, QT_L, "add", dst, info.f_off[k])
+        t: str = new_temp(cg)
+        load(cg, t, qt, qt, sa_)
+        store(cg, qt, t, da_)
+
+
+
+def gen_value_expr(cg: Cg, e: int, info: CI, slot: str) -> Val:
+    a: Ast = cg.a
+    if a.n[e] != 8:
+        return gen_expr(cg, e)
+    if is_ctor_call_of(cg, e, info.name):
+        cg.st_key.append(a.n[a.n[e + 1] + 0])
+        cg.st_slot.append(slot)
+        v: Val = gen_expr(cg, e)
+        cg.st_key.pop()
+        cg.st_slot.pop()
+        v.ss = True
+        v.sa = True
+        v.fresh = False
+        return v
+    sv_n: int = cg.sr_node
+    sv_s: str = cg.sr_slot
+    cg.sr_node = a.n[e + 1]
+    cg.sr_slot = slot
+    v2: Val = gen_expr(cg, e)
+    cg.sr_node = sv_n
+    cg.sr_slot = sv_s
+    return v2
+
+
+def gen_value_local_set(cg: Cg, li: int, e: int, is_decl: bool) -> None:
+    vi: int = vs_find(cg, cg.lv_name[li])
+    info: CI = cg.cis[cg.vs_ci[vi]]
+    slot: str = cg.vs_slot[vi]
+    tmp: str = new_temp(cg)
+    alloc(cg, tmp, 8, info.total_size)
+    v: Val = gen_value_expr(cg, e, info, tmp)
+    ll_esc(cg, v)
+    copy_value_payload(cg, slot, v.text, info, is_decl)
+    if not v.ss:
+        release_if_temporary(cg, e, v)
+    if is_decl:
+        store_l(cg, slot, cg.lv_slot[li])
+    mc_invalidate_slot(cg, cg.lv_slot[li])
+
+
+def sret_fd_ok(cg: Cg, fd: int, rt: TI) -> bool:
+    if rt.heap != HK_CLASS or value_plain_ci(cg, rt.cls) < 0:
+        return False
+    if cg.a.n[fd + 10] != 0:
+        return False
+
+    return int_in(cg.sr_pure, fd)
+
+def sret_request(cg: Cg, sym: str, fd: int, cls: str) -> None:
+    cg.defined.append(sym + "_sr")
+    if not str_in(cg.sr_need, sym):
+        cg.sr_need.append(sym)
+        cg.sr_fd.append(fd)
+        cg.sr_cls.append(cls)
+
+def sret_val(res: str, rt: TI) -> Val:
+    r: Val = Val(res, QT_L, HK_CLASS)
+    r.cls = rt.cls
+    r.ss = True
+    r.sa = True
+    return r
+
+
+def gen_sret_variants(cg: Cg) -> None:
+    progressed: bool = True
+    while progressed:
+        progressed = False
+        for i in range(len(cg.sr_need)):
+            sym: str = cg.sr_need[i]
+            if str_in(cg.sr_done, sym) or not def_has(cg, sym + "_sr"):
+                continue
+            cg.sr_done.append(sym)
+            cg.gen_sret = True
+            gen_fn_body(cg, cg.sr_fd[i], cg.sr_cls[i], False)
+            cg.gen_sret = False
+            progressed = True
+
+
+def gen_value_arg(cg: Cg, e: int, pt: TI, vt: bool, fkey: str, pidx: int) -> Val:
+    if not vt and pt.heap == HK_CLASS and cg.in_fn and is_ctor_call_of(cg, e, pt.cls):
+        vci: int = value_plain_ci(cg, pt.cls)
+        if vci >= 0 and not pe_escapes(cg, cg.pe, fkey, pidx):
+            tmp: str = new_temp(cg)
+            alloc(cg, tmp, 8, cg.cis[vci].total_size)
+            return gen_value_expr(cg, e, cg.cis[vci], tmp)
+    return gen_arg_for_target(cg, e, pt)
+
+
+def gen_fn_return_sret(cg: Cg, e: int) -> None:
+    info: CI = cg.cis[value_plain_ci(cg, cg.fn_rti.cls)]
+    v: Val = gen_value_expr(cg, e, info, "%sret")
+    ll_esc(cg, v)
+    if not v.ss:
+        copy_value_payload(cg, "%sret", v.text, info, True)
+        release_if_temporary(cg, e, v)
+    elif v.text != "%sret":
+        copy_value_payload(cg, "%sret", v.text, info, True)
+    drain_finally(cg)
+    drain_arenas(cg)
+    drain_function_arena(cg)
+    drain_defer(cg)
+    release_all_locals_except(cg, "")
+    ret(cg, True, "%sret")
+    label(cg, new_label(cg, "after_return"))
+
+
+def gen_fn_return_value_local(cg: Cg, vi: int) -> None:
+    info: CI = cg.cis[cg.vs_ci[vi]]
+    h: str = emit_class_alloc(cg, info.total_size)
+    copy_value_payload(cg, h, cg.vs_slot[vi], info, True)
+    drain_finally(cg)
+    drain_arenas(cg)
+    drain_function_arena(cg)
+    drain_defer(cg)
+    release_all_locals_except(cg, "")
+    ret(cg, True, h)
+    label(cg, new_label(cg, "after_return"))
+
 def gen_stmt(cg: Cg, st: int) -> None:
     a: Ast = cg.a
     cg.raise_line = a.n[st + 1]
@@ -12345,6 +12561,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
     if tag == 1:
         li: int = lv_find(cg, ast_name(cg, pay, 0))
         ve: int = a.n[pay + 3]
+        if cg.lv_stk[li] and vs_find(cg, cg.lv_name[li]) >= 0 and not is_ctor_call_of(cg, ve, cg.cis[cg.vs_ci[vs_find(cg, cg.lv_name[li])]].name):
+            gen_value_local_set(cg, li, ve, True)
+            return
         v00: Val = gen_expr_for_local(cg, ve, li)
         if not cg.lv_bf[li] or int_in(cg.man_li, li):
             v00 = retain_if_aliasing(cg, ve, v00)
@@ -12374,6 +12593,9 @@ def gen_stmt(cg: Cg, st: int) -> None:
                 gen_global_assign(cg, tgi, a.n[pay + 1])
                 return
             raise unsup(cg, "assign:nonlocal")
+        if cg.lv_stk[ti] and vs_find(cg, cg.lv_name[ti]) >= 0:
+            gen_value_local_set(cg, ti, a.n[pay + 1], False)
+            return
         if try_str_append(cg, ti, pay):
             mc_invalidate_slot(cg, cg.lv_slot[ti])
             return
@@ -17051,6 +17273,8 @@ def register_class(cg: Cg, cd: int) -> None:
             saw_repr = True
         if dn == "packed":
             saw_packed = True
+        if dn == "value":
+            info.is_value = True
     if saw_packed:
         info.layout = LM_PACKED
     elif saw_repr:
@@ -20885,6 +21109,16 @@ def reset_fn_state(cg: Cg) -> None:
     cg.st_names = sn
     cg.ga_names = gn
     cg.ga_h = gh
+    vn: list[str] = []
+    vsl: list[str] = []
+    vc: list[int] = []
+    cg.vs_names = vn
+    cg.vs_slot = vsl
+    cg.vs_ci = vc
+    cg.sr_node = -1
+    cg.sr_slot = ""
+    cg.sr_take = ""
+    cg.fn_sret = False
     cg.inl_on = False
     cg.blk_ret = False
     cg.defer_dl = ""
@@ -21037,6 +21271,12 @@ def gen_globals_items(cg: Cg, body: int) -> None:
 
 
 def gen_fn_return(cg: Cg, e: int) -> None:
+    if e >= 0 and cg.fn_sret:
+        gen_fn_return_sret(cg, e)
+        return
+    if e >= 0 and cg.a.n[e] == 5 and vs_find(cg, ast_name(cg, e, 1)) >= 0 and cg.lv_stk[lv_find(cg, ast_name(cg, e, 1))]:
+        gen_fn_return_value_local(cg, vs_find(cg, ast_name(cg, e, 1)))
+        return
     if e >= 0:
         v0: Val = gen_arg_for_target(cg, e, cg.fn_rti)
         ll_esc(cg, v0)
@@ -21127,6 +21367,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
                 cg.th_n = cg.thb_base[q]
     body: int = sl_at(a, fd, 8)
     cg.fn_body = body
+    pure0: list[int] = [cg.spawn_n, cg.pool_n, cg.hs_n, cg.ws_n, cg.mc_n, cg.th_n, len(cg.clo_q), len(cg.sclo)]
     ps: int = sl_at(a, fd, 4)
     name: str = fd_name(cg, fd)
     sym: str = user_fn_name(cg, name)
@@ -21140,6 +21381,10 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
 
 
     cflags: str = ""
+    sret_v: bool = cg.gen_sret
+    cg.gen_sret = False
+    if sret_v:
+        sym = sym + "_sr"
     if clone:
         sym = sym + "_c"
         if name == "__init__":
@@ -21157,6 +21402,7 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
             cflags = cg.fc_flags[fi]
     reset_fn_state(cg)
     cg.in_clone = clone
+    cg.fn_sret = sret_v
     if clone:
         for k in range(len(cflags)):
             if cflags[k] == "1":
@@ -21204,6 +21450,8 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     mark_move_sites(cg, body)
     func_header_start(cg, rt.qt, "$" + sym)
     func_param(cg, QT_L, "%rt", True)
+    if sret_v:
+        func_param(cg, QT_L, "%sret", False)
     if cls != "":
         func_param(cg, QT_L, "%p_self", False)
     for k in range(p0, pky(ps)):
@@ -21268,6 +21516,14 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     func_end(cg)
     cg.in_fn = False
     cg.in_clone = False
+    if not clone and not sret_v and not has_nested_fd(cg, body):
+        pure1: list[int] = [cg.spawn_n, cg.pool_n, cg.hs_n, cg.ws_n, cg.mc_n, cg.th_n, len(cg.clo_q), len(cg.sclo)]
+        same: bool = True
+        for k in range(len(pure0)):
+            if pure0[k] != pure1[k]:
+                same = False
+        if same:
+            cg.sr_pure.append(fd)
 
 
 
@@ -22449,6 +22705,7 @@ def gen_functions_tail(cg: Cg, body: int) -> None:
     gen_pool_wrappers(cg)
     set_sec(cg, SEC_CLONE)
     gen_clones(cg, body)
+    gen_sret_variants(cg)
     set_sec(cg, SEC_MC)
     gen_http_mc_workers(cg)
 
@@ -27709,6 +27966,8 @@ def le_stmts_safe(cg: Cg, le: LE, s: int, from_i: int, name: str, g: bool) -> bo
         elif tag == 3:
             tg: int = a.n[p + 0]
             if is_ident(cg, tg, name):
+                if cg.le_vci >= 0 and not le_unsafe(cg, le, a.n[p + 1], name, g):
+                    continue
                 return False
             if le_unsafe(cg, le, tg, name, g) or le_unsafe(cg, le, a.n[p + 1], name, g):
                 return False
@@ -27744,6 +28003,8 @@ def le_stmts_safe(cg: Cg, le: LE, s: int, from_i: int, name: str, g: bool) -> bo
             if not le_stmts_safe(cg, le, sl_at(a, p, 3), 0, name, g):
                 return False
         elif tag == 11:
+            if cg.le_vci >= 0 and p >= 0 and is_ident(cg, p, name):
+                continue
             if p >= 0 and le_unsafe(cg, le, p, name, g):
                 return False
         elif tag == 7:
@@ -27787,7 +28048,13 @@ def le_unsafe(cg: Cg, le: LE, e: int, name: str, g: bool) -> bool:
     if tag == 16:
         return le_unsafe(cg, le, a.n[p + 0], name, g) or le_unsafe(cg, le, a.n[p + 1], name, g) or le_unsafe(cg, le, a.n[p + 2], name, g)
     if tag == 7:
-        return le_unsafe(cg, le, a.n[p + 1], name, g) or le_unsafe(cg, le, a.n[p + 2], name, g)
+        bl: int = a.n[p + 1]
+        br: int = a.n[p + 2]
+        bop: int = a.n[p + 0]
+        if cg.le_vci >= 0 and (bop == 7 or bop == 8):
+
+            return (not is_ident(cg, bl, name) and le_unsafe(cg, le, bl, name, g)) or (not is_ident(cg, br, name) and le_unsafe(cg, le, br, name, g))
+        return le_unsafe(cg, le, bl, name, g) or le_unsafe(cg, le, br, name, g)
     if tag == 8:
         return le_call_unsafe(cg, le, p, name, g)
     if tag == 9:
@@ -27847,12 +28114,28 @@ def le_call_unsafe(cg: Cg, le: LE, c: int, name: str, g: bool) -> bool:
     args: int = sl_at(a, c, 1)
     if is_ident(cg, ce, "len") and pky(args) == 1 and is_ident(cg, stmt_at(a, args, 0), name):
         return False
+    vmo: str = ""
     if a.n[ce] == 9:
         at: int = a.n[ce + 1]
         if is_ident(cg, a.n[at + 0], name):
             if g and ast_name(cg, at, 1) == "append" and pky(args) == 1:
                 return le_unsafe(cg, le, stmt_at(a, args, 0), name, g)
-            return True
+
+            if cg.le_vci < 0:
+                return True
+            vinfo: CI = cg.cis[cg.le_vci]
+            vmj: int = ci_method(vinfo, ast_name(cg, at, 1))
+            if vmj < 0:
+                return True
+            vmo = vinfo.m_owner[vmj] + "_" + ast_name(cg, at, 1)
+            if pe_escapes(cg, le.pe, vmo, 0):
+                return True
+    if cg.le_vci >= 0 and a.n[ce] == 5 and ast_name(cg, ce, 1) == "print":
+        for pi_ in range(pky(args)):
+            pa_: int = stmt_at(a, args, pi_)
+            if not is_ident(cg, pa_, name) and le_unsafe(cg, le, pa_, name, g):
+                return True
+        return False
     if le_unsafe(cg, le, ce, name, g):
         return True
     if g:
@@ -27864,8 +28147,8 @@ def le_call_unsafe(cg: Cg, le: LE, c: int, name: str, g: bool) -> bool:
         cname: str = ast_name(cg, ce, 1)
         free_fn = rc_get(cg.fn_fd, str_sym(cg, cname)) >= 0
         ed = rc_get(cg.ext_ed, str_sym(cg, cname))
-    mo: str = ""
-    if a.n[ce] == 9:
+    mo: str = vmo
+    if vmo == "" and a.n[ce] == 9:
         at2: int = a.n[ce + 1]
         rcls: str = class_param_recv(cg, a.n[at2 + 0], le.cn, le.cc)
         if rcls != "":
@@ -27909,11 +28192,40 @@ def elem_type_is_scalar(cg: Cg, te: int) -> bool:
     return t.heap == HK_LIST and t.eh < 0 and not t.elem_is_str
 
 
+def value_local_ci(cg: Cg, vd: int) -> int:
+    te: int = cg.a.n[vd + 2]
+    if te < 0:
+        return -1
+    t: TI = resolve_type(cg, te)
+    if t.heap != HK_CLASS or t.cls == "":
+        return -1
+    return value_plain_ci(cg, t.cls)
+
+def value_plain_ci(cg: Cg, cls: str) -> int:
+    ci: int = ci_find(cg, cls)
+    if ci < 0 or not cg.cis[ci].registered or not cg.cis[ci].is_value or cg.cis[ci].has_vtable or cg.cis[ci].layout != LM_DEFAULT or not class_safe_for_stack(cg.cis[ci]):
+        return -1
+    return ci
+
+
 def classify_var_decl(cg: Cg, le: LE, body: int, i: int, vd: int, running: list[int]) -> int:
     a: Ast = cg.a
     rebuild_uft(cg, le.pe, body)
     name: str = ast_name(cg, vd, 0)
     ve: int = a.n[vd + 3]
+
+    vci: int = value_local_ci(cg, vd)
+    if vci >= 0:
+        vsz: int = cg.cis[vci].total_size
+        if vsz > MAX_STACK_ALLOC_SIZE or running[0] + vsz > MAX_PROMOTED_FRAME_SIZE:
+            return -1
+        cg.le_vci = vci
+        vok: bool = le_stmts_safe(cg, le, body, i + 1, name, False)
+        cg.le_vci = -1
+        if not vok or le_unsafe(cg, le, ve, name, False):
+            return -1
+        running[0] = running[0] + vsz
+        return vsz
     if a.n[ve] == 11:
         el: int = pk(a.n[ve + 1], a.n[ve + 2])
         qt: int = simple_literal_qt(cg, el)

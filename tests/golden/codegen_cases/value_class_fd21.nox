@@ -1,0 +1,90 @@
+# FD2.1 (v2.9.15): `@value` sınıflar — değişmez değer tipleri. Alanlar yalnız `__init__`te atanır; `==`, yazdırma alan alan;
+# kopya ile paylaşım gözlenemez. Her tip konumunda çalışır: yerel, parametre, dönüş, alan, liste/sözlük öğesi, Optional, tuple,
+# jenerik T, kapanış yakalama.
+
+@value
+class Vec2:
+    x: float
+    y: float
+
+    def __add__(self, o: Vec2) -> Vec2:
+        return Vec2(self.x + o.x, self.y + o.y)
+
+    def scale(self, k: float) -> Vec2:
+        return Vec2(self.x * k, self.y * k)
+
+    def dot(self, o: Vec2) -> float:
+        return self.x * o.x + self.y * o.y
+
+@value
+class Tagged:
+    name: str
+    pos: Vec2
+    id: int
+
+    def __init__(self, name: str, pos: Vec2) -> None:
+        self.name = name.upper()
+        self.pos = pos
+        self.id = len(name)
+
+class Body:
+    pos: Vec2
+    vel: Vec2
+
+    def __init__(self, pos: Vec2, vel: Vec2) -> None:
+        self.pos = pos
+        self.vel = vel
+
+    def step(self) -> None:
+        self.pos = self.pos + self.vel
+
+def first[T](xs: list[T]) -> T:
+    return xs[0]
+
+def centroid(ps: list[Vec2]) -> Vec2:
+    acc := Vec2(0.0, 0.0)
+    for p in ps:
+        acc = acc + p
+    return acc.scale(1.0 / len(ps))
+
+def maybe(flag: bool) -> Vec2 | None:
+    if flag:
+        return Vec2(1.0, 1.0)
+    return None
+
+def run() -> None:
+    a := Vec2(1.0, 2.0)
+    b := Vec2(3.0, 4.0)
+    c := a + b
+    print(c, a.dot(b), c == Vec2(4.0, 6.0), c != a)
+    old := c
+    c = c.scale(2.0)
+    print(old, c)
+    acc := Vec2(0.0, 0.0)
+    for i in range(1000):
+        acc = acc + Vec2(1.0, 0.5)
+    print(acc)
+    body := Body(a, b)
+    body.step()
+    body.step()
+    print(body.pos, a)
+    ps: list[Vec2] = [a, b, Vec2(5.0, 6.0)]
+    print(centroid(ps), first(ps), len(ps))
+    ps[0] = Vec2(9.0, 9.0)
+    print(ps[0], a)
+    names: dict[str, Vec2] = {"a": a}
+    names["b"] = b
+    print(names["b"], len(names))
+    m := maybe(True)
+    if m is not None:
+        print(m.x)
+    print(maybe(False) is None)
+    t := Tagged("ada", a)
+    print(t, t.pos.y, t.id)
+    pair: tuple[Vec2, int] = (b, 7)
+    print(pair[0], pair[1])
+    f: (float) -> Vec2 = lambda k: a.scale(k)
+    print(f(3.0))
+    print(str(a), repr(b))
+
+run()
