@@ -12,7 +12,7 @@
 from ast_schema import Ast, at, dump_module, put
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
-from types import sym_intern_list
+from types import sym_intern_list, VEC_NAMES
 from typecheck import Ck, Map2, ck_current, ty_str, reflect_src_name, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, nox_u8list_to_str, float_from_bits
@@ -58,6 +58,9 @@ QT_H: int = 6
 QT_SH: int = 7
 
 QT_S: int = 8
+
+
+QT_V0: int = 16
 
 LM_DEFAULT: int = 0
 LM_REPR_C: int = 1
@@ -311,6 +314,8 @@ class Cg:
     sym_of: dict[str, int]
 
     cmp_ix: dict[str, int]
+
+    vec_used: int
     sym_txt: list[str]
     sym_txt_ok: list[bool]
     defined: list[str]
@@ -733,6 +738,7 @@ class Cg:
         self.decl_m = Map2()
         self.sym_of = {}
         self.cmp_ix = {}
+        self.vec_used = 0
         for ci0 in range(len(CMP_MN)):
             self.cmp_ix[CMP_MN[ci0]] = ci0
         self.sym_txt = []
@@ -1113,6 +1119,8 @@ def qname(t: int) -> str:
         return "d"
     if t == QT_S:
         return "s"
+    if t >= QT_V0:
+        return ":nv_" + VEC_NAMES[t - QT_V0]
     return ""
 
 def lname(t: int) -> str:
@@ -1124,6 +1132,8 @@ def lname(t: int) -> str:
         return "double"
     if t == QT_S:
         return "float"
+    if t >= QT_V0:
+        return vec_ltype(t)
     return "void"
 
 
@@ -1156,8 +1166,8 @@ def is_wasm_threads(cg: Cg) -> bool:
     return is_wasm(cg) and str_ends(cg.triple, "-threads")
 
 
-WASM_ABI_NAMES: list[str] = ["_initialize", "nox_alloc", "nox_app_create", "nox_app_destroy", "nox_app_post_event", "nox_app_pump", "nox_app_request_stop", "nox_app_runtime", "nox_app_set_entry", "nox_app_set_event_fn", "nox_app_start", "nox_arena_alloc", "nox_arena_create", "nox_arena_destroy", "nox_arena_list_grow", "nox_arena_pool_drain", "nox_async_await", "nox_async_await_cancellable", "nox_async_deadlock_abort", "nox_async_deinit", "nox_async_destroy_task", "nox_async_init", "nox_async_run_to_completion", "nox_async_spawn", "nox_async_spawn_pinned", "nox_atomic_add", "nox_atomic_cas", "nox_atomic_free", "nox_atomic_load", "nox_atomic_new", "nox_atomic_rc_add", "nox_atomic_rc_sub", "nox_atomic_ref_free", "nox_atomic_ref_get", "nox_atomic_ref_new", "nox_atomic_ref_set", "nox_atomic_ref_version", "nox_atomic_store", "nox_base64_check_raw", "nox_base64_decode_raw", "nox_base64_empty_raw", "nox_base64_encode_raw", "nox_bigint_abs", "nox_bigint_add", "nox_bigint_and", "nox_bigint_bit_length", "nox_bigint_cmp", "nox_bigint_cmp_i64", "nox_bigint_fact", "nox_bigint_fits_i64", "nox_bigint_floordiv", "nox_bigint_from_i64", "nox_bigint_gcd", "nox_bigint_hash", "nox_bigint_is_error", "nox_bigint_is_odd", "nox_bigint_is_probable_prime", "nox_bigint_isqrt", "nox_bigint_mod", "nox_bigint_mul", "nox_bigint_neg", "nox_bigint_or", "nox_bigint_parse_raw", "nox_bigint_pow", "nox_bigint_powmod", "nox_bigint_shl", "nox_bigint_shr", "nox_bigint_sign", "nox_bigint_sub", "nox_bigint_to_i64", "nox_bigint_to_string", "nox_bigint_xor", "nox_bt_from_ints", "nox_bt_get", "nox_bt_hex", "nox_bt_is_utf8", "nox_bt_len", "nox_bt_repr", "nox_bt_sub", "nox_bt_to_ints", "nox_bt_to_str", "nox_bytes_last_ok_raw", "nox_bytes_str_from_list_raw", "nox_cb_box_free", "nox_cb_box_new", "nox_cb_closed_abort", "nox_channel_destroy", "nox_channel_new", "nox_channel_ready", "nox_channel_recv", "nox_channel_recv_cancellable", "nox_channel_retain", "nox_channel_send", "nox_channel_wait", "nox_channel_wait_any", "nox_char_from_byte", "nox_chr_raw", "nox_crypto_aead_buf_raw", "nox_crypto_aead_raw", "nox_crypto_aead_status_raw", "nox_crypto_argon2_hash_raw", "nox_crypto_argon2_verify_raw", "nox_crypto_bcrypt_hash_raw", "nox_crypto_bcrypt_verify_raw", "nox_crypto_blake3_hex_raw", "nox_crypto_constant_time_eq_raw", "nox_crypto_hmac_sha256_hex_raw", "nox_crypto_md5_hex_raw", "nox_crypto_scrypt_hash_raw", "nox_crypto_scrypt_verify_raw", "nox_crypto_secure_random_hex_raw", "nox_crypto_sha1_hex_raw", "nox_crypto_sha256_file_raw", "nox_crypto_sha256_free_raw", "nox_crypto_sha256_hex_raw", "nox_crypto_sha256_hexdigest_raw", "nox_crypto_sha256_new_raw", "nox_crypto_sha256_update_raw", "nox_crypto_sha384_hex_raw", "nox_crypto_sha3_256_hex_raw", "nox_crypto_sha3_512_hex_raw", "nox_crypto_sha512_hex_raw", "nox_csv_fields_raw", "nox_csv_last_ok_raw", "nox_csv_row_lens_raw", "nox_cycle_collect", "nox_cycle_deinit", "nox_cycle_forget", "nox_cycle_possible_root", "nox_debug_distinct_count", "nox_debug_note_slot", "nox_debug_worker_slot", "nox_defer_stack_new", "nox_defer_stack_push", "nox_defer_stack_run_all", "nox_dict_clear", "nox_dict_contains", "nox_dict_entry_key", "nox_dict_entry_owned", "nox_dict_entry_value", "nox_dict_eq", "nox_dict_get", "nox_dict_get_owned", "nox_dict_insert_absent", "nox_dict_keys", "nox_dict_len", "nox_dict_make_shared", "nox_dict_new", "nox_dict_pop", "nox_dict_publish_begin", "nox_dict_release", "nox_dict_release_thunk", "nox_dict_remove", "nox_dict_reserve", "nox_dict_set", "nox_dict_set_value_release", "nox_dict_set_value_release_dict", "nox_dict_shallow_gc_free_class_values", "nox_dict_trace_fill", "nox_dict_update", "nox_dict_values", "nox_dns_at_raw", "nox_dns_count_raw", "nox_dns_free_raw", "nox_dns_resolve_raw", "nox_dns_status_raw", "nox_ed25519_fingerprint_raw", "nox_ed25519_public_raw", "nox_ed25519_public_valid_raw", "nox_ed25519_sign_raw", "nox_ed25519_verify_raw", "nox_embed_abi_version", "nox_evq_close", "nox_evq_dropped", "nox_evq_float32_arg", "nox_evq_float_arg", "nox_evq_fn", "nox_evq_int_arg", "nox_evq_new", "nox_evq_pending", "nox_evq_pop", "nox_evq_set_return", "nox_evq_supported", "nox_exception_pending", "nox_exception_release", "nox_exception_take", "nox_f32_to_str", "nox_ffi_alloc_raw", "nox_ffi_cstr_n_raw", "nox_ffi_cstr_raw", "nox_ffi_errno_raw", "nox_ffi_errno_text_raw", "nox_ffi_release_raw", "nox_float32_bits_raw", "nox_float32_from_bits_raw", "nox_float_bits_raw", "nox_float_from_bits_raw", "nox_float_round_digits_raw", "nox_float_to_str", "nox_format_float_raw", "nox_format_int_raw", "nox_format_spec_check", "nox_format_str_raw", "nox_free", "nox_fs_append_string_raw", "nox_fs_close_raw", "nox_fs_copy_raw", "nox_fs_create_dir_raw", "nox_fs_exists_raw", "nox_fs_fd_size_raw", "nox_fs_is_dir_raw", "nox_fs_is_file_raw", "nox_fs_last_op_ok", "nox_fs_open_raw", "nox_fs_read_chunk_raw", "nox_fs_read_dir_raw", "nox_fs_read_to_string_raw", "nox_fs_remove_dir_raw", "nox_fs_remove_file_raw", "nox_fs_rename_raw", "nox_fs_seek_raw", "nox_fs_set_mode_raw", "nox_fs_stat_mtime_ms_raw", "nox_fs_stat_raw", "nox_fs_stat_size_raw", "nox_fs_truncate_raw", "nox_fs_write_fd_raw", "nox_fs_write_string_raw", "nox_globals_get", "nox_globals_set", "nox_grpc_call_raw", "nox_grpc_close_raw", "nox_grpc_errmsg_raw", "nox_grpc_is_null_raw", "nox_grpc_open_raw", "nox_grpc_open_tls_raw", "nox_grpc_result_at_raw", "nox_grpc_result_count_raw", "nox_grpc_result_free_raw", "nox_grpc_result_header_raw", "nox_grpc_result_message_raw", "nox_grpc_result_status_raw", "nox_grpc_set_compress_raw", "nox_grpc_status_raw", "nox_grpc_stream_close_send_raw", "nox_grpc_stream_free_raw", "nox_grpc_stream_header_raw", "nox_grpc_stream_message_raw", "nox_grpc_stream_open_raw", "nox_grpc_stream_send_raw", "nox_grpc_stream_status_raw", "nox_grpc_stream_take_raw", "nox_grpc_stream_wait_raw", "nox_gzip_compress_bytes_raw", "nox_gzip_compress_str_raw", "nox_gzip_decompress_binary_raw", "nox_gzip_decompress_bytes_raw", "nox_gzip_decompress_to_str_raw", "nox_gzip_last_op_ok", "nox_hash_float", "nox_hash_int", "nox_hash_str", "nox_host_abi_version", "nox_host_after_oom", "nox_host_alloc", "nox_host_async_args", "nox_host_async_free_args", "nox_host_buffer_release", "nox_host_buffer_unpin", "nox_host_call_err_message", "nox_host_call_err_token", "nox_host_call_external", "nox_host_call_status", "nox_host_capabilities", "nox_host_caps_set", "nox_host_capture", "nox_host_clear_err", "nox_host_context_create", "nox_host_context_destroy", "nox_host_context_set_callbacks", "nox_host_ctx_status", "nox_host_enter", "nox_host_error_class_name", "nox_host_error_host_token", "nox_host_error_line", "nox_host_error_message", "nox_host_error_release", "nox_host_fetch_complete", "nox_host_fetch_pending", "nox_host_free", "nox_host_guard_pop", "nox_host_guard_push", "nox_host_handle_is_valid", "nox_host_handle_new", "nox_host_handle_obj", "nox_host_handle_pin_buffer", "nox_host_handle_release", "nox_host_handle_retain", "nox_host_handle_type_name", "nox_host_http_dispatch", "nox_host_http_stop", "nox_host_http_take_responses", "nox_host_leave", "nox_host_obj_is_type", "nox_host_obj_release", "nox_host_obj_retain", "nox_host_ref_release", "nox_host_ref_retain", "nox_host_resume", "nox_host_signal", "nox_host_status", "nox_host_str_new", "nox_host_str_out", "nox_host_task_cancel", "nox_host_task_release", "nox_host_task_take_result", "nox_host_utf8_ok", "nox_host_value_append", "nox_host_value_bool", "nox_host_value_check", "nox_host_value_container", "nox_host_value_dict_entry", "nox_host_value_dict_set", "nox_host_value_drop", "nox_host_value_dup", "nox_host_value_external_ref", "nox_host_value_float", "nox_host_value_get_external_ref", "nox_host_value_get_float", "nox_host_value_get_handle", "nox_host_value_get_int", "nox_host_value_get_span", "nox_host_value_get_typed_array", "nox_host_value_handle", "nox_host_value_int", "nox_host_value_is_valid", "nox_host_value_item", "nox_host_value_kind", "nox_host_value_len", "nox_host_value_none", "nox_host_value_release", "nox_host_value_str", "nox_host_value_typed_array", "nox_http_build_tls_ctx", "nox_http_client_pool_idle_raw", "nox_http_client_pool_idle_timeout_raw", "nox_http_client_pool_set_raw", "nox_http_config_set_bind_raw", "nox_http_config_set_handler_config_raw", "nox_http_config_set_raw", "nox_http_config_set_too_large_raw", "nox_http_free_bounded_payload", "nox_http_free_shared_budget", "nox_http_get_raw", "nox_http_handler_config_get", "nox_http_handler_ctx_new", "nox_http_handler_ctx_release", "nox_http_is_null_ptr", "nox_http_listen_fd", "nox_http_listen_fd_tls", "nox_http_listen_fd_v6", "nox_http_make_bounded_payload", "nox_http_make_port_tls_payload", "nox_http_make_shared_budget", "nox_http_pool_close_raw", "nox_http_pool_idle_raw", "nox_http_pool_new_raw", "nox_http_post_raw", "nox_http_request_body", "nox_http_request_ex_raw", "nox_http_request_headers", "nox_http_request_method", "nox_http_request_peer_addr", "nox_http_request_pool_raw", "nox_http_request_raw", "nox_http_request_read_raw", "nox_http_request_target", "nox_http_request_trailer_raw", "nox_http_response_body", "nox_http_response_error_kind", "nox_http_response_free", "nox_http_response_headers", "nox_http_response_new", "nox_http_response_ok", "nox_http_response_status", "nox_http_respstream_end_raw", "nox_http_respstream_open_raw", "nox_http_respstream_send_raw", "nox_http_respstream_sleep_raw", "nox_http_respstream_start_raw", "nox_http_respstream_trailers_raw", "nox_http_serve_raw", "nox_http_serve_ws_raw", "nox_http_server_close", "nox_http_server_from_fd", "nox_http_server_from_fd_tls", "nox_http_server_from_fd_tls_owned", "nox_http_server_listen", "nox_http_server_listen_multicore_worker", "nox_http_server_listen_multicore_worker_tls", "nox_http_server_listen_tls", "nox_http_server_port", "nox_http_shutdown_raw", "nox_http_stream_close_raw", "nox_http_stream_error_kind", "nox_http_stream_error_name_raw", "nox_http_stream_finish_raw", "nox_http_stream_headers", "nox_http_stream_ok", "nox_http_stream_open_ex_raw", "nox_http_stream_open_raw", "nox_http_stream_read_raw", "nox_http_stream_status", "nox_http_stream_write_raw", "nox_hv_append", "nox_hv_bytes", "nox_hv_class_is", "nox_hv_dict_set", "nox_hv_float", "nox_hv_int", "nox_hv_item", "nox_hv_key", "nox_hv_kind", "nox_hv_len", "nox_hv_new", "nox_hv_new_bool", "nox_hv_new_bytes", "nox_hv_new_float", "nox_hv_new_int", "nox_hv_new_obj", "nox_hv_new_ref", "nox_hv_new_str", "nox_hv_obj_take", "nox_hv_ref", "nox_hv_release", "nox_hv_str", "nox_hv_ta_float", "nox_hv_ta_int", "nox_hv_ta_ok", "nox_hv_val", "nox_hx_append", "nox_hx_float", "nox_hx_int", "nox_hx_item", "nox_hx_kind", "nox_hx_len", "nox_hx_new", "nox_hx_new_bool", "nox_hx_new_bytes", "nox_hx_new_float", "nox_hx_new_int", "nox_hx_new_ref", "nox_hx_new_str", "nox_hx_ref", "nox_hx_release", "nox_hx_str", "nox_int_list_from_c", "nox_int_overflow_trap", "nox_int_pow", "nox_int_pow_mod_raw", "nox_int_to_base_raw", "nox_int_to_str", "nox_json_decode_raw", "nox_json_dump_raw", "nox_json_escape_string_raw", "nox_json_last_op_ok", "nox_json_object_find", "nox_json_tape_array_get", "nox_json_tape_dump", "nox_json_tape_find", "nox_json_tape_len", "nox_json_tape_object_key", "nox_json_tape_object_value", "nox_json_tape_pos_at", "nox_json_tape_pos_bool", "nox_json_tape_pos_dump", "nox_json_tape_pos_find", "nox_json_tape_pos_has_text", "nox_json_tape_pos_int_fast", "nox_json_tape_pos_key_is", "nox_json_tape_pos_kind", "nox_json_tape_pos_len", "nox_json_tape_pos_node", "nox_json_tape_pos_num", "nox_json_tape_pos_str", "nox_list_append5", "nox_list_concat", "nox_list_copy", "nox_list_empty", "nox_list_find_ptr", "nox_list_fix", "nox_list_free_payload", "nox_list_grow", "nox_list_is_fixed", "nox_list_move_last", "nox_list_nested_count", "nox_list_nested_fill", "nox_list_nested_shallow_gc_free", "nox_list_new", "nox_list_push", "nox_list_realloc", "nox_list_remove_at", "nox_list_repeat", "nox_list_reserve", "nox_list_reverse", "nox_list_shallow_gc_free", "nox_list_slice", "nox_list_sort_float", "nox_list_sort_int", "nox_list_sort_str", "nox_list_take_all", "nox_log_debug_raw", "nox_math_atan2_raw", "nox_math_ceil_raw", "nox_math_cos_raw", "nox_math_exp_raw", "nox_math_floor_raw", "nox_math_log_raw", "nox_math_pow_raw", "nox_math_sin_raw", "nox_math_sqrt_raw", "nox_math_tan_raw", "nox_mem_stat", "nox_memory_fence", "nox_mysql_affected_rows_raw", "nox_mysql_close_raw", "nox_mysql_connect_raw", "nox_mysql_errmsg_raw", "nox_mysql_escape_raw", "nox_mysql_fetch_row_raw", "nox_mysql_field_count_raw", "nox_mysql_fname_raw", "nox_mysql_free_result_raw", "nox_mysql_insert_id_raw", "nox_mysql_is_null_ptr", "nox_mysql_num_fields_raw", "nox_mysql_query_raw", "nox_mysql_row_getvalue_raw", "nox_mysql_row_isnull_raw", "nox_mysql_status_ok_raw", "nox_mysql_store_result_raw", "nox_native_arg_bool_raw", "nox_native_arg_float_raw", "nox_native_arg_int_raw", "nox_native_arg_str_raw", "nox_native_args_clear_raw", "nox_native_call_raw", "nox_native_close_raw", "nox_native_error_raw", "nox_native_event_float_raw", "nox_native_event_int_raw", "nox_native_event_poll_raw", "nox_native_event_str_raw", "nox_native_event_value_kind_raw", "nox_native_func_count_raw", "nox_native_func_name_raw", "nox_native_is_ready_raw", "nox_native_open_raw", "nox_native_platform_raw", "nox_native_result_dict_at_raw", "nox_native_result_dict_key_raw", "nox_native_result_dict_len_raw", "nox_native_result_float_raw", "nox_native_result_int_raw", "nox_native_result_kind_raw", "nox_native_result_list_at_raw", "nox_native_result_list_len_raw", "nox_native_result_str_raw", "nox_obj_is_shared", "nox_obj_lock", "nox_obj_lock_pair", "nox_obj_publish_begin", "nox_obj_unlock", "nox_obj_unlock_pair", "nox_ord_raw", "nox_os_arg_count_raw", "nox_os_arg_raw", "nox_os_current_dir_raw", "nox_os_environ_raw", "nox_os_executable_path_raw", "nox_os_exit_raw", "nox_os_getenv_raw", "nox_os_has_env", "nox_os_init", "nox_os_set_var_raw", "nox_os_ui_language_raw", "nox_os_write_fd_raw", "nox_out_of_memory", "nox_path_basename_raw", "nox_path_canonicalize_raw", "nox_path_components_raw", "nox_path_dirname_raw", "nox_path_extension_raw", "nox_path_is_absolute_raw", "nox_path_join_raw", "nox_path_last_op_ok", "nox_path_strip_prefix_raw", "nox_pg_cancel_raw", "nox_pg_changes_raw", "nox_pg_clear_raw", "nox_pg_connect_raw", "nox_pg_errmsg_raw", "nox_pg_exec_params_raw", "nox_pg_exec_raw", "nox_pg_finish_raw", "nox_pg_fname_raw", "nox_pg_getisnull_raw", "nox_pg_getvalue_raw", "nox_pg_is_null_ptr", "nox_pg_nfields_raw", "nox_pg_ntuples_raw", "nox_pg_result_errmsg_raw", "nox_pg_result_field_raw", "nox_pg_result_ok_raw", "nox_pg_set_timeout_raw", "nox_pg_status_ok_raw", "nox_pool_main_init", "nox_pool_main_join_and_destroy", "nox_pool_main_spawn_workers", "nox_pool_run", "nox_pool_serve", "nox_pool_set_workers", "nox_pool_workers", "nox_print_str", "nox_println_str", "nox_process_output_free_raw", "nox_process_output_ok_raw", "nox_process_output_status_raw", "nox_process_output_stderr_raw", "nox_process_output_stdout_raw", "nox_process_proc_free_raw", "nox_process_proc_kill_raw", "nox_process_proc_pid_raw", "nox_process_proc_read_raw", "nox_process_proc_try_wait_raw", "nox_process_proc_wait_raw", "nox_process_run_env_raw", "nox_process_run_raw", "nox_process_spawn_raw", "nox_process_start_raw", "nox_process_status_raw", "nox_process_wait_raw", "nox_raise", "nox_random_randint_raw", "nox_random_random_raw", "nox_random_seed_raw", "nox_raw_memcpy", "nox_rc_alloc", "nox_rc_free_payload", "nox_rc_pool_drain", "nox_rc_predecrement", "nox_rc_release", "nox_rc_release_enqueue_dynamic", "nox_rc_release_enqueue_fixed", "nox_rc_retain", "nox_rcstat", "nox_reactor_alloc", "nox_reactor_enter", "nox_reactor_error", "nox_reactor_fail", "nox_reactor_free", "nox_reactor_str_in", "nox_reactor_str_out", "nox_redis_close_raw", "nox_redis_command_raw", "nox_redis_errmsg_raw", "nox_redis_flush_raw", "nox_redis_is_null_raw", "nox_redis_open_raw", "nox_redis_open_tls_ca_raw", "nox_redis_queue_raw", "nox_redis_recv_raw", "nox_redis_reply_at_raw", "nox_redis_reply_free_raw", "nox_redis_reply_int_raw", "nox_redis_reply_kind_raw", "nox_redis_reply_len_raw", "nox_redis_reply_str_raw", "nox_redis_set_read_timeout_raw", "nox_redis_status_raw", "nox_redis_timed_out_raw", "nox_regex_error_raw", "nox_regex_exec_all_raw", "nox_regex_find_all_str_raw", "nox_regex_find_raw", "nox_regex_group_count_raw", "nox_regex_group_names_raw", "nox_regex_is_match_raw", "nox_regex_replace_literal_raw", "nox_regex_slice_raw", "nox_register_dispatch_table", "nox_runtime_deinit", "nox_runtime_init", "nox_scan_str_end", "nox_server_handler_exception", "nox_shm_close_raw", "nox_shm_is_null_ptr", "nox_shm_lock_raw", "nox_shm_open_raw", "nox_shm_read_bytes_raw", "nox_shm_read_i64_raw", "nox_shm_unlink_raw", "nox_shm_unlock_raw", "nox_shm_write_bytes_raw", "nox_shm_write_i64_raw", "nox_signal_host_sleep_raw", "nox_signal_install_raw", "nox_signal_number_raw", "nox_signal_pending_raw", "nox_signal_raise_raw", "nox_signal_service_run_raw", "nox_signal_service_stopped_raw", "nox_signal_take_raw", "nox_slist_append", "nox_slist_clear", "nox_slist_free", "nox_slist_get", "nox_slist_len", "nox_slist_new", "nox_slist_new_one", "nox_slist_pop", "nox_slist_set", "nox_slist_snapshot", "nox_slist_sort", "nox_smtp_base64_auth_plain_raw", "nox_smtp_base64_encode_raw", "nox_smtp_close_raw", "nox_smtp_connect_raw", "nox_smtp_errmsg_raw", "nox_smtp_is_null_ptr", "nox_smtp_ok_raw", "nox_smtp_read_line_raw", "nox_smtp_starttls_raw", "nox_smtp_write_raw", "nox_sqlite_bind_double_raw", "nox_sqlite_bind_int_raw", "nox_sqlite_bind_null_raw", "nox_sqlite_bind_text_raw", "nox_sqlite_changes_raw", "nox_sqlite_close_raw", "nox_sqlite_column_count_raw", "nox_sqlite_column_name_raw", "nox_sqlite_column_text_raw", "nox_sqlite_column_type_raw", "nox_sqlite_errmsg_raw", "nox_sqlite_finalize_raw", "nox_sqlite_is_null_ptr", "nox_sqlite_last_insert_rowid_raw", "nox_sqlite_open_raw", "nox_sqlite_prepare_raw", "nox_sqlite_reset_raw", "nox_sqlite_rt_now_ms", "nox_sqlite_rt_random", "nox_sqlite_script_raw", "nox_sqlite_step_raw", "nox_stdin_read_line_raw", "nox_str_append", "nox_str_byte_at", "nox_str_byte_len", "nox_str_char_at", "nox_str_char_class", "nox_str_char_count", "nox_str_chars", "nox_str_cmp", "nox_str_concat", "nox_str_concat_n", "nox_str_contains", "nox_str_count", "nox_str_eq", "nox_str_find", "nox_str_free_now", "nox_str_from_addr", "nox_str_from_bytes_c", "nox_str_from_cstr", "nox_str_is_ascii", "nox_str_is_valid_float", "nox_str_is_valid_int", "nox_str_just", "nox_str_len_rt", "nox_str_release", "nox_str_repeat", "nox_str_slice_op", "nox_str_to_bytes", "nox_str_to_float", "nox_str_to_int", "nox_strings_byte_slice_raw", "nox_strings_casefold_raw", "nox_strings_ends_with_raw", "nox_strings_eq_ignore_case_raw", "nox_strings_has_ctl_raw", "nox_strings_index_of_any_byte_raw", "nox_strings_index_of_byte_raw", "nox_strings_index_of_raw", "nox_strings_is_ascii_token_raw", "nox_strings_join_raw", "nox_strings_leading_tab_raw", "nox_strings_lower_raw", "nox_strings_repeat_raw", "nox_strings_replace_raw", "nox_strings_rsplit_raw", "nox_strings_split_raw", "nox_strings_split_ws_raw", "nox_strings_splitn_raw", "nox_strings_starts_with_raw", "nox_strings_trim_end_raw", "nox_strings_trim_raw", "nox_strings_trim_start_raw", "nox_strings_upper_raw", "nox_tar_last_ok", "nox_tar_pack_raw", "nox_tar_unpack_modes_raw", "nox_tar_unpack_raw", "nox_task_cancel", "nox_task_check_cancelled", "nox_task_is_done", "nox_task_retain", "nox_task_take_cancel_woken", "nox_task_wait", "nox_task_wait_any", "nox_tasklocal_clear", "nox_tasklocal_destroy", "nox_tasklocal_get", "nox_tasklocal_new", "nox_tasklocal_release_class_cb", "nox_tasklocal_release_str_cb", "nox_tasklocal_set", "nox_terminal_disable_raw_raw", "nox_terminal_enable_raw_raw", "nox_terminal_flush_raw", "nox_terminal_is_raw_raw", "nox_terminal_is_tty_raw", "nox_terminal_poll_raw", "nox_terminal_restore_raw", "nox_terminal_set_binary_raw", "nox_terminal_set_echo_raw", "nox_terminal_size_raw", "nox_terminal_stdin_read_raw", "nox_terminal_stdout_write_raw", "nox_thread_cancel", "nox_thread_destroy", "nox_thread_join", "nox_thread_spawn", "nox_threadchannel_destroy", "nox_threadchannel_new", "nox_threadchannel_recv_str", "nox_threadchannel_recv_val", "nox_threadchannel_send_str", "nox_threadchannel_send_val", "nox_time_boot_ms_raw", "nox_time_day_raw", "nox_time_hour_raw", "nox_time_minute_raw", "nox_time_monotonic_ms_raw", "nox_time_monotonic_ns_raw", "nox_time_month_raw", "nox_time_now_ms_raw", "nox_time_now_ns_raw", "nox_time_second_raw", "nox_time_sleep_ms_raw", "nox_time_to_epoch_ms_raw", "nox_time_year_raw", "nox_tls_close_raw", "nox_tls_connect_ip_raw", "nox_tls_connect_raw", "nox_tls_ctx_free", "nox_tls_errmsg_raw", "nox_tls_is_null_ptr", "nox_tls_ok_raw", "nox_tls_read_raw", "nox_tls_write_raw", "nox_trace_buf_alloc", "nox_tz_abbr_raw", "nox_tz_isdst_raw", "nox_tz_offset_raw", "nox_tz_supported_raw", "nox_u8list_extend_from_bytes", "nox_u8list_extend_from_str", "nox_u8list_to_str", "nox_udp_close_raw", "nox_udp_errmsg_raw", "nox_udp_local_port_raw", "nox_udp_ok_raw", "nox_udp_open_raw", "nox_udp_peer_host_raw", "nox_udp_peer_port_raw", "nox_udp_recv_raw", "nox_udp_recv_status_raw", "nox_udp_send_raw", "nox_udp_supported_raw", "nox_uint_to_str", "nox_unhandled_exception", "nox_unicode_normalize_raw", "nox_vfs_close", "nox_vfs_exists", "nox_vfs_host_alloc", "nox_vfs_host_free", "nox_vfs_host_mkdir", "nox_vfs_host_put", "nox_vfs_host_snapshot", "nox_vfs_open", "nox_vfs_pread", "nox_vfs_pwrite", "nox_vfs_remove", "nox_vfs_size", "nox_vfs_truncate", "nox_wasm_call", "nox_wasm_call_f_raw", "nox_wasm_call_raw", "nox_wasm_close_raw", "nox_wasm_error_raw", "nox_wasm_exit_code_raw", "nox_wasm_exports_raw", "nox_wasm_f32_from_bits_raw", "nox_wasm_f32_to_bits_raw", "nox_wasm_f64_from_bits_raw", "nox_wasm_f64_to_bits_raw", "nox_wasm_host_fail_raw", "nox_wasm_is_null_raw", "nox_wasm_mem_load_raw", "nox_wasm_mem_read_raw", "nox_wasm_mem_read_str_raw", "nox_wasm_mem_size_raw", "nox_wasm_mem_store_raw", "nox_wasm_mem_write_raw", "nox_wasm_mem_write_str_raw", "nox_wasm_null_raw", "nox_wasm_open_bytes_raw", "nox_wasm_open_raw", "nox_wasm_result_count_raw", "nox_wasm_result_raw", "nox_wasm_signature_raw", "nox_wasm_take_stderr_raw", "nox_wasm_take_stdout_raw", "nox_ws_close_raw", "nox_ws_connect_raw", "nox_ws_errmsg_raw", "nox_ws_is_null_ptr", "nox_ws_ok_raw", "nox_ws_recv_raw", "nox_ws_send_text_raw", "nox_ws_server_close_raw", "nox_ws_server_errmsg_raw", "nox_ws_server_is_null_ptr", "nox_ws_server_ok_raw", "nox_ws_server_recv_raw", "nox_ws_server_send_text_raw", "nox_zip_last_ok", "nox_zip_pack_raw", "nox_zip_unpack_raw", "nox_zlib_adler32_raw", "nox_zlib_adler32_str_raw", "nox_zlib_compress_raw", "nox_zlib_crc32_raw", "nox_zlib_crc32_str_raw", "nox_zlib_decompress_raw", "nox_zlib_last_op_ok", "nox_zstd_decompress_raw", "nox_zstd_last_ok", "printf", "strcmp"]
-WASM_ABI_SIGS: list[str] = [":v", "PU:P", "PP:W", "P:W", "PWPW:W", "PL:W", "P:W", "P:P", "PP:v", "PP:v", "P:W", "PU:P", "P:P", "PP:v", "PPU:P", "P:v", "PP:L", "PP:L", "P:v", "P:v", "PP:v", "P:v", "P:W", "PPP:P", "PPP:P", "LL:L", "LLL:L", "L:v", "L:L", "L:L", "PL:L", "PL:L", "L:v", "PL:P", "P:L", "LP:L", "L:L", "LL:v", "P:L", "PP:P", "P:L", "PPL:P", "PP:P", "PPP:P", "PPP:P", "P:L", "PP:L", "PL:L", "PL:P", "P:L", "PPP:P", "PL:P", "PPP:P", "P:L", "P:L", "P:L", "PL:L", "PP:P", "PPP:P", "PPP:P", "PP:P", "PPP:P", "PPL:P", "PPL:P", "PPPP:P", "PPL:P", "PPL:P", "P:L", "PPP:P", "P:L", "PPL:P", "PPP:P", "PP:P", "PL:L", "PP:P", "P:L", "P:L", "PP:P", "PPLL:P", "PP:P", "PP:P", ":L", "PP:P", "PP:v", "PP:P", ":v", "PP:v", "PL:P", "P:W", "PP:L", "PP:L", "P:v", "PPL:v", "PPL:W", "PPPPPL:W", "PL:P", "PL:P", "PLLPPPPP:v", "PLLPPPP:P", ":L", "PP:P", "PP:W", "PP:P", "PP:W", "PP:P", "PP:W", "PPP:P", "PP:P", "PP:P", "PP:W", "PL:P", "PP:P", "PP:P", "PP:v", "PP:P", "PP:P", "P:P", "PP:v", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "P:P", "P:v", "P:v", "PP:v", "PP:v", ":L", ":v", ":L", "P:P", "PPP:v", "PP:v", "PPWWW:v", "PPWL:W", "PL:L", "PLWW:L", "PL:L", "PPPWP:W", "PPWL:L", "PPWLW:L", "PPLL:v", "PPWL:P", "P:L", "PP:v", "PW:P", "PPWL:L", "PP:W", "PPWWW:v", "W:P", "PPWWWL:W", "PPL:v", "PPWWWLL:v", "PP:v", "PW:v", "PPW:v", "PPL:L", "PPPWWW:v", "PPWWL:P", "PPL:P", "P:L", "P:v", "PLP:P", "P:L", "PP:P", "PP:P", "P:W", "PPP:P", "PPP:W", ":W", "P:v", "P:L", "PL:D", "PL:D", "L:P", "PL:L", "L:P", "P:L", "P:L", "PL:v", ":L", "P:W", "PP:v", "P:P", "PF:P", "L:P", "PPL:P", "PP:P", ":L", "P:P", "P:v", "D:L", "L:D", "D:L", "L:D", "DL:D", "PD:P", "PDP:P", "PLP:P", "LP:L", "PPP:P", "PPU:v", "PPP:v", "L:v", "PPP:v", "PP:v", "PP:W", "L:L", "PP:W", "PP:W", ":W", "PPL:L", "PLL:P", "PP:P", "PP:P", "PP:v", "PP:v", "PPP:v", "LL:L", "PPL:v", ":L", "PP:v", ":L", "PPL:v", "LP:v", "PPP:v", "P:P", "PP:v", "PPPPL:P", "P:v", "PP:P", "P:L", "PL:P", "PLPPP:P", "PPL:P", "P:L", "P:v", "PPP:P", "PP:P", "P:L", "PL:v", "P:L", "P:L", "P:v", "PPP:P", "PP:P", "PPPL:P", "PP:L", "P:L", "PP:P", "P:L", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", ":W", "PD:L", "PL:L", "PP:L", ":W", "PP:W", "U:P", "PL:P", "P:v", "P:v", "PL:W", "P:P", "P:L", "PLL:L", "P:L", ":L", "W:v", "PP:W", "P:v", "PP:W", "P:v", "PP:W", "P:W", "P:P", "PP:W", "P:L", "P:L", "PP:W", "P:v", "WWWPUPU:W", "P:P", "PU:v", "PP:v", "PP:W", "PL:W", "PP:L", "PL:P", "PLWPP:W", "PL:W", "PLP:W", "PLP:W", "WPUPUPUPUPU:W", ":v", "P:P", "P:v", "PPP:W", "PP:v", "P:v", "PL:v", "PL:v", ":v", "W:W", ":W", "PPU:P", "PP:W", "PL:W", "PL:W", "PLPP:W", "PU:W", "PLL:W", "PWP:W", "PL:W", "PWP:W", "PLUPP:W", "PLLL:W", "PL:v", "PL:L", "PLP:W", "PDP:W", "PLP:W", "PLP:W", "PLP:W", "PLP:W", "PLP:W", "PLPPP:W", "PLP:W", "PLP:W", "PL:W", "PLUP:W", "PLP:W", "PLP:W", "PP:W", "PL:W", "PPUWP:W", "PWPUP:W", "PP:P", ":L", "L:v", "L:v", "P:L", "P:L", "LL:v", "PP:L", "PP:v", "PP:v", "PPP:P", "P:P", "PP:P", "P:v", "P:L", "PL:L", "PLPP:P", "PLL:L", "PLPP:P", "PLP:P", "PLL:P", "P:v", "P:L", "LL:P", "PPPP:P", "PP:P", "PPPPWPPPL:P", "PP:P", "PP:P", "PP:P", "PPPPWPPL:P", "PPPPWPL:P", "PLL:P", "PP:P", "PLP:P", "PP:P", "P:L", "P:v", "PP:P", "PLPP:P", "P:W", "P:L", "L:L", "L:L", "LP:L", "L:v", "PLLP:L", "PLP:L", "PPPPLWP:v", "PPPPPLWP:v", "PP:v", "PL:P", "PLP:P", "PLPP:P", "PL:P", "PL:P", "PLP:P", "PLPP:P", "P:L", ":v", "P:v", "P:L", "P:P", "P:W", "PP:P", "P:W", "PPPPPWLLPP:P", "PPPPPWLL:P", "PPL:P", "P:L", "PP:W", "PLL:L", "PL:P", "PLP:L", "PLLL:L", "PL:D", "PL:L", "PLL:L", "PLL:L", "PL:L", "PL:L", "PL:L", "PL:L", "PP:L", "PD:L", "PL:L", "PP:L", "PL:L", "PP:L", "PL:P", "PL:L", "PL:v", "PL:P", "PLL:D", "PLL:L", "PLL:L", "PLL:L", "PLL:L", "PL:D", "PL:L", "PLL:L", "PL:L", "PL:L", "PL:L", "PL:L", "PP:L", "PD:L", "PL:L", "PL:L", "PP:L", "PL:L", "PL:v", "PL:P", "PPU:P", "PP:v", "LL:L", "LLL:L", "PLL:P", "PL:P", "PP:P", "PP:P", "PP:P", ":W", "PP:L", "PPLLPP:P", "PPL:P", "PLP:L", "PL:L", "PPLL:P", "PPLLPP:P", "PLL:L", "PL:L", "PPL:P", "PLP:L", "PL:L", "PL:D", "PLLP:L", "PL:L", "PL:L", "PPLPP:P", "PL:D", "PPL:P", "PPLLLLL:v", "PPPLW:P", "PPLW:P", "P:P", "PLL:L", "PPU:v", "PPU:v", "PPU:P", "P:W", "PLL:v", "PL:L", "PLPL:L", "PPL:v", "PUU:P", "PPLL:P", "PPUU:P", "PLL:v", "PPLLW:P", "PPLL:P", "PL:v", "PP:v", "PPLWLWLWLW:P", "PL:v", "PL:v", "PL:v", "PPL:P", "PP:v", "DD:D", "D:D", "D:D", "D:D", "D:D", "D:D", "DD:D", "D:D", "D:D", "D:D", "PL:L", ":v", "P:L", "P:v", "PPPPL:P", "PP:P", "PPP:P", "P:P", "P:L", "PPL:P", "P:v", "P:L", "P:L", "P:L", "PP:L", "PPL:P", "PL:L", "P:L", "P:P", "LL:v", "LD:v", "LL:v", "LP:v", "L:v", "LP:L", "L:v", "PL:P", "L:D", "L:L", "L:L", "PL:P", "L:L", "L:L", "PLL:P", "L:L", "PP:L", "P:P", "LL:L", "PLL:P", "L:L", "L:D", "L:L", "L:L", "LL:L", "L:L", "PL:P", "P:W", "P:v", "PP:v", "P:W", "P:v", "PP:v", "P:L", ":L", "PL:P", "P:P", "P:P", "P:P", "L:v", "PP:P", "P:W", "WP:v", "PP:v", ":L", "LP:L", ":v", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", "P:W", "PPP:P", ":W", "PPP:P", "P:L", "P:L", "P:v", "P:P", "PP:P", "PPPP:P", "PP:P", "P:v", "PPL:P", "PLL:L", "PPLL:P", "P:L", "P:L", "P:L", "PP:P", "PPL:P", "P:L", "PL:v", "P:L", "W:P", "P:v", "PPP:v", "PLPPP:W", "PLPP:W", "PL:L", "P:L", "P:v", "P:v", "P:v", "P:L", "P:L", "PP:P", "PP:P", "P:v", "P:v", "P:L", "PPLL:P", "P:L", "P:L", "PPPPLP:P", "PPPPL:P", "PPPPLP:P", "PPPPLP:P", "PPPPP:P", "P:v", "PPL:v", "LL:L", ":D", "L:v", "PPU:v", "PU:P", "PPU:v", "P:v", "P:W", "PPU:v", "PP:v", "PPP:v", "P:v", "PL:v", "W:W", ":L", ":W", "L:W", "W:v", "LWW:L", "LL:W", "P:v", "PP:P", "PP:P", "P:L", "P:L", "PLLPPL:P", "PLPPPPPL:P", "PP:L", "P:P", "PL:P", "P:v", "P:L", "P:L", "P:L", "PP:P", "PL:v", "P:L", "P:L", "PP:P", "PPPLLL:P", "PPPL:P", "PP:L", "P:L", "PP:P", "PP:W", "PPPPLL:P", "PPLL:P", "PPPPP:v", "P:v", ":P", "LLLL:L", "P:v", "P:v", "P:L", "P:v", "PL:P", "PPLL:P", "PL:L", "P:v", "P:v", "PLPL:v", "PLL:v", "L:L", "L:W", "L:L", "L:W", "L:W", "P:L", "L:v", "L:W", "PPLWL:L", "PPLW:L", "PPWL:v", "PLLWP:L", "P:L", "PP:P", "PL:P", "PLP:L", "PPLLWL:L", "PPLW:P", "PW:v", "PPP:P", "PP:P", "P:v", "PLL:P", "PP:P", "P:L", "P:L", "PP:P", "P:L", "PPL:L", "PLD:L", "PLL:L", "PL:L", "PLP:L", "P:L", "P:L", "P:L", "PPL:P", "PPL:P", "PL:L", "PP:P", "P:L", "P:L", "P:L", "PP:P", "PP:P", "P:L", ":L", "PW:W", "PP:L", "P:L", "P:P", "PPP:P", "PL:L", "P:L", "PPL:P", "PW:L", "P:L", "PP:P", "PP:W", "PPP:P", "PPL:P", "PP:L", "PP:L", "PP:W", "PP:L", "PP:v", "PLL:P", "PPU:P", "PP:P", "P:L", "P:W", "P:W", "PPLPW:P", "PP:L", "PP:v", "PPL:P", "PPLWLWLW:P", "PP:P", "P:D", "P:L", "PPLL:P", "PP:P", "PP:L", "PP:W", "P:L", "PPL:L", "PLL:L", "PP:L", "P:L", "PPP:P", "P:L", "PP:P", "PPL:P", "PPPP:P", "PPP:P", "PPP:P", "PP:P", "PPPL:P", "PP:L", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "PPP:P", "PP:P", "PP:P", "P:v", "P:W", "P:W", "P:v", "P:W", "PPL:W", "PPPL:W", "PP:P", "PP:v", "PP:P", "PP:P", "LL:v", "LL:v", "PPP:P", ":W", ":W", ":v", ":W", "L:W", "L:W", ":W", ":W", "W:W", "L:L", "PL:P", "P:W", "P:v", "PP:v", "PP:L", "PPLWW:P", "PP:v", "PL:P", "PP:L", "PP:L", "PPL:v", "PPL:v", ":L", "L:L", "L:L", "L:L", ":L", ":L", "L:L", ":L", ":L", "L:L", "L:v", "LLLLLL:L", "L:L", "P:v", "PLP:P", "PL:P", "P:v", "PP:P", "P:L", "P:L", "PPL:P", "PPL:L", "PU:P", "PPL:P", "PL:L", "PL:L", ":L", "PPLL:v", "PPP:v", "PP:P", "P:v", "PP:P", "P:L", "P:L", "PLL:P", "PP:P", "P:L", "PPLL:P", "P:L", "PPLP:L", ":L", "PL:P", "P:v", "PPL:P", "W:v", "P:W", "U:P", "PU:v", "PU:W", "PUPU:W", "P:P", "PW:W", "WPWL:W", "WPWL:W", "P:W", "W:L", "WL:W", "PPPL:L", "PPPP:D", "PPPP:L", "P:v", "PP:P", "P:L", "PP:P", "L:D", "D:L", "L:D", "D:L", "P:v", "P:L", "PLL:L", "PPLL:P", "PPLL:P", "P:L", "PLLL:L", "PLP:L", "PLP:L", ":P", "PPLL:P", "PPLL:P", "P:L", "PL:L", "PPP:P", "PP:P", "PP:P", "P:v", "PLPL:P", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", "P:v", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", ":L", "PPPL:P", "PP:P", "PL:L", "PL:L", "PPL:P", "PL:L", "PL:L", "PPL:P", ":L", "PP:P", ":L", "P:W", "PP:W"]
+WASM_ABI_NAMES: list[str] = ["_initialize", "nox_alloc", "nox_app_create", "nox_app_destroy", "nox_app_post_event", "nox_app_pump", "nox_app_request_stop", "nox_app_runtime", "nox_app_set_entry", "nox_app_set_event_fn", "nox_app_start", "nox_arena_alloc", "nox_arena_create", "nox_arena_destroy", "nox_arena_list_grow", "nox_arena_pool_drain", "nox_async_await", "nox_async_await_cancellable", "nox_async_deadlock_abort", "nox_async_deinit", "nox_async_destroy_task", "nox_async_init", "nox_async_run_to_completion", "nox_async_spawn", "nox_async_spawn_pinned", "nox_atomic_add", "nox_atomic_cas", "nox_atomic_free", "nox_atomic_load", "nox_atomic_new", "nox_atomic_rc_add", "nox_atomic_rc_sub", "nox_atomic_ref_free", "nox_atomic_ref_get", "nox_atomic_ref_new", "nox_atomic_ref_set", "nox_atomic_ref_version", "nox_atomic_store", "nox_base64_check_raw", "nox_base64_decode_raw", "nox_base64_empty_raw", "nox_base64_encode_raw", "nox_bigint_abs", "nox_bigint_add", "nox_bigint_and", "nox_bigint_bit_length", "nox_bigint_cmp", "nox_bigint_cmp_i64", "nox_bigint_fact", "nox_bigint_fits_i64", "nox_bigint_floordiv", "nox_bigint_from_i64", "nox_bigint_gcd", "nox_bigint_hash", "nox_bigint_is_error", "nox_bigint_is_odd", "nox_bigint_is_probable_prime", "nox_bigint_isqrt", "nox_bigint_mod", "nox_bigint_mul", "nox_bigint_neg", "nox_bigint_or", "nox_bigint_parse_raw", "nox_bigint_pow", "nox_bigint_powmod", "nox_bigint_shl", "nox_bigint_shr", "nox_bigint_sign", "nox_bigint_sub", "nox_bigint_to_i64", "nox_bigint_to_string", "nox_bigint_xor", "nox_bt_from_ints", "nox_bt_get", "nox_bt_hex", "nox_bt_is_utf8", "nox_bt_len", "nox_bt_repr", "nox_bt_sub", "nox_bt_to_ints", "nox_bt_to_str", "nox_bytes_last_ok_raw", "nox_bytes_str_from_list_raw", "nox_cb_box_free", "nox_cb_box_new", "nox_cb_closed_abort", "nox_channel_destroy", "nox_channel_new", "nox_channel_ready", "nox_channel_recv", "nox_channel_recv_cancellable", "nox_channel_retain", "nox_channel_send", "nox_channel_wait", "nox_channel_wait_any", "nox_char_from_byte", "nox_chr_raw", "nox_crypto_aead_buf_raw", "nox_crypto_aead_raw", "nox_crypto_aead_status_raw", "nox_crypto_argon2_hash_raw", "nox_crypto_argon2_verify_raw", "nox_crypto_bcrypt_hash_raw", "nox_crypto_bcrypt_verify_raw", "nox_crypto_blake3_hex_raw", "nox_crypto_constant_time_eq_raw", "nox_crypto_hmac_sha256_hex_raw", "nox_crypto_md5_hex_raw", "nox_crypto_scrypt_hash_raw", "nox_crypto_scrypt_verify_raw", "nox_crypto_secure_random_hex_raw", "nox_crypto_sha1_hex_raw", "nox_crypto_sha256_file_raw", "nox_crypto_sha256_free_raw", "nox_crypto_sha256_hex_raw", "nox_crypto_sha256_hexdigest_raw", "nox_crypto_sha256_new_raw", "nox_crypto_sha256_update_raw", "nox_crypto_sha384_hex_raw", "nox_crypto_sha3_256_hex_raw", "nox_crypto_sha3_512_hex_raw", "nox_crypto_sha512_hex_raw", "nox_csv_fields_raw", "nox_csv_last_ok_raw", "nox_csv_row_lens_raw", "nox_cycle_collect", "nox_cycle_deinit", "nox_cycle_forget", "nox_cycle_possible_root", "nox_debug_distinct_count", "nox_debug_note_slot", "nox_debug_worker_slot", "nox_defer_stack_new", "nox_defer_stack_push", "nox_defer_stack_run_all", "nox_dict_clear", "nox_dict_contains", "nox_dict_entry_key", "nox_dict_entry_owned", "nox_dict_entry_value", "nox_dict_eq", "nox_dict_get", "nox_dict_get_owned", "nox_dict_insert_absent", "nox_dict_keys", "nox_dict_len", "nox_dict_make_shared", "nox_dict_new", "nox_dict_pop", "nox_dict_publish_begin", "nox_dict_release", "nox_dict_release_thunk", "nox_dict_remove", "nox_dict_reserve", "nox_dict_set", "nox_dict_set_value_release", "nox_dict_set_value_release_dict", "nox_dict_shallow_gc_free_class_values", "nox_dict_trace_fill", "nox_dict_update", "nox_dict_values", "nox_dns_at_raw", "nox_dns_count_raw", "nox_dns_free_raw", "nox_dns_resolve_raw", "nox_dns_status_raw", "nox_ed25519_fingerprint_raw", "nox_ed25519_public_raw", "nox_ed25519_public_valid_raw", "nox_ed25519_sign_raw", "nox_ed25519_verify_raw", "nox_embed_abi_version", "nox_evq_close", "nox_evq_dropped", "nox_evq_float32_arg", "nox_evq_float_arg", "nox_evq_fn", "nox_evq_int_arg", "nox_evq_new", "nox_evq_pending", "nox_evq_pop", "nox_evq_set_return", "nox_evq_supported", "nox_exception_pending", "nox_exception_release", "nox_exception_take", "nox_f32_to_str", "nox_ffi_alloc_raw", "nox_ffi_cstr_n_raw", "nox_ffi_cstr_raw", "nox_ffi_errno_raw", "nox_ffi_errno_text_raw", "nox_ffi_release_raw", "nox_float32_bits_raw", "nox_float32_from_bits_raw", "nox_float_bits_raw", "nox_float_from_bits_raw", "nox_float_round_digits_raw", "nox_float_to_str", "nox_format_float_raw", "nox_format_int_raw", "nox_format_spec_check", "nox_format_str_raw", "nox_free", "nox_fs_append_string_raw", "nox_fs_close_raw", "nox_fs_copy_raw", "nox_fs_create_dir_raw", "nox_fs_exists_raw", "nox_fs_fd_size_raw", "nox_fs_is_dir_raw", "nox_fs_is_file_raw", "nox_fs_last_op_ok", "nox_fs_open_raw", "nox_fs_read_chunk_raw", "nox_fs_read_dir_raw", "nox_fs_read_to_string_raw", "nox_fs_remove_dir_raw", "nox_fs_remove_file_raw", "nox_fs_rename_raw", "nox_fs_seek_raw", "nox_fs_set_mode_raw", "nox_fs_stat_mtime_ms_raw", "nox_fs_stat_raw", "nox_fs_stat_size_raw", "nox_fs_truncate_raw", "nox_fs_write_fd_raw", "nox_fs_write_string_raw", "nox_globals_get", "nox_globals_set", "nox_grpc_call_raw", "nox_grpc_close_raw", "nox_grpc_errmsg_raw", "nox_grpc_is_null_raw", "nox_grpc_open_raw", "nox_grpc_open_tls_raw", "nox_grpc_result_at_raw", "nox_grpc_result_count_raw", "nox_grpc_result_free_raw", "nox_grpc_result_header_raw", "nox_grpc_result_message_raw", "nox_grpc_result_status_raw", "nox_grpc_set_compress_raw", "nox_grpc_status_raw", "nox_grpc_stream_close_send_raw", "nox_grpc_stream_free_raw", "nox_grpc_stream_header_raw", "nox_grpc_stream_message_raw", "nox_grpc_stream_open_raw", "nox_grpc_stream_send_raw", "nox_grpc_stream_status_raw", "nox_grpc_stream_take_raw", "nox_grpc_stream_wait_raw", "nox_gzip_compress_bytes_raw", "nox_gzip_compress_str_raw", "nox_gzip_decompress_binary_raw", "nox_gzip_decompress_bytes_raw", "nox_gzip_decompress_to_str_raw", "nox_gzip_last_op_ok", "nox_hash_float", "nox_hash_int", "nox_hash_str", "nox_host_abi_version", "nox_host_after_oom", "nox_host_alloc", "nox_host_async_args", "nox_host_async_free_args", "nox_host_buffer_release", "nox_host_buffer_unpin", "nox_host_call_err_message", "nox_host_call_err_token", "nox_host_call_external", "nox_host_call_status", "nox_host_capabilities", "nox_host_caps_set", "nox_host_capture", "nox_host_clear_err", "nox_host_context_create", "nox_host_context_destroy", "nox_host_context_set_callbacks", "nox_host_ctx_status", "nox_host_enter", "nox_host_error_class_name", "nox_host_error_host_token", "nox_host_error_line", "nox_host_error_message", "nox_host_error_release", "nox_host_fetch_complete", "nox_host_fetch_pending", "nox_host_free", "nox_host_guard_pop", "nox_host_guard_push", "nox_host_handle_is_valid", "nox_host_handle_new", "nox_host_handle_obj", "nox_host_handle_pin_buffer", "nox_host_handle_release", "nox_host_handle_retain", "nox_host_handle_type_name", "nox_host_http_dispatch", "nox_host_http_stop", "nox_host_http_take_responses", "nox_host_leave", "nox_host_obj_is_type", "nox_host_obj_release", "nox_host_obj_retain", "nox_host_ref_release", "nox_host_ref_retain", "nox_host_resume", "nox_host_signal", "nox_host_status", "nox_host_str_new", "nox_host_str_out", "nox_host_task_cancel", "nox_host_task_release", "nox_host_task_take_result", "nox_host_utf8_ok", "nox_host_value_append", "nox_host_value_bool", "nox_host_value_check", "nox_host_value_container", "nox_host_value_dict_entry", "nox_host_value_dict_set", "nox_host_value_drop", "nox_host_value_dup", "nox_host_value_external_ref", "nox_host_value_float", "nox_host_value_get_external_ref", "nox_host_value_get_float", "nox_host_value_get_handle", "nox_host_value_get_int", "nox_host_value_get_span", "nox_host_value_get_typed_array", "nox_host_value_handle", "nox_host_value_int", "nox_host_value_is_valid", "nox_host_value_item", "nox_host_value_kind", "nox_host_value_len", "nox_host_value_none", "nox_host_value_release", "nox_host_value_str", "nox_host_value_typed_array", "nox_http_build_tls_ctx", "nox_http_client_pool_idle_raw", "nox_http_client_pool_idle_timeout_raw", "nox_http_client_pool_set_raw", "nox_http_config_set_bind_raw", "nox_http_config_set_handler_config_raw", "nox_http_config_set_raw", "nox_http_config_set_too_large_raw", "nox_http_free_bounded_payload", "nox_http_free_shared_budget", "nox_http_get_raw", "nox_http_handler_config_get", "nox_http_handler_ctx_new", "nox_http_handler_ctx_release", "nox_http_is_null_ptr", "nox_http_listen_fd", "nox_http_listen_fd_tls", "nox_http_listen_fd_v6", "nox_http_make_bounded_payload", "nox_http_make_port_tls_payload", "nox_http_make_shared_budget", "nox_http_pool_close_raw", "nox_http_pool_idle_raw", "nox_http_pool_new_raw", "nox_http_post_raw", "nox_http_request_body", "nox_http_request_ex_raw", "nox_http_request_headers", "nox_http_request_method", "nox_http_request_peer_addr", "nox_http_request_pool_raw", "nox_http_request_raw", "nox_http_request_read_raw", "nox_http_request_target", "nox_http_request_trailer_raw", "nox_http_response_body", "nox_http_response_error_kind", "nox_http_response_free", "nox_http_response_headers", "nox_http_response_new", "nox_http_response_ok", "nox_http_response_status", "nox_http_respstream_end_raw", "nox_http_respstream_open_raw", "nox_http_respstream_send_raw", "nox_http_respstream_sleep_raw", "nox_http_respstream_start_raw", "nox_http_respstream_trailers_raw", "nox_http_serve_raw", "nox_http_serve_ws_raw", "nox_http_server_close", "nox_http_server_from_fd", "nox_http_server_from_fd_tls", "nox_http_server_from_fd_tls_owned", "nox_http_server_listen", "nox_http_server_listen_multicore_worker", "nox_http_server_listen_multicore_worker_tls", "nox_http_server_listen_tls", "nox_http_server_port", "nox_http_shutdown_raw", "nox_http_stream_close_raw", "nox_http_stream_error_kind", "nox_http_stream_error_name_raw", "nox_http_stream_finish_raw", "nox_http_stream_headers", "nox_http_stream_ok", "nox_http_stream_open_ex_raw", "nox_http_stream_open_raw", "nox_http_stream_read_raw", "nox_http_stream_status", "nox_http_stream_write_raw", "nox_hv_append", "nox_hv_bytes", "nox_hv_class_is", "nox_hv_dict_set", "nox_hv_float", "nox_hv_int", "nox_hv_item", "nox_hv_key", "nox_hv_kind", "nox_hv_len", "nox_hv_new", "nox_hv_new_bool", "nox_hv_new_bytes", "nox_hv_new_float", "nox_hv_new_int", "nox_hv_new_obj", "nox_hv_new_ref", "nox_hv_new_str", "nox_hv_obj_take", "nox_hv_ref", "nox_hv_release", "nox_hv_str", "nox_hv_ta_float", "nox_hv_ta_int", "nox_hv_ta_ok", "nox_hv_val", "nox_hx_append", "nox_hx_float", "nox_hx_int", "nox_hx_item", "nox_hx_kind", "nox_hx_len", "nox_hx_new", "nox_hx_new_bool", "nox_hx_new_bytes", "nox_hx_new_float", "nox_hx_new_int", "nox_hx_new_ref", "nox_hx_new_str", "nox_hx_ref", "nox_hx_release", "nox_hx_str", "nox_int_list_from_c", "nox_int_overflow_trap", "nox_int_pow", "nox_int_pow_mod_raw", "nox_int_to_base_raw", "nox_int_to_str", "nox_json_decode_raw", "nox_json_dump_raw", "nox_json_escape_string_raw", "nox_json_last_op_ok", "nox_json_object_find", "nox_json_tape_array_get", "nox_json_tape_dump", "nox_json_tape_find", "nox_json_tape_len", "nox_json_tape_object_key", "nox_json_tape_object_value", "nox_json_tape_pos_at", "nox_json_tape_pos_bool", "nox_json_tape_pos_dump", "nox_json_tape_pos_find", "nox_json_tape_pos_has_text", "nox_json_tape_pos_int_fast", "nox_json_tape_pos_key_is", "nox_json_tape_pos_kind", "nox_json_tape_pos_len", "nox_json_tape_pos_node", "nox_json_tape_pos_num", "nox_json_tape_pos_str", "nox_list_append5", "nox_list_concat", "nox_list_copy", "nox_list_empty", "nox_list_find_ptr", "nox_list_fix", "nox_list_free_payload", "nox_list_grow", "nox_list_is_fixed", "nox_list_move_last", "nox_list_nested_count", "nox_list_nested_fill", "nox_list_nested_shallow_gc_free", "nox_list_new", "nox_list_push", "nox_list_realloc", "nox_list_remove_at", "nox_list_repeat", "nox_list_reserve", "nox_list_reverse", "nox_list_shallow_gc_free", "nox_list_slice", "nox_list_sort_float", "nox_list_sort_int", "nox_list_sort_str", "nox_list_take_all", "nox_log_debug_raw", "nox_math_atan2_raw", "nox_math_ceil_raw", "nox_math_cos_raw", "nox_math_exp_raw", "nox_math_floor_raw", "nox_math_log_raw", "nox_math_pow_raw", "nox_math_sin_raw", "nox_math_sqrt_raw", "nox_math_tan_raw", "nox_mem_stat", "nox_memory_fence", "nox_mysql_affected_rows_raw", "nox_mysql_close_raw", "nox_mysql_connect_raw", "nox_mysql_errmsg_raw", "nox_mysql_escape_raw", "nox_mysql_fetch_row_raw", "nox_mysql_field_count_raw", "nox_mysql_fname_raw", "nox_mysql_free_result_raw", "nox_mysql_insert_id_raw", "nox_mysql_is_null_ptr", "nox_mysql_num_fields_raw", "nox_mysql_query_raw", "nox_mysql_row_getvalue_raw", "nox_mysql_row_isnull_raw", "nox_mysql_status_ok_raw", "nox_mysql_store_result_raw", "nox_native_arg_bool_raw", "nox_native_arg_float_raw", "nox_native_arg_int_raw", "nox_native_arg_str_raw", "nox_native_args_clear_raw", "nox_native_call_raw", "nox_native_close_raw", "nox_native_error_raw", "nox_native_event_float_raw", "nox_native_event_int_raw", "nox_native_event_poll_raw", "nox_native_event_str_raw", "nox_native_event_value_kind_raw", "nox_native_func_count_raw", "nox_native_func_name_raw", "nox_native_is_ready_raw", "nox_native_open_raw", "nox_native_platform_raw", "nox_native_result_dict_at_raw", "nox_native_result_dict_key_raw", "nox_native_result_dict_len_raw", "nox_native_result_float_raw", "nox_native_result_int_raw", "nox_native_result_kind_raw", "nox_native_result_list_at_raw", "nox_native_result_list_len_raw", "nox_native_result_str_raw", "nox_obj_is_shared", "nox_obj_lock", "nox_obj_lock_pair", "nox_obj_publish_begin", "nox_obj_unlock", "nox_obj_unlock_pair", "nox_ord_raw", "nox_os_arg_count_raw", "nox_os_arg_raw", "nox_os_current_dir_raw", "nox_os_environ_raw", "nox_os_executable_path_raw", "nox_os_exit_raw", "nox_os_getenv_raw", "nox_os_has_env", "nox_os_init", "nox_os_set_var_raw", "nox_os_ui_language_raw", "nox_os_write_fd_raw", "nox_out_of_memory", "nox_path_basename_raw", "nox_path_canonicalize_raw", "nox_path_components_raw", "nox_path_dirname_raw", "nox_path_extension_raw", "nox_path_is_absolute_raw", "nox_path_join_raw", "nox_path_last_op_ok", "nox_path_strip_prefix_raw", "nox_pg_cancel_raw", "nox_pg_changes_raw", "nox_pg_clear_raw", "nox_pg_connect_raw", "nox_pg_errmsg_raw", "nox_pg_exec_params_raw", "nox_pg_exec_raw", "nox_pg_finish_raw", "nox_pg_fname_raw", "nox_pg_getisnull_raw", "nox_pg_getvalue_raw", "nox_pg_is_null_ptr", "nox_pg_nfields_raw", "nox_pg_ntuples_raw", "nox_pg_result_errmsg_raw", "nox_pg_result_field_raw", "nox_pg_result_ok_raw", "nox_pg_set_timeout_raw", "nox_pg_status_ok_raw", "nox_pool_main_init", "nox_pool_main_join_and_destroy", "nox_pool_main_spawn_workers", "nox_pool_run", "nox_pool_serve", "nox_pool_set_workers", "nox_pool_workers", "nox_print_str", "nox_println_str", "nox_process_output_free_raw", "nox_process_output_ok_raw", "nox_process_output_status_raw", "nox_process_output_stderr_raw", "nox_process_output_stdout_raw", "nox_process_proc_free_raw", "nox_process_proc_kill_raw", "nox_process_proc_pid_raw", "nox_process_proc_read_raw", "nox_process_proc_try_wait_raw", "nox_process_proc_wait_raw", "nox_process_run_env_raw", "nox_process_run_raw", "nox_process_spawn_raw", "nox_process_start_raw", "nox_process_status_raw", "nox_process_wait_raw", "nox_raise", "nox_random_randint_raw", "nox_random_random_raw", "nox_random_seed_raw", "nox_raw_memcpy", "nox_rc_alloc", "nox_rc_free_payload", "nox_rc_pool_drain", "nox_rc_predecrement", "nox_rc_release", "nox_rc_release_enqueue_dynamic", "nox_rc_release_enqueue_fixed", "nox_rc_retain", "nox_rcstat", "nox_reactor_alloc", "nox_reactor_enter", "nox_reactor_error", "nox_reactor_fail", "nox_reactor_free", "nox_reactor_str_in", "nox_reactor_str_out", "nox_redis_close_raw", "nox_redis_command_raw", "nox_redis_errmsg_raw", "nox_redis_flush_raw", "nox_redis_is_null_raw", "nox_redis_open_raw", "nox_redis_open_tls_ca_raw", "nox_redis_queue_raw", "nox_redis_recv_raw", "nox_redis_reply_at_raw", "nox_redis_reply_free_raw", "nox_redis_reply_int_raw", "nox_redis_reply_kind_raw", "nox_redis_reply_len_raw", "nox_redis_reply_str_raw", "nox_redis_set_read_timeout_raw", "nox_redis_status_raw", "nox_redis_timed_out_raw", "nox_regex_error_raw", "nox_regex_exec_all_raw", "nox_regex_find_all_str_raw", "nox_regex_find_raw", "nox_regex_group_count_raw", "nox_regex_group_names_raw", "nox_regex_is_match_raw", "nox_regex_replace_literal_raw", "nox_regex_slice_raw", "nox_register_dispatch_table", "nox_runtime_deinit", "nox_runtime_init", "nox_scan_str_end", "nox_server_handler_exception", "nox_shm_close_raw", "nox_shm_is_null_ptr", "nox_shm_lock_raw", "nox_shm_open_raw", "nox_shm_read_bytes_raw", "nox_shm_read_i64_raw", "nox_shm_unlink_raw", "nox_shm_unlock_raw", "nox_shm_write_bytes_raw", "nox_shm_write_i64_raw", "nox_signal_host_sleep_raw", "nox_signal_install_raw", "nox_signal_number_raw", "nox_signal_pending_raw", "nox_signal_raise_raw", "nox_signal_service_run_raw", "nox_signal_service_stopped_raw", "nox_signal_take_raw", "nox_slist_append", "nox_slist_clear", "nox_slist_free", "nox_slist_get", "nox_slist_len", "nox_slist_new", "nox_slist_new_one", "nox_slist_pop", "nox_slist_set", "nox_slist_snapshot", "nox_slist_sort", "nox_smtp_base64_auth_plain_raw", "nox_smtp_base64_encode_raw", "nox_smtp_close_raw", "nox_smtp_connect_raw", "nox_smtp_errmsg_raw", "nox_smtp_is_null_ptr", "nox_smtp_ok_raw", "nox_smtp_read_line_raw", "nox_smtp_starttls_raw", "nox_smtp_write_raw", "nox_sqlite_bind_double_raw", "nox_sqlite_bind_int_raw", "nox_sqlite_bind_null_raw", "nox_sqlite_bind_text_raw", "nox_sqlite_changes_raw", "nox_sqlite_close_raw", "nox_sqlite_column_count_raw", "nox_sqlite_column_name_raw", "nox_sqlite_column_text_raw", "nox_sqlite_column_type_raw", "nox_sqlite_errmsg_raw", "nox_sqlite_finalize_raw", "nox_sqlite_is_null_ptr", "nox_sqlite_last_insert_rowid_raw", "nox_sqlite_open_raw", "nox_sqlite_prepare_raw", "nox_sqlite_reset_raw", "nox_sqlite_rt_now_ms", "nox_sqlite_rt_random", "nox_sqlite_script_raw", "nox_sqlite_step_raw", "nox_stdin_read_line_raw", "nox_str_append", "nox_str_byte_at", "nox_str_byte_len", "nox_str_char_at", "nox_str_char_class", "nox_str_char_count", "nox_str_chars", "nox_str_cmp", "nox_str_concat", "nox_str_concat_n", "nox_str_contains", "nox_str_count", "nox_str_eq", "nox_str_find", "nox_str_free_now", "nox_str_from_addr", "nox_str_from_bytes_c", "nox_str_from_cstr", "nox_str_is_ascii", "nox_str_is_valid_float", "nox_str_is_valid_int", "nox_str_just", "nox_str_len_rt", "nox_str_release", "nox_str_repeat", "nox_str_slice_op", "nox_str_to_bytes", "nox_str_to_float", "nox_str_to_int", "nox_strings_byte_slice_raw", "nox_strings_casefold_raw", "nox_strings_ends_with_raw", "nox_strings_eq_ignore_case_raw", "nox_strings_has_ctl_raw", "nox_strings_index_of_any_byte_raw", "nox_strings_index_of_byte_raw", "nox_strings_index_of_raw", "nox_strings_is_ascii_token_raw", "nox_strings_join_raw", "nox_strings_leading_tab_raw", "nox_strings_lower_raw", "nox_strings_repeat_raw", "nox_strings_replace_raw", "nox_strings_rsplit_raw", "nox_strings_split_raw", "nox_strings_split_ws_raw", "nox_strings_splitn_raw", "nox_strings_starts_with_raw", "nox_strings_trim_end_raw", "nox_strings_trim_raw", "nox_strings_trim_start_raw", "nox_strings_upper_raw", "nox_tar_last_ok", "nox_tar_pack_raw", "nox_tar_unpack_modes_raw", "nox_tar_unpack_raw", "nox_task_cancel", "nox_task_check_cancelled", "nox_task_is_done", "nox_task_retain", "nox_task_take_cancel_woken", "nox_task_wait", "nox_task_wait_any", "nox_tasklocal_clear", "nox_tasklocal_destroy", "nox_tasklocal_get", "nox_tasklocal_new", "nox_tasklocal_release_class_cb", "nox_tasklocal_release_str_cb", "nox_tasklocal_set", "nox_terminal_disable_raw_raw", "nox_terminal_enable_raw_raw", "nox_terminal_flush_raw", "nox_terminal_is_raw_raw", "nox_terminal_is_tty_raw", "nox_terminal_poll_raw", "nox_terminal_restore_raw", "nox_terminal_set_binary_raw", "nox_terminal_set_echo_raw", "nox_terminal_size_raw", "nox_terminal_stdin_read_raw", "nox_terminal_stdout_write_raw", "nox_thread_cancel", "nox_thread_destroy", "nox_thread_join", "nox_thread_spawn", "nox_threadchannel_destroy", "nox_threadchannel_new", "nox_threadchannel_recv_str", "nox_threadchannel_recv_val", "nox_threadchannel_send_str", "nox_threadchannel_send_val", "nox_time_boot_ms_raw", "nox_time_day_raw", "nox_time_hour_raw", "nox_time_minute_raw", "nox_time_monotonic_ms_raw", "nox_time_monotonic_ns_raw", "nox_time_month_raw", "nox_time_now_ms_raw", "nox_time_now_ns_raw", "nox_time_second_raw", "nox_time_sleep_ms_raw", "nox_time_to_epoch_ms_raw", "nox_time_year_raw", "nox_tls_close_raw", "nox_tls_connect_ip_raw", "nox_tls_connect_raw", "nox_tls_ctx_free", "nox_tls_errmsg_raw", "nox_tls_is_null_ptr", "nox_tls_ok_raw", "nox_tls_read_raw", "nox_tls_write_raw", "nox_trace_buf_alloc", "nox_tz_abbr_raw", "nox_tz_isdst_raw", "nox_tz_offset_raw", "nox_tz_supported_raw", "nox_u8list_extend_from_bytes", "nox_u8list_extend_from_str", "nox_u8list_to_str", "nox_udp_close_raw", "nox_udp_errmsg_raw", "nox_udp_local_port_raw", "nox_udp_ok_raw", "nox_udp_open_raw", "nox_udp_peer_host_raw", "nox_udp_peer_port_raw", "nox_udp_recv_raw", "nox_udp_recv_status_raw", "nox_udp_send_raw", "nox_udp_supported_raw", "nox_uint_to_str", "nox_unhandled_exception", "nox_unicode_normalize_raw", "nox_vec_to_str", "nox_vfs_close", "nox_vfs_exists", "nox_vfs_host_alloc", "nox_vfs_host_free", "nox_vfs_host_mkdir", "nox_vfs_host_put", "nox_vfs_host_snapshot", "nox_vfs_open", "nox_vfs_pread", "nox_vfs_pwrite", "nox_vfs_remove", "nox_vfs_size", "nox_vfs_truncate", "nox_wasm_call", "nox_wasm_call_f_raw", "nox_wasm_call_raw", "nox_wasm_close_raw", "nox_wasm_error_raw", "nox_wasm_exit_code_raw", "nox_wasm_exports_raw", "nox_wasm_f32_from_bits_raw", "nox_wasm_f32_to_bits_raw", "nox_wasm_f64_from_bits_raw", "nox_wasm_f64_to_bits_raw", "nox_wasm_host_fail_raw", "nox_wasm_is_null_raw", "nox_wasm_mem_load_raw", "nox_wasm_mem_read_raw", "nox_wasm_mem_read_str_raw", "nox_wasm_mem_size_raw", "nox_wasm_mem_store_raw", "nox_wasm_mem_write_raw", "nox_wasm_mem_write_str_raw", "nox_wasm_null_raw", "nox_wasm_open_bytes_raw", "nox_wasm_open_raw", "nox_wasm_result_count_raw", "nox_wasm_result_raw", "nox_wasm_signature_raw", "nox_wasm_take_stderr_raw", "nox_wasm_take_stdout_raw", "nox_ws_close_raw", "nox_ws_connect_raw", "nox_ws_errmsg_raw", "nox_ws_is_null_ptr", "nox_ws_ok_raw", "nox_ws_recv_raw", "nox_ws_send_text_raw", "nox_ws_server_close_raw", "nox_ws_server_errmsg_raw", "nox_ws_server_is_null_ptr", "nox_ws_server_ok_raw", "nox_ws_server_recv_raw", "nox_ws_server_send_text_raw", "nox_zip_last_ok", "nox_zip_pack_raw", "nox_zip_unpack_raw", "nox_zlib_adler32_raw", "nox_zlib_adler32_str_raw", "nox_zlib_compress_raw", "nox_zlib_crc32_raw", "nox_zlib_crc32_str_raw", "nox_zlib_decompress_raw", "nox_zlib_last_op_ok", "nox_zstd_decompress_raw", "nox_zstd_last_ok", "printf", "strcmp"]
+WASM_ABI_SIGS: list[str] = [":v", "PU:P", "PP:W", "P:W", "PWPW:W", "PL:W", "P:W", "P:P", "PP:v", "PP:v", "P:W", "PU:P", "P:P", "PP:v", "PPU:P", "P:v", "PP:L", "PP:L", "P:v", "P:v", "PP:v", "P:v", "P:W", "PPP:P", "PPP:P", "LL:L", "LLL:L", "L:v", "L:L", "L:L", "PL:L", "PL:L", "L:v", "PL:P", "P:L", "LP:L", "L:L", "LL:v", "P:L", "PP:P", "P:L", "PPL:P", "PP:P", "PPP:P", "PPP:P", "P:L", "PP:L", "PL:L", "PL:P", "P:L", "PPP:P", "PL:P", "PPP:P", "P:L", "P:L", "P:L", "PL:L", "PP:P", "PPP:P", "PPP:P", "PP:P", "PPP:P", "PPL:P", "PPL:P", "PPPP:P", "PPL:P", "PPL:P", "P:L", "PPP:P", "P:L", "PPL:P", "PPP:P", "PP:P", "PL:L", "PP:P", "P:L", "P:L", "PP:P", "PPLL:P", "PP:P", "PP:P", ":L", "PP:P", "PP:v", "PP:P", ":v", "PP:v", "PL:P", "P:W", "PP:L", "PP:L", "P:v", "PPL:v", "PPL:W", "PPPPPL:W", "PL:P", "PL:P", "PLLPPPPP:v", "PLLPPPP:P", ":L", "PP:P", "PP:W", "PP:P", "PP:W", "PP:P", "PP:W", "PPP:P", "PP:P", "PP:P", "PP:W", "PL:P", "PP:P", "PP:P", "PP:v", "PP:P", "PP:P", "P:P", "PP:v", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "P:P", "P:v", "P:v", "PP:v", "PP:v", ":L", ":v", ":L", "P:P", "PPP:v", "PP:v", "PPWWW:v", "PPWL:W", "PL:L", "PLWW:L", "PL:L", "PPPWP:W", "PPWL:L", "PPWLW:L", "PPLL:v", "PPWL:P", "P:L", "PP:v", "PW:P", "PPWL:L", "PP:W", "PPWWW:v", "W:P", "PPWWWL:W", "PPL:v", "PPWWWLL:v", "PP:v", "PW:v", "PPW:v", "PPL:L", "PPPWWW:v", "PPWWL:P", "PPL:P", "P:L", "P:v", "PLP:P", "P:L", "PP:P", "PP:P", "P:W", "PPP:P", "PPP:W", ":W", "P:v", "P:L", "PL:D", "PL:D", "L:P", "PL:L", "L:P", "P:L", "P:L", "PL:v", ":L", "P:W", "PP:v", "P:P", "PF:P", "L:P", "PPL:P", "PP:P", ":L", "P:P", "P:v", "D:L", "L:D", "D:L", "L:D", "DL:D", "PD:P", "PDP:P", "PLP:P", "LP:L", "PPP:P", "PPU:v", "PPP:v", "L:v", "PPP:v", "PP:v", "PP:W", "L:L", "PP:W", "PP:W", ":W", "PPL:L", "PLL:P", "PP:P", "PP:P", "PP:v", "PP:v", "PPP:v", "LL:L", "PPL:v", ":L", "PP:v", ":L", "PPL:v", "LP:v", "PPP:v", "P:P", "PP:v", "PPPPL:P", "P:v", "PP:P", "P:L", "PL:P", "PLPPP:P", "PPL:P", "P:L", "P:v", "PPP:P", "PP:P", "P:L", "PL:v", "P:L", "P:L", "P:v", "PPP:P", "PP:P", "PPPL:P", "PP:L", "P:L", "PP:P", "P:L", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", ":W", "PD:L", "PL:L", "PP:L", ":W", "PP:W", "U:P", "PL:P", "P:v", "P:v", "PL:W", "P:P", "P:L", "PLL:L", "P:L", ":L", "W:v", "PP:W", "P:v", "PP:W", "P:v", "PP:W", "P:W", "P:P", "PP:W", "P:L", "P:L", "PP:W", "P:v", "WWWPUPU:W", "P:P", "PU:v", "PP:v", "PP:W", "PL:W", "PP:L", "PL:P", "PLWPP:W", "PL:W", "PLP:W", "PLP:W", "WPUPUPUPUPU:W", ":v", "P:P", "P:v", "PPP:W", "PP:v", "P:v", "PL:v", "PL:v", ":v", "W:W", ":W", "PPU:P", "PP:W", "PL:W", "PL:W", "PLPP:W", "PU:W", "PLL:W", "PWP:W", "PL:W", "PWP:W", "PLUPP:W", "PLLL:W", "PL:v", "PL:L", "PLP:W", "PDP:W", "PLP:W", "PLP:W", "PLP:W", "PLP:W", "PLP:W", "PLPPP:W", "PLP:W", "PLP:W", "PL:W", "PLUP:W", "PLP:W", "PLP:W", "PP:W", "PL:W", "PPUWP:W", "PWPUP:W", "PP:P", ":L", "L:v", "L:v", "P:L", "P:L", "LL:v", "PP:L", "PP:v", "PP:v", "PPP:P", "P:P", "PP:P", "P:v", "P:L", "PL:L", "PLPP:P", "PLL:L", "PLPP:P", "PLP:P", "PLL:P", "P:v", "P:L", "LL:P", "PPPP:P", "PP:P", "PPPPWPPPL:P", "PP:P", "PP:P", "PP:P", "PPPPWPPL:P", "PPPPWPL:P", "PLL:P", "PP:P", "PLP:P", "PP:P", "P:L", "P:v", "PP:P", "PLPP:P", "P:W", "P:L", "L:L", "L:L", "LP:L", "L:v", "PLLP:L", "PLP:L", "PPPPLWP:v", "PPPPPLWP:v", "PP:v", "PL:P", "PLP:P", "PLPP:P", "PL:P", "PL:P", "PLP:P", "PLPP:P", "P:L", ":v", "P:v", "P:L", "P:P", "P:W", "PP:P", "P:W", "PPPPPWLLPP:P", "PPPPPWLL:P", "PPL:P", "P:L", "PP:W", "PLL:L", "PL:P", "PLP:L", "PLLL:L", "PL:D", "PL:L", "PLL:L", "PLL:L", "PL:L", "PL:L", "PL:L", "PL:L", "PP:L", "PD:L", "PL:L", "PP:L", "PL:L", "PP:L", "PL:P", "PL:L", "PL:v", "PL:P", "PLL:D", "PLL:L", "PLL:L", "PLL:L", "PLL:L", "PL:D", "PL:L", "PLL:L", "PL:L", "PL:L", "PL:L", "PL:L", "PP:L", "PD:L", "PL:L", "PL:L", "PP:L", "PL:L", "PL:v", "PL:P", "PPU:P", "PP:v", "LL:L", "LLL:L", "PLL:P", "PL:P", "PP:P", "PP:P", "PP:P", ":W", "PP:L", "PPLLPP:P", "PPL:P", "PLP:L", "PL:L", "PPLL:P", "PPLLPP:P", "PLL:L", "PL:L", "PPL:P", "PLP:L", "PL:L", "PL:D", "PLLP:L", "PL:L", "PL:L", "PPLPP:P", "PL:D", "PPL:P", "PPLLLLL:v", "PPPLW:P", "PPLW:P", "P:P", "PLL:L", "PPU:v", "PPU:v", "PPU:P", "P:W", "PLL:v", "PL:L", "PLPL:L", "PPL:v", "PUU:P", "PPLL:P", "PPUU:P", "PLL:v", "PPLLW:P", "PPLL:P", "PL:v", "PP:v", "PPLWLWLWLW:P", "PL:v", "PL:v", "PL:v", "PPL:P", "PP:v", "DD:D", "D:D", "D:D", "D:D", "D:D", "D:D", "DD:D", "D:D", "D:D", "D:D", "PL:L", ":v", "P:L", "P:v", "PPPPL:P", "PP:P", "PPP:P", "P:P", "P:L", "PPL:P", "P:v", "P:L", "P:L", "P:L", "PP:L", "PPL:P", "PL:L", "P:L", "P:P", "LL:v", "LD:v", "LL:v", "LP:v", "L:v", "LP:L", "L:v", "PL:P", "L:D", "L:L", "L:L", "PL:P", "L:L", "L:L", "PLL:P", "L:L", "PP:L", "P:P", "LL:L", "PLL:P", "L:L", "L:D", "L:L", "L:L", "LL:L", "L:L", "PL:P", "P:W", "P:v", "PP:v", "P:W", "P:v", "PP:v", "P:L", ":L", "PL:P", "P:P", "P:P", "P:P", "L:v", "PP:P", "P:W", "WP:v", "PP:v", ":L", "LP:L", ":v", "PP:P", "PP:P", "PP:P", "PP:P", "PP:P", "P:W", "PPP:P", ":W", "PPP:P", "P:L", "P:L", "P:v", "P:P", "PP:P", "PPPP:P", "PP:P", "P:v", "PPL:P", "PLL:L", "PPLL:P", "P:L", "P:L", "P:L", "PP:P", "PPL:P", "P:L", "PL:v", "P:L", "W:P", "P:v", "PPP:v", "PLPPP:W", "PLPP:W", "PL:L", "P:L", "P:v", "P:v", "P:v", "P:L", "P:L", "PP:P", "PP:P", "P:v", "P:v", "P:L", "PPLL:P", "P:L", "P:L", "PPPPLP:P", "PPPPL:P", "PPPPLP:P", "PPPPLP:P", "PPPPP:P", "P:v", "PPL:v", "LL:L", ":D", "L:v", "PPU:v", "PU:P", "PPU:v", "P:v", "P:W", "PPU:v", "PP:v", "PPP:v", "P:v", "PL:v", "W:W", ":L", ":W", "L:W", "W:v", "LWW:L", "LL:W", "P:v", "PP:P", "PP:P", "P:L", "P:L", "PLLPPL:P", "PLPPPPPL:P", "PP:L", "P:P", "PL:P", "P:v", "P:L", "P:L", "P:L", "PP:P", "PL:v", "P:L", "P:L", "PP:P", "PPPLLL:P", "PPPL:P", "PP:L", "P:L", "PP:P", "PP:W", "PPPPLL:P", "PPLL:P", "PPPPP:v", "P:v", ":P", "LLLL:L", "P:v", "P:v", "P:L", "P:v", "PL:P", "PPLL:P", "PL:L", "P:v", "P:v", "PLPL:v", "PLL:v", "L:L", "L:W", "L:L", "L:W", "L:W", "P:L", "L:v", "L:W", "PPLWL:L", "PPLW:L", "PPWL:v", "PLLWP:L", "P:L", "PP:P", "PL:P", "PLP:L", "PPLLWL:L", "PPLW:P", "PW:v", "PPP:P", "PP:P", "P:v", "PLL:P", "PP:P", "P:L", "P:L", "PP:P", "P:L", "PPL:L", "PLD:L", "PLL:L", "PL:L", "PLP:L", "P:L", "P:L", "P:L", "PPL:P", "PPL:P", "PL:L", "PP:P", "P:L", "P:L", "P:L", "PP:P", "PP:P", "P:L", ":L", "PW:W", "PP:L", "P:L", "P:P", "PPP:P", "PL:L", "P:L", "PPL:P", "PW:L", "P:L", "PP:P", "PP:W", "PPP:P", "PPL:P", "PP:L", "PP:L", "PP:W", "PP:L", "PP:v", "PLL:P", "PPU:P", "PP:P", "P:L", "P:W", "P:W", "PPLPW:P", "PP:L", "PP:v", "PPL:P", "PPLWLWLW:P", "PP:P", "P:D", "P:L", "PPLL:P", "PP:P", "PP:L", "PP:W", "P:L", "PPL:L", "PLL:L", "PP:L", "P:L", "PPP:P", "P:L", "PP:P", "PPL:P", "PPPP:P", "PPP:P", "PPP:P", "PP:P", "PPPL:P", "PP:L", "PP:P", "PP:P", "PP:P", "PP:P", ":L", "PPP:P", "PP:P", "PP:P", "P:v", "P:W", "P:W", "P:v", "P:W", "PPL:W", "PPPL:W", "PP:P", "PP:v", "PP:P", "PP:P", "LL:v", "LL:v", "PPP:P", ":W", ":W", ":v", ":W", "L:W", "L:W", ":W", ":W", "W:W", "L:L", "PL:P", "P:W", "P:v", "PP:v", "PP:L", "PPLWW:P", "PP:v", "PL:P", "PP:L", "PP:L", "PPL:v", "PPL:v", ":L", "L:L", "L:L", "L:L", ":L", ":L", "L:L", ":L", ":L", "L:L", "L:v", "LLLLLL:L", "L:L", "P:v", "PLP:P", "PL:P", "P:v", "PP:P", "P:L", "P:L", "PPL:P", "PPL:L", "PU:P", "PPL:P", "PL:L", "PL:L", ":L", "PPLL:v", "PPP:v", "PP:P", "P:v", "PP:P", "P:L", "P:L", "PLL:P", "PP:P", "P:L", "PPLL:P", "P:L", "PPLP:L", ":L", "PL:P", "P:v", "PPL:P", "PLL:P", "W:v", "P:W", "U:P", "PU:v", "PU:W", "PUPU:W", "P:P", "PW:W", "WPWL:W", "WPWL:W", "P:W", "W:L", "WL:W", "PPPL:L", "PPPP:D", "PPPP:L", "P:v", "PP:P", "P:L", "PP:P", "L:D", "D:L", "L:D", "D:L", "P:v", "P:L", "PLL:L", "PPLL:P", "PPLL:P", "P:L", "PLLL:L", "PLP:L", "PLP:L", ":P", "PPLL:P", "PPLL:P", "P:L", "PL:L", "PPP:P", "PP:P", "PP:P", "P:v", "PLPL:P", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", "P:v", "PP:P", "P:L", "P:L", "PP:P", "PPL:L", ":L", "PPPL:P", "PP:P", "PL:L", "PL:L", "PPL:P", "PL:L", "PL:L", "PPL:P", ":L", "PP:P", ":L", "P:W", "PP:W"]
 
 
 def wasm_entry(cg: Cg, name: str) -> str:
@@ -1672,7 +1682,7 @@ def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
         w(cg, "    ")
         w(cg, dst)
         w(cg, " =")
-        w(cg, qname(qt))
+        w(cg, qname(QT_L if qt >= QT_V0 else qt))
         w(cg, " ")
         w(cg, mnemonic)
         w(cg, " ")
@@ -1680,6 +1690,9 @@ def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
         w(cg, "\n")
         return
     a: str = ll_operand(cg, a_raw)
+    if mnemonic == "copy" and qt >= QT_V0:
+        w(cg, "    " + dst + " = select i1 true, " + lname(qt) + " " + a + ", " + lname(qt) + " " + a + "\n")
+        return
     if mnemonic == "copy":
         if qt == QT_D or qt == QT_S:
             w(cg, "    ")
@@ -1906,7 +1919,7 @@ def phi(cg: Cg, dst: str, qt: int, l1: str, v1: str, l2: str, v2: str) -> None:
         w(cg, "    ")
         w(cg, dst)
         w(cg, " =")
-        w(cg, qname(qt))
+        w(cg, qname(QT_L if qt >= QT_V0 else qt))
         w(cg, " phi ")
         w(cg, l1)
         w(cg, " ")
@@ -1980,6 +1993,12 @@ def addr_add(cg: Cg, dst: str, base: str, off: str) -> None:
         cg.alloca_nt = cg.alloca_nt + 1
 
 def load(cg: Cg, dst: str, dst_qt: int, mem_qt: int, addr: str) -> None:
+    if dst_qt >= QT_V0 and cg.backend == BK_QBE:
+
+        vs: str = vec_slot(cg, dst_qt)
+        vec_copy_mem(cg, dst_qt, addr, vs)
+        op1(cg, dst, QT_L, "copy", vs)
+        return
     if cg.backend == BK_QBE:
         w(cg, "    ")
         w(cg, dst)
@@ -2000,6 +2019,9 @@ def load_l(cg: Cg, dst: str, addr: str) -> None:
     load(cg, dst, QT_L, QT_L, addr)
 
 def store(cg: Cg, qt: int, value: str, addr: str) -> None:
+    if qt >= QT_V0 and cg.backend == BK_QBE:
+        vec_copy_mem(cg, qt, value, addr)
+        return
 
     if qt == QT_B or qt == QT_SB or qt == QT_H or qt == QT_SH:
         store_narrow(cg, value, addr, qt == QT_H or qt == QT_SH, False)
@@ -3004,6 +3026,11 @@ def gen_print_line_raw(cg: Cg, v: Val) -> None:
 
 
 def gen_print_frag_raw(cg: Cg, v: Val) -> None:
+    if v.qt >= QT_V0:
+        vfs: str = vec_to_str(cg, v)
+        call(cg, "", QT_NONE, "$nox_print_str", [QT_L], [vfs])
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", vfs])
+        return
     if v.heap == HK_DICT:
         gen_print_dict(cg, v)
         return
@@ -3261,6 +3288,12 @@ def gen_print_class(cg: Cg, v: Val) -> None:
 
 
 def gen_print(cg: Cg, v: Val) -> None:
+    if v.qt >= QT_V0:
+        vps: str = vec_to_str(cg, v)
+        call(cg, "", QT_NONE, "$nox_print_str", [QT_L], [vps])
+        call(cg, "", QT_NONE, "$printf", [QT_L], ["$fmt_newline"])
+        call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", vps])
+        return
     if v.heap == HEAP_STR:
         gen_print_null_guarded_str(cg, v.text)
         return
@@ -3870,7 +3903,7 @@ def gen_bind_method(cg: Cg, c: int) -> Val:
     return v
 
 def is_call_builtin(name: str) -> bool:
-    return str_starts(name, "__nox_reflect_") or str_in(NOX_BUILTINS, name) or str_in(CALL_BUILTINS, name)
+    return str_starts(name, "__nox_reflect_") or str_starts(name, "__nox_simd_") or vec_kind_str(name) >= 0 or str_in(NOX_BUILTINS, name) or str_in(CALL_BUILTINS, name)
 
 
 
@@ -4290,6 +4323,8 @@ def gen_call(cg: Cg, c: int) -> Val:
         fla: int = call_args_plain(cg, c)
         if pky(fla) == 2:
             return gen_expr(cg, stmt_at(a, fla, 1))
+    if str_starts(name, "__nox_simd_") or vec_kind_str(name) >= 0:
+        return gen_simd_call(cg, c, name)
     if name == "f32":
         fargs: int = call_args_plain(cg, c)
         if pky(fargs) != 1:
@@ -9883,6 +9918,8 @@ def default_ret(cg: Cg) -> None:
         ret(cg, True, "d_0")
     elif cg.ret_qt == QT_S:
         ret(cg, True, "s_0")
+    elif cg.ret_qt >= QT_V0:
+        ret(cg, True, vec_zero(cg, cg.ret_qt))
     else:
         ret(cg, True, "0")
 
@@ -10670,7 +10707,9 @@ def pp_unsafe(cg: Cg, e: int, name: str, cn: list[str], cc: list[str]) -> bool:
 
 def alloc_inline_slot(cg: Cg, qt: int, heap: int, is_param: bool) -> str:
     slot: str = new_temp(cg)
-    if qt == QT_W:
+    if qt >= QT_V0:
+        vec_alloc(cg, slot, qt)
+    elif qt == QT_W:
         alloc(cg, slot, 4, 4)
     else:
         alloc(cg, slot, 8, 8)
@@ -11054,6 +11093,8 @@ def gen_inlined_call_r(cg: Cg, c: int, s: IS, recv_e: int, recv: Val) -> Val:
             store(cg, QT_D, "d_0", s.r_slot)
         elif s.r_qt == QT_S:
             store(cg, QT_S, "s_0", s.r_slot)
+        elif s.r_qt >= QT_V0:
+            pass
         else:
             store(cg, s.r_qt, "0", s.r_slot)
     done: str = new_label(cg, "inline_done")
@@ -11159,6 +11200,8 @@ def gen_unary(cg: Cg, u: int) -> Val:
     a: Ast = cg.a
     op: int = a.n[u + 0]
     v: Val = gen_expr(cg, a.n[u + 1])
+    if v.qt >= QT_V0:
+        return vec_map1(cg, v, "neg")
     if v.heap != HEAP_NONE:
         raise unsup(cg, "expr:unary-heap")
     t: str = new_temp(cg)
@@ -11175,6 +11218,575 @@ def gen_unary(cg: Cg, u: int) -> Val:
         op1(cg, nr, QT_W, narrow_ext(v.fixed), t)
         return fixed_val(nr, QT_W, v.fixed)
     return fixed_val(t, v.qt, v.fixed)
+
+
+
+
+
+VEC_N: list[int] = [2, 4, 4, 8, 2, 4, 4, 8, 16, 32]
+VEC_LQ: list[int] = [QT_D, QT_D, QT_S, QT_S, QT_L, QT_L, QT_W, QT_W, QT_W, QT_W]
+VEC_LB: list[int] = [8, 8, 4, 4, 8, 8, 4, 4, 1, 1]
+VEC_LL: list[str] = ["double", "double", "float", "float", "i64", "i64", "i32", "i32", "i8", "i8"]
+SIMD_CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge"]
+SIMD_CMP_QBE: list[str] = ["ceq", "cne", "clt", "cle", "cgt", "cge"]
+SIMD_CMP_NAMES: list[str] = ["eq", "ne", "lt", "le", "gt", "ge"]
+
+def vec_kind_str(nm: str) -> int:
+    if len(nm) < 5 or nm[len(nm) - 2] != "x" and nm[len(nm) - 3] != "x":
+        return -1
+    for k in range(len(VEC_NAMES)):
+        if VEC_NAMES[k] == nm:
+            return k
+    return -1
+
+def vec_ltype(q: int) -> str:
+    k: int = q - QT_V0
+    return "<" + str(VEC_N[k]) + " x " + VEC_LL[k] + ">"
+
+def vec_bytes(q: int) -> int:
+    k: int = q - QT_V0
+    return VEC_N[k] * VEC_LB[k]
+
+def vec_mask_q(q: int) -> int:
+    k: int = q - QT_V0
+    if k < 4:
+        return q + 4
+    return q
+
+def vec_alloc(cg: Cg, dst: str, q: int) -> None:
+    cg.vec_used = cg.vec_used | (1 << (q - QT_V0))
+    n: int = vec_bytes(q)
+    if cg.backend == BK_QBE:
+
+        alloc(cg, dst, 8, n)
+    else:
+        al: int = n
+        if al > 32:
+            al = 32
+        alloc(cg, dst, al, n)
+
+
+def vec_slot(cg: Cg, q: int) -> str:
+    sl: str = new_temp(cg)
+    vec_alloc(cg, sl, q)
+    return sl
+
+def vec_lane_addr(cg: Cg, base: str, off: int) -> str:
+    if off == 0:
+        return base
+    t: str = new_temp(cg)
+    op2imm(cg, t, QT_L, "add", base, off)
+    return t
+
+
+def vec_copy_mem(cg: Cg, q: int, src: str, dst: str) -> None:
+    n: int = vec_bytes(q)
+    off: int = 0
+    while off < n:
+        t: str = new_temp(cg)
+        load_l(cg, t, vec_lane_addr(cg, src, off))
+        store_l(cg, t, vec_lane_addr(cg, dst, off))
+        off = off + 8
+
+def vec_zero(cg: Cg, q: int) -> str:
+    if cg.backend == BK_LLVM:
+        return "zeroinitializer"
+    sl: str = vec_slot(cg, q)
+    off: int = 0
+    while off < vec_bytes(q):
+        store_l(cg, "0", vec_lane_addr(cg, sl, off))
+        off = off + 8
+    return sl
+
+def vec_val(text: str, q: int) -> Val:
+    return val_s(text, q)
+
+
+def vec_lane(cg: Cg, v: Val, i: int) -> Val:
+    k: int = v.qt - QT_V0
+    lq: int = VEC_LQ[k]
+    t: str = new_temp(cg)
+    if cg.backend == BK_LLVM:
+        w(cg, "    " + t + " = extractelement " + lname(v.qt) + " " + ll_operand(cg, v.text) + ", i32 " + str(i) + "\n")
+    else:
+        load(cg, t, lq, lq, vec_lane_addr(cg, v.text, i * VEC_LB[k]))
+    return val_s(t, lq)
+
+
+def vec_build(cg: Cg, q: int, lanes: list[Val]) -> Val:
+    k: int = q - QT_V0
+    lq: int = VEC_LQ[k]
+    if cg.backend == BK_LLVM:
+        cur: str = "poison"
+        for i in range(len(lanes)):
+            t: str = new_temp(cg)
+            w(cg, "    " + t + " = insertelement " + lname(q) + " " + cur + ", " + lname(lq) + " " + ll_operand(cg, lanes[i].text) + ", i32 " + str(i) + "\n")
+            cur = t
+        return vec_val(cur, q)
+    sl: str = vec_slot(cg, q)
+    for i in range(len(lanes)):
+        store(cg, lq, lanes[i].text, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+    return vec_val(sl, q)
+
+def vec_splat(cg: Cg, q: int, x: Val) -> Val:
+    k: int = q - QT_V0
+    xv: Val = convert(cg, x, VEC_LQ[k])
+    if cg.backend == BK_LLVM:
+        t0: str = new_temp(cg)
+        w(cg, "    " + t0 + " = insertelement " + lname(q) + " poison, " + lname(VEC_LQ[k]) + " " + ll_operand(cg, xv.text) + ", i32 0\n")
+        t1: str = new_temp(cg)
+        w(cg, "    " + t1 + " = shufflevector " + lname(q) + " " + t0 + ", " + lname(q) + " poison, <" + str(VEC_N[k]) + " x i32> zeroinitializer\n")
+        return vec_val(t1, q)
+    lanes: list[Val] = []
+    for i in range(VEC_N[k]):
+        lanes.append(xv)
+    return vec_build(cg, q, lanes)
+
+
+def vec_map2(cg: Cg, q: int, mn: str, a: Val, b: Val) -> Val:
+    k: int = q - QT_V0
+    lq: int = VEC_LQ[k]
+    if cg.backend == BK_LLVM:
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = " + ll_arith(mn, lq) + " " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        return vec_val(t, q)
+    sl: str = vec_slot(cg, q)
+    for i in range(VEC_N[k]):
+        la: Val = vec_lane(cg, a, i)
+        lb: Val = vec_lane(cg, b, i)
+        r: str = new_temp(cg)
+        op2(cg, r, lq, mn, la.text, lb.text)
+        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+    return vec_val(sl, q)
+
+
+def vec_map1(cg: Cg, v: Val, mn: str) -> Val:
+    q: int = v.qt
+    k: int = q - QT_V0
+    lq: int = VEC_LQ[k]
+    if cg.backend == BK_LLVM:
+        t: str = new_temp(cg)
+        if mn == "neg":
+            w(cg, "    " + t + " = fneg " + lname(q) + " " + ll_operand(cg, v.text) + "\n")
+        else:
+            iname: str = "fabs"
+            if mn == "sqrt":
+                iname = "sqrt"
+            sfx: str = "v" + str(VEC_N[k]) + "f" + str(VEC_LB[k] * 8)
+            sym: str = "llvm." + iname + "." + sfx
+            if decl_index(cg, sym) < 0:
+                decl_add(cg, sym, "declare " + lname(q) + " @" + sym + "(" + lname(q) + ")\n")
+            else:
+                decl_touch(cg, decl_index(cg, sym))
+            w(cg, "    " + t + " = call " + lname(q) + " @" + sym + "(" + lname(q) + " " + ll_operand(cg, v.text) + ")\n")
+        return vec_val(t, q)
+    sl: str = vec_slot(cg, q)
+    for i in range(VEC_N[k]):
+        lv: Val = vec_lane(cg, v, i)
+        r: str = new_temp(cg)
+        if mn == "neg":
+            op1(cg, r, lq, "neg", lv.text)
+        elif mn == "sqrt":
+            fnm: str = "$sqrt"
+            if lq == QT_S:
+                fnm = "$sqrtf"
+            call(cg, r, lq, fnm, [lq], [lv.text])
+        else:
+
+            iq: int = QT_L
+            msk: int = 9223372036854775807
+            if lq == QT_S:
+                iq = QT_W
+                msk = 2147483647
+            bi: str = new_temp(cg)
+            op1(cg, bi, iq, "cast", lv.text)
+            bm: str = new_temp(cg)
+            op2imm(cg, bm, iq, "and", bi, msk)
+            op1(cg, r, lq, "cast", bm)
+        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+    return vec_val(sl, q)
+
+
+def qbe_sel(cg: Cg, cond: str, x: str, y: str, lq: int) -> str:
+    iq: int = QT_L
+    if lq == QT_S or lq == QT_W:
+        iq = QT_W
+    m: str = new_temp(cg)
+    if iq == QT_L:
+        ce: str = new_temp(cg)
+        op1(cg, ce, QT_L, "extuw", cond)
+        op1(cg, m, QT_L, "neg", ce)
+    else:
+        op1(cg, m, QT_W, "neg", cond)
+    xi: str = x
+    yi: str = y
+    if lq == QT_D or lq == QT_S:
+        xi = new_temp(cg)
+        op1(cg, xi, iq, "cast", x)
+        yi = new_temp(cg)
+        op1(cg, yi, iq, "cast", y)
+    d: str = new_temp(cg)
+    op2(cg, d, iq, "xor", xi, yi)
+    dm: str = new_temp(cg)
+    op2(cg, dm, iq, "and", d, m)
+    ri: str = new_temp(cg)
+    op2(cg, ri, iq, "xor", yi, dm)
+    if lq == QT_D or lq == QT_S:
+        r: str = new_temp(cg)
+        op1(cg, r, lq, "cast", ri)
+        return r
+    return ri
+
+
+def vec_cmp(cg: Cg, a: Val, b: Val, ci: int) -> Val:
+    q: int = a.qt
+    k: int = q - QT_V0
+    mq: int = vec_mask_q(q)
+    mk: int = mq - QT_V0
+    if cg.backend == BK_LLVM:
+        c: str = new_temp(cg)
+        w(cg, "    " + c + " = fcmp " + SIMD_CMP_PRED[ci] + " " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = sext <" + str(VEC_N[k]) + " x i1> " + c + " to " + lname(mq) + "\n")
+        return vec_val(t, mq)
+    sfx: str = "d"
+    if VEC_LQ[k] == QT_S:
+        sfx = "s"
+    sl: str = vec_slot(cg, mq)
+    for i in range(VEC_N[k]):
+        la: Val = vec_lane(cg, a, i)
+        lb: Val = vec_lane(cg, b, i)
+        cw: str = new_temp(cg)
+        op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + sfx, la.text, lb.text)
+        r: str = new_temp(cg)
+        if VEC_LQ[mk] == QT_L:
+            ce: str = new_temp(cg)
+            op1(cg, ce, QT_L, "extuw", cw)
+            op1(cg, r, QT_L, "neg", ce)
+        else:
+            op1(cg, r, QT_W, "neg", cw)
+        store(cg, VEC_LQ[mk], r, vec_lane_addr(cg, sl, i * VEC_LB[mk]))
+    return vec_val(sl, mq)
+
+
+def vec_eq_all(cg: Cg, a: Val, b: Val) -> str:
+    q: int = a.qt
+    k: int = q - QT_V0
+    if cg.backend == BK_LLVM:
+        c: str = new_temp(cg)
+        if k < 4:
+            w(cg, "    " + c + " = fcmp oeq " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        else:
+            w(cg, "    " + c + " = icmp eq " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        return ll_i1v_reduce(cg, c, VEC_N[k], True)
+    acc: str = "1"
+    for i in range(VEC_N[k]):
+        la: Val = vec_lane(cg, a, i)
+        lb: Val = vec_lane(cg, b, i)
+        cw: str = new_temp(cg)
+        op2(cg, cw, QT_W, cmp_mnemonic(7, VEC_LQ[k]), la.text, lb.text)
+        na: str = new_temp(cg)
+        op2(cg, na, QT_W, "and", acc, cw)
+        acc = na
+    return acc
+
+
+def ll_i1v_reduce(cg: Cg, c: str, n: int, all_: bool) -> str:
+    bi: str = new_temp(cg)
+    w(cg, "    " + bi + " = bitcast <" + str(n) + " x i1> " + c + " to i" + str(n) + "\n")
+    r1: str = new_temp(cg)
+    if all_:
+        w(cg, "    " + r1 + " = icmp eq i" + str(n) + " " + bi + ", -1\n")
+    else:
+        w(cg, "    " + r1 + " = icmp ne i" + str(n) + " " + bi + ", 0\n")
+    r: str = new_temp(cg)
+    w(cg, "    " + r + " = zext i1 " + r1 + " to i32\n")
+    return r
+
+def vec_any_all(cg: Cg, m: Val, all_: bool) -> str:
+    q: int = m.qt
+    k: int = q - QT_V0
+    if cg.backend == BK_LLVM:
+        c: str = new_temp(cg)
+        w(cg, "    " + c + " = icmp ne " + lname(q) + " " + ll_operand(cg, m.text) + ", zeroinitializer\n")
+        return ll_i1v_reduce(cg, c, VEC_N[k], all_)
+    acc: str = "0"
+    if all_:
+        acc = "1"
+    lq: int = VEC_LQ[k]
+    for i in range(VEC_N[k]):
+        lv: Val = vec_lane(cg, m, i)
+        nz: str = new_temp(cg)
+        op2imm(cg, nz, QT_W, "cne" + qname(lq), lv.text, 0)
+        na: str = new_temp(cg)
+        op2(cg, na, QT_W, "and" if all_ else "or", acc, nz)
+        acc = na
+    return acc
+
+def vec_select(cg: Cg, m: Val, a: Val, b: Val) -> Val:
+    q: int = a.qt
+    k: int = q - QT_V0
+    if cg.backend == BK_LLVM:
+        c: str = new_temp(cg)
+        w(cg, "    " + c + " = icmp ne " + lname(m.qt) + " " + ll_operand(cg, m.text) + ", zeroinitializer\n")
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = select <" + str(VEC_N[k]) + " x i1> " + c + ", " + lname(q) + " " + ll_operand(cg, a.text) + ", " + lname(q) + " " + ll_operand(cg, b.text) + "\n")
+        return vec_val(t, q)
+    lq: int = VEC_LQ[k]
+    mlq: int = VEC_LQ[m.qt - QT_V0]
+    sl: str = vec_slot(cg, q)
+    for i in range(VEC_N[k]):
+        lm: Val = vec_lane(cg, m, i)
+        nz: str = new_temp(cg)
+        op2imm(cg, nz, QT_W, "cne" + qname(mlq), lm.text, 0)
+        la: Val = vec_lane(cg, a, i)
+        lb: Val = vec_lane(cg, b, i)
+        r: str = qbe_sel(cg, nz, la.text, lb.text, lq)
+        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+    return vec_val(sl, q)
+
+
+def vec_minmax(cg: Cg, a: Val, b: Val, is_max: bool) -> Val:
+    q: int = a.qt
+    k: int = q - QT_V0
+    ci: int = 2
+    if is_max:
+        ci = 4
+    if cg.backend == BK_LLVM:
+        c: str = new_temp(cg)
+        w(cg, "    " + c + " = fcmp " + SIMD_CMP_PRED[ci] + " " + lname(q) + " " + ll_operand(cg, b.text) + ", " + ll_operand(cg, a.text) + "\n")
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = select <" + str(VEC_N[k]) + " x i1> " + c + ", " + lname(q) + " " + ll_operand(cg, b.text) + ", " + lname(q) + " " + ll_operand(cg, a.text) + "\n")
+        return vec_val(t, q)
+    lq: int = VEC_LQ[k]
+    sfx: str = qname(lq)
+    sl: str = vec_slot(cg, q)
+    for i in range(VEC_N[k]):
+        la: Val = vec_lane(cg, a, i)
+        lb: Val = vec_lane(cg, b, i)
+        cw: str = new_temp(cg)
+        op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + sfx, lb.text, la.text)
+        r: str = qbe_sel(cg, cw, lb.text, la.text, lq)
+        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+    return vec_val(sl, q)
+
+
+def scalar_sel(cg: Cg, cond: str, x: str, y: str, lq: int) -> str:
+    if cg.backend == BK_QBE:
+        return qbe_sel(cg, cond, x, y, lq)
+    c1: str = new_temp(cg)
+    w(cg, "    " + c1 + " = icmp ne i32 " + ll_operand(cg, cond) + ", 0\n")
+    r: str = new_temp(cg)
+    w(cg, "    " + r + " = select i1 " + c1 + ", " + lname(lq) + " " + ll_operand(cg, x) + ", " + lname(lq) + " " + ll_operand(cg, y) + "\n")
+    return r
+
+
+def vec_reduce(cg: Cg, v: Val, op: str) -> Val:
+    k: int = v.qt - QT_V0
+    lq: int = VEC_LQ[k]
+    acc: Val = vec_lane(cg, v, 0)
+    for i in range(1, VEC_N[k]):
+        li: Val = vec_lane(cg, v, i)
+        if op == "sum":
+            acc = emit_bin(cg, "add", acc, li, lq)
+        else:
+            ci: int = 2
+            if op == "rmax":
+                ci = 4
+            cw: str = new_temp(cg)
+            op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + qname(lq), li.text, acc.text)
+            acc = val_s(scalar_sel(cg, cw, li.text, acc.text, lq), lq)
+    return acc
+
+
+def vec_list_addr(cg: Cg, lst: Val, idx: Val, n: int) -> str:
+    ln: str = new_temp(cg)
+    load_list_len(cg, ln, lst.text)
+    neg: str = new_temp(cg)
+    op2imm(cg, neg, QT_W, "csltl", idx.text, 0)
+    hi: str = new_temp(cg)
+    op2imm(cg, hi, QT_L, "add", idx.text, n)
+    over: str = new_temp(cg)
+    op2(cg, over, QT_W, "csgtl", hi, ln)
+    bad: str = new_temp(cg)
+    op2(cg, bad, QT_W, "or", neg, over)
+    emit_cold_error(cg, bad, "IndexError", "SIMD load/store range is out of the list bounds", [], [])
+    data: str = emit_list_data(cg, lst.text)
+    off: str = new_temp(cg)
+    op2imm(cg, off, QT_L, "mul", idx.text, 8)
+    p: str = new_temp(cg)
+    addr_add(cg, p, data, off)
+    return p
+
+def vec_load_list(cg: Cg, q: int, lst: Val, idx: Val) -> Val:
+    k: int = q - QT_V0
+    n: int = VEC_N[k]
+    p: str = vec_list_addr(cg, lst, idx, n)
+    if cg.backend == BK_LLVM:
+        dty: str = "<" + str(n) + " x double>"
+        t: str = new_temp(cg)
+        w(cg, "    " + t + " = load " + dty + ", ptr " + ll_addr(cg, p) + ", align 8" + tbaa(cg) + "\n")
+        if VEC_LQ[k] == QT_S:
+            t2: str = new_temp(cg)
+            w(cg, "    " + t2 + " = fptrunc " + dty + " " + t + " to " + lname(q) + "\n")
+            return vec_val(t2, q)
+        return vec_val(t, q)
+    lanes: list[Val] = []
+    for i in range(n):
+        x: str = new_temp(cg)
+        load(cg, x, QT_D, QT_D, vec_lane_addr(cg, p, i * 8))
+        lanes.append(convert(cg, val_s(x, QT_D), VEC_LQ[k]))
+    return vec_build(cg, q, lanes)
+
+def vec_store_list(cg: Cg, v: Val, lst: Val, idx: Val) -> None:
+    k: int = v.qt - QT_V0
+    n: int = VEC_N[k]
+    p: str = vec_list_addr(cg, lst, idx, n)
+    if cg.backend == BK_LLVM:
+        dty: str = "<" + str(n) + " x double>"
+        src: str = ll_operand(cg, v.text)
+        if VEC_LQ[k] == QT_S:
+            t2: str = new_temp(cg)
+            w(cg, "    " + t2 + " = fpext " + lname(v.qt) + " " + src + " to " + dty + "\n")
+            src = t2
+        w(cg, "    store " + dty + " " + src + ", ptr " + ll_addr(cg, p) + ", align 8" + tbaa(cg) + "\n")
+        return
+    for i in range(n):
+        li: Val = vec_lane(cg, v, i)
+        dv: Val = convert(cg, li, QT_D)
+        store(cg, QT_D, dv.text, vec_lane_addr(cg, p, i * 8))
+
+
+def vec_to_str(cg: Cg, v: Val) -> str:
+    k: int = v.qt - QT_V0
+    addr: str = v.text
+    if cg.backend == BK_LLVM:
+        sl: str = vec_slot(cg, v.qt)
+        store(cg, v.qt, v.text, sl)
+        addr = sl
+    r: str = new_temp(cg)
+    call(cg, r, QT_L, "$nox_vec_to_str", [QT_L, QT_L, QT_L], ["%rt", addr, str(k)])
+    return r
+
+def gen_vec_binary(cg: Cg, op: int, l0: Val, r0: Val) -> Val:
+    q: int = l0.qt
+    if q < QT_V0:
+        q = r0.qt
+    l: Val = l0
+    r: Val = r0
+    if l.qt < QT_V0:
+        l = vec_splat(cg, q, l)
+    if r.qt < QT_V0:
+        r = vec_splat(cg, q, r)
+    if op == 7:
+        return val_s(vec_eq_all(cg, l, r), QT_W)
+    if op == 8:
+        e: str = vec_eq_all(cg, l, r)
+        t: str = new_temp(cg)
+        op2imm(cg, t, QT_W, "xor", e, 1)
+        return val_s(t, QT_W)
+    mn: str = ""
+    if op == 0:
+        mn = "add"
+    elif op == 1:
+        mn = "sub"
+    elif op == 2:
+        mn = "mul"
+    elif op == 3:
+        mn = "div"
+    elif op == 15:
+        mn = "and"
+    elif op == 16:
+        mn = "or"
+    elif op == 17:
+        mn = "xor"
+    else:
+        raise unsup(cg, "simd:binop")
+    return vec_map2(cg, q, mn, l, r)
+
+def simd_args(cg: Cg, c: int) -> list[Val]:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    out: list[Val] = []
+    for i in range(pky(args)):
+        out.append(gen_expr(cg, stmt_at(a, args, i)))
+    return out
+
+
+def gen_simd_call(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    ck: int = vec_kind_str(name)
+    if ck >= 0:
+        q: int = QT_V0 + ck
+        cg.vec_used = cg.vec_used | (1 << ck)
+        vs: list[Val] = simd_args(cg, c)
+        lanes: list[Val] = []
+        for x in vs:
+            lanes.append(convert(cg, x, VEC_LQ[ck]))
+        return vec_build(cg, q, lanes)
+    op: str = name[11:]
+    if str_starts(op, "splat_"):
+        sq: int = QT_V0 + vec_kind_str(op[6:])
+        sv: list[Val] = simd_args(cg, c)
+        return vec_splat(cg, sq, sv[0])
+    if op == "lane":
+        args: int = call_args_plain(cg, c)
+        v: Val = gen_expr(cg, stmt_at(a, args, 0))
+        ie: int = stmt_at(a, args, 1)
+        return vec_lane(cg, v, a.n[ie + 1])
+    if str_starts(op, "load_"):
+        lq: int = QT_V0 + vec_kind_str(op[5:])
+        args2: int = call_args_plain(cg, c)
+        le: int = stmt_at(a, args2, 0)
+        lst: Val = gen_expr(cg, le)
+        if cg.conc:
+            raise unsup(cg, "simd:load-dyn-share")
+        idx: Val = gen_expr(cg, stmt_at(a, args2, 1))
+        r: Val = vec_load_list(cg, lq, lst, idx)
+        release_if_temporary(cg, le, lst)
+        return r
+    if op == "store":
+        args3: int = call_args_plain(cg, c)
+        v3: Val = gen_expr(cg, stmt_at(a, args3, 0))
+        le3: int = stmt_at(a, args3, 1)
+        lst3: Val = gen_expr(cg, le3)
+        if cg.conc:
+            raise unsup(cg, "simd:store-dyn-share")
+        idx3: Val = gen_expr(cg, stmt_at(a, args3, 2))
+        vec_store_list(cg, v3, lst3, idx3)
+        release_if_temporary(cg, le3, lst3)
+        return val_s("0", QT_W)
+    xs: list[Val] = simd_args(cg, c)
+    if str_starts(op, "cmp_"):
+        for ci in range(6):
+            if SIMD_CMP_NAMES[ci] == op[4:]:
+                return vec_cmp(cg, xs[0], xs[1], ci)
+    if op == "select":
+        return vec_select(cg, xs[0], xs[1], xs[2])
+    if op == "any":
+        return val_s(vec_any_all(cg, xs[0], False), QT_W)
+    if op == "all":
+        return val_s(vec_any_all(cg, xs[0], True), QT_W)
+    if op == "sum" or op == "rmin" or op == "rmax":
+        return vec_reduce(cg, xs[0], op)
+    if op == "min":
+        return vec_minmax(cg, xs[0], xs[1], False)
+    if op == "max":
+        return vec_minmax(cg, xs[0], xs[1], True)
+    if op == "sqrt" or op == "abs":
+        return vec_map1(cg, xs[0], op)
+    raise unsup(cg, "simd:" + op)
+
+
+def qbe_prepend_vec_types(cg: Cg) -> None:
+    hdr: str = ""
+    for k in range(len(VEC_NAMES)):
+        if (cg.vec_used & (1 << k)) != 0:
+            hdr = hdr + "type :nv_" + VEC_NAMES[k] + " = { " + qname(VEC_LQ[k]) + " " + str(VEC_N[k]) + " }\n"
+    nb: list[u8] = []
+    nox_u8list_extend_from_str(nb, hdr)
+    u8_extend(nb, cg.out)
+    cg.out = nb
 
 def float_to_str_fn(qt: int) -> str:
     if qt == QT_S:
@@ -11970,6 +12582,8 @@ def gen_binary(cg: Cg, b: int) -> Val:
         r0 = gen_expr_target_list(cg, re, val_ti(l0), "")
     else:
         r0 = gen_expr(cg, re)
+    if l0.qt >= QT_V0 or r0.qt >= QT_V0:
+        return gen_vec_binary(cg, op, l0, r0)
     if a.n[b + 5] != 0 and (op == 7 or op == 8) and (l0.heap != HEAP_NONE or r0.heap != HEAP_NONE):
 
         if cg.conc:
@@ -12166,6 +12780,8 @@ def emit_string_literal_text(cg: Cg, text: str) -> str:
 
 
 def gen_str_from_value(cg: Cg, arg: int, v: Val) -> Val:
+    if v.qt >= QT_V0:
+        return Val(vec_to_str(cg, v), QT_L, HEAP_STR)
     if v.heap == HEAP_STR:
         return retain_if_aliasing(cg, arg, v)
 
@@ -13592,7 +14208,9 @@ def alloc_local_slots(cg: Cg) -> None:
     unify_loop_var_locals(cg)
     for i in range(len(cg.lv_name)):
         slot: str = new_temp(cg)
-        if cg.lv_qt[i] == QT_W:
+        if cg.lv_qt[i] >= QT_V0:
+            vec_alloc(cg, slot, cg.lv_qt[i])
+        elif cg.lv_qt[i] == QT_W:
             alloc(cg, slot, 4, 4)
         else:
             alloc(cg, slot, 8, 8)
@@ -16636,6 +17254,8 @@ def qt_size(t: int) -> int:
         return 4
     if t == QT_L or t == QT_D:
         return 8
+    if t >= QT_V0:
+        return vec_bytes(t)
     return 0
 
 
@@ -16833,6 +17453,10 @@ def resolve_simple_name(cg: Cg, nm: str) -> TI:
         return TI(QT_D, HK_NONE)
     if nm == "f32":
         return TI(QT_S, HK_NONE)
+    vnk: int = vec_kind_str(nm)
+    if vnk >= 0:
+        cg.vec_used = cg.vec_used | (1 << vnk)
+        return TI(QT_V0 + vnk, HK_NONE)
     if nm == "bool":
         return TI(QT_W, HK_NONE)
     if nm == "None":
@@ -25968,6 +26592,8 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
         gen_builtin_raise_helpers(cg)
     reorder_items(cg)
     emit_data_section(cg)
+    if cg.backend == BK_QBE and cg.vec_used != 0:
+        qbe_prepend_vec_types(cg)
     if cg.backend == BK_LLVM:
         emit_llvm_tail(cg)
     mangle_non_ascii(cg)
@@ -26479,6 +27105,8 @@ def emit_default_return(cg: Cg, q: int) -> None:
         ret(cg, True, "d_0")
     elif q == QT_S:
         ret(cg, True, "s_0")
+    elif q >= QT_V0:
+        ret(cg, True, vec_zero(cg, q))
     else:
         ret(cg, True, "0")
 

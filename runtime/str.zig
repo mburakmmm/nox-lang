@@ -892,6 +892,56 @@ pub export fn nox_float_to_str(rt: ?*anyopaque, f: f64) ?[*:0]u8 {
     return allocStr(rt, s, ASCII_TRUE);
 }
 
+/// v2.9.17: SIMD vektörü -> str (`f64x4(1.0, 2.0, 3.0, 4.0)`). `addr` şeritlerin bellekteki başlangıcı, `kind` derleyicinin
+/// `VEC_NAMES` sırası (f64x2 f64x4 f32x4 f32x8 i64x2 i64x4 i32x4 i32x8 u8x16 u8x32).
+const vec_names = [_][]const u8{ "f64x2", "f64x4", "f32x4", "f32x8", "i64x2", "i64x4", "i32x4", "i32x8", "u8x16", "u8x32" };
+const vec_lanes = [_]usize{ 2, 4, 4, 8, 2, 4, 4, 8, 16, 32 };
+
+fn formatVec(out: []u8, addr: usize, kind: usize) []const u8 {
+    var w: usize = 0;
+    const name = vec_names[kind];
+    @memcpy(out[0..name.len], name);
+    w = name.len;
+    out[w] = '(';
+    w += 1;
+    var i: usize = 0;
+    while (i < vec_lanes[kind]) : (i += 1) {
+        if (i > 0) {
+            out[w] = ',';
+            out[w + 1] = ' ';
+            w += 2;
+        }
+        var buf: [64]u8 = undefined;
+        const lane: []const u8 = switch (kind) {
+            0, 1 => formatFloatRepr(&buf, @as(*const f64, @ptrFromInt(addr + i * 8)).*),
+            2, 3 => formatFloatReprSlow(&buf, @as(*const f32, @ptrFromInt(addr + i * 4)).*),
+            4, 5 => std.fmt.bufPrint(&buf, "{d}", .{@as(*const i64, @ptrFromInt(addr + i * 8)).*}) catch unreachable,
+            6, 7 => std.fmt.bufPrint(&buf, "{d}", .{@as(*const i32, @ptrFromInt(addr + i * 4)).*}) catch unreachable,
+            else => std.fmt.bufPrint(&buf, "{d}", .{@as(*const u8, @ptrFromInt(addr + i)).*}) catch unreachable,
+        };
+        @memcpy(out[w .. w + lane.len], lane);
+        w += lane.len;
+    }
+    out[w] = ')';
+    return out[0 .. w + 1];
+}
+
+pub export fn nox_vec_to_str(rt: ?*anyopaque, addr: i64, kind: i64) ?[*:0]u8 {
+    var buf: [32 * 28 + 16]u8 = undefined;
+    const s = formatVec(&buf, @intCast(addr), @intCast(kind));
+    return allocStr(rt, s, ASCII_TRUE);
+}
+
+test "nox_vec_to_str biçimi" {
+    var buf: [32 * 28 + 16]u8 = undefined;
+    const d = [_]f64{ 1.0, -2.5 };
+    try std.testing.expectEqualStrings("f64x2(1.0, -2.5)", formatVec(&buf, @intFromPtr(&d), 0));
+    const f = [_]f32{ 0.1, 2.0, 3.0, 4.0 };
+    try std.testing.expectEqualStrings("f32x4(0.1, 2.0, 3.0, 4.0)", formatVec(&buf, @intFromPtr(&f), 2));
+    const m = [_]i32{ -1, 0, -1, 0 };
+    try std.testing.expectEqualStrings("i32x4(-1, 0, -1, 0)", formatVec(&buf, @intFromPtr(&m), 6));
+}
+
 /// v2.9.16: `f32` -> str; `float` ile aynı düzen, rakamlar f32'nin en kısa gidiş-dönüş gösterimi.
 pub export fn nox_f32_to_str(rt: ?*anyopaque, f: f32) ?[*:0]u8 {
     var buf: [64]u8 = undefined;

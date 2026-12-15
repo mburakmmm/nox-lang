@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.17] - 2026-12-15
+
+FD2.3 birinci kısım: float SIMD vektör tipleri. Spesifikasyon §3.676.
+
+### Eklenen
+- Yerleşik `f64x2 f64x4 f32x4 f32x8`: kurucu, `T.splat`, `T.load(list[float], i)`, `simd.store`; şerit başına `+ - * /` ve tekli `-` (skaler yayın dahil); `v[i]`; `==`/`!=` (tüm şeritler); maske fonksiyonları `simd.eq/ne/lt/le/gt/ge` (`i64x2 i64x4 i32x4 i32x8` maskeleri, `& | ^`), `simd.select/any/all`, `simd.sum/min/max/sqrt/abs`; yazdırma ve `str()`. `simd.` import'suz. LLVM'de gerçek vektör komutları (`dot` 3.1x), QBE'de birebir aynı sonuç.
+
+### Bilinen
+- SIMD değerleri yalnız yerel/parametre/dönüş/koşullu ifadede; kap öğesi, sınıf alanı, `Optional`, modül düzeyi değişken henüz açık hata. Tamsayı SIMD aritmetiği 2.9.18'de.
+
 ## [2.9.16] - 2026-12-15
 
 `f32` skaler tipi (SIMD ön koşulu). Spesifikasyon §3.675.

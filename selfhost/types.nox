@@ -326,6 +326,9 @@ def put_sym(tt: TT, sym: int) -> None:
     for i in range(tt.sl[sym]):
         tt.out.append(tt.sb[o + i])
 
+# v2.9.17 (FD2.3): SIMD vektör tipleri (etiket 20, `xa` = bu listedeki sıra). Tamsayı türleri 4..7 bu sürümde şerit maskesidir.
+VEC_NAMES: list[str] = ["f64x2", "f64x4", "f32x4", "f32x8", "i64x2", "i64x4", "i32x4", "i32x8", "u8x16", "u8x32"]
+
 def put_fx_name(tt: TT, k: int) -> None:
     if k == 0:
         put(tt, "u8")
@@ -363,6 +366,8 @@ def ty_format(tt: TT, id: int) -> None:
         put(tt, "bytes")  # v2.2.77: yerleşik bytes (etiket 18; Zig `Type`ın SONUNA eklendi)
     elif t == 19:
         put(tt, "f32")  # v2.9.16: 32 bit kayan nokta (etiket 19)
+    elif t == 20:
+        put(tt, VEC_NAMES[tt.xa[id]])  # v2.9.17: SIMD vektör tipi (etiket 20, xa = tür)
     elif t == 4:
         put(tt, "None")
     elif t == 12:
@@ -429,6 +434,8 @@ def ty_mangle(tt: TT, id: int) -> None:
         put(tt, "bytes")  # v2.2.77: yerleşik bytes (etiket 18; Zig `Type`ın SONUNA eklendi)
     elif t == 19:
         put(tt, "f32")  # v2.9.16: 32 bit kayan nokta (etiket 19)
+    elif t == 20:
+        put(tt, VEC_NAMES[tt.xa[id]])  # v2.9.17: SIMD vektör tipi (etiket 20, xa = tür)
     elif t == 4:
         put(tt, "None")
     elif t == 12:

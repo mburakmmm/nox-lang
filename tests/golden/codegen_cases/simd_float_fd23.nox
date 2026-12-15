@@ -1,0 +1,65 @@
+# v2.9.17 (FD2.3): float SIMD tipleri — kurucu, splat, load/store, şerit işleçleri, yayın, maske, select, indirgeme, yazdırma.
+
+def dot(xs: list[float], ys: list[float]) -> float:
+    acc: f64x4 = f64x4.splat(0.0)
+    i: int = 0
+    while i + 4 <= len(xs):
+        acc = acc + f64x4.load(xs, i) * f64x4.load(ys, i)
+        i += 4
+    s: float = simd.sum(acc)
+    while i < len(xs):
+        s += xs[i] * ys[i]
+        i += 1
+    return s
+
+def saxpy(a: float, xs: list[float], ys: list[float]) -> None:
+    i: int = 0
+    while i + 2 <= len(xs):
+        simd.store(a * f64x2.load(xs, i) + f64x2.load(ys, i), ys, i)
+        i += 2
+
+def clamp01(v: f32x4) -> f32x4:
+    return simd.min(simd.max(v, f32x4.splat(0)), f32x4.splat(1))
+
+def scale(v: f32x8, k: f32) -> f32x8:
+    return v * k
+
+def demo() -> None:
+    a: f64x4 = f64x4(1, 2.5, -3, 4)
+    b: f64x4 = f64x4.splat(2.0)
+    print(a, b)
+    print(a + b, a - b, a * b, a / b)
+    print(a * 2, 10 - a, -a)
+    print(a[0], a[3], simd.sum(a), simd.min(a), simd.max(a))
+    print(a == f64x4(1, 2.5, -3, 4), a != b)
+    c: f64x4 = a if simd.sum(a) > 5 else b
+    print(c)
+    m: i64x4 = simd.lt(a, b)
+    print(m, simd.any(m), simd.all(m))
+    print(simd.select(m, a, b), simd.select(simd.ge(a, b), a, b))
+    print(simd.abs(a), simd.sqrt(simd.abs(a)))
+    print(simd.eq(a, b) | simd.gt(a, b), simd.le(a, b) & simd.ne(a, b))
+    f: f32x4 = f32x4(0.1, 0.2, 1.5, -0.25)
+    print(f + f32x4.splat(0.2), clamp01(f * 3))
+    print(str(f), len(str(f)), f"v = {f}")
+    g: f32x8 = scale(f32x8(1, 2, 3, 4, 5, 6, 7, 8), 0.5)
+    print(g, simd.sum(g), g[7])
+    xs: list[float] = []
+    ys: list[float] = []
+    for i in range(10):
+        xs.append(float(i))
+        ys.append(float(i % 3))
+    print(dot(xs, ys))
+    saxpy(2.0, xs, ys)
+    print(ys)
+    t: f64x2 = f64x2.load(xs, 8)
+    u: f64x2 = t
+    t = t + t
+    print(t, u)
+    try:
+        bad: f64x4 = f64x4.load(xs, 8)
+        print(bad)
+    except IndexError as e:
+        print("IndexError:", e)
+
+demo()

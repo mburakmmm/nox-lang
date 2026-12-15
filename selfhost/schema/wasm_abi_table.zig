@@ -896,6 +896,7 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_uint_to_str", Entry{ .params = "PL", .ret = 'P' } },
     .{ "nox_unhandled_exception", Entry{ .params = "P", .ret = 'v' } },
     .{ "nox_unicode_normalize_raw", Entry{ .params = "PPL", .ret = 'P' } },
+    .{ "nox_vec_to_str", Entry{ .params = "PLL", .ret = 'P' } },
     .{ "nox_vfs_close", Entry{ .params = "W", .ret = 'v' } },
     .{ "nox_vfs_exists", Entry{ .params = "P", .ret = 'W' } },
     .{ "nox_vfs_host_alloc", Entry{ .params = "U", .ret = 'P' } },

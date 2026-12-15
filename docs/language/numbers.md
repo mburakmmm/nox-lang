@@ -204,6 +204,57 @@ demo()
 0.3 1.0000001 0.10000000149011612
 ```
 
+## SIMD vectors
+
+`f64x2`, `f64x4`, `f32x4` and `f32x8` are built-in vectors of 2–8 float lanes. Each operation works on all lanes at once; on
+the LLVM backend this compiles to the CPU's vector instructions, on QBE to the same result lane by lane. No import is
+needed — the types and the `simd.` functions are always available.
+
+- Build with `f64x4(1, 2, 3, 4)` (one value per lane), `f64x4.splat(x)` (every lane `x`) or `f64x4.load(xs, i)`, which
+  reads `xs[i]` … `xs[i + 3]` from a `list[float]` (or `array[float, N]`) with a single bounds check.
+  `simd.store(v, xs, i)` writes the lanes back. `f32` vectors convert to and from the list's `float` values.
+- `+ - * /` and unary `-` are lane-wise. One side may be a scalar of the lane type (or a number literal), which is used in
+  every lane: `v * 2`, `1 - v`.
+- `v[i]` reads one lane; `i` must be a constant.
+- `a == b` is `True` when every lane is equal; `!=` is its negation. There is no `<` on vectors.
+- Lane-wise comparisons return a **mask**: `simd.eq ne lt le gt ge(a, b)`. A mask has the integer vector type of the
+  same shape (`f64x4` → `i64x4`, `f32x4` → `i32x4`), each lane all ones (`-1`) or `0`. Masks combine with `& | ^`, and
+  are tested with `simd.any(m)` / `simd.all(m)` or used to choose lanes with `simd.select(m, a, b)`.
+- `simd.sum(v)`, `simd.min(v)`, `simd.max(v)` reduce left to right. `simd.min(a, b)` and `simd.max(a, b)` are lane-wise.
+  `simd.sqrt(v)` and `simd.abs(v)` apply to each lane.
+- `print` and `str()` show `f64x2(1.0, 2.0)`.
+- Vectors are values: assignment copies, and nothing can change a vector in place. They can be locals, parameters and
+  return values. They cannot yet be stored in a list, dict, class field, `Optional` or module-level variable; keep the data
+  in a `list[float]` and load it. Integer vector arithmetic (`i32x4`, `u8x16`…) is not available yet; the integer types
+  appear only as masks.
+
+```nox
+def dot(xs: list[float], ys: list[float]) -> float:
+    acc: f64x4 = f64x4.splat(0)
+    i: int = 0
+    while i + 4 <= len(xs):
+        acc = acc + f64x4.load(xs, i) * f64x4.load(ys, i)
+        i += 4
+    s: float = simd.sum(acc)
+    while i < len(xs):
+        s += xs[i] * ys[i]
+        i += 1
+    return s
+
+def demo() -> None:
+    v: f64x4 = f64x4(1, -2, 3, -4)
+    neg: i64x4 = simd.lt(v, f64x4.splat(0))
+    print(simd.select(neg, -v, v), simd.any(neg))
+    print(dot([1.0, 2.0, 3.0, 4.0, 5.0], [1.0, 1.0, 1.0, 1.0, 2.0]))
+
+demo()
+```
+
+```output
+f64x4(1.0, 2.0, 3.0, 4.0) True
+20.0
+```
+
 `sizeof(T)`, `alignof(T)` and `offsetof(T, "field")` query sizes; `@repr("C")` and `@packed` choose class layouts (see
 [Foreign functions](ffi.md)).
 

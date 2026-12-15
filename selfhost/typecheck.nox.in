@@ -6,7 +6,7 @@
 {{FROM_AST}}
 from ast_schema import build_sp_idx, loaded_ast
 from parser import pk, pkx, pky, syn, te_lit, parse_ast, parse_body, sref_eq, sref_len, sref_byte, utf8_bytes
-from types import TT, ty_global, tat, sym_hash_step, cls_set_nonarc, cls_set_base, cls_add_mixin, lcg, sym_intern, sym_intern_list, ty_format, ty_mangle, ty_func_begin, ty_func_param, ty_func_end, ty_assignable, fx_fits, fx_signed, ty_mk, ty_list, ty_dict, ty_optional, ty_class, cls_register, is_subclass
+from types import TT, ty_global, tat, sym_hash_step, cls_set_nonarc, cls_set_base, cls_add_mixin, lcg, sym_intern, sym_intern_list, ty_format, ty_mangle, ty_func_begin, ty_func_param, ty_func_end, ty_assignable, fx_fits, fx_signed, ty_mk, ty_list, ty_dict, ty_optional, ty_class, cls_register, is_subclass, VEC_NAMES
 
 # ---- (k1, k2) -> değer tablosu: açık adresleme, ekleme sırası korunur, silme = ölü işareti (yeniden `put` canlandırır) ----
 class Map2:
@@ -903,6 +903,9 @@ def simple_type(ck: Ck, a: Ast, v: int) -> int:
         return ty_mk(tt, 18, 0, 0)
     if sref_eq(a, v, "f32"):
         return ty_f32(tt)
+    vnt: int = vec_name_type(ck, a, v)
+    if vnt >= 0:
+        return vnt
     if sref_eq(a, v, "ptr"):
         return 5
     if sref_eq(a, v, "u8"):
@@ -1105,6 +1108,304 @@ def reject_f32_elem(ck: Ck, t: int, what: str) -> None:
         mp(ck, what)
         mp(ck, " yet — store it as 'float' (or use an '@value' class field)")
         raise mk_fail(ck, "UnknownType")
+    if ck.tt.tag[t] == 20:
+        mp(ck, "a SIMD vector ('")
+        mp_type(ck, t)
+        mp(ck, "') cannot be stored in ")
+        mp(ck, what)
+        mp(ck, " yet — SIMD values live in locals, parameters and return values; keep the lanes in a 'list[float]' and use 'load'/'simd.store'")
+        raise mk_fail(ck, "UnknownType")
+
+# ---- v2.9.17 (FD2.3): SIMD vektör tipleri (etiket 20, `xa` = `VEC_NAMES` sırası). Kurucu, `T.splat/load`, `simd.*`, `v[i]`
+# ve şerit başına işleçler; typecheck çağrıları `__nox_simd_*` yerleşiklerine yeniden yazar (codegen bunları açar). ----
+VEC_LANES: list[int] = [2, 4, 4, 8, 2, 4, 4, 8, 16, 32]
+
+def vec_kind_of_name(a: Ast, v: int) -> int:
+    for k in range(len(VEC_NAMES)):
+        if sref_eq(a, v, VEC_NAMES[k]):
+            return k
+    return -1
+
+def vec_type(ck: Ck, k: int) -> int:
+    return ty_mk(ck.tt, 20, k, 0)
+
+def vec_is_float(k: int) -> bool:
+    return k < 4
+
+def vec_lane_type(ck: Ck, k: int) -> int:
+    if k < 2:
+        return 1
+    if k < 4:
+        return ty_f32(ck.tt)
+    if k < 6:
+        return 14
+    if k < 8:
+        return 13
+    return 6
+
+def vec_mask_kind(k: int) -> int:
+    if k < 4:
+        return k + 4
+    return k
+
+def vec_name_type(ck: Ck, a: Ast, v: int) -> int:
+    k: int = vec_kind_of_name(a, v)
+    if k < 0:
+        return -1
+    if k >= 8:
+        mp(ck, "'")
+        mp_sref(ck, a, v)
+        mp(ck, "' is not available yet (integer SIMD arithmetic comes in the next release)")
+        raise mk_fail(ck, "UnknownType")
+    return vec_type(ck, k)
+
+def vec_need(ck: Ck, t: int, what: str) -> int:
+    if ck.tt.tag[t] != 20:
+        mp(ck, what)
+        mp(ck, " takes a SIMD vector, got '")
+        mp_type(ck, t)
+        mp(ck, "'")
+        raise mk_fail(ck, "TypeMismatch")
+    return ck.tt.xa[t]
+
+def vec_need_float(ck: Ck, t: int, what: str) -> int:
+    k: int = vec_need(ck, t, what)
+    if not vec_is_float(k):
+        mp(ck, what)
+        mp(ck, " takes a float SIMD vector (f64x2/f64x4/f32x4/f32x8), got '")
+        mp_type(ck, t)
+        mp(ck, "'")
+        raise mk_fail(ck, "TypeMismatch")
+    return k
+
+# Şerit değeri: tam olarak şerit tipi; ya da float şeritte sayısal literal.
+def vec_lane_arg(ck: Ck, a: Ast, fx: Fx, e: int, k: int) -> None:
+    lane: int = vec_lane_type(ck, k)
+    if vec_is_float(k) and is_num_lit(a, e):
+        check_expr(ck, a, fx, e)
+        return
+    t: int = check_expr_expected(ck, a, fx, e, lane)
+    if t != lane:
+        mp(ck, "a lane of '")
+        mp(ck, VEC_NAMES[k])
+        mp(ck, "' must be '")
+        mp_type(ck, lane)
+        mp(ck, "', got '")
+        mp_type(ck, t)
+        mp(ck, "'")
+        raise mk_fail(ck, "TypeMismatch")
+
+def vec_argc(ck: Ck, n: int, want: int, what: str) -> None:
+    if n != want:
+        mp(ck, what)
+        mp(ck, " takes exactly ")
+        mp_int(ck, want)
+        mp(ck, " argument(s)")
+        raise mk_fail(ck, "ArgumentCountMismatch")
+
+def vec_list_float_arg(ck: Ck, a: Ast, fx: Fx, e: int, what: str) -> None:
+    t: int = check_expr(ck, a, fx, e)
+    if ck.tt.tag[t] != 5 or ck.tt.xa[t] != 1:
+        mp(ck, what)
+        mp(ck, " reads/writes a 'list[float]' (or 'array[float, N]'), got '")
+        mp_type(ck, t)
+        mp(ck, "'")
+        raise mk_fail(ck, "TypeMismatch")
+
+def vec_int_arg(ck: Ck, a: Ast, fx: Fx, e: int, what: str) -> None:
+    if check_expr(ck, a, fx, e) != 0:
+        mp(ck, what)
+        mp(ck, ": the index must be an 'int'")
+        raise mk_fail(ck, "TypeMismatch")
+
+def vec_name_free(ck: Ck, fx: Fx, a: Ast, v: int) -> bool:
+    sym: int = sym_of(ck, a, v)
+    return sc_lookup(ck, fx.scope, sym) < 0 and m2_get(ck.globs, 0, sym) < 0 and m2_get(ck.imod, 0, sym) < 0
+
+def vec_rewrite(ck: Ck, a: Ast, c: int, name: str, args: list[int]) -> None:
+    m2_put(ck.rw_expr, 0, c, mk_ident_call(a, name, args))
+
+def call_arg_list(a: Ast, c: int) -> list[int]:
+    args: int = sl_at(a, c, {{O:Call.args}})
+    out: list[int] = []
+    for i in range(pky(args)):
+        out.append(stmt_at(a, args, i))
+    return out
+
+# `T(a, b, ...)`, `T.splat(x)`, `T.load(xs, i)`, `simd.<f>(...)`; -1 = SIMD çağrısı değil.
+def try_simd_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
+    ctag: int = a.n[callee]
+    if ctag == {{T:Expr.identifier}}:
+        cv: int = pk(a.n[callee + 1], a.n[callee + 2])
+        k: int = vec_kind_of_name(a, cv)
+        if k < 0 or not vec_name_free(ck, fx, a, cv):
+            return -1
+        vt: int = vec_name_type(ck, a, cv)
+        if not vec_is_float(k):
+            mp(ck, "'")
+            mp(ck, VEC_NAMES[k])
+            mp(ck, "' values come from lane comparisons in this release (simd.eq/lt/...); building them directly comes with integer SIMD")
+            raise mk_fail(ck, "TypeMismatch")
+        args: list[int] = call_arg_list(a, c)
+        vec_argc(ck, len(args), VEC_LANES[k], "'" + VEC_NAMES[k] + "(...)'")
+        for e in args:
+            vec_lane_arg(ck, a, fx, e, k)
+        return vt
+    if ctag != {{T:Expr.attribute}}:
+        return -1
+    at: int = a.n[callee + 1]
+    obj: int = a.n[at + {{O:Attribute.obj}}]
+    if a.n[obj] != {{T:Expr.identifier}}:
+        return -1
+    ov: int = pk(a.n[obj + 1], a.n[obj + 2])
+    if not vec_name_free(ck, fx, a, ov):
+        return -1
+    attr: int = pk(a.n[at + {{O:Attribute.attr}}], a.n[at + {{O:Attribute.attr}} + 1])
+    args2: list[int] = call_arg_list(a, c)
+    n: int = len(args2)
+    k2: int = vec_kind_of_name(a, ov)
+    if k2 >= 0:
+        vt2: int = vec_name_type(ck, a, ov)
+        if not vec_is_float(k2):
+            mp(ck, "integer SIMD constructors come in the next release")
+            raise mk_fail(ck, "TypeMismatch")
+        if sref_eq(a, attr, "splat"):
+            vec_argc(ck, n, 1, "'" + VEC_NAMES[k2] + ".splat'")
+            vec_lane_arg(ck, a, fx, args2[0], k2)
+            vec_rewrite(ck, a, c, "__nox_simd_splat_" + VEC_NAMES[k2], args2)
+            return vt2
+        if sref_eq(a, attr, "load"):
+            vec_argc(ck, n, 2, "'" + VEC_NAMES[k2] + ".load'")
+            vec_list_float_arg(ck, a, fx, args2[0], "'" + VEC_NAMES[k2] + ".load'")
+            vec_int_arg(ck, a, fx, args2[1], "'" + VEC_NAMES[k2] + ".load'")
+            vec_rewrite(ck, a, c, "__nox_simd_load_" + VEC_NAMES[k2], args2)
+            return vt2
+        mp(ck, "'")
+        mp(ck, VEC_NAMES[k2])
+        mp(ck, "' has no attribute '")
+        mp_sref(ck, a, attr)
+        mp(ck, "' (available: splat, load)")
+        raise mk_fail(ck, "UndefinedAttribute")
+    if not sref_eq(a, ov, "simd"):
+        return -1
+    return check_simd_fn(ck, a, fx, c, attr, args2)
+
+SIMD_CMP: list[str] = ["eq", "ne", "lt", "le", "gt", "ge"]
+
+def check_simd_fn(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, args: list[int]) -> int:
+    n: int = len(args)
+    for cn in SIMD_CMP:
+        if sref_eq(a, attr, cn):
+            vec_argc(ck, n, 2, "'simd." + cn + "'")
+            ta: int = check_expr(ck, a, fx, args[0])
+            ka: int = vec_need_float(ck, ta, "'simd." + cn + "'")
+            if check_expr(ck, a, fx, args[1]) != ta:
+                fail2(ck, "TypeMismatch", "both arguments of a SIMD lane comparison must have the same type")
+            vec_rewrite(ck, a, c, "__nox_simd_cmp_" + cn, args)
+            return vec_type(ck, vec_mask_kind(ka))
+    if sref_eq(a, attr, "select"):
+        vec_argc(ck, n, 3, "'simd.select'")
+        tm: int = check_expr(ck, a, fx, args[0])
+        km: int = vec_need(ck, tm, "'simd.select'")
+        tx: int = check_expr(ck, a, fx, args[1])
+        kx: int = vec_need(ck, tx, "'simd.select'")
+        if check_expr(ck, a, fx, args[2]) != tx:
+            fail2(ck, "TypeMismatch", "'simd.select(mask, a, b)': 'a' and 'b' must have the same type")
+        if vec_mask_kind(kx) != km:
+            mp(ck, "'simd.select': the mask of a '")
+            mp_type(ck, tx)
+            mp(ck, "' must be a '")
+            mp(ck, VEC_NAMES[vec_mask_kind(kx)])
+            mp(ck, "' (from simd.eq/lt/...)")
+            raise mk_fail(ck, "TypeMismatch")
+        vec_rewrite(ck, a, c, "__nox_simd_select", args)
+        return tx
+    if sref_eq(a, attr, "any") or sref_eq(a, attr, "all"):
+        nm: str = "any"
+        if sref_eq(a, attr, "all"):
+            nm = "all"
+        vec_argc(ck, n, 1, "'simd." + nm + "'")
+        kk: int = vec_need(ck, check_expr(ck, a, fx, args[0]), "'simd." + nm + "'")
+        if vec_is_float(kk):
+            fail2(ck, "TypeMismatch", "'simd.any'/'simd.all' take a lane mask (the result of simd.eq/lt/...)")
+        vec_rewrite(ck, a, c, "__nox_simd_" + nm, args)
+        return 2
+    if sref_eq(a, attr, "store"):
+        vec_argc(ck, n, 3, "'simd.store'")
+        vec_need_float(ck, check_expr(ck, a, fx, args[0]), "'simd.store'")
+        vec_list_float_arg(ck, a, fx, args[1], "'simd.store'")
+        vec_int_arg(ck, a, fx, args[2], "'simd.store'")
+        vec_rewrite(ck, a, c, "__nox_simd_store", args)
+        return 4
+    if sref_eq(a, attr, "sum"):
+        vec_argc(ck, n, 1, "'simd.sum'")
+        ks: int = vec_need_float(ck, check_expr(ck, a, fx, args[0]), "'simd.sum'")
+        vec_rewrite(ck, a, c, "__nox_simd_sum", args)
+        return vec_lane_type(ck, ks)
+    if sref_eq(a, attr, "min") or sref_eq(a, attr, "max"):
+        mn: str = "min"
+        if sref_eq(a, attr, "max"):
+            mn = "max"
+        if n == 0:
+            vec_argc(ck, n, 1, "'simd." + mn + "'")
+        t0: int = check_expr(ck, a, fx, args[0])
+        if n == 1:
+            k1: int = vec_need_float(ck, t0, "'simd." + mn + "'")
+            vec_rewrite(ck, a, c, "__nox_simd_r" + mn, args)
+            return vec_lane_type(ck, k1)
+        vec_argc(ck, n, 2, "'simd." + mn + "'")
+        vec_need_float(ck, t0, "'simd." + mn + "'")
+        if check_expr(ck, a, fx, args[1]) != t0:
+            fail2(ck, "TypeMismatch", "both arguments of a lane-wise 'simd.min'/'simd.max' must have the same type")
+        vec_rewrite(ck, a, c, "__nox_simd_" + mn, args)
+        return t0
+    if sref_eq(a, attr, "sqrt") or sref_eq(a, attr, "abs"):
+        un: str = "sqrt"
+        if sref_eq(a, attr, "abs"):
+            un = "abs"
+        vec_argc(ck, n, 1, "'simd." + un + "'")
+        tu: int = check_expr(ck, a, fx, args[0])
+        vec_need_float(ck, tu, "'simd." + un + "'")
+        vec_rewrite(ck, a, c, "__nox_simd_" + un, args)
+        return tu
+    mp(ck, "'simd' has no function '")
+    mp_sref(ck, a, attr)
+    mp(ck, "' (available: eq ne lt le gt ge select any all store sum min max sqrt abs)")
+    raise mk_fail(ck, "UndefinedAttribute")
+
+def check_vec_binary(ck: Ck, a: Ast, op: int, left: int, right: int, l: int, r: int) -> int:
+    tt: TT = ck.tt
+    vt: int = l
+    se: int = right
+    st: int = r
+    if tt.tag[l] != 20:
+        vt = r
+        se = left
+        st = l
+    k: int = tt.xa[vt]
+    if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
+        if l != r:
+            fail2(ck, "TypeMismatch", "both sides of '=='/'!=' must have the same SIMD type")
+        return 2
+    if vec_is_float(k):
+        if op == {{E:BinaryOp.add}} or op == {{E:BinaryOp.sub}} or op == {{E:BinaryOp.mul}} or op == {{E:BinaryOp.div}}:
+            if l == r:
+                return l
+            if st == vec_lane_type(ck, k) or (is_num_lit(a, se) and (st == 0 or st == 1)):
+                return vt
+            mp(ck, "a '")
+            mp_type(ck, vt)
+            mp(ck, "' combines lane-wise with the same type, or with one '")
+            mp_type(ck, vec_lane_type(ck, k))
+            mp(ck, "' (or a numeric literal) broadcast to every lane, got '")
+            mp_type(ck, st)
+            mp(ck, "'")
+            raise mk_fail(ck, "TypeMismatch")
+        fail2(ck, "TypeMismatch", "float SIMD types support + - * / (lane-wise) and ==/!= (all lanes); lane comparisons are simd.eq/ne/lt/le/gt/ge")
+    if (op == {{E:BinaryOp.bit_and}} or op == {{E:BinaryOp.bit_or}} or op == {{E:BinaryOp.bit_xor}}) and l == r:
+        return l
+    fail2(ck, "TypeMismatch", "lane masks support & | ^ and ==/!= in this release (integer SIMD arithmetic comes next)")
+    return -1
 
 def is_num_lit(a: Ast, e: int) -> bool:
     tag: int = a.n[e]
@@ -1691,7 +1992,7 @@ def check_ternary(ck: Ck, a: Ast, fx: Fx, t: int, expected: int) -> int:
         return expected
     if tg == 15 and then_t == else_t:
         return then_t
-    if then_t != 0 and then_t != 1 and then_t != 2 and then_t != 3 and tg != 16 and tg != 19 and tg != 5 and tg != 13 and tg != 6:
+    if then_t != 0 and then_t != 1 and then_t != 2 and then_t != 3 and tg != 16 and tg != 19 and tg != 20 and tg != 5 and tg != 13 and tg != 6:
         fail2(ck, "TypeMismatch", "the type of the ternary expression's branches is not supported (it must be int/float/bool/str/list/dict/class)")
     if then_t != else_t:
         fail2(ck, "TypeMismatch", "both branches of a ternary expression MUST have the SAME type (to mix int and float, convert a branch explicitly)")
@@ -1829,6 +2130,14 @@ def check_index(ck: Ck, a: Ast, fx: Fx, ip: int) -> int:
     require_not_optional(ck, obj_t, "[]")
     tt: TT = ck.tt
     ie: int = a.n[ip + {{O:Index.index}}]
+    if tt.tag[obj_t] == 20:
+        vk: int = tt.xa[obj_t]
+        if a.n[ie] != {{T:Expr.int_lit}} or a.n[ie + 1] < 0 or a.n[ie + 1] >= VEC_LANES[vk]:
+            mp(ck, "a SIMD lane index must be a constant int literal in 0..")
+            mp_int(ck, VEC_LANES[vk] - 1)
+            raise mk_fail(ck, "TypeMismatch")
+        m2_put(ck.rw_expr, 0, ip, mk_ident_call(a, "__nox_simd_lane", [a.n[ip + {{O:Index.obj}}], ie]))
+        return vec_lane_type(ck, vk)
     if has_dunder(ck, obj_t, "__getitem__"):
         gre: int = mk_dunder_call(a, a.n[ip + {{O:Index.obj}}], "__getitem__", [ie])
         m2_put(ck.rw_expr, 0, ip, gre)
@@ -1957,6 +2266,9 @@ def check_unary(ck: Ck, a: Ast, fx: Fx, u: int) -> int:
         m2_put(ck.rw_expr, 0, u, ire)
         return check_expr(ck, a, fx, ire)
     if op == {{E:UnaryOp.neg}}:
+        if tt.tag[t] == 20:
+            vec_need_float(ck, t, "unary '-'")
+            return t
         if not is_numeric_t(ck, t):
             mp(ck, "unary '-' can only be applied to numeric types")
             raise mk_fail(ck, "TypeMismatch")
@@ -2748,6 +3060,8 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
     ov_t: int = try_operator_overload(ck, a, fx, b, left, right, op, l, r)
     if ov_t >= 0:
         return ov_t
+    if tt.tag[l] == 20 or tt.tag[r] == 20:
+        return check_vec_binary(ck, a, op, left, right, l, r)
     # v2.9.16: `f32` işleneninin karşısındaki sayısal literal `f32`ye uyarlanır (codegen dönüştürür).
     if tt.tag[l] == 19 and r != l and is_num_lit(a, right):
         r = l
@@ -3612,7 +3926,7 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
         sg: int = tt.tag[st]
         if sg == 5 or sg == 13 or sg == 6:
             return 3
-        if st != 0 and st != 1 and st != 3 and st != 2 and sg != 16 and sg != 19:
+        if st != 0 and st != 1 and st != 3 and st != 2 and sg != 16 and sg != 19 and sg != 20:
             mp(ck, "'str' works on int/float/str/bool/list/dict/class (for an Optional, narrow out None first)")
             raise mk_fail(ck, "TypeMismatch")
         return 3
@@ -4582,6 +4896,9 @@ def check_call_inner(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
         csr: int = ast_str_sym(ck, a, fx.cls_alias)
         a.n[c + {{O:Call.callee}}] = mk_Expr_identifier(a, pkx(csr), pky(csr))
         callee = a.n[c + {{O:Call.callee}}]
+    sv_t: int = try_simd_call(ck, a, fx, c, callee)
+    if sv_t >= 0:
+        return sv_t
     if a.n[callee] == {{T:Expr.attribute}}:
         return check_method_call(ck, a, fx, c, callee)
     if a.n[callee] == {{T:Expr.index}}:
@@ -6892,6 +7209,9 @@ def type_to_type_expr(ck: Ck, a: Ast, t: int) -> int:
     if tag == 19:
         sr19: int = syn(a, "f32")
         return mk_TypeExpr_simple(a, pkx(sr19), pky(sr19))
+    if tag == 20:
+        sr20: int = syn(a, VEC_NAMES[tt.xa[t]])
+        return mk_TypeExpr_simple(a, pkx(sr20), pky(sr20))
     if tag == 16:
         sr16: int = syn(a, fx_name_str(tt.xa[t]))
         return mk_TypeExpr_simple(a, pkx(sr16), pky(sr16))
@@ -8534,6 +8854,8 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
                 mp(ck, "' is already declared")
             raise mk_fail(ck, "DuplicateDefinition")
         ft: int = type_expr_to_type(ck, a, a.n[f + {{O:FieldDecl.type_expr}}])
+        if ck.tt.tag[ft] == 20:
+            reject_f32_elem(ck, ft, "a class field")
         m2_put(ck.cls_fields, idx, fsym, ft)
         m2_put(ck.cls_unas, idx, fsym, 1)
         # classHasNonArcFields: bildirilen alan tipi Task/Channel/ThreadHandle/ThreadChannel/TaskLocal
@@ -10187,6 +10509,8 @@ def check_assign_attr(ck: Ck, a: Ast, fx: Fx, asg: int, tg: int) -> None:
             mp_sref(ck, a, attr)
             mp(ck, "'")
             raise mk_fail(ck, "TypeMismatch")
+        if ck.tt.tag[declared] == 20:
+            reject_f32_elem(ck, declared, "a class field")
         if existing < 0:
             m2_put(ck.cls_fields, ci, asym, declared)
         else:
@@ -13361,6 +13685,8 @@ def collect_module_globals(ck: Ck, a: Ast, body: int) -> None:
         if a.n[te] == {{T:TypeExpr.simple}} and sref_eq(a, pk(a.n[te + 1], a.n[te + 2]), "__infer"):
             continue
         declared: int = type_expr_to_type(ck, a, te)
+        if ck.tt.tag[declared] == 20:
+            reject_f32_elem(ck, declared, "a module-level variable")
         nm: int = pk(a.n[v + {{O:VarDecl.name}}], a.n[v + {{O:VarDecl.name}} + 1])
         sym: int = sym_of(ck, a, nm)
         m2_put(ck.globs, 0, sym, declared)

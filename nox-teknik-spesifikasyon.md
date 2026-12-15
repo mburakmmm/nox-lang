@@ -30907,6 +30907,30 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.676 v2.9.17 — FD2.3: float SIMD vektör tipleri (2026-12-15)
+
+Kullanıcı kararları (2026-12-15): derleyici-içi tip (sınıf kütüphanesi değil — ölçümde 4 alanlı `@value` sınıfı vektörleşmedi);
+tamsayı şeritleri sarmalı (2.9.18); bu sürüm float tipleri; `simd.` ad alanı import'suz yerleşik; `==` tüm şeritler eşit mi (bool),
+şerit karşılaştırmaları maske fonksiyonlarıyla.
+
+- Tipler: `f64x2 f64x4 f32x4 f32x8` (denetleyici etiket 20, `xa` = `VEC_NAMES` sırası; `i64x2 i64x4 i32x4 i32x8` bu sürümde yalnız
+  maske tipi olarak; `u8x16/u8x32` adları ayrılmış, kullanımı hata).
+- Kurulum: `T(şeritler...)`, `T.splat(x)`, `T.load(xs, i)` (`list[float]`/`array[float, N]`; `[i, i+N)` tek aralık denetimi →
+  `IndexError`; f32 şeritleri `fptrunc`). `simd.store(v, xs, i)`.
+- İşlemler: şerit başına `+ - * /`, tekli `-`; bir taraf şerit tipinde skaler ya da sayısal literal olabilir (yayın). `v[i]` sabit
+  literal indeks. `==`/`!=` → bool (tüm şeritler; NaN eşit değil). Sıralama işleçleri yok.
+- `simd.`: `eq ne lt le gt ge` (→ maske, şerit tümü-bir/sıfır), `select(m, a, b)`, `any/all(m)`, maskelerde `& | ^`,
+  `sum/min/max(v)` (soldan sağa indirgeme), `min/max(a, b)` (şerit: `(b < a) ? b : a` / `(b > a) ? b : a`), `sqrt`, `abs`.
+  Typecheck çağrıları `__nox_simd_*` yerleşiklerine yeniden yazar; `simd` adı yerel/global/modül olarak tanımlıysa o kazanır.
+- Kapsam: yerel, parametre, dönüş, koşullu ifade. Kap öğesi, sınıf alanı, `Optional`, modül düzeyi değişken: açık hata (sonraki adım).
+- Codegen: `QT_V0 + tür`. LLVM: `<N x T>` SSA; yerel yuvası hizalı alloca (SROA ile yazmaçta); yükleme/saklama `load/store <N x double>,
+  align 8`; maske `fcmp` + `sext`; `any/all` `<N x i1>` → `iN` bitcast. QBE: değer, şeritlerin taşınmış yığın belleği adresi; her
+  işlem yeni belleğe yazar, `load`/`store` şeritleri kopyalar (değer anlamı, `x, y = y, x` doğru); imzalarda toplu tip `:nv_<ad>`
+  (yalnız kullanılan türler modül başına yazılır, diğer programların IR'ı değişmez); hizalama 8 (QBE > 8 desteklemez). İndirgeme
+  sırası iki backend'de aynı → sonuçlar birebir eşleşir. Yazdırma: çalışma zamanı `nox_vec_to_str`.
+- Ölçüm (M-serisi, LLVM): 1M öğeli `dot`, 300 tekrar: skaler döngü 175 ms → `f64x4` 56 ms (3.1x); QBE şerit açılımı skalerle aynı düzey.
+- Testler: `tests/golden/codegen_cases/simd_float_fd23.nox` (iki backend), typecheck `err_simd_*` (7), Zig birim testi `nox_vec_to_str`.
+
 ### 3.675 v2.9.16 — `f32`: 32 bit kayan nokta skaler tipi (2026-12-15)
 
 Kullanıcı kararı (2026-12-15, SIMD ön koşulu): `f32` skaler tipi eklenir; SIMD (`f32x4`/`f32x8` dahil) 2.9.17'de gelir.
