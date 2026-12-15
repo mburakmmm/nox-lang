@@ -1,0 +1,68 @@
+# FD2.2 (v2.9.14): `array[T, N]` bir `list[T]` yerine AYNI nesne olarak geçer; liste adı üzerinden uzunluk değiştiren her işlem
+# çalışma zamanında `ValueError` verir (dizi değişmeden kalır), uzunluğu korunan işlemler (atama, sort, reverse) çalışır.
+
+def total(xs: list[int]) -> int:
+    t: int = 0
+    for x in xs:
+        t = t + x
+    return t
+
+def bump(xs: list[int]) -> None:
+    for i in range(len(xs)):
+        xs[i] = xs[i] + 1
+    xs.sort()
+    xs.reverse()
+
+def try_op(xs: list[int], op: str) -> str:
+    try:
+        if op == "append":
+            xs.append(9)
+        elif op == "insert":
+            xs.insert(0, 9)
+        elif op == "pop":
+            xs.pop()
+        elif op == "pop0":
+            xs.pop(0)
+        elif op == "remove":
+            xs.remove(xs[0])
+        elif op == "clear":
+            xs.clear()
+        elif op == "del":
+            del xs[0]
+        elif op == "extend":
+            xs.extend([1, 2])
+        return op + " ok " + str(len(xs))
+    except ValueError:
+        return op + " ValueError " + str(len(xs))
+
+def names(ws: list[str]) -> str:
+    try:
+        ws.append("z")
+    except ValueError:
+        return "fixed: " + " ".join(ws)
+    return "grew"
+
+def run() -> None:
+    a: array[int, 4] = [3, 1, 4, 1]
+    print(total(a), sum(a), sorted(a), min(a), max(a))
+    bump(a)
+    print(a)
+    for op in ["append", "insert", "pop", "pop0", "remove", "clear", "del", "extend"]:
+        print(try_op(a, op))
+    print(a, len(a))
+    plain: list[int] = [1, 2]
+    print(try_op(plain, "append"), try_op(plain, "pop"))
+    view: list[int] = a
+    view[0] = 100
+    print(a[0], len(view))
+    c := a.copy()
+    print(try_op(c, "append"), c == a)
+    s := a[1:3]
+    s.append(5)
+    print(s)
+    w: array[str, 2] = ["x", "y"]
+    print(names(w))
+    g: array[int, 3] = array[int, 3](7)
+    print(try_op(g, "append"), g)
+
+run()

@@ -3552,32 +3552,67 @@ export function w $nox_http_ResponseStream_send(l %rt, l %p_self, l %p_chunk) {
     %t25 =w csgel %t22, %t24
     jnz %t25, @append_grow9, @append_write10
 @append_write10
-    %t28 =l mul %t22, 8
-    %t29 =l add %t21, 16
-    %t30 =l loadl %t29
-    %t31 =l add %t30, %t28
-    storel %t14, %t31
-    %t32 =l add %t22, 1
-    storel %t32, %t21
+    %t42 =l mul %t22, 8
+    %t43 =l add %t21, 16
+    %t44 =l loadl %t43
+    %t45 =l add %t44, %t42
+    storel %t14, %t45
+    %t46 =l add %t22, 1
+    storel %t46, %t21
     ret 1
-@after_return12
+@after_return21
     jmp @if_end0
 @if_end0
-    %t33 =l loadl %t0
-    %t34 =l add %t33, 8
-    %t35 =l loadl %t34
-    %t36 =l loadl %t1
-    %t37 =l call $nox_http_respstream_send_raw(l %t35, l %t36)
-    %t38 =w cnel %t37, 0
-    ret %t38
-@after_return13
-@fn_end14
+    %t47 =l loadl %t0
+    %t48 =l add %t47, 8
+    %t49 =l loadl %t48
+    %t50 =l loadl %t1
+    %t51 =l call $nox_http_respstream_send_raw(l %t49, l %t50)
+    %t52 =w cnel %t51, 0
+    ret %t52
+@after_return22
+@fn_end23
     ret 0
 @append_grow9
-    %t26 =l call $nox_list_grow(l %rt, l %t21, l 8)
-    %t27 =w ceql %t26, 0
-    jnz %t27, @append_oom11, @append_write10
-@append_oom11
+    %t26 =l add %t21, 16
+    %t27 =l loadl %t26
+    %t28 =l sub %t27, 8
+    %t29 =l loadl %t28
+    %t30 =l shr %t29, 62
+    %t31 =w ceql %t30, 1
+    jnz %t31, @append_fixed11, @append_dogrow12
+@append_fixed11
+    call $__nox_braise_0(l %rt, l 36)
+    %t32 =w ceql %t14, 0
+    jnz %t32, @release_skip14, @release13
+@release13
+    %t33 =l sub %t14, 16
+    %t34 =l loadl %t33
+    %t35 =w csgel %t34, 536870912
+    jnz %t35, @str_free_done18, @str_rel_atomic19
+@str_rel_atomic19
+    %t36 =l sub %t14, 16
+    %t37 =l loadl %t36
+    %t38 =l sub %t37, 1
+    storel %t38, %t36
+    %t39 =w cslel %t38, 0
+    jnz %t39, @str_free16, @str_free_skip17
+@str_free16
+    call $nox_str_free_now(l %rt, l %t14)
+    jmp @str_free_done18
+@str_free_skip17
+    jmp @str_free_done18
+@str_free_done18
+    jmp @release_done15
+@release_skip14
+    jmp @release_done15
+@release_done15
+    ret 0
+@append_dogrow12
+    %t40 =l call $nox_list_grow(l %rt, l %t21, l 8)
+    %t41 =w ceql %t40, 0
+    jnz %t41, @append_oom20, @append_write10
+@append_oom20
     call $nox_out_of_memory()
     ret 0
 }
@@ -4505,7 +4540,7 @@ export function w $nox_http_ResponseStream_trailers(l %rt, l %p_self, l %p_heade
     %t32 =w phi @dict_hit15 1, @dict_slow16 %t45
     jnz %t32, @dict_get_ok21, @dict_get_err20
 @dict_get_err20
-    call $__nox_braise_0(l %rt, l 57)
+    call $__nox_braise_1(l %rt, l 57)
     %t46 =l loadl %t2
     %t47 =w ceql %t46, 0
     jnz %t47, @release_skip23, @release22
@@ -8813,7 +8848,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_1(l %rt, l 497)
+    call $__nox_braise_2(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -14696,9 +14731,9 @@ function $__nox_braise_0(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 14, %t14
+    storel 7, %t14
     %t15 =l add %t14, 8
-    storel $KeyError_vtable, %t15
+    storel $ValueError_vtable, %t15
     %t16 =l add %t14, 16
     storel 0, %t16
     %t17 =l add %t14, 24
@@ -14727,6 +14762,61 @@ function $__nox_braise_1(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
     %t0 =l add $str132, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 14, %t14
+    %t15 =l add %t14, 8
+    storel $KeyError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_2(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str133, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -14909,8 +14999,9 @@ data $str127 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str128 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str129 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str130 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str131 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
-data $str132 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str131 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str132 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
+data $str133 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
 data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b "i64", b 0 }
 data $fmt_lit2 = { b "i64", b 0 }

@@ -4224,6 +4224,16 @@ def gen_call(cg: Cg, c: int) -> Val:
         sl.eh = eh_of(cg, TI(QT_L, HK_STR))
         sl.elem_is_str = True
         return sl
+    if name == "__nox_list_fix":
+        # v2.9.14 (FD2.2): taze liste değeri yerinde `array[T, N]` yapılır (`nox_list_fix`; değer aynen döner).
+        lfa: int = call_args_plain(cg, c)
+        if pky(lfa) != 1:
+            raise unsup(cg, "call:builtin-arity")
+        lfv: Val = gen_expr(cg, stmt_at(a, lfa, 0))
+        if lfv.heap != HK_LIST or lfv.ar or lfv.ga != "":
+            raise unsup(cg, "array:kind")
+        call(cg, "", QT_NONE, "$nox_list_fix", [QT_L, QT_L, QT_L], ["%rt", lfv.text, str(qt_size(lfv.elem_qt))])
+        return lfv
     if name == "__nox_flat":
         fla: int = call_args_plain(cg, c)
         if pky(fla) == 2:
@@ -5335,6 +5345,7 @@ def gen_del(cg: Cg, e: int) -> None:
         iv: Val = convert(cg, gen_expr(cg, ie), QT_L)
         # Tur F: `genListDelete` `enterMut` altında (liste tutandan yeniden okunuyorsa kapsam dışı: hata yolu taban değeri ayrı bırakır).
         dmc: MC = enter_mut(cg, oe, obj)
+        emit_fixed_guard(cg, dmc.text, [oe], [obj])
         dob: Val = val_of_ti(dmc.text, val_ti(obj))
         dob.qt = QT_L
         ev: Val = list_remove_at_checked(cg, oe, dob, ie, iv.text, obj)
@@ -5385,7 +5396,7 @@ def gen_list_assign(cg: Cg, obj: Val, ix: int, ve: int) -> None:
     vo.pinned = val.pinned
     vo.fresh = True
     iv: Val = gen_expr(cg, ie)
-    if vl_applies(cg, oe, ie) or nl_cell_ok(cg, ix, obj):
+    if vl_applies(cg, oe, ie) or nl_cell_ok(cg, ix, obj) or arr_index_safe(cg, ix):
         finish_list_assign(cg, oe, ie, obj, val, vo, ve, iv.text)
         return
     lt: str = new_temp(cg)
@@ -5535,6 +5546,7 @@ def gen_list_method(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
     if m == "clear":
         ll_esc(cg, obj)
         cmc: MC = enter_mut(cg, oe, obj)
+        emit_fixed_guard(cg, cmc.text, [oe], [obj])
         if elem_user_code(cg, obj):
             # Elemanlar kullanıcı kodu (`__del__`) çalıştırabilir: kilit altında yeni bloğa taşınır, bırakma kilit DIŞINDA.
             tk: str = new_temp(cg)
@@ -5579,6 +5591,7 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
     # Tur G: yığın elemanlı paylaşılan listede uzunluk, eleman ve yeni uzunluk kilit altında (`enterMut`).
     mc: MC = enter_mut(cg, oe, obj)
     tx: str = mc.text
+    emit_fixed_guard(cg, tx, [oe], [obj])
     lt: str = new_temp(cg)
     load_list_len(cg, lt, tx)
     em: str = new_temp(cg)
@@ -5612,6 +5625,7 @@ def gen_list_pop(cg: Cg, oe: int, obj: Val) -> Val:
 def gen_list_pop_at(cg: Cg, oe: int, obj: Val, ie: int) -> Val:
     ix: Val = convert(cg, gen_expr(cg, ie), QT_L)
     mc: MC = enter_mut(cg, oe, obj)
+    emit_fixed_guard(cg, mc.text, [oe], [obj])
     mo: Val = val_of_ti(mc.text, val_ti(obj))
     mo.qt = QT_L
     ev: Val = list_remove_at_checked(cg, oe, mo, ie, ix.text, obj)
@@ -5693,6 +5707,8 @@ def gen_list_search(cg: Cg, oe: int, obj: Val, m: str, args: int) -> Val:
     if elem_user_code(cg, obj):
         return gen_list_search_uc(cg, oe, obj, m, xe, x)
     mc: MC = enter_mut(cg, oe, obj)
+    if m == "remove":
+        emit_fixed_guard(cg, mc.text, [oe, xe], [obj, x])
     obj0: Val = obj
     obj = val_of_ti(mc.text, val_ti(obj0))
     obj.qt = QT_L
@@ -5761,6 +5777,7 @@ def gen_list_search_uc(cg: Cg, oe: int, obj: Val, m: str, xe: int, x: Val) -> Va
         ev: Val = load_elem_at(cg, sn, ix)
         esz: str = str(qt_size(obj.elem_qt))
         mc: MC = enter_mut(cg, oe, obj)
+        search_uc_error(cg, emit_list_fixed_flag(cg, mc.text), "an 'array' has a fixed size; its length cannot change", sn, sncs, oe, obj, xe, x, mc, "list_fixed", "list_fixed_ok")
         j: str = new_temp(cg)
         call(cg, j, QT_L, "$nox_list_find_ptr", [QT_L, QT_L, QT_L], [mc.text, ev.text, esz])
         gone: str = new_temp(cg)
@@ -6033,6 +6050,24 @@ def emit_list_find(cg: Cg, coll: Val, x: Val) -> str:
 
 # ---- 4.4b-2d-3d str metodları (`calls.genStrMethod`, `emitColdListError`) ----
 # `emitColdListError`: `bad` doğruysa soğuk dalda `cls(msg)` fırlatılır, `rel_e`/`rel_v` geçicileri bırakılır, hata yayılır.
+# v2.9.14 (FD2.2): `array[T, N]` (sabit uzunluk) işareti: `stash = *(data - 8)`, `stash >> 62 == 1` (bkz. `abi_layout.listIsFixed`; satır içi
+# listede `data - 8` başlığın `data` alanıdır, işaretçinin üst bitleri hiçbir zaman `01` değildir). Sonuç `w` bayrağı.
+def emit_list_fixed_flag(cg: Cg, lst: str) -> str:
+    dt: str = emit_list_data(cg, lst)
+    sa: str = new_temp(cg)
+    op2imm(cg, sa, QT_L, "sub", dt, 8)
+    sv: str = new_temp(cg)
+    load_l(cg, sv, sa)
+    hb: str = new_temp(cg)
+    op2imm(cg, hb, QT_L, "shr", sv, 62)
+    fl: str = new_temp(cg)
+    op2imm(cg, fl, QT_W, "ceql", hb, 1)
+    return fl
+
+# Uzunluk değiştiren liste işleminin başında (statik tipi `list[T]` olan ama çalışma zamanında bir `array` olabilen değer): soğuk `ValueError`.
+def emit_fixed_guard(cg: Cg, lst: str, rel_e: list[int], rel_v: list[Val]) -> None:
+    emit_cold_error(cg, emit_list_fixed_flag(cg, lst), "ValueError", "an 'array' has a fixed size; its length cannot change", rel_e, rel_v)
+
 def emit_cold_error(cg: Cg, bad: str, cls: str, msg: str, rel_e: list[int], rel_v: list[Val]) -> None:
     el: str = new_label(cg, "list_err")
     okl: str = new_label(cg, "list_ok")
@@ -7648,12 +7683,16 @@ def gen_index(cg: Cg, ix: int) -> Val:
     if list_heap_elems(cg, obj):
         bfl = emit_block_lock(cg, obj.text)
     cg.blk_fl = bfl
-    if not bounds_elide_applies(cg, oe, ie) and not nl_cell_ok(cg, ix, obj):
+    if not bounds_elide_applies(cg, oe, ie) and not nl_cell_ok(cg, ix, obj) and not arr_index_safe(cg, ix):
         it = emit_list_index_check(cg, oe, ie, obj, it)
     cg.blk_fl = ""
     if bfl != "":
         return finish_list_index_locked(cg, oe, obj, it, bfl)
     return finish_list_index(cg, oe, obj, it)
+
+# v2.9.14 (FD2.2): `array[T, N]`in `0 <= k < N` sabit indeksi (denetleyicinin `arr_safe` kaydı): sınır denetimi gereksiz.
+def arr_index_safe(cg: Cg, ix: int) -> bool:
+    return cg.ck.arr_safe.live > 0 and m2_get(cg.ck.arr_safe, 0, ix) >= 0
 
 # v2.9.8 (F4.5): `nonlocal` hücre erişimi (`__nl$x[0]`, denetleyicinin `nl_cell` kaydı): hücre tek elemanlı ve kullanıcı koduna kapalı,
 # indeks sabit 0 — sınır denetimi gereksiz. Yalnız skaler elemanlı, paylaşılmayan hücrelerde.
@@ -9178,6 +9217,24 @@ def gen_list_append_e(cg: Cg, oe: int, obj: Val, ae: int) -> Val:
     jnz_cold(cg, full, gl, wl)
     cs: int = begin_cold(cg)
     label(cg, gl)
+    # v2.9.14 (FD2.2): dizide `cap == len` — her ekleme buraya düşer; sabitse kilitler bırakılır, değer ve geçici taban bırakılır, `ValueError`.
+    ffl: str = emit_list_fixed_flag(cg, lst)
+    fxl: str = new_label(cg, "append_fixed")
+    gol: str = new_label(cg, "append_dogrow")
+    jnz(cg, ffl, fxl, gol)
+    label(cg, fxl)
+    if bfl != "":
+        emit_cond_unlock(cg, bfl, lst)
+    if hfl != "":
+        emit_cond_unlock(cg, hfl, holder)
+    if gsl:
+        emit_gslot_unlock(cg)
+    emit_builtin_raise(cg, "ValueError", "an 'array' has a fixed size; its length cannot change", "append:no-valueerror")
+    if v.heap != HK_NONE:
+        release_value_if_set(cg, v.text, val_ti(v))
+    release_if_temporary(cg, oe, obj)
+    emit_propagate_body(cg)
+    label(cg, gol)
     grown: str = new_temp(cg)
     if obj.ga != "":
         call(cg, grown, QT_L, "$nox_arena_list_grow", [QT_L, QT_L, QT_L], [obj.ga, lst, str(esz)])
@@ -24058,12 +24115,28 @@ def gen_slist_method(cg: Cg, gi: int, m: str, args: int) -> Val:
         c: str = sl_cell(cg, gi)
         ok: str = new_temp(cg)
         call(cg, ok, QT_L, "$nox_slist_append", [QT_L, QT_L, QT_L, QT_W, QT_L], ["%rt", c, sl_esz(cg, gi), sl_kind(cg, gi), pl])
+        afx: str = new_temp(cg)
+        op2imm(cg, afx, QT_W, "ceql", ok, 2)
+        if list_elem_shape(cg, t) % 4 != 0:
+            arl: str = new_label(cg, "slist_app_rel")
+            acl: str = new_label(cg, "slist_app_cont")
+            jnz(cg, afx, arl, acl)
+            label(cg, arl)
+            release_value_if_set(cg, val.text, val_ti(val))
+            jmp(cg, acl)
+            label(cg, acl)
+        emit_cold_error(cg, afx, "ValueError", "an 'array' has a fixed size; its length cannot change", [], [])
         return val_none()
     if m == "pop":
         c2: str = sl_cell(cg, gi)
         slot: str = sl_ok_slot(cg)
         raw: str = new_temp(cg)
         call(cg, raw, QT_L, "$nox_slist_pop", [QT_L, QT_L, QT_L], [c2, sl_esz(cg, gi), slot])
+        pok: str = new_temp(cg)
+        load_l(cg, pok, slot)
+        pfx: str = new_temp(cg)
+        op2imm(cg, pfx, QT_W, "ceql", pok, 2)
+        emit_cold_error(cg, pfx, "ValueError", "an 'array' has a fixed size; its length cannot change", [], [])
         emit_cold_error(cg, sl_not_ok(cg, slot), "IndexError", "cannot pop from an empty list", [], [])
         return sl_elem_value(cg, gi, raw, False)
     if m == "sort":
@@ -24079,7 +24152,11 @@ def gen_slist_method(cg: Cg, gi: int, m: str, args: int) -> Val:
         return val_none()
     if m == "clear":
         c4: str = sl_cell(cg, gi)
-        call(cg, "", QT_NONE, "$nox_slist_clear", [QT_L, QT_L, QT_L, QT_W], ["%rt", c4, sl_esz(cg, gi), sl_kind(cg, gi)])
+        cok: str = new_temp(cg)
+        call(cg, cok, QT_L, "$nox_slist_clear", [QT_L, QT_L, QT_L, QT_W], ["%rt", c4, sl_esz(cg, gi), sl_kind(cg, gi)])
+        cfx: str = new_temp(cg)
+        op2imm(cg, cfx, QT_W, "ceql", cok, 2)
+        emit_cold_error(cg, cfx, "ValueError", "an 'array' has a fixed size; its length cannot change", [], [])
         return val_none()
     raise unsup(cg, "slist:method")
 

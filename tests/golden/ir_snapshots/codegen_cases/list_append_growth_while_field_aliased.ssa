@@ -2923,54 +2923,83 @@ export function $Holder_add(l %rt, l %p_self, l %p_tag) {
     %t39 =w csgel %t36, %t38
     jnz %t39, @append_grow14, @append_write15
 @append_write15
-    %t42 =l mul %t36, 8
-    %t43 =l add %t12, 16
-    %t44 =l loadl %t43
-    %t45 =l add %t44, %t42
-    storel %t27, %t45
-    %t46 =l add %t36, 1
-    storel %t46, %t12
-    %t47 =l loadl %t0
-    %t48 =l loadl %t2
-    %t49 =w ceql %t48, 0
-    jnz %t49, @retain_skip18, @retain17
-@retain17
-    %t50 =l sub %t48, 8
-    %t51 =l loadl %t50
-    %t52 =l add %t51, 1
-    storel %t52, %t50
-    jmp @retain_done19
-@retain_skip18
-    jmp @retain_done19
-@retain_done19
-    %t53 =l add %t47, 8
-    %t54 =l loadl %t53
-    storel %t48, %t53
-    %t55 =w ceql %t54, 0
-    jnz %t55, @release_skip21, @release20
-@release20
-    call $List_Item_release(l %rt, l %t54)
-    jmp @release_done22
-@release_skip21
-    jmp @release_done22
-@release_done22
-    %t56 =l loadl %t2
-    %t57 =w ceql %t56, 0
-    jnz %t57, @release_skip24, @release23
-@release23
-    call $List_Item_release(l %rt, l %t56)
-    jmp @release_done25
-@release_skip24
-    jmp @release_done25
-@release_done25
+    %t51 =l mul %t36, 8
+    %t52 =l add %t12, 16
+    %t53 =l loadl %t52
+    %t54 =l add %t53, %t51
+    storel %t27, %t54
+    %t55 =l add %t36, 1
+    storel %t55, %t12
+    %t56 =l loadl %t0
+    %t57 =l loadl %t2
+    %t58 =w ceql %t57, 0
+    jnz %t58, @retain_skip26, @retain25
+@retain25
+    %t59 =l sub %t57, 8
+    %t60 =l loadl %t59
+    %t61 =l add %t60, 1
+    storel %t61, %t59
+    jmp @retain_done27
+@retain_skip26
+    jmp @retain_done27
+@retain_done27
+    %t62 =l add %t56, 8
+    %t63 =l loadl %t62
+    storel %t57, %t62
+    %t64 =w ceql %t63, 0
+    jnz %t64, @release_skip29, @release28
+@release28
+    call $List_Item_release(l %rt, l %t63)
+    jmp @release_done30
+@release_skip29
+    jmp @release_done30
+@release_done30
+    %t65 =l loadl %t2
+    %t66 =w ceql %t65, 0
+    jnz %t66, @release_skip32, @release31
+@release31
+    call $List_Item_release(l %rt, l %t65)
+    jmp @release_done33
+@release_skip32
+    jmp @release_done33
+@release_done33
     storel 0, %t2
-@fn_end26
+@fn_end34
     ret
 @append_grow14
-    %t40 =l call $nox_list_grow(l %rt, l %t12, l 8)
-    %t41 =w ceql %t40, 0
-    jnz %t41, @append_oom16, @append_write15
-@append_oom16
+    %t40 =l add %t12, 16
+    %t41 =l loadl %t40
+    %t42 =l sub %t41, 8
+    %t43 =l loadl %t42
+    %t44 =l shr %t43, 62
+    %t45 =w ceql %t44, 1
+    jnz %t45, @append_fixed16, @append_dogrow17
+@append_fixed16
+    call $__nox_braise_0(l %rt, l 29)
+    %t46 =w ceql %t27, 0
+    jnz %t46, @release_skip19, @release18
+@release18
+    call $Item_release(l %rt, l %t27)
+    jmp @release_done20
+@release_skip19
+    jmp @release_done20
+@release_done20
+    %t47 =l loadl %t2
+    %t48 =w ceql %t47, 0
+    jnz %t48, @release_skip22, @release21
+@release21
+    call $List_Item_release(l %rt, l %t47)
+    jmp @release_done23
+@release_skip22
+    jmp @release_done23
+@release_done23
+    storel 0, %t2
+    ret
+@append_dogrow17
+    %t49 =l call $nox_list_grow(l %rt, l %t12, l 8)
+    %t50 =w ceql %t49, 0
+    jnz %t50, @append_oom24, @append_write15
+@append_oom24
     call $nox_out_of_memory()
     ret
 }
@@ -3846,7 +3875,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_0(l %rt, l 497)
+    call $__nox_braise_1(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -4317,11 +4346,11 @@ export function w $main(w %argc, l %argv) {
 @fn_end54
     ret 0
 @list_idx_err25
-    call $__nox_braise_1(l %rt, l 38)
+    call $__nox_braise_2(l %rt, l 38)
     call $nox_unhandled_exception(l %rt)
     ret 0
 @list_idx_err43
-    call $__nox_braise_1(l %rt, l 48)
+    call $__nox_braise_2(l %rt, l 48)
     call $nox_unhandled_exception(l %rt)
     ret 0
 }
@@ -4920,6 +4949,61 @@ function $__nox_braise_1(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
+    storel 13, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_2(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str14, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
     storel 12, %t14
     %t15 =l add %t14, 8
     storel $IndexError_vtable, %t15
@@ -4959,8 +5043,9 @@ data $str8 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str12 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str13 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
+data $str12 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str13 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str14 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }

@@ -30907,6 +30907,17 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.673 v2.9.14 — FD2.2: sabit uzunluklu dizi `array[T, N]` (2026-12-15)
+
+Kullanıcı kararları (2026-12-15): dizi tipi `array[T, N]`; anlamı referans + sabit uzunluk; dizi `list[T]` yerine aynı nesne olarak geçer, uzunluk çalışma zamanında korunur; FD2 üçe bölündü (2.9.14 `array`, 2.9.15 `@value` temsil A, 2.9.16 SIMD). Ayrıntı: `project/fd2-tasarim-notu-2026-12.md`.
+
+- **Tip:** etiket 5 (liste), `xb = N > 0` (`list[T]`te 0). `N`: literal ya da `iconsts` (hiç yeniden atanmayan `x: int = <literal>` modül sabiti; imza kaydından önce `early_int_consts_run` ile toplanır). `ty_assignable`: `array[T, N] → list[T]`; ters yön yok. Jenerik örnek adı `array<N>_T` (aynı `list[T]` örneğiyle çakışmaz). Denetim bitince `array[...]` tip ifadeleri `list[T]`ye indirilir (`array_te_lower`): codegen diziyi liste olarak görür.
+- **Kurulum ve yeniden yazımlar:** `array[T, N](x)` → `__nox_list_fix([x] * N)`; dizi bağlamındaki literal → `__nox_list_fix([...])`; `a.copy()` → `__nox_list_fix(a.copy())`; `len(a)` (yan etkisiz alıcı) → `N`. `__nox_list_fix` codegen içselidir (`nox_list_fix`).
+- **Sınır denetimi:** aralıktaki negatif olmayan sabit indeks `arr_safe`e kaydedilir; codegen okuma (`gen_index`) ve yazmada (`gen_list_assign`) denetimi atlar.
+- **Çalışma zamanı temsili:** elemanlar ayrı tamponda, `cap == len`, `stash` üst iki biti `01`. Satır içi listede `data - 8` başlığın `data` alanıdır; işaretçinin üst iki biti kullanıcı alanında `00`, çekirdek yarısında `11` olduğundan işaret denetimi her listede tek okumayla güvenlidir. Codegen uzunluk değiştiren işlemlerin başında (kilit altında) işareti denetler → soğuk `ValueError`; `append` yalnız `len == cap` yavaş yolunda (dizi daima oraya düşer). Paylaşılan global liste hücresi aynı denetimi çalışma zamanında yapar.
+- Değişmez İlkeler: sahiplik sözdizimi yok; C sınırına iç düzen sızmaz; unwind yok.
+- Testler: `array_fixed_fd2`, `array_as_list_fd2` (+ `.ircheck`), `err_array_*`, Zig `nox_list_fix` birim testi.
+
 ### 3.672 v2.9.13 — FD1.3: `defer <deyim>` ve döngü dışı `defer`in statik açılımı (2026-12-15)
 
 Kullanıcı kararları (2026-12-14): `defer` İŞLEV kapsamında kalır (LIFO); `defer f(args)` Go anlamındadır (alıcı ve argümanlar defer anında), çağrı olmayan deyim çıkışta o anki değerlerle çalışır; döngü dışındaki `defer`ler `finally` gibi statik açılır, döngü içindekiler çalışma zamanı yığınında kalır.

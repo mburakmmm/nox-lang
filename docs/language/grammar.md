@@ -87,7 +87,7 @@ extern_def     = { decorator } "extern" "def" NAME "(" [ params ] ")" "->" type
 ```text
 type           = base_type [ "|" "None" ] ;
 base_type      = NAME                                   (* int float bool str None, class, protocol, u8 … *)
-               | NAME "[" type { "," type } "]"        (* list[T] dict[K,V] set[T] tuple[A,B] Task[T] Channel[T] ptr[T] Box[int] *)
+               | NAME "[" type { "," ( type | INT ) } "]"  (* list[T] dict[K,V] set[T] tuple[A,B] Task[T] Channel[T] ptr[T] Box[int] array[T, N] *)
                | "(" [ type { "," type } ] ")" "->" type  (* function type *)
                | dotted ;                               (* qualified class name: util.Box *)
 ```

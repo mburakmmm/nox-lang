@@ -187,6 +187,8 @@ pub export fn nox_slist_append(rt: ?*anyopaque, cp: ?*anyopaque, esz: i64, kind:
     const c: *Cell = @ptrCast(@alignCast(cp orelse return 0));
     const held = lockCell(c);
     defer unlockCell(c, held);
+    // v2.9.14 (FD2.2): hücredeki blok bir `array[T, N]` ise uzunluk değişmez: 2 (çağıran `ValueError` yükseltir).
+    if (abi_layout.listIsFixed(c.block)) return 2;
     const n = hdrLen(c.block);
     const cap = hdrCap(c.block);
     if (n >= cap) _ = arc.nox_list_grow(rt, c.block, @intCast(esz)) orelse return 0;
@@ -203,6 +205,10 @@ pub export fn nox_slist_pop(cp: ?*anyopaque, esz: i64, ok: *i64) i64 {
     }));
     const held = lockCell(c);
     defer unlockCell(c, held);
+    if (abi_layout.listIsFixed(c.block)) {
+        ok.* = 2;
+        return 0;
+    }
     const n = hdrLen(c.block);
     if (n == 0) {
         ok.* = 0;
@@ -215,16 +221,18 @@ pub export fn nox_slist_pop(cp: ?*anyopaque, esz: i64, ok: *i64) i64 {
 }
 
 /// `xs.clear()`: tüm elemanlar bırakılır, kapasite korunur.
-pub export fn nox_slist_clear(rt: ?*anyopaque, cp: ?*anyopaque, esz: i64, kind: i32) void {
-    const c: *Cell = @ptrCast(@alignCast(cp orelse return));
+pub export fn nox_slist_clear(rt: ?*anyopaque, cp: ?*anyopaque, esz: i64, kind: i32) i64 {
+    const c: *Cell = @ptrCast(@alignCast(cp orelse return 1));
     const held = lockCell(c);
     defer unlockCell(c, held);
+    if (abi_layout.listIsFixed(c.block)) return 2;
     const n: usize = @intCast(hdrLen(c.block));
     if (kind != 0) {
         var i: usize = 0;
         while (i < n) : (i += 1) releaseElem(rt, kind, loadElem(c.block, i, esz));
     }
     setLen(c.block, 0);
+    return 1;
 }
 
 /// `xs.sort()`: kilit altında YERİNDE sıralar. `mode`: 0 int, 1 float, 2 `str`, 3 bool (1 baytlık).
@@ -285,7 +293,7 @@ test "slist: append/get/set/pop/len/clear/snapshot tek işçide doğru; büyütm
     arc.nox_list_free_payload(rt, snap, 8);
     try testing.expectEqual(@as(i64, 297), nox_slist_pop(cell, 8, &ok));
     try testing.expectEqual(@as(i64, 99), nox_slist_len(cell));
-    nox_slist_clear(rt, cell, 8, 0);
+    try testing.expectEqual(@as(i64, 1), nox_slist_clear(rt, cell, 8, 0));
     try testing.expectEqual(@as(i64, 0), nox_slist_len(cell));
     _ = nox_slist_pop(cell, 8, &ok);
     try testing.expectEqual(@as(i64, 0), ok);

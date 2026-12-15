@@ -7,7 +7,7 @@ Vela `nox-hizlandirma.md`; ölçüm paketi `~/Documents/nox-perf-suite` (22 süi
 Kural: C/Go/Rust karşılığı olan her vakada oran > 1.10 ise bir iş maddesidir; C karşılığı olmayan stdlib vakalarında Python'dan yavaş olan her vaka iş maddesidir.
 QBE ikincil hedeftir (QBE/LLVM şimdi 1.22): bir madde LLVM'de kapanınca QBE'deki aynı vaka da ölçülür, 2×'in üstündeyse ayrı madde açılır.
 
-Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10 (sentetik yerel adlarıyla birlikte), F6 → 2.9.11, FD1 ikiye bölündü (2.9.12 + FD1.3 2.9.13), FD2 → 2.9.14, FD3 → 2.9.15. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
+Sürümleme: parti başına bir patch (F-ön → 2.9.1, F0–F6 → 2.9.2–2.9.8, FD1–FD3 → 2.9.9–2.9.11), faz sonu F7 ile **2.10.0**. F1 iki patch'e bölündü (2.9.3 + F1 devamı 2.9.4); sonraki partiler birer patch kayar (F2 → 2.9.5 ...). F4 de iki patch'e bölündü (2.9.7 + F4 devamı 2.9.8); 2.9.9 bir düzeltme sürümü oldu (`nonlocal` hücre adı çakışması); F5 → 2.9.10 (sentetik yerel adlarıyla birlikte), F6 → 2.9.11, FD1 ikiye bölündü (2.9.12 + FD1.3 2.9.13), FD2 üçe bölündü: 2.9.14 (`array`), 2.9.15 (`@value`, temsil A), 2.9.16 (SIMD); FD3 → 2.9.17. Her parti: perf paketi önce/sonra (`nox_llvm`+`nox_qbe`, ≥7 tekrar, medyan) + `scripts/test-fast.sh` + precheck.
 Parti akışı (kullanıcı, 2026-12-11): sürüm gönderildikten sonra CI BEKLENMEZ. Sonraki partide test-fast'ten ÖNCE bir önceki sürümün CI/Release
 sonucu kontrol edilir; kırmızı varsa önce o düzeltilir, sonra test-fast → precheck → sürüm.
 Gerileme kapısı: partinin dokunmadığı vakalarda %5'ten fazla yavaşlama kabul edilmez (gürültü şüphesinde 9 tekrar).
@@ -174,12 +174,13 @@ Ayrıca 2.9.12: gecelik perf kapıları koşucuya göre ayarlandı (`benchmarks/
 - [x] FD1.3 (2.9.13; v2.9.13'te yapıldı — statik açılım tip denetleyicide `try/finally`ye, döngü içinde `defer` olan işlevin TÜMÜ çalışma zamanı yığınında; ek kullanıcı kararı 2026-12-14: `defer f(args)` Go anlamında kalır — f ve argümanlar defer anında; çağrı olmayan deyim çıkışta, o anki değerlerle) `defer <deyim>`: kapsam çıkışında ters sırayla; `finally`/`with` ile aynı kapsam-çıkışı mekanizması (AGENTS §9), unwind yok.
 - [x] FD1.4 (2.9.12) `@inline` / `@noinline` ipucu (LLVM `alwaysinline`/`noinline`; QBE'de satır içi genişletme ya da yok sayma, belgelenir).
 
-### FD2 — değer tipleri ve diziler (2.9.14)
+### FD2 — değer tipleri ve diziler (2.9.14–2.9.16)
+Kullanıcı kararları (2026-12-15), ayrıntı `project/fd2-tasarim-notu-2026-12.md`: `@value` değişmez; `array[T, N]` referans + sabit uzunluk; SIMD yerleşik tipler + `nox.simd`; `@value`/SIMD her tip konumunda; temsil A (karma: yerel/parametre/dönüşte kutusuz yük işaretçisi + `sret`, heap konumunda kutuya kopya). Bölme (kullanıcı, 2026-12-15; A temsilinin kutusuz değer altyapısı codegen'de sıfırdan kurulacağı için yeniden bölündü): 2.9.14 = FD2.2 `array`; 2.9.15 = FD2.1 `@value` (A); 2.9.16 = FD2.3 SIMD (aynı altyapı); FD3 → 2.9.17. `array[T, N]` `list[T]` yerine aynı nesne olarak geçer, uzunluğu çalışma zamanında korunur (kullanıcı, 2026-12-15).
 - [ ] FD2.1 `@value` sınıflar: kopyalanan, heap'e çıkmayan küçük yapılar (yalnız skaler/`@value` alanlar ilk sürümde; sahiplik sözdizimi yok, İlke #1). Tasarım notu önce.
-- [ ] FD2.2 Sabit boyutlu dizi `[T; N]` (yığında/yapı içinde, sınır denetimi derleme zamanında sabit indekste düşer).
+- [x] FD2.2 Sabit boyutlu dizi `array[T, N]` (2.9.14): `len` sabite katlanır, aralıktaki sabit indekste sınır denetimi yok, uzunluk değiştiren işlemler tip hatası; `list[T]` olarak geçince çalışma zamanında `ValueError`.
 - [ ] FD2.3 SIMD vektör tipleri (`f64x2/f64x4/i64x2/i64x4/u8x16`…): öğe başına işlemler, yükleme/saklama `list`/`Buffer`'dan; LLVM vektör tipleri, QBE'de skaler açılım.
 
-### FD3 — FFI ve zamanlayıcı (2.9.15)
+### FD3 — FFI ve zamanlayıcı (2.9.17)
 - [ ] FD3.1 `@repr(C)` sınıf: yalnız C ilkel alanlar, `extern def` ile değer/işaretçi olarak geçer ve döner (İlke #4: Nox nesne düzeni sızmaz, ayrı C düzenli kopya).
 - [ ] FD3.2 Sıfır-kopya `BytesView` (`ptr + len`, yalnız senkron FFI kapsamında, salt okunur).
 - [ ] FD3.3 Zamanlayıcı kancaları: `nox.tasks.poll_ready_until(max_tasks, budget_us)` ve dış uyandırıcı kaydı (OS olay döngüsü entegrasyonu).

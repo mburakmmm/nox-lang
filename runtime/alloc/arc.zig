@@ -497,7 +497,7 @@ pub fn listNextCap(cap: usize) usize {
 pub fn listInlineCap(b: [*]u8) usize {
     if (abi_layout.listIsInline(b)) return abi_layout.listCap(b);
     const d = abi_layout.listData(b);
-    return @intCast(@as(*align(1) const i64, @ptrCast(d - abi_layout.LIST_BUF_STASH)).*);
+    return @intCast(@as(*align(1) const u64, @ptrCast(d - abi_layout.LIST_BUF_STASH)).* & abi_layout.LIST_STASH_CAP_MASK);
 }
 
 pub export fn nox_list_grow(rt: ?*anyopaque, list: ?*anyopaque, esz_i: usize) ?*anyopaque {
@@ -546,6 +546,8 @@ pub export fn nox_list_append5(rt: ?*anyopaque, list: ?*anyopaque, v0: i64, v1: 
 pub fn nox_list_reserve_cap(rt: ?*anyopaque, b: [*]u8, new_cap: usize, esz: usize) ?*anyopaque {
     const cap = abi_layout.listCap(b);
     if (new_cap <= cap) return abi_layout.listData(b);
+    // `array[T, N]` asla büyümez: derleyici uzunluk değiştiren her işlemi önceden `ValueError` ile durdurur; buraya ulaşılırsa bir derleyici hatasıdır.
+    if (abi_layout.listIsFixed(b)) @panic("internal error: an 'array' (fixed-size list) was asked to grow");
     const len = abi_layout.listLen(b);
     const STASH = abi_layout.LIST_BUF_STASH;
     if (abi_layout.listIsInline(b)) {
@@ -583,6 +585,29 @@ pub export fn nox_arena_list_grow(arena_ptr: ?*anyopaque, list: ?*anyopaque, esz
     return nd;
 }
 
+/// v2.9.14 (FD2.2): listeyi `array[T, N]` yapar (yerinde; başlık adresi aynı kalır): elemanlar tam `len` kapasiteli ayrı bir tampona taşınır
+/// (`cap == len`, böylece her büyüme girişimi yavaş yola düşer) ve `stash`e sabit işareti yazılır. Zaten sabitse dokunmaz. Bellek yoksa durur.
+pub export fn nox_list_fix(rt: ?*anyopaque, list: ?*anyopaque, esz: usize) void {
+    const b: [*]u8 = @ptrCast(list orelse return);
+    if (abi_layout.listIsFixed(b)) return;
+    const STASH = abi_layout.LIST_BUF_STASH;
+    const len = abi_layout.listLen(b);
+    const inline_cap = listInlineCap(b);
+    const nbuf: [*]u8 = @ptrCast(nox_rc_alloc(rt, STASH + len * esz) orelse @panic("OOM: array"));
+    @as(*align(1) u64, @ptrCast(nbuf)).* = (abi_layout.LIST_FIXED_TAG << abi_layout.LIST_FIXED_SHIFT) | @as(u64, @intCast(inline_cap));
+    const nd = nbuf + STASH;
+    if (len > 0) @memcpy(nd[0 .. len * esz], abi_layout.listData(b)[0 .. len * esz]);
+    if (!abi_layout.listIsInline(b)) nox_rc_free_payload(rt, abi_layout.listData(b) - STASH, STASH + abi_layout.listCap(b) * esz);
+    abi_layout.listSetData(b, nd);
+    abi_layout.listSetCap(b, len);
+}
+
+/// `nox_list_fix`in sorgusu (paylaşılan global hücreleri ve testler için).
+pub export fn nox_list_is_fixed(list: ?*anyopaque) i32 {
+    const b: [*]const u8 = @ptrCast(list orelse return 0);
+    return @intFromBool(abi_layout.listIsFixed(b));
+}
+
 /// Liste bloğunu (başlık + varsa ayrı tampon) serbest bırakır; refcount'a ve ELEMANLARA DOKUNMAZ (çağıran zaten sıfıra düşürmüş/elemanları bırakmıştır).
 /// Başlık bloğunun boyutu `LIST_HEADER_SIZE + satır_içi_kapasite*esz`dir (havuz sınıfı/DebugAllocator boyut denetimi buna göre).
 pub export fn nox_list_free_payload(rt: ?*anyopaque, list: ?*anyopaque, esz: usize) void {
@@ -593,7 +618,7 @@ pub export fn nox_list_free_payload(rt: ?*anyopaque, list: ?*anyopaque, esz: usi
         inline_cap = abi_layout.listCap(b);
     } else {
         const buf = abi_layout.listData(b) - STASH;
-        inline_cap = @intCast(@as(*align(1) const i64, @ptrCast(buf)).*);
+        inline_cap = @intCast(@as(*align(1) const u64, @ptrCast(buf)).* & abi_layout.LIST_STASH_CAP_MASK);
         nox_rc_free_payload(rt, buf, STASH + abi_layout.listCap(b) * esz);
     }
     nox_rc_free_payload(rt, b, abi_layout.LIST_HEADER_SIZE + inline_cap * esz);
@@ -1007,6 +1032,36 @@ test "R1-P1.1 (v2.2.51): satır içi → ayrı tampon (stash) büyümesi içeri�
     }
     var k: usize = 2;
     while (k < len) : (k += 1) try std.testing.expectEqual(@as(i64, @intCast(k * 3)), @as(*align(1) i64, @ptrCast(d + k * 8)).*);
+    nox_list_free_payload(rt, b, esz);
+}
+
+test "v2.9.14 (FD2.2): nox_list_fix satır içi ve büyümüş listeyi tam kapasiteli sabit tampona taşır; serbest bırakma boyutları doğru" {
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const esz: usize = 8;
+    // satır içi, cap == len
+    const a: [*]u8 = @ptrCast(nox_list_new(rt, 3, esz) orelse return error.AllocFailed);
+    var k: usize = 0;
+    while (k < 3) : (k += 1) @as(*align(1) i64, @ptrCast(abi_layout.listData(a) + k * 8)).* = @intCast(k + 7);
+    try std.testing.expectEqual(@as(i32, 0), nox_list_is_fixed(a));
+    nox_list_fix(rt, a, esz);
+    try std.testing.expectEqual(@as(i32, 1), nox_list_is_fixed(a));
+    try std.testing.expect(!abi_layout.listIsInline(a));
+    try std.testing.expectEqual(@as(usize, 3), abi_layout.listCap(a));
+    try std.testing.expectEqual(@as(usize, 3), listInlineCap(a));
+    k = 0;
+    while (k < 3) : (k += 1) try std.testing.expectEqual(@as(i64, @intCast(k + 7)), @as(*align(1) i64, @ptrCast(abi_layout.listData(a) + k * 8)).*);
+    nox_list_fix(rt, a, esz); // ikinci çağrı etkisiz
+    try std.testing.expectEqual(@as(usize, 3), abi_layout.listCap(a));
+    nox_list_free_payload(rt, a, esz);
+    // büyümüş (ayrı tampon, cap > len)
+    const b: [*]u8 = @ptrCast(nox_list_new(rt, 1, esz) orelse return error.AllocFailed);
+    _ = nox_list_reserve_cap(rt, b, 16, esz) orelse return error.AllocFailed;
+    abi_layout.listSetLen(b, 5);
+    nox_list_fix(rt, b, esz);
+    try std.testing.expectEqual(@as(i32, 1), nox_list_is_fixed(b));
+    try std.testing.expectEqual(@as(usize, 5), abi_layout.listCap(b));
+    try std.testing.expectEqual(@as(usize, 1), listInlineCap(b));
     nox_list_free_payload(rt, b, esz);
 }
 

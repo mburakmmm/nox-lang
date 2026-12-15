@@ -3536,23 +3536,34 @@ export function l $side(l %rt, l %p_counter, l %p_v) {
     %t7 =w csgel %t4, %t6
     jnz %t7, @append_grow0, @append_write1
 @append_write1
-    %t10 =l mul %t4, 8
-    %t11 =l add %t2, 16
-    %t12 =l loadl %t11
-    %t13 =l add %t12, %t10
-    storel %t3, %t13
-    %t14 =l add %t4, 1
-    storel %t14, %t2
-    %t15 =l loadl %t1
-    ret %t15
-@after_return3
-@fn_end4
+    %t16 =l mul %t4, 8
+    %t17 =l add %t2, 16
+    %t18 =l loadl %t17
+    %t19 =l add %t18, %t16
+    storel %t3, %t19
+    %t20 =l add %t4, 1
+    storel %t20, %t2
+    %t21 =l loadl %t1
+    ret %t21
+@after_return5
+@fn_end6
     ret 0
 @append_grow0
-    %t8 =l call $nox_list_grow(l %rt, l %t2, l 8)
-    %t9 =w ceql %t8, 0
-    jnz %t9, @append_oom2, @append_write1
-@append_oom2
+    %t8 =l add %t2, 16
+    %t9 =l loadl %t8
+    %t10 =l sub %t9, 8
+    %t11 =l loadl %t10
+    %t12 =l shr %t11, 62
+    %t13 =w ceql %t12, 1
+    jnz %t13, @append_fixed2, @append_dogrow3
+@append_fixed2
+    call $__nox_braise_1(l %rt, l 2)
+    ret 0
+@append_dogrow3
+    %t14 =l call $nox_list_grow(l %rt, l %t2, l 8)
+    %t15 =w ceql %t14, 0
+    jnz %t15, @append_oom4, @append_write1
+@append_oom4
     call $nox_out_of_memory()
     ret 0
 }
@@ -6342,6 +6353,61 @@ function $__nox_braise_0(l %rt, l %line) {
 @raise_done6
     ret
 }
+function $__nox_braise_1(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str53, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 11, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
@@ -6395,6 +6461,7 @@ data $str49 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str50 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str51 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str52 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str53 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }

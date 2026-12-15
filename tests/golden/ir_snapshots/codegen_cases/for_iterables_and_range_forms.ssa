@@ -3773,36 +3773,70 @@ export function l $evens(l %rt, l %p_n) {
     %t22 =w csgel %t19, %t21
     jnz %t22, @append_grow10, @append_write11
 @append_write11
-    %t25 =l mul %t19, 8
-    %t26 =l add %t17, 16
-    %t27 =l loadl %t26
-    %t28 =l add %t27, %t25
-    storel %t18, %t28
-    %t29 =l add %t19, 1
-    storel %t29, %t17
+    %t38 =l mul %t19, 8
+    %t39 =l add %t17, 16
+    %t40 =l loadl %t39
+    %t41 =l add %t40, %t38
+    storel %t18, %t41
+    %t42 =l add %t19, 1
+    storel %t42, %t17
     jmp @for_step9
 @for_step9
-    %t30 =l loadl %t2
-    %t31 =l add %t30, 2
-    storel %t31, %t2
+    %t43 =l loadl %t2
+    %t44 =l add %t43, 2
+    storel %t44, %t2
     jmp @for_cond6
 @for_end8
-    %t32 =l loadl %t1
-    ret %t32
-@after_return13
-    %t33 =l loadl %t1
-    %t34 =w ceql %t33, 0
-    jnz %t34, @release_skip15, @release14
+    %t45 =l loadl %t1
+    ret %t45
+@after_return21
+    %t46 =l loadl %t1
+    %t47 =w ceql %t46, 0
+    jnz %t47, @release_skip23, @release22
+@release22
+    %t48 =l sub %t46, 8
+    %t49 =l loadl %t48
+    %t50 =l sub %t49, 1
+    storel %t50, %t48
+    %t52 =l and %t50, 4294967295
+    %t51 =w ceql %t52, 0
+    jnz %t51, @list_free25, @list_free_skip26
+@list_free25
+    call $nox_list_free_payload(l %rt, l %t46, l 8)
+    jmp @list_free_done27
+@list_free_skip26
+    jmp @list_free_done27
+@list_free_done27
+    jmp @release_done24
+@release_skip23
+    jmp @release_done24
+@release_done24
+    storel 0, %t1
+@fn_end28
+    ret 0
+@append_grow10
+    %t23 =l add %t17, 16
+    %t24 =l loadl %t23
+    %t25 =l sub %t24, 8
+    %t26 =l loadl %t25
+    %t27 =l shr %t26, 62
+    %t28 =w ceql %t27, 1
+    jnz %t28, @append_fixed12, @append_dogrow13
+@append_fixed12
+    call $__nox_braise_1(l %rt, l 11)
+    %t29 =l loadl %t1
+    %t30 =w ceql %t29, 0
+    jnz %t30, @release_skip15, @release14
 @release14
-    %t35 =l sub %t33, 8
-    %t36 =l loadl %t35
-    %t37 =l sub %t36, 1
-    storel %t37, %t35
-    %t39 =l and %t37, 4294967295
-    %t38 =w ceql %t39, 0
-    jnz %t38, @list_free17, @list_free_skip18
+    %t31 =l sub %t29, 8
+    %t32 =l loadl %t31
+    %t33 =l sub %t32, 1
+    storel %t33, %t31
+    %t35 =l and %t33, 4294967295
+    %t34 =w ceql %t35, 0
+    jnz %t34, @list_free17, @list_free_skip18
 @list_free17
-    call $nox_list_free_payload(l %rt, l %t33, l 8)
+    call $nox_list_free_payload(l %rt, l %t29, l 8)
     jmp @list_free_done19
 @list_free_skip18
     jmp @list_free_done19
@@ -3812,13 +3846,12 @@ export function l $evens(l %rt, l %p_n) {
     jmp @release_done16
 @release_done16
     storel 0, %t1
-@fn_end20
     ret 0
-@append_grow10
-    %t23 =l call $nox_list_grow(l %rt, l %t17, l 8)
-    %t24 =w ceql %t23, 0
-    jnz %t24, @append_oom12, @append_write11
-@append_oom12
+@append_dogrow13
+    %t36 =l call $nox_list_grow(l %rt, l %t17, l 8)
+    %t37 =w ceql %t36, 0
+    jnz %t37, @append_oom20, @append_write11
+@append_oom20
     call $nox_out_of_memory()
     ret 0
 }
@@ -4406,7 +4439,7 @@ export function w $main(w %argc, l %argv) {
     %t246 =w phi @dict_hit105 1, @dict_slow106 %t259
     jnz %t246, @dict_get_ok111, @dict_get_err110
 @dict_get_err110
-    call $__nox_braise_2(l %rt, l 51)
+    call $__nox_braise_3(l %rt, l 51)
     call $nox_unhandled_exception(l %rt)
     ret 0
 @dict_get_ok111
@@ -5415,11 +5448,11 @@ export function w $main(w %argc, l %argv) {
 @fn_end347
     ret 0
 @range_step_err24
-    call $__nox_braise_1(l %rt, l 31)
+    call $__nox_braise_2(l %rt, l 31)
     call $nox_unhandled_exception(l %rt)
     ret 0
 @range_step_err30
-    call $__nox_braise_1(l %rt, l 34)
+    call $__nox_braise_2(l %rt, l 34)
     call $nox_unhandled_exception(l %rt)
     ret 0
 }
@@ -6026,6 +6059,61 @@ function $__nox_braise_2(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
+    storel 12, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_3(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str19, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
     storel 7, %t14
     %t15 =l add %t14, 8
     storel $KeyError_vtable, %t15
@@ -6070,8 +6158,9 @@ data $str13 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str14 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str15 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str16 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str17 = { l 1073741824, l 2305843009213693979, b "range() step cannot be zero", b 0 }
-data $str18 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
+data $str17 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str18 = { l 1073741824, l 2305843009213693979, b "range() step cannot be zero", b 0 }
+data $str19 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }

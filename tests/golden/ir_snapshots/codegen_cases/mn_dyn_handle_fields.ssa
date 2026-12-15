@@ -2882,7 +2882,13 @@ export function $Tracker___del__(l %rt, l %p_self) {
     %t2 =l add %t1, 0
     %t3 =l loadl %t2
     %t4 =l call $nox_slist_append(l %rt, l %t3, l 8, w 0, l 1)
-@fn_end0
+    %t5 =w ceql %t4, 2
+    jnz %t5, @list_err0, @list_ok1
+@list_ok1
+@fn_end2
+    ret
+@list_err0
+    call $__nox_braise_0(l %rt, l 20)
     ret
 }
 export function $Tracker_release(l %rt, l %p) {
@@ -4217,7 +4223,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_0(l %rt, l 497)
+    call $__nox_braise_1(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -4570,7 +4576,7 @@ export function $main_task(l %rt) {
     %t23 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t23, @wait_cancelled6, @wait_not_cancelled7
 @wait_cancelled6
-    call $__nox_braise_1(l %rt, l 55)
+    call $__nox_braise_2(l %rt, l 55)
     %t24 =l sub %rt, 48
     %t25 =w loadub %t24
     %t26 =l sub %rt, 64
@@ -4618,7 +4624,7 @@ export function $main_task(l %rt) {
     %t43 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t43, @wait_cancelled16, @wait_not_cancelled17
 @wait_cancelled16
-    call $__nox_braise_1(l %rt, l 60)
+    call $__nox_braise_2(l %rt, l 60)
     %t44 =l sub %rt, 48
     %t45 =w loadub %t44
     %t46 =l sub %rt, 64
@@ -4980,7 +4986,7 @@ export function l $main_body(l %argp) {
     %t55 =w call $nox_task_check_cancelled(l %rt)
     jnz %t55, @task_cancelled8, @task_not_cancelled9
 @task_cancelled8
-    call $__nox_braise_1(l %rt, l 69)
+    call $__nox_braise_2(l %rt, l 69)
     %t56 =l sub %rt, 48
     %t57 =w loadub %t56
     %t58 =l sub %rt, 64
@@ -5004,7 +5010,7 @@ export function l $main_body(l %argp) {
     %t64 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t64, @wait_cancelled15, @wait_not_cancelled16
 @wait_cancelled15
-    call $__nox_braise_1(l %rt, l 69)
+    call $__nox_braise_2(l %rt, l 69)
     %t65 =l sub %rt, 48
     %t66 =w loadub %t65
     %t67 =l sub %rt, 64
@@ -5786,6 +5792,61 @@ function $__nox_braise_1(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
+    storel 14, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_2(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str15, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
     storel 6, %t14
     %t15 =l add %t14, 8
     storel $CancelledError_vtable, %t15
@@ -5826,5 +5887,6 @@ data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str13 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str14 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
+data $str13 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str14 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str15 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }

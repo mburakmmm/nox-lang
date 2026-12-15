@@ -1,0 +1,63 @@
+# FD2.2 (v2.9.14): `array[T, N]` — sabit uzunluklu, referans anlamlı liste. `len` derleme zamanında N, sabit indeks
+# derlemede denetlenir (aralıktaysa sınır denetimi yok), büyüme işlemleri tip hatası; okuma yolları listeyle aynı.
+
+SIZE: int = 6
+
+class Grid:
+    cells: array[int, 4]
+
+    def __init__(self) -> None:
+        self.cells = array[int, 4](0)
+
+    def total(self) -> int:
+        t: int = 0
+        for c in self.cells:
+            t = t + c
+        return t
+
+def fill_squares(a: array[int, SIZE]) -> None:
+    for i in range(len(a)):
+        a[i] = i * i
+
+def first_last(a: array[int, SIZE]) -> int:
+    return a[0] + a[5] + a[5]
+
+def bytes_demo() -> None:
+    buf: array[u8, 8] = array[u8, 8](0)
+    buf[0] = u8(5)
+    buf[1] = buf[0] + u8(10)
+    print(buf, len(buf))
+
+def run_all() -> None:
+    sq: array[int, SIZE] = array[int, SIZE](-1)
+    print(len(sq), sq)
+    fill_squares(sq)
+    print(sq, first_last(sq))
+    alias := sq
+    alias[2] = 100
+    print(sq[2], alias == sq, sq[-1] == 25)
+    m: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
+    print(m, len(m), m[3])
+    g := Grid()
+    g.cells[1] = 7
+    g.cells[3] = 5
+    print(g.cells, g.total())
+    words: array[str, 3] = ["a", "b", "c"]
+    print(" ".join(words), "b" in words, words.index("c"))
+    longer: list[int] = sq + [7]
+    print(len(longer), longer[6])
+    tw: list[int] = sq * 2
+    print(len(tw))
+    cp := sq.copy()
+    cp[0] = 42
+    print(sq[0], cp[0], sq[1:3], sorted(words, reverse=True))
+    bytes_demo()
+    nested: array[array[int, 2], 2] = [[1, 2], [3, 4]]
+    print(nested[1][0] + nested[0][1])
+    try:
+        k: int = 9
+        print(sq[k])
+    except IndexError:
+        print("IndexError")
+
+run_all()

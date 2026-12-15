@@ -2687,7 +2687,13 @@ export function $Job___del__(l %rt, l %p_self) {
     %t2 =l add %t1, 0
     %t3 =l loadl %t2
     %t4 =l call $nox_slist_append(l %rt, l %t3, l 8, w 0, l 1)
-@fn_end0
+    %t5 =w ceql %t4, 2
+    jnz %t5, @list_err0, @list_ok1
+@list_ok1
+@fn_end2
+    ret
+@list_err0
+    call $__nox_braise_0(l %rt, l 14)
     ret
 }
 export function $Job_release(l %rt, l %p) {
@@ -3011,38 +3017,75 @@ export function $Queue_push(l %rt, l %p_self, l %p_n) {
     %t60 =w csgel %t57, %t59
     jnz %t60, @append_grow24, @append_write25
 @append_write25
-    %t63 =l mul %t57, 8
-    %t64 =l add %t48, 16
-    %t65 =l loadl %t64
-    %t66 =l add %t65, %t63
-    storel %t39, %t66
-    %t67 =l add %t57, 1
-    storel %t67, %t48
-    jnz %t52, @dyn_hold_unlock27, @dyn_done28
-@dyn_hold_unlock27
+    %t71 =l mul %t57, 8
+    %t72 =l add %t48, 16
+    %t73 =l loadl %t72
+    %t74 =l add %t73, %t71
+    storel %t39, %t74
+    %t75 =l add %t57, 1
+    storel %t75, %t48
+    jnz %t52, @dyn_hold_unlock39, @dyn_done40
+@dyn_hold_unlock39
     call $nox_obj_unlock(l %t48)
-    jmp @dyn_done28
-@dyn_done28
-    jnz %t47, @dyn_hold_unlock29, @dyn_done30
-@dyn_hold_unlock29
+    jmp @dyn_done40
+@dyn_done40
+    jnz %t47, @dyn_hold_unlock41, @dyn_done42
+@dyn_hold_unlock41
     call $nox_obj_unlock(l %t12)
-    jmp @dyn_done30
-@dyn_done30
-    %t68 =w ceql %t8, 0
-    jnz %t68, @release_skip32, @release31
-@release31
+    jmp @dyn_done42
+@dyn_done42
+    %t76 =w ceql %t8, 0
+    jnz %t76, @release_skip44, @release43
+@release43
     call $List_Job_release(l %rt, l %t8)
-    jmp @release_done33
-@release_skip32
-    jmp @release_done33
-@release_done33
-@fn_end34
+    jmp @release_done45
+@release_skip44
+    jmp @release_done45
+@release_done45
+@fn_end46
     ret
 @append_grow24
-    %t61 =l call $nox_list_grow(l %rt, l %t48, l 8)
-    %t62 =w ceql %t61, 0
-    jnz %t62, @append_oom26, @append_write25
-@append_oom26
+    %t61 =l add %t48, 16
+    %t62 =l loadl %t61
+    %t63 =l sub %t62, 8
+    %t64 =l loadl %t63
+    %t65 =l shr %t64, 62
+    %t66 =w ceql %t65, 1
+    jnz %t66, @append_fixed26, @append_dogrow27
+@append_fixed26
+    jnz %t52, @dyn_hold_unlock28, @dyn_done29
+@dyn_hold_unlock28
+    call $nox_obj_unlock(l %t48)
+    jmp @dyn_done29
+@dyn_done29
+    jnz %t47, @dyn_hold_unlock30, @dyn_done31
+@dyn_hold_unlock30
+    call $nox_obj_unlock(l %t12)
+    jmp @dyn_done31
+@dyn_done31
+    call $__nox_braise_0(l %rt, l 21)
+    %t67 =w ceql %t39, 0
+    jnz %t67, @release_skip33, @release32
+@release32
+    call $Job_release(l %rt, l %t39)
+    jmp @release_done34
+@release_skip33
+    jmp @release_done34
+@release_done34
+    %t68 =w ceql %t8, 0
+    jnz %t68, @release_skip36, @release35
+@release35
+    call $List_Job_release(l %rt, l %t8)
+    jmp @release_done37
+@release_skip36
+    jmp @release_done37
+@release_done37
+    ret
+@append_dogrow27
+    %t69 =l call $nox_list_grow(l %rt, l %t48, l 8)
+    %t70 =w ceql %t69, 0
+    jnz %t70, @append_oom38, @append_write25
+@append_oom38
     call $nox_out_of_memory()
     ret
 }
@@ -3188,117 +3231,125 @@ export function $Queue_drop(l %rt, l %p_self, l %p_n) {
     call $nox_obj_lock(l %t70)
     jmp @dyn_done37
 @dyn_done37
-    %t75 =l call $nox_list_find_ptr(l %t70, l %t63, l 8)
-    %t76 =w csltl %t75, 0
-    jnz %t76, @list_rm_gone38, @list_rm_ok39
-@list_rm_ok39
-    call $nox_list_remove_at(l %t70, l %t75, l 8)
-    jnz %t74, @dyn_hold_unlock55, @dyn_done56
-@dyn_hold_unlock55
+    %t75 =l add %t70, 16
+    %t76 =l loadl %t75
+    %t77 =l sub %t76, 8
+    %t78 =l loadl %t77
+    %t79 =l shr %t78, 62
+    %t80 =w ceql %t79, 1
+    jnz %t80, @list_fixed38, @list_fixed_ok39
+@list_fixed_ok39
+    %t86 =l call $nox_list_find_ptr(l %t70, l %t63, l 8)
+    %t87 =w csltl %t86, 0
+    jnz %t87, @list_rm_gone55, @list_rm_ok56
+@list_rm_ok56
+    call $nox_list_remove_at(l %t70, l %t86, l 8)
+    jnz %t74, @dyn_hold_unlock72, @dyn_done73
+@dyn_hold_unlock72
     call $nox_obj_unlock(l %t70)
-    jmp @dyn_done56
-@dyn_done56
-    jnz %t68, @dyn_hold_unlock57, @dyn_done58
-@dyn_hold_unlock57
+    jmp @dyn_done73
+@dyn_done73
+    jnz %t68, @dyn_hold_unlock74, @dyn_done75
+@dyn_hold_unlock74
     call $nox_obj_unlock(l %t64)
-    jmp @dyn_done58
-@dyn_done58
-    %t82 =w ceql %t63, 0
-    jnz %t82, @release_skip60, @release59
-@release59
+    jmp @dyn_done75
+@dyn_done75
+    %t93 =w ceql %t63, 0
+    jnz %t93, @release_skip77, @release76
+@release76
     call $Job_release(l %rt, l %t63)
-    jmp @release_done61
-@release_skip60
-    jmp @release_done61
-@release_done61
-    %t83 =l loadl %t37
-    %t84 =w cnel %t83, 0
-    jnz %t84, @dyn_snap_rel62, @dyn_snap_reld63
-@dyn_snap_rel62
-    %t85 =w ceql %t39, 0
-    jnz %t85, @release_skip65, @release64
-@release64
+    jmp @release_done78
+@release_skip77
+    jmp @release_done78
+@release_done78
+    %t94 =l loadl %t37
+    %t95 =w cnel %t94, 0
+    jnz %t95, @dyn_snap_rel79, @dyn_snap_reld80
+@dyn_snap_rel79
+    %t96 =w ceql %t39, 0
+    jnz %t96, @release_skip82, @release81
+@release81
     call $List_Job_release(l %rt, l %t39)
-    jmp @release_done66
-@release_skip65
-    jmp @release_done66
-@release_done66
-    jmp @dyn_snap_reld63
-@dyn_snap_reld63
-    %t86 =w ceql %t27, 0
-    jnz %t86, @release_skip68, @release67
-@release67
+    jmp @release_done83
+@release_skip82
+    jmp @release_done83
+@release_done83
+    jmp @dyn_snap_reld80
+@dyn_snap_reld80
+    %t97 =w ceql %t27, 0
+    jnz %t97, @release_skip85, @release84
+@release84
     call $Job_release(l %rt, l %t27)
-    jmp @release_done69
-@release_skip68
-    jmp @release_done69
-@release_done69
-    %t87 =w ceql %t8, 0
-    jnz %t87, @release_skip71, @release70
-@release70
+    jmp @release_done86
+@release_skip85
+    jmp @release_done86
+@release_done86
+    %t98 =w ceql %t8, 0
+    jnz %t98, @release_skip88, @release87
+@release87
     call $List_Job_release(l %rt, l %t8)
-    jmp @release_done72
-@release_skip71
-    jmp @release_done72
-@release_done72
+    jmp @release_done89
+@release_skip88
+    jmp @release_done89
+@release_done89
     jmp @try_after1
 @try_dispatch0
-    %t89 =l sub %rt, 48
-    %t90 =w loadub %t89
-    jnz %t90, @take_slow73, @take_fast74
-@take_fast74
-    %t91 =l sub %rt, 64
-    %t92 =l loadl %t91
-    storel 0, %t91
-    jmp @take_done75
-@take_slow73
-    %t93 =l call $nox_exception_take(l %rt)
-    jmp @take_done75
-@take_done75
-    %t88 =l phi @take_fast74 %t92, @take_slow73 %t93
-    %t94 =l loadl %t88
-    jmp @except_check76
-@except_check76
-    %t95 =w ceql %t94, 13
-    jnz %t95, @except_body77, @except_reraise78
-@except_body77
-    call $ValueError_release(l %rt, l %t88)
-    jmp @try_after1
-@except_reraise78
-    %t96 =l sub %rt, 48
-    %t97 =w loadub %t96
-    jnz %t97, @raise_slow79, @raise_fast80
-@raise_fast80
-    %t98 =l sub %rt, 64
-    %t99 =l sub %rt, 56
-    storel %t88, %t98
-    storel 26, %t99
-    jmp @raise_done81
-@raise_slow79
-    call $nox_raise(l %rt, l %t88, l 26)
-    jmp @raise_done81
-@raise_done81
     %t100 =l sub %rt, 48
     %t101 =w loadub %t100
+    jnz %t101, @take_slow90, @take_fast91
+@take_fast91
     %t102 =l sub %rt, 64
     %t103 =l loadl %t102
-    jnz %t101, @exc_slow82, @exc_fast83
-@exc_fast83
-    %t104 =w cnel %t103, 0
-    jmp @exc_done84
-@exc_slow82
-    %t105 =w call $nox_exception_pending(l %rt)
-    jmp @exc_done84
-@exc_done84
-    %t106 =w phi @exc_fast83 %t104, @exc_slow82 %t105
-    jnz %t106, @exc_propagate85, @exc_continue86
-@exc_propagate85
+    storel 0, %t102
+    jmp @take_done92
+@take_slow90
+    %t104 =l call $nox_exception_take(l %rt)
+    jmp @take_done92
+@take_done92
+    %t99 =l phi @take_fast91 %t103, @take_slow90 %t104
+    %t105 =l loadl %t99
+    jmp @except_check93
+@except_check93
+    %t106 =w ceql %t105, 13
+    jnz %t106, @except_body94, @except_reraise95
+@except_body94
+    call $ValueError_release(l %rt, l %t99)
+    jmp @try_after1
+@except_reraise95
+    %t107 =l sub %rt, 48
+    %t108 =w loadub %t107
+    jnz %t108, @raise_slow96, @raise_fast97
+@raise_fast97
+    %t109 =l sub %rt, 64
+    %t110 =l sub %rt, 56
+    storel %t99, %t109
+    storel 26, %t110
+    jmp @raise_done98
+@raise_slow96
+    call $nox_raise(l %rt, l %t99, l 26)
+    jmp @raise_done98
+@raise_done98
+    %t111 =l sub %rt, 48
+    %t112 =w loadub %t111
+    %t113 =l sub %rt, 64
+    %t114 =l loadl %t113
+    jnz %t112, @exc_slow99, @exc_fast100
+@exc_fast100
+    %t115 =w cnel %t114, 0
+    jmp @exc_done101
+@exc_slow99
+    %t116 =w call $nox_exception_pending(l %rt)
+    jmp @exc_done101
+@exc_done101
+    %t117 =w phi @exc_fast100 %t115, @exc_slow99 %t116
+    jnz %t117, @exc_propagate102, @exc_continue103
+@exc_propagate102
     ret
-@exc_continue86
+@exc_continue103
     jmp @try_after1
 @try_after1
 @try_end2
-@fn_end87
+@fn_end104
     ret
 @list_err21
     %t54 =l loadl %t37
@@ -3315,7 +3366,7 @@ export function $Queue_drop(l %rt, l %p_self, l %p_n) {
 @release_done27
     jmp @dyn_snap_reld24
 @dyn_snap_reld24
-    call $__nox_braise_0(l %rt, l 24)
+    call $__nox_braise_1(l %rt, l 24)
     %t57 =w ceql %t8, 0
     jnz %t57, @release_skip29, @release28
 @release28
@@ -3333,7 +3384,7 @@ export function $Queue_drop(l %rt, l %p_self, l %p_n) {
     jmp @release_done33
 @release_done33
     jmp @try_dispatch0
-@list_rm_gone38
+@list_fixed38
     jnz %t74, @dyn_hold_unlock40, @dyn_done41
 @dyn_hold_unlock40
     call $nox_obj_unlock(l %t70)
@@ -3344,12 +3395,12 @@ export function $Queue_drop(l %rt, l %p_self, l %p_n) {
     call $nox_obj_unlock(l %t64)
     jmp @dyn_done43
 @dyn_done43
-    %t77 =l loadl %t37
-    %t78 =w cnel %t77, 0
-    jnz %t78, @dyn_snap_rel44, @dyn_snap_reld45
+    %t81 =l loadl %t37
+    %t82 =w cnel %t81, 0
+    jnz %t82, @dyn_snap_rel44, @dyn_snap_reld45
 @dyn_snap_rel44
-    %t79 =w ceql %t39, 0
-    jnz %t79, @release_skip47, @release46
+    %t83 =w ceql %t39, 0
+    jnz %t83, @release_skip47, @release46
 @release46
     call $List_Job_release(l %rt, l %t39)
     jmp @release_done48
@@ -3359,22 +3410,65 @@ export function $Queue_drop(l %rt, l %p_self, l %p_n) {
     jmp @dyn_snap_reld45
 @dyn_snap_reld45
     call $__nox_braise_0(l %rt, l 24)
-    %t80 =w ceql %t8, 0
-    jnz %t80, @release_skip50, @release49
+    %t84 =w ceql %t8, 0
+    jnz %t84, @release_skip50, @release49
 @release49
     call $List_Job_release(l %rt, l %t8)
     jmp @release_done51
 @release_skip50
     jmp @release_done51
 @release_done51
-    %t81 =w ceql %t27, 0
-    jnz %t81, @release_skip53, @release52
+    %t85 =w ceql %t27, 0
+    jnz %t85, @release_skip53, @release52
 @release52
     call $Job_release(l %rt, l %t27)
     jmp @release_done54
 @release_skip53
     jmp @release_done54
 @release_done54
+    jmp @try_dispatch0
+@list_rm_gone55
+    jnz %t74, @dyn_hold_unlock57, @dyn_done58
+@dyn_hold_unlock57
+    call $nox_obj_unlock(l %t70)
+    jmp @dyn_done58
+@dyn_done58
+    jnz %t68, @dyn_hold_unlock59, @dyn_done60
+@dyn_hold_unlock59
+    call $nox_obj_unlock(l %t64)
+    jmp @dyn_done60
+@dyn_done60
+    %t88 =l loadl %t37
+    %t89 =w cnel %t88, 0
+    jnz %t89, @dyn_snap_rel61, @dyn_snap_reld62
+@dyn_snap_rel61
+    %t90 =w ceql %t39, 0
+    jnz %t90, @release_skip64, @release63
+@release63
+    call $List_Job_release(l %rt, l %t39)
+    jmp @release_done65
+@release_skip64
+    jmp @release_done65
+@release_done65
+    jmp @dyn_snap_reld62
+@dyn_snap_reld62
+    call $__nox_braise_1(l %rt, l 24)
+    %t91 =w ceql %t8, 0
+    jnz %t91, @release_skip67, @release66
+@release66
+    call $List_Job_release(l %rt, l %t8)
+    jmp @release_done68
+@release_skip67
+    jmp @release_done68
+@release_done68
+    %t92 =w ceql %t27, 0
+    jnz %t92, @release_skip70, @release69
+@release69
+    call $Job_release(l %rt, l %t27)
+    jmp @release_done71
+@release_skip70
+    jmp @release_done71
+@release_done71
     jmp @try_dispatch0
 }
 export function w $Queue_has(l %rt, l %p_self, l %p_n) {
@@ -3727,34 +3821,63 @@ export function $Queue_wipe(l %rt, l %p_self) {
     call $nox_obj_lock(l %t17)
     jmp @dyn_done10
 @dyn_done10
-    %t22 =l call $nox_list_take_all(l %rt, l %t17, l 8)
-    jnz %t21, @dyn_hold_unlock11, @dyn_done12
-@dyn_hold_unlock11
+    %t22 =l add %t17, 16
+    %t23 =l loadl %t22
+    %t24 =l sub %t23, 8
+    %t25 =l loadl %t24
+    %t26 =l shr %t25, 62
+    %t27 =w ceql %t26, 1
+    jnz %t27, @list_err11, @list_ok12
+@list_ok12
+    %t29 =l call $nox_list_take_all(l %rt, l %t17, l 8)
+    jnz %t21, @dyn_hold_unlock20, @dyn_done21
+@dyn_hold_unlock20
     call $nox_obj_unlock(l %t17)
-    jmp @dyn_done12
-@dyn_done12
-    jnz %t15, @dyn_hold_unlock13, @dyn_done14
-@dyn_hold_unlock13
+    jmp @dyn_done21
+@dyn_done21
+    jnz %t15, @dyn_hold_unlock22, @dyn_done23
+@dyn_hold_unlock22
     call $nox_obj_unlock(l %t11)
+    jmp @dyn_done23
+@dyn_done23
+    %t30 =w ceql %t29, 0
+    jnz %t30, @release_skip25, @release24
+@release24
+    call $List_Job_release(l %rt, l %t29)
+    jmp @release_done26
+@release_skip25
+    jmp @release_done26
+@release_done26
+    %t31 =w ceql %t7, 0
+    jnz %t31, @release_skip28, @release27
+@release27
+    call $List_Job_release(l %rt, l %t7)
+    jmp @release_done29
+@release_skip28
+    jmp @release_done29
+@release_done29
+@fn_end30
+    ret
+@list_err11
+    jnz %t21, @dyn_hold_unlock13, @dyn_done14
+@dyn_hold_unlock13
+    call $nox_obj_unlock(l %t17)
     jmp @dyn_done14
 @dyn_done14
-    %t23 =w ceql %t22, 0
-    jnz %t23, @release_skip16, @release15
-@release15
-    call $List_Job_release(l %rt, l %t22)
-    jmp @release_done17
-@release_skip16
-    jmp @release_done17
-@release_done17
-    %t24 =w ceql %t7, 0
-    jnz %t24, @release_skip19, @release18
-@release18
+    jnz %t15, @dyn_hold_unlock15, @dyn_done16
+@dyn_hold_unlock15
+    call $nox_obj_unlock(l %t11)
+    jmp @dyn_done16
+@dyn_done16
+    call $__nox_braise_0(l %rt, l 32)
+    %t28 =w ceql %t7, 0
+    jnz %t28, @release_skip18, @release17
+@release17
     call $List_Job_release(l %rt, l %t7)
-    jmp @release_done20
-@release_skip19
-    jmp @release_done20
-@release_done20
-@fn_end21
+    jmp @release_done19
+@release_skip18
+    jmp @release_done19
+@release_done19
     ret
 }
 export function $Queue_release(l %rt, l %p) {
@@ -4762,7 +4885,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_1(l %rt, l 497)
+    call $__nox_braise_2(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -5187,7 +5310,7 @@ export function $main_task(l %rt) {
     %t22 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t22, @wait_cancelled6, @wait_not_cancelled7
 @wait_cancelled6
-    call $__nox_braise_2(l %rt, l 61)
+    call $__nox_braise_3(l %rt, l 61)
     %t23 =l sub %rt, 48
     %t24 =w loadub %t23
     %t25 =l sub %rt, 64
@@ -5336,7 +5459,7 @@ export function l $main_body(l %argp) {
     %t29 =w call $nox_task_check_cancelled(l %rt)
     jnz %t29, @task_cancelled4, @task_not_cancelled5
 @task_cancelled4
-    call $__nox_braise_2(l %rt, l 67)
+    call $__nox_braise_3(l %rt, l 67)
     %t30 =l sub %rt, 48
     %t31 =w loadub %t30
     %t32 =l sub %rt, 64
@@ -5360,7 +5483,7 @@ export function l $main_body(l %argp) {
     %t38 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t38, @wait_cancelled11, @wait_not_cancelled12
 @wait_cancelled11
-    call $__nox_braise_2(l %rt, l 67)
+    call $__nox_braise_3(l %rt, l 67)
     %t39 =l sub %rt, 48
     %t40 =w loadub %t39
     %t41 =l sub %rt, 64
@@ -6159,6 +6282,61 @@ function $__nox_braise_2(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
+    storel 13, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_3(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str17, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
     storel 5, %t14
     %t15 =l add %t14, 8
     storel $CancelledError_vtable, %t15
@@ -6200,6 +6378,7 @@ data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str13 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str14 = { l 1073741824, l 2305843009213693988, b "list.remove(x): x is not in the list", b 0 }
-data $str15 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str16 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
+data $str14 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str15 = { l 1073741824, l 2305843009213693988, b "list.remove(x): x is not in the list", b 0 }
+data $str16 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str17 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }

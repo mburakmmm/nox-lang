@@ -5273,60 +5273,105 @@ export function l $make(l %rt, l %p_n) {
     %t38 =w csgel %t35, %t37
     jnz %t38, @append_grow6, @append_write7
 @append_write7
-    %t41 =l mul %t35, 8
-    %t42 =l add %t15, 16
-    %t43 =l loadl %t42
-    %t44 =l add %t43, %t41
-    storel %t34, %t44
-    %t45 =l add %t35, 1
-    storel %t45, %t15
-    %t46 =l loadl %t2
-    %t47 =l add %t46, 1
-    storel %t47, %t2
+    %t57 =l mul %t35, 8
+    %t58 =l add %t15, 16
+    %t59 =l loadl %t58
+    %t60 =l add %t59, %t57
+    storel %t34, %t60
+    %t61 =l add %t35, 1
+    storel %t61, %t15
+    %t62 =l loadl %t2
+    %t63 =l add %t62, 1
+    storel %t63, %t2
     jmp @while_cond3
 @while_end5
-    %t48 =l loadl %t1
-    storel %t48, %t3
-    %t49 =l add $str10, 16
-    storel %t49, %t4
-    %t50 =l loadl %t3
-    %t51 =l loadl %t4
-    %t52 =l call $nox_strings_join_raw(l %rt, l %t50, l %t51)
-    storel %t52, %t5
-    jmp @inline_done9
-@after_inline_return10
-    jmp @inline_done9
-@inline_done9
-    %t53 =l loadl %t5
-    %t54 =l loadl %t1
-    %t55 =w ceql %t54, 0
-    jnz %t55, @release_skip12, @release11
-@release11
-    call $List_str_release(l %rt, l %t54)
-    jmp @release_done13
-@release_skip12
-    jmp @release_done13
-@release_done13
+    %t64 =l loadl %t1
+    storel %t64, %t3
+    %t65 =l add $str10, 16
+    storel %t65, %t4
+    %t66 =l loadl %t3
+    %t67 =l loadl %t4
+    %t68 =l call $nox_strings_join_raw(l %rt, l %t66, l %t67)
+    storel %t68, %t5
+    jmp @inline_done21
+@after_inline_return22
+    jmp @inline_done21
+@inline_done21
+    %t69 =l loadl %t5
+    %t70 =l loadl %t1
+    %t71 =w ceql %t70, 0
+    jnz %t71, @release_skip24, @release23
+@release23
+    call $List_str_release(l %rt, l %t70)
+    jmp @release_done25
+@release_skip24
+    jmp @release_done25
+@release_done25
     storel 0, %t1
-    ret %t53
-@after_return14
-    %t56 =l loadl %t1
-    %t57 =w ceql %t56, 0
-    jnz %t57, @release_skip16, @release15
-@release15
-    call $List_str_release(l %rt, l %t56)
-    jmp @release_done17
-@release_skip16
-    jmp @release_done17
-@release_done17
+    ret %t69
+@after_return26
+    %t72 =l loadl %t1
+    %t73 =w ceql %t72, 0
+    jnz %t73, @release_skip28, @release27
+@release27
+    call $List_str_release(l %rt, l %t72)
+    jmp @release_done29
+@release_skip28
+    jmp @release_done29
+@release_done29
     storel 0, %t1
-@fn_end18
+@fn_end30
     ret 0
 @append_grow6
-    %t39 =l call $nox_list_grow(l %rt, l %t15, l 8)
-    %t40 =w ceql %t39, 0
-    jnz %t40, @append_oom8, @append_write7
-@append_oom8
+    %t39 =l add %t15, 16
+    %t40 =l loadl %t39
+    %t41 =l sub %t40, 8
+    %t42 =l loadl %t41
+    %t43 =l shr %t42, 62
+    %t44 =w ceql %t43, 1
+    jnz %t44, @append_fixed8, @append_dogrow9
+@append_fixed8
+    call $__nox_braise_1(l %rt, l 13)
+    %t45 =w ceql %t34, 0
+    jnz %t45, @release_skip11, @release10
+@release10
+    %t46 =l sub %t34, 16
+    %t47 =l loadl %t46
+    %t48 =w csgel %t47, 536870912
+    jnz %t48, @str_free_done15, @str_rel_atomic16
+@str_rel_atomic16
+    %t49 =l sub %t34, 16
+    %t50 =l loadl %t49
+    %t51 =l sub %t50, 1
+    storel %t51, %t49
+    %t52 =w cslel %t51, 0
+    jnz %t52, @str_free13, @str_free_skip14
+@str_free13
+    call $nox_str_free_now(l %rt, l %t34)
+    jmp @str_free_done15
+@str_free_skip14
+    jmp @str_free_done15
+@str_free_done15
+    jmp @release_done12
+@release_skip11
+    jmp @release_done12
+@release_done12
+    %t53 =l loadl %t1
+    %t54 =w ceql %t53, 0
+    jnz %t54, @release_skip18, @release17
+@release17
+    call $List_str_release(l %rt, l %t53)
+    jmp @release_done19
+@release_skip18
+    jmp @release_done19
+@release_done19
+    storel 0, %t1
+    ret 0
+@append_dogrow9
+    %t55 =l call $nox_list_grow(l %rt, l %t15, l 8)
+    %t56 =w ceql %t55, 0
+    jnz %t56, @append_oom20, @append_write7
+@append_oom20
     call $nox_out_of_memory()
     ret 0
 }
@@ -8290,6 +8335,61 @@ function $__nox_braise_0(l %rt, l %line) {
 @raise_done6
     ret
 }
+function $__nox_braise_1(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str40, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 13, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
@@ -8330,6 +8430,7 @@ data $str36 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str37 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str38 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str39 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str40 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
 data $fmt_lit0 = { b "i64", b 0 }
 data $fmt_lit1 = { b " ", b 0 }
 data $fmt_lit2 = { b "\n", b 0 }

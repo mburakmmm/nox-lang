@@ -2584,7 +2584,39 @@ export function $Ctx___del__(l %rt, l %p_self) {
     %t10 =l add %t9, 0
     %t11 =l loadl %t10
     %t12 =l call $nox_slist_append(l %rt, l %t11, l 8, w 1, l %t3)
-@fn_end4
+    %t13 =w ceql %t12, 2
+    jnz %t13, @slist_app_rel4, @slist_app_cont5
+@slist_app_rel4
+    %t14 =w ceql %t3, 0
+    jnz %t14, @release_skip7, @release6
+@release6
+    %t15 =l sub %t3, 16
+    %t16 =l loadl %t15
+    %t17 =w csgel %t16, 536870912
+    jnz %t17, @str_free_done11, @str_rel_atomic12
+@str_rel_atomic12
+    %t18 =l sub %t3, 16
+    %t19 =l call $nox_atomic_rc_sub(l %t18, l 1)
+    %t20 =w cslel %t19, 0
+    jnz %t20, @str_free9, @str_free_skip10
+@str_free9
+    call $nox_str_free_now(l %rt, l %t3)
+    jmp @str_free_done11
+@str_free_skip10
+    jmp @str_free_done11
+@str_free_done11
+    jmp @release_done8
+@release_skip7
+    jmp @release_done8
+@release_done8
+    jmp @slist_app_cont5
+@slist_app_cont5
+    jnz %t13, @list_err13, @list_ok14
+@list_ok14
+@fn_end15
+    ret
+@list_err13
+    call $__nox_braise_0(l %rt, l 10)
     ret
 }
 export function $Ctx_release(l %rt, l %p) {
@@ -3465,7 +3497,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_0(l %rt, l 497)
+    call $__nox_braise_1(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -3751,7 +3783,7 @@ export function $failing(l %rt, l %p_tl) {
 @release_skip5
     jmp @release_done6
 @release_done6
-    call $__nox_braise_1(l %rt, l 19)
+    call $__nox_braise_2(l %rt, l 19)
     %t21 =l sub %rt, 48
     %t22 =w loadub %t21
     %t23 =l sub %rt, 64
@@ -3932,7 +3964,7 @@ export function $run(l %rt) {
     %t17 =w call $nox_task_check_cancelled(l %rt)
     jnz %t17, @task_cancelled0, @task_not_cancelled1
 @task_cancelled0
-    call $__nox_braise_2(l %rt, l 32)
+    call $__nox_braise_3(l %rt, l 32)
     %t18 =l sub %rt, 48
     %t19 =w loadub %t18
     %t20 =l sub %rt, 64
@@ -3983,7 +4015,7 @@ export function $run(l %rt) {
     %t34 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t34, @wait_cancelled10, @wait_not_cancelled11
 @wait_cancelled10
-    call $__nox_braise_2(l %rt, l 32)
+    call $__nox_braise_3(l %rt, l 32)
     %t35 =l sub %rt, 48
     %t36 =w loadub %t35
     %t37 =l sub %rt, 64
@@ -4089,7 +4121,7 @@ export function $run(l %rt) {
     %t71 =w call $nox_task_check_cancelled(l %rt)
     jnz %t71, @task_cancelled31, @task_not_cancelled32
 @task_cancelled31
-    call $__nox_braise_2(l %rt, l 35)
+    call $__nox_braise_3(l %rt, l 35)
     %t72 =l sub %rt, 48
     %t73 =w loadub %t72
     %t74 =l sub %rt, 64
@@ -4112,7 +4144,7 @@ export function $run(l %rt) {
     %t80 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t80, @wait_cancelled38, @wait_not_cancelled39
 @wait_cancelled38
-    call $__nox_braise_2(l %rt, l 35)
+    call $__nox_braise_3(l %rt, l 35)
     %t81 =l sub %rt, 48
     %t82 =w loadub %t81
     %t83 =l sub %rt, 64
@@ -4294,7 +4326,7 @@ export function $run(l %rt) {
     %t143 =w call $nox_task_check_cancelled(l %rt)
     jnz %t143, @task_cancelled80, @task_not_cancelled81
 @task_cancelled80
-    call $__nox_braise_2(l %rt, l 39)
+    call $__nox_braise_3(l %rt, l 39)
     %t144 =l sub %rt, 48
     %t145 =w loadub %t144
     %t146 =l sub %rt, 64
@@ -4345,7 +4377,7 @@ export function $run(l %rt) {
     %t160 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t160, @wait_cancelled90, @wait_not_cancelled91
 @wait_cancelled90
-    call $__nox_braise_2(l %rt, l 39)
+    call $__nox_braise_3(l %rt, l 39)
     %t161 =l sub %rt, 48
     %t162 =w loadub %t161
     %t163 =l sub %rt, 64
@@ -4451,7 +4483,7 @@ export function $run(l %rt) {
     %t197 =w call $nox_task_check_cancelled(l %rt)
     jnz %t197, @task_cancelled108, @task_not_cancelled109
 @task_cancelled108
-    call $__nox_braise_2(l %rt, l 41)
+    call $__nox_braise_3(l %rt, l 41)
     %t198 =l sub %rt, 48
     %t199 =w loadub %t198
     %t200 =l sub %rt, 64
@@ -4502,7 +4534,7 @@ export function $run(l %rt) {
     %t214 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t214, @wait_cancelled118, @wait_not_cancelled119
 @wait_cancelled118
-    call $__nox_braise_2(l %rt, l 41)
+    call $__nox_braise_3(l %rt, l 41)
     %t215 =l sub %rt, 48
     %t216 =w loadub %t215
     %t217 =l sub %rt, 64
@@ -4714,7 +4746,7 @@ export function l $main_body(l %argp) {
     %t12 =w call $nox_task_check_cancelled(l %rt)
     jnz %t12, @task_cancelled0, @task_not_cancelled1
 @task_cancelled0
-    call $__nox_braise_2(l %rt, l 46)
+    call $__nox_braise_3(l %rt, l 46)
     %t13 =l sub %rt, 48
     %t14 =w loadub %t13
     %t15 =l sub %rt, 64
@@ -4738,7 +4770,7 @@ export function l $main_body(l %argp) {
     %t21 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t21, @wait_cancelled7, @wait_not_cancelled8
 @wait_cancelled7
-    call $__nox_braise_2(l %rt, l 46)
+    call $__nox_braise_3(l %rt, l 46)
     %t22 =l sub %rt, 48
     %t23 =w loadub %t22
     %t24 =l sub %rt, 64
@@ -5410,6 +5442,61 @@ function $__nox_braise_2(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
+    storel 12, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_3(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str18, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
     storel 4, %t14
     %t15 =l add %t14, 8
     storel $CancelledError_vtable, %t15
@@ -5452,9 +5539,10 @@ data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str13 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str14 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str15 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str16 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
-data $str17 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
+data $str15 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str16 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str17 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
+data $str18 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b "None", b 0 }
 data $fmt_lit2 = { b "None", b 0 }

@@ -187,6 +187,44 @@ An empty literal with no surrounding type (`len([])`) is still an error: declare
 
 See [Expressions](expressions.md) and [Built-in functions](builtins.md) for the operations on collections.
 
+### Fixed-size arrays: `array[T, N]`
+
+`array[T, N]` is a list whose length never changes. `N` is an integer literal or a module-level `int` constant that is never
+reassigned (between 1 and 16777216). Build one with `array[T, N](fill)` (the fill value is evaluated once) or with a list literal of
+exactly `N` elements where an array is expected. Reading, indexed assignment, `for`, `in`, `sort`, `reverse`, slicing, `print` and
+`==` behave as for lists; `a.copy()` is again an array, while slices, `a + b`, `a * k` and `sorted(a)` give a new `list[T]`.
+
+- `len(a)` is the constant `N`, and an index known at compile time is checked at compile time: `a[0]`/`a[N - 1]` need no runtime
+  bounds check, and an out-of-range constant index is a type error.
+- `append`, `extend`, `insert`, `pop`, `remove`, `clear` and `del a[i]` are type errors on an array, as is a literal of the wrong
+  length, a comprehension or `*` unpacking.
+- An array can be passed wherever a `list[T]` is expected: it is the same object, not a copy. If code that sees it as a list tries to
+  change its length, the operation raises `ValueError` and leaves the array unchanged. A `list[T]` cannot be used as an array.
+
+```nox
+SIZE: int = 4
+
+def total(xs: list[int]) -> int:
+    return sum(xs)
+
+def grow(xs: list[int]) -> None:
+    xs.append(0)
+
+grid: array[int, SIZE] = array[int, SIZE](0)
+grid[1] = 5
+rgb: array[float, 3] = [1.0, 0.5, 0.25]
+print(len(grid), grid, rgb[2], total(grid))
+try:
+    grow(grid)
+except ValueError as e:
+    print(e)
+```
+
+```output
+4 [0, 5, 0, 0] 0.25 5
+an 'array' has a fixed size; its length cannot change
+```
+
 ## Class and protocol types
 
 Every `class` declares a type of the same name; every `protocol` declares a structural interface type (see [Classes](classes.md)

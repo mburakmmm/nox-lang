@@ -3357,44 +3357,44 @@ export function l $nox_property_Rng_int_list(l %rt, l %p_self, l %p_max_len, l %
     %t126 =w csgel %t123, %t125
     jnz %t126, @append_grow39, @append_write40
 @append_write40
-    %t129 =l mul %t123, 8
-    %t130 =l add %t76, 16
-    %t131 =l loadl %t130
-    %t132 =l add %t131, %t129
-    storel %t122, %t132
-    %t133 =l add %t123, 1
-    storel %t133, %t76
-    %t134 =l loadl %t6
-    %t135 =l add %t134, 1
-    storel %t135, %t6
+    %t142 =l mul %t123, 8
+    %t143 =l add %t76, 16
+    %t144 =l loadl %t143
+    %t145 =l add %t144, %t142
+    storel %t122, %t145
+    %t146 =l add %t123, 1
+    storel %t146, %t76
+    %t147 =l loadl %t6
+    %t148 =l add %t147, 1
+    storel %t148, %t6
     jmp @while_cond21
 @while_end23
-    %t136 =l loadl %t5
-    ret %t136
-@after_return42
-    %t137 =l loadl %t5
-    %t138 =w ceql %t137, 0
-    jnz %t138, @release_skip44, @release43
-@release43
-    %t139 =l sub %t137, 8
-    %t140 =l loadl %t139
-    %t141 =l sub %t140, 1
-    storel %t141, %t139
-    %t143 =l and %t141, 4294967295
-    %t142 =w ceql %t143, 0
-    jnz %t142, @list_free46, @list_free_skip47
-@list_free46
-    call $nox_list_free_payload(l %rt, l %t137, l 8)
-    jmp @list_free_done48
-@list_free_skip47
-    jmp @list_free_done48
-@list_free_done48
-    jmp @release_done45
-@release_skip44
-    jmp @release_done45
-@release_done45
+    %t149 =l loadl %t5
+    ret %t149
+@after_return50
+    %t150 =l loadl %t5
+    %t151 =w ceql %t150, 0
+    jnz %t151, @release_skip52, @release51
+@release51
+    %t152 =l sub %t150, 8
+    %t153 =l loadl %t152
+    %t154 =l sub %t153, 1
+    storel %t154, %t152
+    %t156 =l and %t154, 4294967295
+    %t155 =w ceql %t156, 0
+    jnz %t155, @list_free54, @list_free_skip55
+@list_free54
+    call $nox_list_free_payload(l %rt, l %t150, l 8)
+    jmp @list_free_done56
+@list_free_skip55
+    jmp @list_free_done56
+@list_free_done56
+    jmp @release_done53
+@release_skip52
+    jmp @release_done53
+@release_done53
     storel 0, %t5
-@fn_end49
+@fn_end57
     ret 0
 @list_err6
     call $__nox_braise_0(l %rt, l 55)
@@ -3447,10 +3447,43 @@ export function l $nox_property_Rng_int_list(l %rt, l %p_self, l %p_max_len, l %
     storel 0, %t5
     ret 0
 @append_grow39
-    %t127 =l call $nox_list_grow(l %rt, l %t76, l 8)
-    %t128 =w ceql %t127, 0
-    jnz %t128, @append_oom41, @append_write40
-@append_oom41
+    %t127 =l add %t76, 16
+    %t128 =l loadl %t127
+    %t129 =l sub %t128, 8
+    %t130 =l loadl %t129
+    %t131 =l shr %t130, 62
+    %t132 =w ceql %t131, 1
+    jnz %t132, @append_fixed41, @append_dogrow42
+@append_fixed41
+    call $__nox_braise_1(l %rt, l 66)
+    %t133 =l loadl %t5
+    %t134 =w ceql %t133, 0
+    jnz %t134, @release_skip44, @release43
+@release43
+    %t135 =l sub %t133, 8
+    %t136 =l loadl %t135
+    %t137 =l sub %t136, 1
+    storel %t137, %t135
+    %t139 =l and %t137, 4294967295
+    %t138 =w ceql %t139, 0
+    jnz %t138, @list_free46, @list_free_skip47
+@list_free46
+    call $nox_list_free_payload(l %rt, l %t133, l 8)
+    jmp @list_free_done48
+@list_free_skip47
+    jmp @list_free_done48
+@list_free_done48
+    jmp @release_done45
+@release_skip44
+    jmp @release_done45
+@release_done45
+    storel 0, %t5
+    ret 0
+@append_dogrow42
+    %t140 =l call $nox_list_grow(l %rt, l %t76, l 8)
+    %t141 =w ceql %t140, 0
+    jnz %t141, @append_oom49, @append_write40
+@append_oom49
     call $nox_out_of_memory()
     ret 0
 }
@@ -3723,7 +3756,7 @@ export function l $nox_property_Rng_choice_str(l %rt, l %p_self, l %p_items) {
     %t6 =w ceql %t5, 0
     jnz %t6, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_1(l %rt, l 83)
+    call $__nox_braise_2(l %rt, l 83)
     %t7 =l sub %rt, 48
     %t8 =w loadub %t7
     %t9 =l sub %rt, 64
@@ -3808,7 +3841,7 @@ export function l $nox_property_Rng_choice_str(l %rt, l %p_self, l %p_items) {
     call $__nox_braise_0(l %rt, l 84)
     ret 0
 @list_idx_err11
-    call $__nox_braise_2(l %rt, l 84)
+    call $__nox_braise_3(l %rt, l 84)
     ret 0
 }
 export function $nox_property_Rng_release(l %rt, l %p) {
@@ -4607,7 +4640,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_3(l %rt, l 497)
+    call $__nox_braise_4(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -5717,7 +5750,7 @@ export function w $always_raises(l %rt, l %p_r) {
 @start
     %t0 =l alloc8 8
     storel %p_r, %t0
-    call $__nox_braise_4(l %rt, l 16)
+    call $__nox_braise_5(l %rt, l 16)
     %t1 =l sub %rt, 48
     %t2 =w loadub %t1
     %t3 =l sub %rt, 64
@@ -7283,9 +7316,9 @@ function $__nox_braise_2(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 12, %t14
+    storel 13, %t14
     %t15 =l add %t14, 8
-    storel $IndexError_vtable, %t15
+    storel $ValueError_vtable, %t15
     %t16 =l add %t14, 16
     storel 0, %t16
     %t17 =l add %t14, 24
@@ -7338,9 +7371,9 @@ function $__nox_braise_3(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 13, %t14
+    storel 12, %t14
     %t15 =l add %t14, 8
-    storel $ValueError_vtable, %t15
+    storel $IndexError_vtable, %t15
     %t16 =l add %t14, 16
     storel 0, %t16
     %t17 =l add %t14, 24
@@ -7420,6 +7453,61 @@ function $__nox_braise_4(l %rt, l %line) {
 @raise_done6
     ret
 }
+function $__nox_braise_5(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str25, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 13, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693978, b "invalid format specifier: ", b 0 }
@@ -7441,10 +7529,11 @@ data $str17 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str18 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str19 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str20 = { l 1073741824, l 2305843009213693964, b "sifira bolme", b 0 }
-data $str21 = { l 1073741824, l 2305843009213693979, b "choice_str on an empty list", b 0 }
-data $str22 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
-data $str23 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str24 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
+data $str21 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str22 = { l 1073741824, l 2305843009213693979, b "choice_str on an empty list", b 0 }
+data $str23 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
+data $str24 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str25 = { l 1073741824, l 2305843009213693956, b "boom", b 0 }
 data $fmt_lit0 = { b "None", b 0 }
 data $fmt_lit1 = { b " ", b 0 }
 data $fmt_lit2 = { b "\n", b 0 }

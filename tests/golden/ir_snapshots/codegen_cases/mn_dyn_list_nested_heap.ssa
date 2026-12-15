@@ -2693,38 +2693,75 @@ export function $Grid_add(l %rt, l %p_self, l %p_s) {
     %t46 =w csgel %t43, %t45
     jnz %t46, @append_grow17, @append_write18
 @append_write18
-    %t49 =l mul %t43, 8
-    %t50 =l add %t33, 16
-    %t51 =l loadl %t50
-    %t52 =l add %t51, %t49
-    storel %t23, %t52
-    %t53 =l add %t43, 1
-    storel %t53, %t33
-    jnz %t37, @dyn_hold_unlock20, @dyn_done21
-@dyn_hold_unlock20
+    %t57 =l mul %t43, 8
+    %t58 =l add %t33, 16
+    %t59 =l loadl %t58
+    %t60 =l add %t59, %t57
+    storel %t23, %t60
+    %t61 =l add %t43, 1
+    storel %t61, %t33
+    jnz %t37, @dyn_hold_unlock32, @dyn_done33
+@dyn_hold_unlock32
     call $nox_obj_unlock(l %t33)
-    jmp @dyn_done21
-@dyn_done21
-    jnz %t32, @dyn_hold_unlock22, @dyn_done23
-@dyn_hold_unlock22
+    jmp @dyn_done33
+@dyn_done33
+    jnz %t32, @dyn_hold_unlock34, @dyn_done35
+@dyn_hold_unlock34
     call $nox_obj_unlock(l %t12)
-    jmp @dyn_done23
-@dyn_done23
-    %t54 =w ceql %t8, 0
-    jnz %t54, @release_skip25, @release24
-@release24
+    jmp @dyn_done35
+@dyn_done35
+    %t62 =w ceql %t8, 0
+    jnz %t62, @release_skip37, @release36
+@release36
     call $List_List_str_release(l %rt, l %t8)
-    jmp @release_done26
-@release_skip25
-    jmp @release_done26
-@release_done26
-@fn_end27
+    jmp @release_done38
+@release_skip37
+    jmp @release_done38
+@release_done38
+@fn_end39
     ret
 @append_grow17
-    %t47 =l call $nox_list_grow(l %rt, l %t33, l 8)
-    %t48 =w ceql %t47, 0
-    jnz %t48, @append_oom19, @append_write18
-@append_oom19
+    %t47 =l add %t33, 16
+    %t48 =l loadl %t47
+    %t49 =l sub %t48, 8
+    %t50 =l loadl %t49
+    %t51 =l shr %t50, 62
+    %t52 =w ceql %t51, 1
+    jnz %t52, @append_fixed19, @append_dogrow20
+@append_fixed19
+    jnz %t37, @dyn_hold_unlock21, @dyn_done22
+@dyn_hold_unlock21
+    call $nox_obj_unlock(l %t33)
+    jmp @dyn_done22
+@dyn_done22
+    jnz %t32, @dyn_hold_unlock23, @dyn_done24
+@dyn_hold_unlock23
+    call $nox_obj_unlock(l %t12)
+    jmp @dyn_done24
+@dyn_done24
+    call $__nox_braise_0(l %rt, l 7)
+    %t53 =w ceql %t23, 0
+    jnz %t53, @release_skip26, @release25
+@release25
+    call $List_str_release(l %rt, l %t23)
+    jmp @release_done27
+@release_skip26
+    jmp @release_done27
+@release_done27
+    %t54 =w ceql %t8, 0
+    jnz %t54, @release_skip29, @release28
+@release28
+    call $List_List_str_release(l %rt, l %t8)
+    jmp @release_done30
+@release_skip29
+    jmp @release_done30
+@release_done30
+    ret
+@append_dogrow20
+    %t55 =l call $nox_list_grow(l %rt, l %t33, l 8)
+    %t56 =w ceql %t55, 0
+    jnz %t56, @append_oom31, @append_write18
+@append_oom31
     call $nox_out_of_memory()
     ret
 }
@@ -2888,31 +2925,31 @@ export function $Grid_touch(l %rt, l %p_self, l %p_i, l %p_s) {
     %t66 =w csgel %t63, %t65
     jnz %t66, @append_grow48, @append_write49
 @append_write49
-    %t69 =l mul %t63, 8
-    %t70 =l add %t52, 16
-    %t71 =l loadl %t70
-    %t72 =l add %t71, %t69
-    storel %t53, %t72
-    %t73 =l add %t63, 1
-    storel %t73, %t52
-    jnz %t62, @dyn_hold_unlock51, @dyn_done52
-@dyn_hold_unlock51
+    %t84 =l mul %t63, 8
+    %t85 =l add %t52, 16
+    %t86 =l loadl %t85
+    %t87 =l add %t86, %t84
+    storel %t53, %t87
+    %t88 =l add %t63, 1
+    storel %t88, %t52
+    jnz %t62, @dyn_hold_unlock65, @dyn_done66
+@dyn_hold_unlock65
     call $nox_obj_unlock(l %t52)
-    jmp @dyn_done52
-@dyn_done52
+    jmp @dyn_done66
+@dyn_done66
     jmp @if_end0
 @if_end0
-    %t74 =l loadl %t3
-    %t75 =w ceql %t74, 0
-    jnz %t75, @release_skip54, @release53
-@release53
-    call $List_str_release(l %rt, l %t74)
-    jmp @release_done55
-@release_skip54
-    jmp @release_done55
-@release_done55
+    %t89 =l loadl %t3
+    %t90 =w ceql %t89, 0
+    jnz %t90, @release_skip68, @release67
+@release67
+    call $List_str_release(l %rt, l %t89)
+    jmp @release_done69
+@release_skip68
+    jmp @release_done69
+@release_done69
     storel 0, %t3
-@fn_end56
+@fn_end70
     ret
 @list_idx_err21
     jnz %t32, @dyn_hold_unlock23, @dyn_done24
@@ -2920,7 +2957,7 @@ export function $Grid_touch(l %rt, l %p_self, l %p_i, l %p_s) {
     call $nox_obj_unlock(l %t24)
     jmp @dyn_done24
 @dyn_done24
-    call $__nox_braise_0(l %rt, l 10)
+    call $__nox_braise_1(l %rt, l 10)
     %t38 =w ceql %t24, 0
     jnz %t38, @release_skip26, @release25
 @release25
@@ -2941,10 +2978,58 @@ export function $Grid_touch(l %rt, l %p_self, l %p_i, l %p_s) {
     storel 0, %t3
     ret
 @append_grow48
-    %t67 =l call $nox_list_grow(l %rt, l %t52, l 8)
-    %t68 =w ceql %t67, 0
-    jnz %t68, @append_oom50, @append_write49
-@append_oom50
+    %t67 =l add %t52, 16
+    %t68 =l loadl %t67
+    %t69 =l sub %t68, 8
+    %t70 =l loadl %t69
+    %t71 =l shr %t70, 62
+    %t72 =w ceql %t71, 1
+    jnz %t72, @append_fixed50, @append_dogrow51
+@append_fixed50
+    jnz %t62, @dyn_hold_unlock52, @dyn_done53
+@dyn_hold_unlock52
+    call $nox_obj_unlock(l %t52)
+    jmp @dyn_done53
+@dyn_done53
+    call $__nox_braise_0(l %rt, l 11)
+    %t73 =w ceql %t53, 0
+    jnz %t73, @release_skip55, @release54
+@release54
+    %t74 =l sub %t53, 16
+    %t75 =l loadl %t74
+    %t76 =w csgel %t75, 536870912
+    jnz %t76, @str_free_done59, @str_rel_atomic60
+@str_rel_atomic60
+    %t77 =l sub %t53, 16
+    %t78 =l call $nox_atomic_rc_sub(l %t77, l 1)
+    %t79 =w cslel %t78, 0
+    jnz %t79, @str_free57, @str_free_skip58
+@str_free57
+    call $nox_str_free_now(l %rt, l %t53)
+    jmp @str_free_done59
+@str_free_skip58
+    jmp @str_free_done59
+@str_free_done59
+    jmp @release_done56
+@release_skip55
+    jmp @release_done56
+@release_done56
+    %t80 =l loadl %t3
+    %t81 =w ceql %t80, 0
+    jnz %t81, @release_skip62, @release61
+@release61
+    call $List_str_release(l %rt, l %t80)
+    jmp @release_done63
+@release_skip62
+    jmp @release_done63
+@release_done63
+    storel 0, %t3
+    ret
+@append_dogrow51
+    %t82 =l call $nox_list_grow(l %rt, l %t52, l 8)
+    %t83 =w ceql %t82, 0
+    jnz %t83, @append_oom64, @append_write49
+@append_oom64
     call $nox_out_of_memory()
     ret
 }
@@ -4040,7 +4125,7 @@ export function l $ord(l %rt, l %p_s) {
     %t5 =w csltl %t4, 0
     jnz %t5, @if_then1, @if_end0
 @if_then1
-    call $__nox_braise_1(l %rt, l 497)
+    call $__nox_braise_2(l %rt, l 497)
     %t6 =l sub %rt, 48
     %t7 =w loadub %t6
     %t8 =l sub %rt, 64
@@ -4436,7 +4521,7 @@ export function $main_task(l %rt) {
     %t22 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t22, @wait_cancelled6, @wait_not_cancelled7
 @wait_cancelled6
-    call $__nox_braise_2(l %rt, l 39)
+    call $__nox_braise_3(l %rt, l 39)
     %t23 =l sub %rt, 48
     %t24 =w loadub %t23
     %t25 =l sub %rt, 64
@@ -4647,7 +4732,7 @@ export function l $main_body(l %argp) {
     %t22 =w call $nox_task_check_cancelled(l %rt)
     jnz %t22, @task_cancelled4, @task_not_cancelled5
 @task_cancelled4
-    call $__nox_braise_2(l %rt, l 46)
+    call $__nox_braise_3(l %rt, l 46)
     %t23 =l sub %rt, 48
     %t24 =w loadub %t23
     %t25 =l sub %rt, 64
@@ -4671,7 +4756,7 @@ export function l $main_body(l %argp) {
     %t31 =w call $nox_task_take_cancel_woken(l %rt)
     jnz %t31, @wait_cancelled11, @wait_not_cancelled12
 @wait_cancelled11
-    call $__nox_braise_2(l %rt, l 46)
+    call $__nox_braise_3(l %rt, l 46)
     %t32 =l sub %rt, 48
     %t33 =w loadub %t32
     %t34 =l sub %rt, 64
@@ -5282,55 +5367,55 @@ export function $Grid_touch_c(l %rt, l %p_self, l %p_i, l %p_s) {
     %t69 =w csgel %t66, %t68
     jnz %t69, @append_grow51, @append_write52
 @append_write52
-    %t72 =l mul %t66, 8
-    %t73 =l add %t60, 16
-    %t74 =l loadl %t73
-    %t75 =l add %t74, %t72
-    storel %t61, %t75
-    %t76 =l add %t66, 1
-    storel %t76, %t60
-    jnz %t65, @dyn_hold_unlock54, @dyn_done55
-@dyn_hold_unlock54
+    %t95 =l mul %t66, 8
+    %t96 =l add %t60, 16
+    %t97 =l loadl %t96
+    %t98 =l add %t97, %t95
+    storel %t61, %t98
+    %t99 =l add %t66, 1
+    storel %t99, %t60
+    jnz %t65, @dyn_hold_unlock75, @dyn_done76
+@dyn_hold_unlock75
     call $nox_obj_unlock(l %t60)
-    jmp @dyn_done55
-@dyn_done55
+    jmp @dyn_done76
+@dyn_done76
     jmp @if_end0
 @if_end0
-    %t77 =l loadl %t2
-    %t78 =w ceql %t77, 0
-    jnz %t78, @release_skip57, @release56
-@release56
-    %t79 =l sub %t77, 16
-    %t80 =l loadl %t79
-    %t81 =w csgel %t80, 536870912
-    jnz %t81, @str_free_done61, @str_rel_atomic62
-@str_rel_atomic62
-    %t82 =l sub %t77, 16
-    %t83 =l call $nox_atomic_rc_sub(l %t82, l 1)
-    %t84 =w cslel %t83, 0
-    jnz %t84, @str_free59, @str_free_skip60
-@str_free59
-    call $nox_str_free_now(l %rt, l %t77)
-    jmp @str_free_done61
-@str_free_skip60
-    jmp @str_free_done61
-@str_free_done61
-    jmp @release_done58
-@release_skip57
-    jmp @release_done58
-@release_done58
+    %t100 =l loadl %t2
+    %t101 =w ceql %t100, 0
+    jnz %t101, @release_skip78, @release77
+@release77
+    %t102 =l sub %t100, 16
+    %t103 =l loadl %t102
+    %t104 =w csgel %t103, 536870912
+    jnz %t104, @str_free_done82, @str_rel_atomic83
+@str_rel_atomic83
+    %t105 =l sub %t100, 16
+    %t106 =l call $nox_atomic_rc_sub(l %t105, l 1)
+    %t107 =w cslel %t106, 0
+    jnz %t107, @str_free80, @str_free_skip81
+@str_free80
+    call $nox_str_free_now(l %rt, l %t100)
+    jmp @str_free_done82
+@str_free_skip81
+    jmp @str_free_done82
+@str_free_done82
+    jmp @release_done79
+@release_skip78
+    jmp @release_done79
+@release_done79
     storel 0, %t2
-    %t85 =l loadl %t3
-    %t86 =w ceql %t85, 0
-    jnz %t86, @release_skip64, @release63
-@release63
-    call $List_str_release(l %rt, l %t85)
-    jmp @release_done65
-@release_skip64
-    jmp @release_done65
-@release_done65
+    %t108 =l loadl %t3
+    %t109 =w ceql %t108, 0
+    jnz %t109, @release_skip85, @release84
+@release84
+    call $List_str_release(l %rt, l %t108)
+    jmp @release_done86
+@release_skip85
+    jmp @release_done86
+@release_done86
     storel 0, %t3
-@fn_end66
+@fn_end87
     ret
 @list_idx_err21
     jnz %t32, @dyn_hold_unlock23, @dyn_done24
@@ -5338,7 +5423,7 @@ export function $Grid_touch_c(l %rt, l %p_self, l %p_i, l %p_s) {
     call $nox_obj_unlock(l %t24)
     jmp @dyn_done24
 @dyn_done24
-    call $__nox_braise_0(l %rt, l 10)
+    call $__nox_braise_1(l %rt, l 10)
     %t38 =w ceql %t24, 0
     jnz %t38, @release_skip26, @release25
 @release25
@@ -5383,10 +5468,82 @@ export function $Grid_touch_c(l %rt, l %p_self, l %p_i, l %p_s) {
     storel 0, %t3
     ret
 @append_grow51
-    %t70 =l call $nox_list_grow(l %rt, l %t60, l 8)
-    %t71 =w ceql %t70, 0
-    jnz %t71, @append_oom53, @append_write52
-@append_oom53
+    %t70 =l add %t60, 16
+    %t71 =l loadl %t70
+    %t72 =l sub %t71, 8
+    %t73 =l loadl %t72
+    %t74 =l shr %t73, 62
+    %t75 =w ceql %t74, 1
+    jnz %t75, @append_fixed53, @append_dogrow54
+@append_fixed53
+    jnz %t65, @dyn_hold_unlock55, @dyn_done56
+@dyn_hold_unlock55
+    call $nox_obj_unlock(l %t60)
+    jmp @dyn_done56
+@dyn_done56
+    call $__nox_braise_0(l %rt, l 11)
+    %t76 =w ceql %t61, 0
+    jnz %t76, @release_skip58, @release57
+@release57
+    %t77 =l sub %t61, 16
+    %t78 =l loadl %t77
+    %t79 =w csgel %t78, 536870912
+    jnz %t79, @str_free_done62, @str_rel_atomic63
+@str_rel_atomic63
+    %t80 =l sub %t61, 16
+    %t81 =l call $nox_atomic_rc_sub(l %t80, l 1)
+    %t82 =w cslel %t81, 0
+    jnz %t82, @str_free60, @str_free_skip61
+@str_free60
+    call $nox_str_free_now(l %rt, l %t61)
+    jmp @str_free_done62
+@str_free_skip61
+    jmp @str_free_done62
+@str_free_done62
+    jmp @release_done59
+@release_skip58
+    jmp @release_done59
+@release_done59
+    %t83 =l loadl %t2
+    %t84 =w ceql %t83, 0
+    jnz %t84, @release_skip65, @release64
+@release64
+    %t85 =l sub %t83, 16
+    %t86 =l loadl %t85
+    %t87 =w csgel %t86, 536870912
+    jnz %t87, @str_free_done69, @str_rel_atomic70
+@str_rel_atomic70
+    %t88 =l sub %t83, 16
+    %t89 =l call $nox_atomic_rc_sub(l %t88, l 1)
+    %t90 =w cslel %t89, 0
+    jnz %t90, @str_free67, @str_free_skip68
+@str_free67
+    call $nox_str_free_now(l %rt, l %t83)
+    jmp @str_free_done69
+@str_free_skip68
+    jmp @str_free_done69
+@str_free_done69
+    jmp @release_done66
+@release_skip65
+    jmp @release_done66
+@release_done66
+    storel 0, %t2
+    %t91 =l loadl %t3
+    %t92 =w ceql %t91, 0
+    jnz %t92, @release_skip72, @release71
+@release71
+    call $List_str_release(l %rt, l %t91)
+    jmp @release_done73
+@release_skip72
+    jmp @release_done73
+@release_done73
+    storel 0, %t3
+    ret
+@append_dogrow54
+    %t93 =l call $nox_list_grow(l %rt, l %t60, l 8)
+    %t94 =w ceql %t93, 0
+    jnz %t94, @append_oom74, @append_write52
+@append_oom74
     call $nox_out_of_memory()
     ret
 }
@@ -5616,9 +5773,9 @@ function $__nox_braise_0(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 11, %t14
+    storel 12, %t14
     %t15 =l add %t14, 8
-    storel $IndexError_vtable, %t15
+    storel $ValueError_vtable, %t15
     %t16 =l add %t14, 16
     storel 0, %t16
     %t17 =l add %t14, 24
@@ -5671,9 +5828,9 @@ function $__nox_braise_1(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 12, %t14
+    storel 11, %t14
     %t15 =l add %t14, 8
-    storel $ValueError_vtable, %t15
+    storel $IndexError_vtable, %t15
     %t16 =l add %t14, 16
     storel 0, %t16
     %t17 =l add %t14, 24
@@ -5702,6 +5859,61 @@ function $__nox_braise_2(l %rt, l %line) {
 @start
     %t2 =l alloc8 8
     %t0 =l add $str15, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 12, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
+function $__nox_braise_3(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str16, 16
     %t3 =l sub %rt, 24
     %t4 =l loadl %t3
     %t5 =w ceql %t4, 0
@@ -5766,6 +5978,7 @@ data $str9 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str10 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str11 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str12 = { l 1073741824, l 2305843009213693952, b "", b 0 }
-data $str13 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
-data $str14 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
-data $str15 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }
+data $str13 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
+data $str14 = { l 1073741824, l 2305843009213693975, b "list index out of range", b 0 }
+data $str15 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
+data $str16 = { l 1073741824, l 2305843009213693970, b "gorev iptal edildi", b 0 }

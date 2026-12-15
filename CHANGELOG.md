@@ -11,6 +11,26 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.14] - 2026-12-15
+
+FD2 birinci kısım (FD2.2): sabit uzunluklu dizi `array[T, N]`. Spesifikasyon §3.673.
+
+### Eklendi
+- **`array[T, N]`:** sabit uzunluklu, referans anlamlı liste. `N` bir tamsayı literali ya da hiç yeniden atanmayan bir modül düzeyi `int` sabitidir (1..16777216). Kurulum: `array[T, N](doldurma)` (doldurma bir kez değerlendirilir) ya da dizi bağlamında tam `N` öğeli liste literali. Okuma yolları listeyle aynıdır (indeks, atama, `for`, `in`, `index`, `count`, `sort`, `reverse`, dilim, `print`, `==`).
+- **Derleme zamanı kazançları:** `len(a)` sabite katlanır; aralıktaki negatif olmayan sabit indekste (`a[0]`, `a[N-1]`) sınır denetimi üretilmez; aralık dışı sabit indeks tip hatasıdır.
+- **Uzunluk korunur:** `append/extend/insert/pop/remove/clear` ve `del a[i]` dizi tipinde tip hatası; liste literalinin uzunluğu `N` değilse, kavrama ve `*` açma tip hatası.
+- **`array[T, N]` → `list[T]`:** dizi bir `list[T]` bekleyen her yere (parametre, atama, yerleşikler) AYNI nesne olarak geçer. Liste adı üzerinden uzunluk değiştiren işlem çalışma zamanında `ValueError` verir ve diziyi değiştirmez. Ters yön (`list → array`) tip hatasıdır. Dilim, `+`, `*` ve `sorted` taze bir `list[T]` döndürür; `a.copy()` yine bir dizidir.
+
+### Değişti
+- Çalışma zamanı ABI'si: liste tamponunun `stash` sözcüğünün üst iki biti `01` sabit liste işaretidir (`abi_layout.listIsFixed`, `nox_list_fix`, `nox_list_is_fixed`); serbest bırakma ve satır içi kapasite okuması işareti maskeler. `nox_slist_append/pop/clear` sabit blokta 2 döndürür (`clear` artık `i64` döndürür). Büyüme isteği sabit listeye ulaşırsa çalışma zamanı durur (iç hata: derleyici bunu önceden `ValueError` ile keser).
+- Uzunluk değiştiren liste işlemleri (`pop`, `pop(i)`, `remove`, `clear`, `del`) başta tek bir işaret denetimi yapar; `append`/`insert` yalnız büyüme yavaş yolunda denetler (hızlı yol değişmedi).
+
+- Araçlar: `build-noxc.sh` sonunda `scripts/prune_build_cache.sh` artık okunmayan `selfhost/.nox-build/cache` girdilerini budar (en yeni 8 kalır, 2 günden eskiler silinir; `NOX_CACHE_PRUNE=0` kapatır). Yeni `scripts/clean.sh`: yeniden üretilebilir derleme önbelleklerini (`--worktrees` ile değişikliksiz eski worktree'leri) siler, `--dry-run` destekler.
+
+### Bilinen
+- Negatif sabit indeks (`a[-1]`) sınır denetimini korur.
+- Golden: `array_fixed_fd2`, `array_as_list_fd2` (iki backend), IR denetimi `array_fixed_fd2`, typecheck `err_array_append`, `err_array_const_index`, `err_array_from_list`, `err_array_literal_len`, `err_array_size_not_const`; Zig birim testi `nox_list_fix`.
+
 ## [2.9.13] - 2026-12-15
 
 FD1 devamı (FD1.3): `defer` deyim biçimi ve döngü dışı `defer`in statik açılımı. Spesifikasyon §3.672.

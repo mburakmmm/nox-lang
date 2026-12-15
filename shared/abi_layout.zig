@@ -152,6 +152,20 @@ pub const LIST_HEADER_SIZE: usize = LIST_INLINE_OFF;
 /// Ayrı büyüme tamponunun başındaki "satır içi kapasite" kaydının bayt boyutu.
 pub const LIST_BUF_STASH: usize = 8;
 
+/// v2.9.14 (FD2.2): `array[T, N]` (sabit uzunluklu liste) işareti. Dizinin elemanları HER ZAMAN ayrı tampondadır ve `cap == len`dir;
+/// tamponun `stash` sözcüğünün üst iki biti `01`dir (`stash >> 62 == 1`; satır içi kapasite alt bitlerde). Satır içi listelerde `data - 8`
+/// başlığın `data` alanıdır (bir işaretçi: kullanıcı alanında üst bitler `00`, çekirdek yarısında `11`) — bu yüzden `listIsFixed` her listede
+/// tek okuma ile güvenlidir. Uzunluk değiştiren işlemler bu işarette `ValueError` verir (derleyici denetimi; çalışma zamanı büyümede durur).
+pub const LIST_FIXED_SHIFT: u6 = 62;
+pub const LIST_FIXED_TAG: u64 = 1;
+pub const LIST_STASH_CAP_MASK: u64 = (@as(u64, 1) << 62) - 1;
+
+pub inline fn listIsFixed(p: [*]const u8) bool {
+    const d = listData(p);
+    const s: u64 = @as(*align(1) const u64, @ptrCast(d - LIST_BUF_STASH)).*;
+    return (s >> LIST_FIXED_SHIFT) == LIST_FIXED_TAG;
+}
+
 /// `p`nin (liste payload'ı) `data` göstericisini okur. Not: wasm32'de işaretçi 4 bayttır ama `data` yuvası HER hedefte 8 bayttır (`u64`).
 pub inline fn listData(p: [*]const u8) [*]u8 {
     const v: u64 = @as(*align(1) const u64, @ptrCast(p + LIST_DATA_OFF)).*;

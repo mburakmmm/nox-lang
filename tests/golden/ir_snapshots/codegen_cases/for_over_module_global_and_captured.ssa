@@ -4242,26 +4242,61 @@ export function l $add(l %rt, l %p_title) {
     %t14 =w csgel %t11, %t13
     jnz %t14, @append_grow4, @append_write5
 @append_write5
-    %t17 =l mul %t11, 8
-    %t18 =l add %t3, 16
-    %t19 =l loadl %t18
-    %t20 =l add %t19, %t17
-    storel %t4, %t20
-    %t21 =l add %t11, 1
-    storel %t21, %t3
-    %t22 =l call $nox_globals_get(l %rt)
-    %t23 =l add %t22, 0
-    %t24 =l loadl %t23
-    %t25 =l loadl %t24
-    ret %t25
-@after_return7
-@fn_end8
+    %t31 =l mul %t11, 8
+    %t32 =l add %t3, 16
+    %t33 =l loadl %t32
+    %t34 =l add %t33, %t31
+    storel %t4, %t34
+    %t35 =l add %t11, 1
+    storel %t35, %t3
+    %t36 =l call $nox_globals_get(l %rt)
+    %t37 =l add %t36, 0
+    %t38 =l loadl %t37
+    %t39 =l loadl %t38
+    ret %t39
+@after_return16
+@fn_end17
     ret 0
 @append_grow4
-    %t15 =l call $nox_list_grow(l %rt, l %t3, l 8)
-    %t16 =w ceql %t15, 0
-    jnz %t16, @append_oom6, @append_write5
-@append_oom6
+    %t15 =l add %t3, 16
+    %t16 =l loadl %t15
+    %t17 =l sub %t16, 8
+    %t18 =l loadl %t17
+    %t19 =l shr %t18, 62
+    %t20 =w ceql %t19, 1
+    jnz %t20, @append_fixed6, @append_dogrow7
+@append_fixed6
+    call $__nox_braise_2(l %rt, l 34)
+    %t21 =w ceql %t4, 0
+    jnz %t21, @release_skip9, @release8
+@release8
+    %t22 =l sub %t4, 16
+    %t23 =l loadl %t22
+    %t24 =w csgel %t23, 536870912
+    jnz %t24, @str_free_done13, @str_rel_atomic14
+@str_rel_atomic14
+    %t25 =l sub %t4, 16
+    %t26 =l loadl %t25
+    %t27 =l sub %t26, 1
+    storel %t27, %t25
+    %t28 =w cslel %t27, 0
+    jnz %t28, @str_free11, @str_free_skip12
+@str_free11
+    call $nox_str_free_now(l %rt, l %t4)
+    jmp @str_free_done13
+@str_free_skip12
+    jmp @str_free_done13
+@str_free_done13
+    jmp @release_done10
+@release_skip9
+    jmp @release_done10
+@release_done10
+    ret 0
+@append_dogrow7
+    %t29 =l call $nox_list_grow(l %rt, l %t3, l 8)
+    %t30 =w ceql %t29, 0
+    jnz %t30, @append_oom15, @append_write5
+@append_oom15
     call $nox_out_of_memory()
     ret 0
 }
@@ -5157,6 +5192,61 @@ function $__nox_braise_1(l %rt, l %line) {
 @raise_done6
     ret
 }
+function $__nox_braise_2(l %rt, l %line) {
+@start
+    %t2 =l alloc8 8
+    %t0 =l add $str21, 16
+    %t3 =l sub %rt, 24
+    %t4 =l loadl %t3
+    %t5 =w ceql %t4, 0
+    jnz %t5, @calloc_slow0, @calloc_chk1
+@calloc_chk1
+    %t6 =l sub %rt, 32
+    %t7 =l loadl %t6
+    %t8 =l add %t7, 16
+    %t9 =l loadl %t8
+    %t10 =w cnel %t9, 0
+    jnz %t10, @calloc_pop2, @calloc_slow0
+@calloc_pop2
+    %t11 =l loadl %t9
+    storel %t11, %t8
+    storel 1, %t9
+    %t12 =l add %t9, 8
+    storel %t12, %t2
+    jmp @calloc_done3
+@calloc_slow0
+    %t13 =l call $nox_rc_alloc(l %rt, l 40)
+    storel %t13, %t2
+    jmp @calloc_done3
+@calloc_done3
+    %t14 =l loadl %t2
+    storel 11, %t14
+    %t15 =l add %t14, 8
+    storel $ValueError_vtable, %t15
+    %t16 =l add %t14, 16
+    storel 0, %t16
+    %t17 =l add %t14, 24
+    storel 0, %t17
+    %t18 =l add %t14, 32
+    storel 0, %t18
+    call $Exception___init__(l %rt, l %t14, l %t0)
+    %t19 =l add %t14, 24
+    storel %line, %t19
+    %t20 =l sub %rt, 48
+    %t21 =w loadub %t20
+    jnz %t21, @raise_slow4, @raise_fast5
+@raise_fast5
+    %t22 =l sub %rt, 64
+    %t23 =l sub %rt, 56
+    storel %t14, %t22
+    storel %line, %t23
+    jmp @raise_done6
+@raise_slow4
+    call $nox_raise(l %rt, l %t14, l %line)
+    jmp @raise_done6
+@raise_done6
+    ret
+}
 data $str0 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str1 = { l 1073741824, l 2305843009213693953, b "a", b 0 }
 data $str2 = { l 1073741824, l 2305843009213693953, b "b", b 0 }
@@ -5178,5 +5268,6 @@ data $str17 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str18 = { l 1073741824, l 2305843009213693952, b "", b 0 }
 data $str19 = { l 1073741824, l 2305843009213693982, b "ord() cannot take an empty str", b 0 }
 data $str20 = { l 1073741824, l 2305843009213693965, b "key not found", b 0 }
+data $str21 = { l 1073741824, l 2305843009213694005, b "an 'array' has a fixed size; its length cannot change", b 0 }
 data $fmt_lit0 = { b " ", b 0 }
 data $fmt_lit1 = { b "\n", b 0 }

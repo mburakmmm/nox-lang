@@ -587,10 +587,19 @@ def parse_type_expr(p: P) -> int:
         return mk_TypeExpr_optional(a, base)
     return base
 
+# v2.9.14 (FD2.2): ikinci ve sonraki tip argümanı bir tamsayı literali olabilir (`array[u8, 16]`); metniyle basit tip ifadesi olarak taşınır,
+# anlamını tip denetleyici verir. İlk argümanda kabul edilmez (`fns[0](x)` bir liste öğesi çağrısıdır, jenerik kurucu değil).
+def parse_type_arg(p: P) -> int:
+    if chk(p, {{K:int_lit}}):
+        nt: int = adv(p)
+        v: int = tstr(p, nt)
+        return mk_TypeExpr_simple(p.a, pkx(v), pky(v))
+    return parse_type_expr(p)
+
 def type_args_tail(p: P) -> list[int]:
     args: list[int] = [parse_type_expr(p)]
     while mtc(p, {{K:comma}}):
-        args.append(parse_type_expr(p))
+        args.append(parse_type_arg(p))
     expect(p, {{K:r_bracket}})
     return args
 
@@ -750,7 +759,7 @@ def try_generic_tail(p: P, name: int) -> int:
     committed: bool = False
     while mtc(p, {{K:comma}}):
         committed = True
-        targs.append(parse_type_expr(p))
+        targs.append(parse_type_arg(p))
     if not chk(p, {{K:r_bracket}}):
         if committed:
             raise ErrUnexpected("")

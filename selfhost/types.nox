@@ -389,6 +389,12 @@ def ty_format(tt: TT, id: int) -> None:
         ty_format(tt, tt.xb[id])
     else:
         # tek parametreli: list / Task / Channel / ThreadHandle / ThreadChannel / TaskLocal / ptr[T]
+        if t == 5 and tt.xb[id] > 0:
+            # v2.9.14 (FD2.2): array[T, N]
+            put(tt, "array[")
+            ty_format(tt, tt.xa[id])
+            put(tt, ", " + str(tt.xb[id]) + "]")
+            return
         if t == 5:
             put(tt, "list[")
         elif t == 7:
@@ -441,7 +447,11 @@ def ty_mangle(tt: TT, id: int) -> None:
         ty_mangle(tt, tt.xb[id])
     else:
         if t == 5:
-            put(tt, "list_")
+            if tt.xb[id] > 0:
+                # v2.9.14 (FD2.2): `array[T, N]` ayrı örnek adı (aynı jenerik `list[T]` örneğiyle çakışmaz)
+                put(tt, "array" + str(tt.xb[id]) + "_")
+            else:
+                put(tt, "list_")
         elif t == 7:
             put(tt, "Task_")
         elif t == 8:
@@ -508,6 +518,9 @@ def ty_assignable(tt: TT, d: int, v: int) -> bool:
         return True
     if tt.tag[d] == 6 and tt.tag[v] == 6:
         return is_subclass(tt, tt.xa[v], tt.xa[d])
+    # v2.9.14 (FD2.2): `array[T, N]` → `list[T]` (aynı nesne; uzunluğu çalışma zamanında korunur). Ters yön yok.
+    if tt.tag[d] == 5 and tt.tag[v] == 5 and tt.xb[d] == 0 and tt.xb[v] > 0 and tt.xa[d] == tt.xa[v]:
+        return True
     if tt.tag[d] == 15:
         if v == 4:
             return True
