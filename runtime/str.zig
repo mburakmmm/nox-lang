@@ -817,7 +817,7 @@ fn formatFloatReprFast(out: *[64]u8, f: f64) ?[]const u8 {
     return out[0..w];
 }
 
-fn formatFloatReprSlow(out: *[64]u8, f: f64) []const u8 {
+fn formatFloatReprSlow(out: *[64]u8, f: anytype) []const u8 {
     if (std.math.isNan(f)) return std.fmt.bufPrint(out, "nan", .{}) catch unreachable;
     if (std.math.isInf(f)) return std.fmt.bufPrint(out, "{s}", .{if (f < 0) "-inf" else "inf"}) catch unreachable;
     var sci: [64]u8 = undefined;
@@ -890,6 +890,29 @@ pub export fn nox_float_to_str(rt: ?*anyopaque, f: f64) ?[*:0]u8 {
     var buf: [64]u8 = undefined;
     const s = formatFloatRepr(&buf, f);
     return allocStr(rt, s, ASCII_TRUE);
+}
+
+/// v2.9.16: `f32` -> str; `float` ile aynı düzen, rakamlar f32'nin en kısa gidiş-dönüş gösterimi.
+pub export fn nox_f32_to_str(rt: ?*anyopaque, f: f32) ?[*:0]u8 {
+    var buf: [64]u8 = undefined;
+    const s = formatFloatReprSlow(&buf, f);
+    return allocStr(rt, s, ASCII_TRUE);
+}
+
+test "nox_f32_to_str en kısa f32 gösterimi" {
+    const cases = [_]struct { v: f32, want: []const u8 }{
+        .{ .v = 0.1, .want = "0.1" },
+        .{ .v = 2.0, .want = "2.0" },
+        .{ .v = -1.5, .want = "-1.5" },
+        .{ .v = 16777216.0, .want = "16777216.0" },
+        .{ .v = 1e20, .want = "1e+20" },
+        .{ .v = 3.4028235e38, .want = "3.4028235e+38" },
+        .{ .v = std.math.inf(f32), .want = "inf" },
+    };
+    for (cases) |c| {
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings(c.want, formatFloatReprSlow(&buf, c.v));
+    }
 }
 
 test "formatFloatRepr Python repr ile birebir" {

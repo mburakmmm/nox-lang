@@ -11,6 +11,16 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.16] - 2026-12-15
+
+`f32` skaler tipi (SIMD ön koşulu). Spesifikasyon §3.675.
+
+### Eklenen
+- `f32`: 32 bit kayan nokta; `+ - * /`, tekli `-`, karşılaştırmalar; `f32(x)`, `float(a)`, `int(a)`, `str(a)`; en kısa f32 gösterimiyle yazdırma (`nox_f32_to_str`). Sayısal literaller `f32` bağlamına uyarlanır; başka sayısal tiplerle örtük karışmaz. Yerel/parametre/dönüş/sınıf alanı (`@value` dahil); iki backend (QBE `s`, LLVM `float`).
+
+### Bilinen
+- `f32` kap öğesi olarak (`list`, `array`, `dict` değeri, `f32 | None`) henüz desteklenmez (açık derleme hatası).
+
 ## [2.9.15] - 2026-12-15
 
 FD2 ikinci kısım (FD2.1): `@value` değer sınıfları, temsil A. Spesifikasyon §3.674.

@@ -54,6 +54,8 @@ QT_B: int = 4
 QT_SB: int = 5
 QT_H: int = 6
 QT_SH: int = 7
+# v2.9.16: 32 bit kayan nokta (`f32`; QBE `s`, LLVM `float`).
+QT_S: int = 8
 # `ClassLayoutMode`
 LM_DEFAULT: int = 0
 LM_REPR_C: int = 1
@@ -1107,6 +1109,8 @@ def qname(t: int) -> str:
         return "l"
     if t == QT_D:
         return "d"
+    if t == QT_S:
+        return "s"
     return ""
 
 def lname(t: int) -> str:
@@ -1116,6 +1120,8 @@ def lname(t: int) -> str:
         return "i64"
     if t == QT_D:
         return "double"
+    if t == QT_S:
+        return "float"
     return "void"
 
 # `registration.newTemp` / `newLabel`: işlev başına sıfırlanan sayaçlar. Etiketler `@` önekiyle tutulur (QBE biçimi); LLVM `ll_label` ile önekini atar.
@@ -1332,7 +1338,8 @@ def ll_operand(cg: Cg, t: str) -> str:
                 ops = ops + wasm_class_type(opp[i])
             decl_add(cg, sym, "declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
         return "ptrtoint (ptr @" + sym + " to i64)"
-    if nox_str_byte_len(t) > 2 and nox_str_byte_at(t, 0) == 100 and nox_str_byte_at(t, 1) == 95:
+    # `d_<ondalık>` (double) / `s_<ondalık>` (f32; yalnız tam gösterilebilir değerler, ör. `s_0`).
+    if nox_str_byte_len(t) > 2 and (nox_str_byte_at(t, 0) == 100 or nox_str_byte_at(t, 0) == 115) and nox_str_byte_at(t, 1) == 95:
         num: str = t[2:]
         for i in range(len(num)):
             if num[i] == ".":
@@ -1602,9 +1609,9 @@ def op2imm(cg: Cg, dst: str, qt: int, mnemonic: str, a: str, imm: int) -> None:
     w(cg, "\n")
 
 # `llvm_emit.cmpSpecFor` tablosu (sıra Zig'deki gibi; ilk eşleşme).
-CMP_MN: list[str] = ["ceqd", "cned", "cltd", "cled", "cgtd", "cged", "ceqw", "cnew", "ceql", "cnel", "csltl", "cslel", "csgtl", "csgel", "csltw", "cslew", "csgtw", "csgew", "cultw", "culew", "cugtw", "cugew", "cultl", "culel", "cugtl", "cugel"]
-CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge", "eq", "ne", "eq", "ne", "slt", "sle", "sgt", "sge", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge", "ult", "ule", "ugt", "uge"]
-CMP_TY: list[str] = ["double", "double", "double", "double", "double", "double", "i32", "i32", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i64", "i64", "i64", "i64"]
+CMP_MN: list[str] = ["ceqd", "cned", "cltd", "cled", "cgtd", "cged", "ceqs", "cnes", "clts", "cles", "cgts", "cges", "ceqw", "cnew", "ceql", "cnel", "csltl", "cslel", "csgtl", "csgel", "csltw", "cslew", "csgtw", "csgew", "cultw", "culew", "cugtw", "cugew", "cultl", "culel", "cugtl", "cugel"]
+CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge", "oeq", "une", "olt", "ole", "ogt", "oge", "eq", "ne", "eq", "ne", "slt", "sle", "sgt", "sge", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge", "ult", "ule", "ugt", "uge"]
+CMP_TY: list[str] = ["double", "double", "double", "double", "double", "double", "float", "float", "float", "float", "float", "float", "i32", "i32", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i64", "i64", "i64", "i64"]
 
 def ll_cmp_index(cg: Cg, mnemonic: str) -> int:
     # Karşılaştırma mnemonikleri `c` ile başlar ve tümü en az 4 karakterdir: diğerlerini taramadan ele.
@@ -1615,7 +1622,7 @@ def ll_cmp_index(cg: Cg, mnemonic: str) -> int:
 def ll_cmp_line(cg: Cg, dst: str, ci: int, a: str, b: str) -> None:
     i1: str = new_temp(cg)
     kind: str = "icmp"
-    if CMP_TY[ci] == "double":
+    if CMP_TY[ci] == "double" or CMP_TY[ci] == "float":
         kind = "fcmp"
     w(cg, "    ")
     w(cg, i1)
@@ -1638,7 +1645,7 @@ def ll_cmp_line(cg: Cg, dst: str, ci: int, a: str, b: str) -> None:
 
 # `llvm_emit.arithOpFor`: "" = desteklenmiyor.
 def ll_arith(mnemonic: str, qt: int) -> str:
-    fl: bool = qt == QT_D
+    fl: bool = qt == QT_D or qt == QT_S
     if mnemonic == "add":
         return "fadd" if fl else "add"
     if mnemonic == "sub":
@@ -1672,10 +1679,10 @@ def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
         return
     a: str = ll_operand(cg, a_raw)
     if mnemonic == "copy":
-        if qt == QT_D:
+        if qt == QT_D or qt == QT_S:
             w(cg, "    ")
             w(cg, dst)
-            w(cg, " = fadd double ")
+            w(cg, " = fadd " + lname(qt) + " ")
             w(cg, a)
             w(cg, ", 0.0\n")
         elif qt == QT_W:
@@ -1694,10 +1701,10 @@ def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
             w(cg, ", 0\n")
         return
     if mnemonic == "neg":
-        if qt == QT_D:
+        if qt == QT_D or qt == QT_S:
             w(cg, "    ")
             w(cg, dst)
-            w(cg, " = fneg double ")
+            w(cg, " = fneg " + lname(qt) + " ")
             w(cg, a)
             w(cg, "\n")
         else:
@@ -1758,14 +1765,24 @@ def op1(cg: Cg, dst: str, qt: int, mnemonic: str, a_raw: str) -> None:
         w(cg, dst)
         w(cg, " = sitofp i64 ")
         w(cg, a)
-        w(cg, " to double\n")
+        w(cg, " to " + lname(qt) + "\n")
+        return
+    # v2.9.16 (`f32`): `exts` s→d, `truncd` d→s, `stosi` s→l.
+    if mnemonic == "exts":
+        w(cg, "    " + dst + " = fpext float " + a + " to double\n")
+        return
+    if mnemonic == "truncd":
+        w(cg, "    " + dst + " = fptrunc double " + a + " to float\n")
+        return
+    if mnemonic == "stosi":
+        w(cg, "    " + dst + " = fptosi float " + a + " to i64\n")
         return
     if mnemonic == "ultof":
         w(cg, "    ")
         w(cg, dst)
         w(cg, " = uitofp i64 ")
         w(cg, a)
-        w(cg, " to double\n")
+        w(cg, " to " + lname(qt) + "\n")
         return
     if mnemonic == "uwtof":
         w(cg, "    ")
@@ -3016,9 +3033,9 @@ def gen_print_frag_raw(cg: Cg, v: Val) -> None:
         raise unsup(cg, "print:frag-kind")
     elif v.qt == QT_L:
         call_variadic(cg, "", QT_NONE, "$printf", [QT_L], ["$fmt_int_frag"], [QT_L], [v.text])
-    elif v.qt == QT_D:
+    elif v.qt == QT_D or v.qt == QT_S:
         fs: str = new_temp(cg)
-        call(cg, fs, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+        call(cg, fs, QT_L, float_to_str_fn(v.qt), [QT_L, v.qt], ["%rt", v.text])
         call(cg, "", QT_NONE, "$nox_print_str", q, [fs])
         call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", fs])
     elif v.qt == QT_W:
@@ -3264,10 +3281,10 @@ def gen_print(cg: Cg, v: Val) -> None:
         vq: list[int] = [QT_L]
         vt: list[str] = [v.text]
         call_variadic(cg, "", QT_NONE, "$printf", fq, ft, vq, vt)
-    elif v.qt == QT_D:
+    elif v.qt == QT_D or v.qt == QT_S:
         # `genPrintFloat(newline = True)`
         s: str = new_temp(cg)
-        call(cg, s, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+        call(cg, s, QT_L, float_to_str_fn(v.qt), [QT_L, v.qt], ["%rt", v.text])
         call(cg, "", QT_NONE, "$nox_print_str", q, [s])
         call(cg, "", QT_NONE, "$printf", q, ["$fmt_newline"])
         call(cg, "", QT_NONE, "$nox_str_release", [QT_L, QT_L], ["%rt", s])
@@ -3702,7 +3719,7 @@ def gen_comp_leaf(cg: Cg, st: CST) -> None:
 # ---- 4.4a-2 çağrılar (`calls.genCall`: kullanıcı işlevi ve extern dalları; kurucu/metod/kapanış/satır içi açma sonraki dilimlerde) ----
 # `genCall`in `.identifier` dalında kullanıcı işlevinden ÖNCE yakalanan yerleşik adlar (+ `reflectMetaResult` tablosu `__nox_` önekiyle, sabit genişlikli
 # daraltma adları). Bu adlar Nox'ta kendi dilimlerine dek kapsam dışıdır.
-CALL_BUILTINS: list[str] = ["adopt", "alignof", "compiler_fence", "detach", "ffi_box", "float", "int", "len", "memory_fence", "offsetof", "print", "ptr_add", "ptr_from_int", "ptr_of", "ptr_offset", "ptr_read", "ptr_read_bool", "ptr_read_float", "ptr_read_int", "ptr_read_volatile", "ptr_to_int", "ptr_write", "ptr_write_bool", "ptr_write_float", "ptr_write_int", "ptr_write_volatile", "repr", "sizeof", "str", "wasm_call", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize"]
+CALL_BUILTINS: list[str] = ["adopt", "alignof", "compiler_fence", "detach", "ffi_box", "float", "int", "len", "memory_fence", "offsetof", "print", "ptr_add", "ptr_from_int", "ptr_of", "ptr_offset", "ptr_read", "ptr_read_bool", "ptr_read_float", "ptr_read_int", "ptr_read_volatile", "ptr_to_int", "ptr_write", "ptr_write_bool", "ptr_write_float", "ptr_write_int", "ptr_write_volatile", "repr", "sizeof", "str", "wasm_call", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32"]
 # `reserved_symbols.names`: bu adı taşıyan kullanıcı işlevinin sembolü `nox_user_<ad>` olur.
 RESERVED_SYMBOLS: list[str] = {{RESERVED_SYMBOLS}}
 
@@ -3912,7 +3929,7 @@ def gen_int_float(cg: Cg, c: int, name: str) -> Val:
     ae: int = stmt_at(a, args, 0)
     v: Val = gen_expr(cg, ae)
     if name == "int":
-        if v.qt == QT_D:
+        if v.qt == QT_D or v.qt == QT_S:
             r: Val = convert(cg, v, QT_L)
             release_if_temporary(cg, ae, v)
             return r
@@ -4271,6 +4288,15 @@ def gen_call(cg: Cg, c: int) -> Val:
         fla: int = call_args_plain(cg, c)
         if pky(fla) == 2:
             return gen_expr(cg, stmt_at(a, fla, 1))
+    if name == "f32":
+        fargs: int = call_args_plain(cg, c)
+        if pky(fargs) != 1:
+            raise unsup(cg, "call:builtin-arity")
+        fae: int = stmt_at(a, fargs, 0)
+        fv: Val = gen_expr(cg, fae)
+        if fv.heap != HK_NONE:
+            raise unsup(cg, "call:f32-arg")
+        return convert(cg, fv, QT_S)
     if fik_index(name) >= 0:
         cargs: int = call_args_plain(cg, c)
         if pky(cargs) != 1:
@@ -6026,7 +6052,9 @@ def emit_value_eq(cg: Cg, l0_in: Val, r0_in: Val) -> str:
     if l0.heap != HK_NONE or r0.heap != HK_NONE:
         raise unsup(cg, "in:elem-kind")
     common: int = QT_L
-    if l0.qt == QT_D or r0.qt == QT_D:
+    if l0.qt == QT_S or r0.qt == QT_S:
+        common = QT_S
+    elif l0.qt == QT_D or r0.qt == QT_D:
         common = QT_D
     elif l0.qt == QT_W or r0.qt == QT_W:
         common = QT_W
@@ -9851,6 +9879,8 @@ def default_ret(cg: Cg) -> None:
         ret(cg, False, "")
     elif cg.ret_qt == QT_D:
         ret(cg, True, "d_0")
+    elif cg.ret_qt == QT_S:
+        ret(cg, True, "s_0")
     else:
         ret(cg, True, "0")
 
@@ -11020,6 +11050,8 @@ def gen_inlined_call_r(cg: Cg, c: int, s: IS, recv_e: int, recv: Val) -> Val:
     if s.raises and s.r_slot != "" and s.r_qt != QT_NONE:
         if s.r_qt == QT_D:
             store(cg, QT_D, "d_0", s.r_slot)
+        elif s.r_qt == QT_S:
+            store(cg, QT_S, "s_0", s.r_slot)
         else:
             store(cg, s.r_qt, "0", s.r_slot)
     done: str = new_label(cg, "inline_done")
@@ -11142,6 +11174,42 @@ def gen_unary(cg: Cg, u: int) -> Val:
         return fixed_val(nr, QT_W, v.fixed)
     return fixed_val(t, v.qt, v.fixed)
 
+def float_to_str_fn(qt: int) -> str:
+    if qt == QT_S:
+        return "$nox_f32_to_str"
+    return "$nox_float_to_str"
+
+# v2.9.16 (`f32`): `s <-> d/l/w` dönüşümleri (`t` hazır geçici). `s -> l/w` sıfıra doğru kırpar.
+def convert_f32(cg: Cg, v: Val, target: int, t: str) -> Val:
+    if v.qt == QT_D and target == QT_S:
+        op1(cg, t, QT_S, "truncd", v.text)
+        return val_s(t, QT_S)
+    if v.qt == QT_S and target == QT_D:
+        op1(cg, t, QT_D, "exts", v.text)
+        return val_s(t, QT_D)
+    if target == QT_S:
+        src: Val = v
+        if v.qt == QT_W:
+            wk: int = v.fixed
+            if wk < 0:
+                wk = 7
+            src = widen_fixed(cg, v, wk)
+        if src.qt != QT_L:
+            raise unsup(cg, "expr:convert-f32")
+        mn: str = "sltof"
+        if v.fixed >= 0 and not fik_signed(v.fixed) and FIK_BYTES[v.fixed] == 8:
+            mn = "ultof"
+        op1(cg, t, QT_S, mn, src.text)
+        return val_s(t, QT_S)
+    if target == QT_L or target == QT_W:
+        op1(cg, t, QT_L, "stosi", v.text)
+        if target == QT_W:
+            t2: str = new_temp(cg)
+            op1(cg, t2, QT_W, "copy", t)
+            return val_s(t2, QT_W)
+        return val_s(t, QT_L)
+    raise unsup(cg, "expr:convert-f32")
+
 # `expr.convert` (sabit genişlik yok: `w -> d` işaretli genişletme).
 def convert(cg: Cg, v: Val, target0: int) -> Val:
     # `.b`/`.h` (dar eleman depolama tipleri) değer tipi değildir — değer `.w`dir (`abi.elemValueQtype`).
@@ -11149,6 +11217,8 @@ def convert(cg: Cg, v: Val, target0: int) -> Val:
     if v.qt == target:
         return v
     t: str = new_temp(cg)
+    if v.qt == QT_S or target == QT_S:
+        return convert_f32(cg, v, target, t)
     if v.qt == QT_L and target == QT_D:
         op1(cg, t, QT_D, "sltof", v.text)
         return val_s(t, QT_D)
@@ -11332,7 +11402,7 @@ def emit_mul64_check(cg: Cg, l: Val, r: Val, raw: Val, k: int, sg: bool) -> None
 def gen_narrowing_cast(cg: Cg, v: Val, tk: int) -> Val:
     wide: Val = v
     src_u: bool = False
-    if v.qt == QT_D:
+    if v.qt == QT_D or v.qt == QT_S:
         wide = convert(cg, v, QT_L)
     elif v.fixed >= 0:
         if fik_bits(v.fixed) == 64:
@@ -11452,6 +11522,18 @@ def cmp_mnemonic(op: int, common: int) -> str:
     sfx: str = "l"
     if common == QT_W:
         sfx = "w"
+    if common == QT_S:
+        if op == {{E:BinaryOp.eq}}:
+            return "ceqs"
+        if op == {{E:BinaryOp.ne}}:
+            return "cnes"
+        if op == {{E:BinaryOp.lt}}:
+            return "clts"
+        if op == {{E:BinaryOp.le}}:
+            return "cles"
+        if op == {{E:BinaryOp.gt}}:
+            return "cgts"
+        return "cges"
     if common == QT_D:
         if op == {{E:BinaryOp.eq}}:
             return "ceqd"
@@ -11479,7 +11561,7 @@ def cmp_mnemonic(op: int, common: int) -> str:
 # `abi.cmpMnemonic` işaretsiz kipi (sabit genişlikli işaretsiz tür).
 def cmp_mnemonic_s(op: int, common: int, signed: bool) -> str:
     m: str = cmp_mnemonic(op, common)
-    if signed or common == QT_D or op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
+    if signed or common == QT_D or common == QT_S or op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
         return m
     return "cu" + m[2:]
 
@@ -11961,13 +12043,18 @@ def gen_binary(cg: Cg, b: int) -> Val:
     if l0.heap != HEAP_NONE or r0.heap != HEAP_NONE:
         raise unsup(cg, "expr:heap-binop")
     if op == {{E:BinaryOp.div}}:
-        ld: Val = convert(cg, l0, QT_D)
-        rd: Val = convert(cg, r0, QT_D)
-        return emit_bin(cg, "div", ld, rd, QT_D)
+        dq: int = QT_D
+        if l0.qt == QT_S or r0.qt == QT_S:
+            dq = QT_S
+        ld: Val = convert(cg, l0, dq)
+        rd: Val = convert(cg, r0, dq)
+        return emit_bin(cg, "div", ld, rd, dq)
     if op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}} or op == {{E:BinaryOp.ushr}}:
         return gen_checked_shift(cg, op, l0, r0)
     common: int = QT_L
-    if l0.qt == QT_D or r0.qt == QT_D:
+    if l0.qt == QT_S or r0.qt == QT_S:
+        common = QT_S
+    elif l0.qt == QT_D or r0.qt == QT_D:
         common = QT_D
     elif l0.qt == QT_W or r0.qt == QT_W:
         common = QT_W
@@ -12110,8 +12197,8 @@ def gen_str_from_value(cg: Cg, arg: int, v: Val) -> Val:
         phi(cg, r, QT_L, tl, tv, fl, fv)
         return Val(r, QT_L, HEAP_STR)
     r2: str = new_temp(cg)
-    if v.qt == QT_D:
-        call(cg, r2, QT_L, "$nox_float_to_str", [QT_L, QT_D], ["%rt", v.text])
+    if v.qt == QT_D or v.qt == QT_S:
+        call(cg, r2, QT_L, float_to_str_fn(v.qt), [QT_L, v.qt], ["%rt", v.text])
     else:
         call(cg, r2, QT_L, "$nox_int_to_str", [QT_L, QT_L], ["%rt", v.text])
     return Val(r2, QT_L, HEAP_STR)
@@ -16543,7 +16630,7 @@ def qt_size(t: int) -> int:
         return 1
     if t == QT_H or t == QT_SH:
         return 2
-    if t == QT_W:
+    if t == QT_W or t == QT_S:
         return 4
     if t == QT_L or t == QT_D:
         return 8
@@ -16742,6 +16829,8 @@ def resolve_simple_name(cg: Cg, nm: str) -> TI:
         return TI(QT_L, HK_NONE)
     if nm == "float":
         return TI(QT_D, HK_NONE)
+    if nm == "f32":
+        return TI(QT_S, HK_NONE)
     if nm == "bool":
         return TI(QT_W, HK_NONE)
     if nm == "None":
@@ -18235,6 +18324,8 @@ def emit_non_null_eq(cg: Cg, va: str, vb: str, heap: int, cls: str, elem_qt: int
             mnem = "ceql"
         elif elem_qt == QT_D:
             mnem = "ceqd"
+        elif elem_qt == QT_S:
+            mnem = "ceqs"
         t = new_temp(cg)
         op2(cg, t, QT_W, mnem, xa, xb)
         return t
@@ -18252,6 +18343,8 @@ def gen_eq_compare_or_jump(cg: Cg, va: str, vb: str, qt: int, heap: int, cls: st
             mnem = "ceql"
         elif qt == QT_D:
             mnem = "ceqd"
+        elif qt == QT_S:
+            mnem = "ceqs"
         elif qt == QT_NONE:
             raise unsup(cg, "eq:none-field")
         op2(cg, t, QT_W, mnem, va, vb)
@@ -26382,6 +26475,8 @@ def emit_default_return(cg: Cg, q: int) -> None:
         ret(cg, False, "")
     elif q == QT_D:
         ret(cg, True, "d_0")
+    elif q == QT_S:
+        ret(cg, True, "s_0")
     else:
         ret(cg, True, "0")
 

@@ -190,6 +190,7 @@ pub const table = std.StaticStringMap(Entry).initComptime(.{
     .{ "nox_exception_pending", Entry{ .params = "P", .ret = 'W' } },
     .{ "nox_exception_release", Entry{ .params = "PP", .ret = 'v' } },
     .{ "nox_exception_take", Entry{ .params = "P", .ret = 'P' } },
+    .{ "nox_f32_to_str", Entry{ .params = "PF", .ret = 'P' } },
     .{ "nox_ffi_alloc_raw", Entry{ .params = "L", .ret = 'P' } },
     .{ "nox_ffi_cstr_n_raw", Entry{ .params = "PPL", .ret = 'P' } },
     .{ "nox_ffi_cstr_raw", Entry{ .params = "PP", .ret = 'P' } },

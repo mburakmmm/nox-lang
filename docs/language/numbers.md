@@ -176,6 +176,34 @@ print(total, int(total) // 7, u8(int(total) % 2))
 255 36 1
 ```
 
+## `f32`
+
+`f32` is a 32-bit IEEE-754 float, for code that wants half the memory of `float` or matches a 32-bit C/GPU/SIMD
+interface. It follows the fixed-width rule:
+
+- It **never mixes implicitly** with `float`, `int` or fixed-width integers; convert with `f32(x)`, `float(a)` or `int(a)`
+  (`int` truncates toward zero). A numeric **literal** adapts: `a * 2`, `x: f32 = 0.1`, `scale(1.5, 2)`.
+- `+ - * /` give an `f32`; unary `-` and the comparisons work as for `float`. `%`, `//` and `**` are not defined; convert to
+  `float` first.
+- Printing and `str()` use the shortest digits that read back as the same `f32`, so `f32(0.1)` prints `0.1`.
+- `f32` works in locals, parameters, return values and class fields (including `@value` classes). It cannot be a container
+  element yet (`list[f32]`, `array[f32, N]`, `dict[K, f32]`, `f32 | None`); that is a compile error.
+
+```nox
+def demo() -> None:
+    a: f32 = 0.1
+    acc: f32 = 0
+    for i in range(10):
+        acc += a
+    print(a + 0.2, acc, float(a))
+
+demo()
+```
+
+```output
+0.3 1.0000001 0.10000000149011612
+```
+
 `sizeof(T)`, `alignof(T)` and `offsetof(T, "field")` query sizes; `@repr("C")` and `@packed` choose class layouts (see
 [Foreign functions](ffi.md)).
 

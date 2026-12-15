@@ -30907,6 +30907,17 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.675 v2.9.16 — `f32`: 32 bit kayan nokta skaler tipi (2026-12-15)
+
+Kullanıcı kararı (2026-12-15, SIMD ön koşulu): `f32` skaler tipi eklenir; SIMD (`f32x4`/`f32x8` dahil) 2.9.17'de gelir.
+
+- Tip: `f32` (denetleyici etiket 19; codegen `QT_S` = QBE `s`, LLVM `float`; depolama 4 bayt).
+- Karışım kuralı sabit genişlikli tamsayılarla aynıdır: `f32` başka bir sayısal tiple (`float`, `int`, sabit genişlik) örtük karışmaz; yalnız sayısal literaller (`2`, `0.5`, `-1.5`) `f32` bağlamına uyarlanır (ikili işlemin karşı tarafı, `f32` beklenen atama/parametre/dönüş). Açık dönüşümler: `f32(x)` (`int`/`float`/sabit genişlik/`f32`), `float(a)`, `int(a)` (sıfıra doğru kırpar), `str(a)`.
+- İşlemler: `+ - * /` (sonuç `f32`), tekli `-`, `== != < <= > >=`. `%`, `//`, `**` desteklenmez (hata; `float`a dönüştürülür).
+- Yazdırma/`str`: `float` ile aynı düzen, rakamlar f32'nin en kısa gidiş-dönüş gösterimi (`f32(0.1)` → `0.1`; çalışma zamanı `nox_f32_to_str`).
+- Kapsam: yerel, parametre, dönüş, sınıf alanı (`@value` dahil). Kap öğesi olarak (`list`/`array`/`dict` değeri/`f32 | None`/liste literali) bu sürümde DESTEKLENMEZ (açık `UnknownType` hatası) — sıralama/hash/çalışma zamanı liste türleri sonraki adımda.
+- Testler: `tests/golden/codegen_cases/f32_scalar_fd216.nox` (iki backend), typecheck `err_f32_{list,mix_float,mix_int,mod}`, Zig birim testi `nox_f32_to_str`.
+
 ### 3.674 v2.9.15 — FD2.1: `@value` değer sınıfları ve A temsili (2026-12-15)
 
 Kullanıcı kararları (2026-12-15): temsil A (yerel/parametre/dönüş kutusuz, heap konumunda kutulu); A bu sürümde tamamlanır. Ayrıntı: `project/fd2-tasarim-notu-2026-12.md`.

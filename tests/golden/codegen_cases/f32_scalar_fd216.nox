@@ -1,0 +1,56 @@
+# v2.9.16: `f32` skaler tipi — aritmetik, literal uyarlama, dönüşümler, karşılaştırma, yazdırma, sınıf alanı.
+
+class Particle:
+    x: f32
+    v: f32
+
+    def __init__(self, x: f32, v: f32) -> None:
+        self.x = x
+        self.v = v
+
+    def step(self, dt: f32) -> None:
+        self.x = self.x + self.v * dt
+
+def scale(a: f32, k: f32) -> f32:
+    return a * k
+
+def lerp(a: f32, b: f32, t: f32) -> f32:
+    return a + (b - a) * t
+
+def neg_or_zero(a: f32) -> f32:
+    if a < 0.0:
+        return -a
+    return 0
+
+def demo() -> None:
+    a: f32 = 0.1
+    b: f32 = f32(0.2)
+    c: f32 = a + b
+    print(a, b, c)
+    print(c == f32(0.3))
+    print(float(c))
+    print(scale(1.5, 2))
+    print(lerp(0, 10, 0.25))
+    print(a / 4, 1 / a)
+    print(-a, neg_or_zero(-2.5), neg_or_zero(1))
+    print(a < b, a >= b, a != b)
+    print(int(f32(7.9)), int(f32(-7.9)))
+    n: int = 3
+    print(f32(n) * 0.5)
+    u: u8 = 200
+    print(f32(u), f32(i32(-5)))
+    big: f32 = 16777216
+    print(big + 1, f32(1e20), f32(3.4028235e38) * 10)
+    s: str = str(c)
+    print("c = " + s, len(s))
+    print(f"{a} ve {b}")
+    p: Particle = Particle(0, 2)
+    for i in range(4):
+        p.step(0.25)
+    print(p.x, p.v)
+    acc: f32 = 0
+    for i in range(10):
+        acc += 0.1
+    print(acc, acc == 1, float(acc) == 1.0)
+
+demo()

@@ -851,6 +851,7 @@ def type_expr_to_type(ck: Ck, a: Ast, te: int) -> int:
         if inner == 4 or tt.tag[inner] == 15:
             mp(ck, "'None | None' or a nested Optional is invalid")
             raise mk_fail(ck, "UnknownType")
+        reject_f32_elem(ck, inner, "an Optional ('f32 | None')")
         return ty_optional(tt, inner)
     if tag == {{T:TypeExpr.qualified}}:
         # `pkg.mod.Sınıf` tip konumunda: takma ad ikamesi + modülün içe aktarıldığı + mangled sınıfın varlığı
@@ -900,6 +901,8 @@ def simple_type(ck: Ck, a: Ast, v: int) -> int:
         return 4
     if sref_eq(a, v, "bytes"):
         return ty_mk(tt, 18, 0, 0)
+    if sref_eq(a, v, "f32"):
+        return ty_f32(tt)
     if sref_eq(a, v, "ptr"):
         return 5
     if sref_eq(a, v, "u8"):
@@ -949,6 +952,7 @@ def array_type_of(ck: Ck, a: Ast, g: int, gargs: int) -> int:
     et: int = ck.tt.tag[elem]
     if et == 7 or et == 8 or et == 9 or et == 10 or et == 11:
         fail2(ck, "UnknownType", "tasks and channels cannot be stored in an 'array'")
+    reject_f32_elem(ck, elem, "an 'array'")
     nte: int = stmt_at(a, gargs, 1)
     n: int = -1
     if a.n[nte] == {{T:TypeExpr.simple}}:
@@ -1026,6 +1030,7 @@ def type_expr_generic(ck: Ck, a: Ast, g: int) -> int:
                 mp(ck, "TaskLocal")
             mp(ck, "[...]]' is not supported: tasks and channels cannot be stored in a list. For tasks use nox.tasks.TaskGroup[T] (it keeps each task in a TaskHandle[T] class), or hold the value in a class field; to gather results use a Channel")
             raise mk_fail(ck, "UnknownType")
+        reject_f32_elem(ck, elem, "a 'list'/'Task'/'Channel'/'TaskLocal'")
         if tagk == 11 and (elem == 0 or elem == 1 or elem == 2):
             mp(ck, "the T of 'TaskLocal[T]' must be a class/str/list/dict (a bare int/float/bool is outside the v1 scope)")
             raise mk_fail(ck, "TypeMismatch")
@@ -1055,6 +1060,17 @@ def type_expr_generic(ck: Ck, a: Ast, g: int) -> int:
 
 # ---- sayısal yardımcılar ----
 # `requireSameFixedIntOrNone`: -1 = ikisi de fixed_int değil; aksi halde ortak tür; karışımda hata.
+# v2.9.16: `f32` (etiket 19) karışım kuralında tür 10 sayılır (yalnız kendisiyle; sayısal literaller `check_binary`de uyarlanır).
+F32_KIND: int = 10
+
+def ty_f32(tt: TT) -> int:
+    return ty_mk(tt, 19, 0, 0)
+
+def fixed_kind_type(ck: Ck, k: int) -> int:
+    if k == F32_KIND:
+        return ty_f32(ck.tt)
+    return 6 + k
+
 def require_same_fixed(ck: Ck, l: int, r: int) -> int:
     tt: TT = ck.tt
     lk: int = -1
@@ -1063,16 +1079,43 @@ def require_same_fixed(ck: Ck, l: int, r: int) -> int:
         lk = tt.xa[l]
     if tt.tag[r] == 16:
         rk = tt.xa[r]
+    if tt.tag[l] == 19:
+        lk = F32_KIND
+    if tt.tag[r] == 19:
+        rk = F32_KIND
     if lk < 0 and rk < 0:
         return -1
     if lk >= 0 and rk >= 0 and lk == rk:
         return lk
+    if lk == F32_KIND or rk == F32_KIND:
+        mp(ck, "'f32' does not implicitly mix with other numeric types (only numeric literals adapt) — use an explicit conversion such as 'f32(x)' or 'float(x)'")
+        raise mk_fail(ck, "TypeMismatch")
     mp(ck, "fixed-width integers do not implicitly mix with other kinds or with int/float — use an explicit conversion")
     raise mk_fail(ck, "TypeMismatch")
 
 def is_numeric_t(ck: Ck, t: int) -> bool:
     g: int = ck.tt.tag[t]
-    return g == 0 or g == 1 or g == 16
+    return g == 0 or g == 1 or g == 16 or g == 19
+
+# Sayısal literal (`1`, `2.5`, `-0.5`): `f32` bağlamında o tipe uyarlanır.
+# v2.9.16: `f32` şimdilik yalnız skaler konumdadır (yerel, parametre, dönüş, sınıf alanı); kap öğesi olarak sonraki adımda.
+def reject_f32_elem(ck: Ck, t: int, what: str) -> None:
+    if ck.tt.tag[t] == 19:
+        mp(ck, "'f32' cannot be used as the element of ")
+        mp(ck, what)
+        mp(ck, " yet — store it as 'float' (or use an '@value' class field)")
+        raise mk_fail(ck, "UnknownType")
+
+def is_num_lit(a: Ast, e: int) -> bool:
+    tag: int = a.n[e]
+    if tag == {{T:Expr.int_lit}} or tag == {{T:Expr.float_lit}}:
+        return True
+    if tag == {{T:Expr.unary}}:
+        p: int = a.n[e + 1]
+        uop: int = a.n[p + {{O:Unary.op}}]
+        if uop == {{E:UnaryOp.neg}}:
+            return is_num_lit(a, a.n[p + {{O:Unary.operand}}])
+    return False
 
 def is_bitwise_t(ck: Ck, t: int) -> bool:
     g: int = ck.tt.tag[t]
@@ -1084,7 +1127,7 @@ def numeric_promote(ck: Ck, l: int, r: int) -> int:
         raise mk_fail(ck, "TypeMismatch")
     k: int = require_same_fixed(ck, l, r)
     if k >= 0:
-        return 6 + k
+        return fixed_kind_type(ck, k)
     if l == 1 or r == 1:
         return 1
     return 0
@@ -1545,6 +1588,7 @@ def check_list_lit(ck: Ck, a: Ast, fx: Fx, e: int) -> int:
         if t != first:
             mp(ck, "list elements must have the same type")
             raise mk_fail(ck, "TypeMismatch")
+    reject_f32_elem(ck, first, "a 'list'")
     return ty_list(ck.tt, first)
 
 def dict_key_ok(ck: Ck, t: int) -> bool:
@@ -1647,7 +1691,7 @@ def check_ternary(ck: Ck, a: Ast, fx: Fx, t: int, expected: int) -> int:
         return expected
     if tg == 15 and then_t == else_t:
         return then_t
-    if then_t != 0 and then_t != 1 and then_t != 2 and then_t != 3 and tg != 16 and tg != 5 and tg != 13 and tg != 6:
+    if then_t != 0 and then_t != 1 and then_t != 2 and then_t != 3 and tg != 16 and tg != 19 and tg != 5 and tg != 13 and tg != 6:
         fail2(ck, "TypeMismatch", "the type of the ternary expression's branches is not supported (it must be int/float/bool/str/list/dict/class)")
     if then_t != else_t:
         fail2(ck, "TypeMismatch", "both branches of a ternary expression MUST have the SAME type (to mix int and float, convert a branch explicitly)")
@@ -2704,6 +2748,11 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
     ov_t: int = try_operator_overload(ck, a, fx, b, left, right, op, l, r)
     if ov_t >= 0:
         return ov_t
+    # v2.9.16: `f32` işleneninin karşısındaki sayısal literal `f32`ye uyarlanır (codegen dönüştürür).
+    if tt.tag[l] == 19 and r != l and is_num_lit(a, right):
+        r = l
+    elif tt.tag[r] == 19 and l != r and is_num_lit(a, left):
+        l = r
     if op == {{E:BinaryOp.add}}:
         if l == 3 and r == 3:
             return 3
@@ -2731,12 +2780,16 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
         if tt.tag[res] == 16:
             mp(ck, "'%'/'//'/'**' are not supported with fixed-width integer types yet — convert to 'int' first")
             raise mk_fail(ck, "TypeMismatch")
+        if tt.tag[res] == 19:
+            mp(ck, "'%'/'//'/'**' are not supported with 'f32' — convert to 'float' first")
+            raise mk_fail(ck, "TypeMismatch")
         return res
     if op == {{E:BinaryOp.div}}:
         if not is_numeric_t(ck, l) or not is_numeric_t(ck, r):
             mp(ck, "'/' can only be used with numeric types")
             raise mk_fail(ck, "TypeMismatch")
-        require_same_fixed(ck, l, r)
+        if require_same_fixed(ck, l, r) == F32_KIND:
+            return l
         return 1
     if op == {{E:BinaryOp.eq}} or op == {{E:BinaryOp.ne}}:
         require_same_fixed(ck, l, r)
@@ -2778,7 +2831,7 @@ def check_binary(ck: Ck, a: Ast, fx: Fx, b: int) -> int:
         if tt.tag[r] == 5:
             et: int = tt.xa[r]
             eg: int = tt.tag[et]
-            if not (et == 0 or et == 1 or et == 2 or et == 3 or eg == 16 or eg == 6 or eg == 5):
+            if not (et == 0 or et == 1 or et == 2 or et == 3 or eg == 16 or eg == 19 or eg == 6 or eg == 5):
                 mp(ck, "the list element type is not supported for 'in' (it must be int/float/bool/str/class/list)")
                 raise mk_fail(ck, "TypeMismatch")
             require_same_fixed(ck, l, et)
@@ -3028,6 +3081,8 @@ def check_expr_expected(ck: Ck, a: Ast, fx: Fx, e: int, expected_in: int) -> int
                     mp(ck, "dict values must have the same type")
                     raise mk_fail(ck, "TypeMismatch")
             return expected
+    if expected >= 0 and tt.tag[expected] == 19 and is_num_lit(a, e):
+        return expected
     if expected >= 0 and tt.tag[expected] == 16:
         kind: int = tt.xa[expected]
         if tag == {{T:Expr.int_lit}}:
@@ -3557,7 +3612,7 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
         sg: int = tt.tag[st]
         if sg == 5 or sg == 13 or sg == 6:
             return 3
-        if st != 0 and st != 1 and st != 3 and st != 2 and sg != 16:
+        if st != 0 and st != 1 and st != 3 and st != 2 and sg != 16 and sg != 19:
             mp(ck, "'str' works on int/float/str/bool/list/dict/class (for an Optional, narrow out None first)")
             raise mk_fail(ck, "TypeMismatch")
         return 3
@@ -3565,24 +3620,32 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
         if n != 1:
             argc_fail(ck, a, cv, "1 argument")
         it: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
-        if it != 3 and it != 1 and it != 2 and tt.tag[it] != 16:
-            mp(ck, "'int' only works on str/float/bool/fixed-width integers")
+        if it != 3 and it != 1 and it != 2 and tt.tag[it] != 16 and tt.tag[it] != 19:
+            mp(ck, "'int' only works on str/float/f32/bool/fixed-width integers")
             raise mk_fail(ck, "TypeMismatch")
         return 0
     if sref_eq(a, cv, "float"):
         if n != 1:
             argc_fail(ck, a, cv, "1 argument")
         ft: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
-        if ft != 3 and ft != 0 and ft != 1 and ft != 2 and tt.tag[ft] != 16:
-            mp(ck, "'float' only works on str/int/float/bool/fixed-width integers")
+        if ft != 3 and ft != 0 and ft != 1 and ft != 2 and tt.tag[ft] != 16 and tt.tag[ft] != 19:
+            mp(ck, "'float' only works on str/int/float/f32/bool/fixed-width integers")
             raise mk_fail(ck, "TypeMismatch")
         return 1
+    if sref_eq(a, cv, "f32"):
+        if n != 1:
+            argc_fail(ck, a, cv, "1 argument")
+        f3t: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
+        if f3t != 0 and f3t != 1 and tt.tag[f3t] != 16 and tt.tag[f3t] != 19:
+            mp(ck, "'f32' only works on int/float/f32/fixed-width integers")
+            raise mk_fail(ck, "TypeMismatch")
+        return ty_f32(tt)
     fk: int = fixed_kind_of(a, cv)
     if fk >= 0:
         if n != 1:
             argc_fail(ck, a, cv, "1 argument")
         xt: int = check_expr(ck, a, fx, stmt_at(a, args, 0))
-        if xt != 0 and xt != 1 and tt.tag[xt] != 16:
+        if xt != 0 and xt != 1 and tt.tag[xt] != 16 and tt.tag[xt] != 19:
             mp(ck, "'")
             mp_sref(ck, a, cv)
             mp(ck, "' only works on int/float/fixed-width integer types")
@@ -5659,7 +5722,7 @@ def hoist_nested_async(ck: Ck, a: Ast, fx: Fx, st: int, fd: int) -> None:
     cap_start: int = len(fx.async_cap_pool)
     for k in range(n_caps):
         tg: int = ck.tt.tag[cap_tys[k]]
-        if tg != 0 and tg != 1 and tg != 2 and tg != 3 and tg != 4 and tg != 16:
+        if tg != 0 and tg != 1 and tg != 2 and tg != 3 and tg != 4 and tg != 16 and tg != 19:
             mp(ck, "the nested 'async def' ")
             mp(ck, fn_str)
             mp(ck, " captures '")
@@ -6826,6 +6889,9 @@ def type_to_type_expr(ck: Ck, a: Ast, t: int) -> int:
     if tag == 12:
         sr12: int = syn(a, "ptr")
         return mk_TypeExpr_simple(a, pkx(sr12), pky(sr12))
+    if tag == 19:
+        sr19: int = syn(a, "f32")
+        return mk_TypeExpr_simple(a, pkx(sr19), pky(sr19))
     if tag == 16:
         sr16: int = syn(a, fx_name_str(tt.xa[t]))
         return mk_TypeExpr_simple(a, pkx(sr16), pky(sr16))
@@ -8665,7 +8731,7 @@ def check_class(ck: Ck, a: Ast, idx: int) -> None:
                 continue
             vt: int = ck.cls_fields.vv[vf]
             vg: int = ck.tt.tag[vt]
-            if not (vg == 0 or vg == 1 or vg == 2 or vg == 3 or vg == 16 or is_value_type(ck, vt)):
+            if not (vg == 0 or vg == 1 or vg == 2 or vg == 3 or vg == 16 or vg == 19 or is_value_type(ck, vt)):
                 vds: int = sl_at(a, cd, {{O:ClassDef.decorators}})
                 if pky(vds) > 0:
                     ck.cur_line = a.n[stmt_at(a, vds, 0) + {{O:Decorator.line}}]
@@ -9488,7 +9554,7 @@ def check_growable_recv(ck: Ck, a: Ast, fx: Fx, obj: int, what: str, example: st
 # `requireListElemComparable`
 def require_list_elem_comparable(ck: Ck, a: Ast, et: int, xt: int, attr: int) -> None:
     g: int = ck.tt.tag[et]
-    if not (g == 0 or g == 1 or g == 2 or g == 3 or g == 16 or g == 6 or g == 5):
+    if not (g == 0 or g == 1 or g == 2 or g == 3 or g == 16 or g == 19 or g == 6 or g == 5):
         fail_attr(ck, a, attr, "TypeMismatch", "the list element type is not supported for '", "' (it must be int/float/bool/str/class/list)")
     x: int = require_same_fixed(ck, xt, et)
     if not ((is_numeric_t(ck, xt) and is_numeric_t(ck, et)) or xt == et):
