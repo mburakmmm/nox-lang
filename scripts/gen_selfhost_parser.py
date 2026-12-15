@@ -130,14 +130,26 @@ def generate(template):
     if left:
         raise SystemExit("gen_selfhost_parser: çözülmemiş yer tutucu kaldı: " + out[left.start():][:40])
     if os.path.basename(template) in STRIP_COMMENT_TEMPLATES:
-        out = strip_comment_lines(out)
+        out = compact_indent(strip_comment_lines(out))
     return HEADER + out
 
 
 # v2.9.3: derleyici (ve tohum) kaynak dosyasını en çok 1 MiB okur (`loader.read_source`, `FileTooBig`). Büyük şablonlarda
 # yalnız-yorum satırları üretilen dosyada boş satıra çevrilir: satır numaraları şablonla aynı kalır, yorumların kaynağı `.nox.in`dir.
+# v2.9.19: aynı şablonlarda girinti de sıkıştırılır (4 boşluk -> 1; şablonda tüm girintiler 4'ün katıdır, çok satırlı dize yoktur;
+# tohum dahil derleyici tutarlı her girinti genişliğini kabul eder). Satır numaraları yine değişmez.
 SOURCE_LIMIT = 1048576
 STRIP_COMMENT_TEMPLATES = {"codegen.nox.in"}
+
+
+def compact_indent(text):
+    out = []
+    for ln in text.split("\n"):
+        n = len(ln) - len(ln.lstrip(" "))
+        if n % 4:
+            raise SystemExit("gen_selfhost_parser: girinti 4'ün katı değil: " + ln[:60])
+        out.append(" " * (n // 4) + ln[n:])
+    return "\n".join(out)
 
 
 def strip_comment_lines(text):

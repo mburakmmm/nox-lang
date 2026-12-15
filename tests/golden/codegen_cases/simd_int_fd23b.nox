@@ -55,5 +55,15 @@ def demo() -> None:
     print(ys, i64x2.load(ys, 3))
     w: i32x8 = i32x8(1, 2, 3, 4, 5, 6, 7, 8)
     print(str(w), w >> 33, simd.abs(i32x8.splat(-7)))
+    big: int = 9223372036854775806
+    try:
+        bad: i64x4 = i64x4.load(ys, big)
+        print(bad)
+    except IndexError as e:
+        print("IndexError:", e)
+    try:
+        simd.store(i64x2.splat(1), ys, big)
+    except IndexError as e:
+        print("IndexError:", e)
 
 demo()

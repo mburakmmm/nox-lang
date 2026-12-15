@@ -1,0 +1,35 @@
+@repr("C")
+class In:
+    a: u8
+    b: f32
+
+    def __init__(self) -> None:
+        self.a = 1
+        self.b = f32(2.0)
+
+@repr("C")
+class Out:
+    i: In
+    xs: array[In, 2]
+    ok: bool
+    p: ptr
+
+    def __init__(self) -> None:
+        self.i = In()
+        self.xs = [In(), In()]
+        self.ok = True
+        lowlevel:
+            self.p = ptr_from_int(0)
+
+class Opaque:
+    n: int
+
+    def __init__(self) -> None:
+        self.n = 0
+
+extern def take(o: Out, k: int) -> Out from "c"
+extern def poke(o: ptr[Out]) -> None from "c"
+extern def opaque(h: ptr[Opaque]) -> None from "c"
+
+def g(o: Out) -> None:
+    poke(o)

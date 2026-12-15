@@ -34,6 +34,31 @@ def set_pool_workers(n: int) -> int:
         raise ValueError("set_pool_workers: n must be >= 1")
     return nox_pool_set_workers(n)
 
+extern def nox_sched_poll_ready(max_tasks: int, budget_us: int) -> int from "zig-out/lib/noxrt.o" with_rt
+extern def nox_sched_set_waker(wake: ptr, ctx: ptr) -> i32 from "zig-out/lib/noxrt.o" with_rt
+
+# v2.9.19 (FD3.3): kendi olay döngüsünü süren program (GUI, OS olay döngüsü, oyun döngüsü) görevleri parça parça ilerletir: hazır görevlerden en çok
+# `max_tasks` tanesini, ya da `budget_us` mikrosaniye dolana kadar çalıştırır (`budget_us <= 0`: yalnız `max_tasks` sınırı) ve çalıştırılan sayıyı döner.
+# Hiç beklemez: hazır görev yoksa G/Ç olaylarını bir kez engellemeden yoklar ve döner. Async kullanan programda `main` gövdesi de bir görevdir; çağıran
+# görev bu süre boyunca sırayı bırakır ve sonra kaldığı yerden devam eder. Havuz işçileri (M:N) kendi görevlerini zaten paralel çalıştırır; sayı yalnız
+# bu iş parçacığında çalışanları içerir. Programda görev yoksa 0; `main` bitince kalan görevler her zamanki gibi sonuna kadar çalışır. WASM'da 0.
+def poll_ready_until(max_tasks: int, budget_us: int) -> int:
+    if max_tasks < 0:
+        raise ValueError("poll_ready_until: max_tasks must be >= 0")
+    return nox_sched_poll_ready(max_tasks, budget_us)
+
+# v2.9.19 (FD3.3): dış uyandırıcı. Başka bir iş parçacığı bir görevi hazır ettiğinde (havuz işçisi, `nox.thread`, host) çalışma zamanı C imzalı
+# `void wake(void* ctx)` işlevini çağırır — herhangi bir iş parçacığından, Nox kodu çalıştırmadan; uyuyan olay döngüsünü uyandırmak içindir
+# (`CFRunLoopWakeUp`, `PostMessage`, eventfd/pipe'a yazma, `uv_async_send`...), olay döngüsü sonra `poll_ready_until` çağırır. `wake` bir C işlevinin
+# adresidir (`extern def` ile alınan bir işaretçi); işlev kısa ve iş parçacığı güvenli olmalıdır. Görevler kurulduktan sonra (ilk `spawn`dan sonra)
+# çağrılır; kayıt yapıldıysa True, programda görev zamanlayıcısı yoksa False döner. Kaydı kaldırmak için `clear_waker()`.
+def set_waker(wake: ptr, ctx: ptr) -> bool:
+    return int(nox_sched_set_waker(wake, ctx)) == 1
+
+def clear_waker() -> None:
+    lowlevel:
+        nox_sched_set_waker(ptr_from_int(0), ptr_from_int(0))
+
 # Başlatılmış havuz işçisi sayısı (havuz yoksa 0).
 def pool_workers() -> int:
     return nox_pool_workers()

@@ -1,0 +1,20 @@
+extern def c_sum(data: BytesView) -> int from "c"
+extern def c_get() -> BytesView from "c"
+@ffi.callback("cb", "ud")
+extern def c_feed(cb: (BytesView, ptr) -> int, ud: ptr) -> int from "c"
+
+def on_data(v: BytesView) -> int:
+    n: int = 0
+    for b in v:
+        n += b
+    return n + len(v) + v[0]
+
+def copy_of(v: BytesView) -> bytes:
+    w: BytesView = v
+    return bytes(w)
+
+def use() -> int:
+    xs: list[u8] = [u8(1)]
+    v: BytesView = c_get()
+    keep: bytes = copy_of(v)
+    return c_sum(b"x") + c_sum("y") + c_sum(xs) + c_sum(v) + c_feed(on_data) + len(keep)

@@ -602,6 +602,34 @@ pub export fn nox_list_fix(rt: ?*anyopaque, list: ?*anyopaque, esz: usize) void 
     abi_layout.listSetCap(b, len);
 }
 
+/// v2.9.19: doğrudan `array[T, N]` — `n` elemanlık sıfırlanmış sabit tampon tek tahsiste kurulur (`nox_list_new` + `nox_list_fix`in taşıma
+/// kopyası olmadan; satır içi kapasite 0). Biçim `nox_list_fix`in ürettiğiyle aynıdır (stash'te sabit işareti, `cap == len`). Bellek yoksa durur.
+pub export fn nox_array_new(rt: ?*anyopaque, n: usize, esz: usize) ?*anyopaque {
+    const b: [*]u8 = @ptrCast(nox_list_new(rt, 0, esz) orelse @panic("OOM: array"));
+    const STASH = abi_layout.LIST_BUF_STASH;
+    const nbuf: [*]u8 = @ptrCast(nox_rc_alloc(rt, STASH + n * esz) orelse @panic("OOM: array"));
+    @as(*align(1) u64, @ptrCast(nbuf)).* = (abi_layout.LIST_FIXED_TAG << abi_layout.LIST_FIXED_SHIFT);
+    const nd = nbuf + STASH;
+    if (n > 0) @memset(nd[0 .. n * esz], 0);
+    abi_layout.listSetData(b, nd);
+    abi_layout.listSetCap(b, n);
+    abi_layout.listSetLen(b, n);
+    return b;
+}
+
+test "nox_array_new: sabit, sıfırlı, nox_list_free_payload ile sızıntısız serbest kalır" {
+    const rt = asap.nox_runtime_init() orelse return error.InitFailed;
+    defer asap.nox_runtime_deinit(rt);
+    const l = nox_array_new(rt, 5, 8).?;
+    const b: [*]u8 = @ptrCast(l);
+    try std.testing.expect(abi_layout.listIsFixed(b));
+    try std.testing.expectEqual(@as(usize, 5), abi_layout.listLen(b));
+    try std.testing.expectEqual(@as(usize, 5), abi_layout.listCap(b));
+    const d: [*]const u64 = @ptrCast(@alignCast(abi_layout.listData(b)));
+    for (0..5) |i| try std.testing.expectEqual(@as(u64, 0), d[i]);
+    nox_list_free_payload(rt, l, 8);
+}
+
 /// `nox_list_fix`in sorgusu (paylaşılan global hücreleri ve testler için).
 pub export fn nox_list_is_fixed(list: ?*anyopaque) i32 {
     const b: [*]const u8 = @ptrCast(list orelse return 0);

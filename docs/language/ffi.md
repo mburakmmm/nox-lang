@@ -43,11 +43,15 @@ The function name is the C symbol and is **never mangled**, so `extern def` func
 | `str` | `const char*` — NUL-terminated UTF-8, valid for the duration of the call |
 | `None` (return) | `void` |
 | `u8 … u64`, `i8 … i64`, `usize`, `isize` | the same-width C integer (`uint8_t`, …) |
+| `f32` | `float` |
 | `ptr`, `ptr[T]` | `void*` / `T*` |
+| a `@repr("C")` class `T` | the C struct `T`, by value (argument and return), see [C structs](#c-structs) |
+| `ptr[T]` given a `@repr("C")` object | `T*` to a temporary C copy, copied back after the call |
+| `BytesView` | two arguments `const uint8_t*`, `size_t`; as a return, `struct { const uint8_t*; size_t; }`, see [Byte views](#byte-views-bytesview) |
 | `(P…, ptr) -> R` | a C function pointer, see [Callbacks](#callbacks) |
 | `dict[str, str]` | an opaque handle (runtime shims only) |
 
-Only these types may cross the boundary; classes, lists, `Optional` values and so on are rejected at compile time. The *return* of a
+Only these types may cross the boundary; other classes, lists, `Optional` values and so on are rejected at compile time. The *return* of a
 `str` from native code is reserved for the runtime's own shims (the string must be built with the runtime's allocator); plugins that need
 to return text use the [Nox Native Interface](../apis/nni.md).
 
@@ -74,6 +78,67 @@ print(demo())
 ```
 
 A call to a native function that returns a fixed-width integer keeps its type (`print(f(u8(41)))` prints `42`).
+
+### C structs
+
+A class marked `@repr("C")` crosses the boundary **by value**: the compiler copies its fields into a temporary buffer laid out exactly like
+the C struct (natural alignment, fields in declaration order) and passes that buffer the way the platform's C ABI passes the struct
+(registers or stack on AArch64 and x86-64 System V, homogeneous float aggregates included). A struct return builds a fresh Nox object.
+C never sees the Nox object itself, only the copy.
+
+```nox
+@repr("C")
+class Vec2:
+    x: float
+    y: float
+
+    def __init__(self, x: float, y: float) -> None:
+        self.x = x
+        self.y = y
+
+extern def vec2_scale(v: Vec2, k: float) -> Vec2 from "c"
+extern def vec2_normalize(v: ptr[Vec2]) -> None from "c"
+
+def demo() -> float:
+    v: Vec2 = vec2_scale(Vec2(3.0, 4.0), 2.0)
+    vec2_normalize(v)       # C writes through the pointer; the fields are copied back into v
+    return v.x
+```
+
+- **Fields** may be `int`, `float`, `f32`, `bool` (C `_Bool`, one byte), fixed-width integers, `ptr`/`ptr[T]`, another `@repr("C")`
+  class (embedded as a nested struct) and `array[T, N]` of those (a C array `T[N]`).
+- **`ptr[T]` parameter given an object:** C receives a pointer to a temporary copy; when the call returns the fields are copied back into
+  the object (nested objects and arrays in place). The pointer is valid only during the call. `@value` classes cannot be passed this way.
+- **`@packed` classes** cross only through `ptr[T]` (the C ABI has no by-value rule for packed structs).
+- A struct class must not have a base class or mixins. `sizeof(T)` and `offsetof(T, ...)` describe the *Nox* object (which has an
+  8-byte header); the C view is computed separately and needs no annotation.
+- By-value structs need the QBE backend or the LLVM backend on AArch64 / x86-64 (macOS, Linux); other LLVM targets (WebAssembly,
+  Windows) report the call as not supported.
+
+### Byte views (`BytesView`)
+
+`BytesView` hands bytes to C, or receives bytes from C, **without copying**.
+
+- **Nox → C:** a parameter `data: BytesView` becomes two C arguments, `const uint8_t *p, size_t n`. Pass a `bytes`, `str`, `list[u8]` or
+  `array[u8, N]` value; C reads the Nox buffer directly and must not keep the pointer after the call.
+- **C → Nox:** an extern that returns `BytesView` (C: `struct { const uint8_t *p; size_t n; }`), or an `@ffi.callback` target with a
+  `BytesView` parameter (C passes `p, n`), gives Nox a read-only view of memory C owns: `len(v)`, `v[i]` (an `int`, negative indexes
+  allowed, `IndexError` outside), `for b in v`, and `bytes(v)` for a copy that outlives the view.
+
+```nox
+extern def crc32(data: BytesView) -> int from "c"
+extern def current_frame() -> BytesView from "c"
+
+def checksum(xs: list[u8]) -> int:
+    frame: BytesView = current_frame()
+    keep: bytes = bytes(frame)          # a copy that is safe to store
+    return crc32(b"header") + crc32(xs) + crc32(frame) + len(keep)
+```
+
+A view is valid only while C keeps its memory alive, so the compiler stops it from escaping: a `BytesView` can be a local variable or a
+parameter, and nothing else. Using it as a class field, a module-level variable, a list/dict/`Optional` element, a return value, a
+variable captured by a lambda or nested function, a parameter of an `async` or generator function, or a generic class argument is a
+compile error. Copy the bytes with `bytes(v)` to keep them.
 
 ### Calling your own native code
 

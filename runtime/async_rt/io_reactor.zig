@@ -290,8 +290,18 @@ const KqueueReactor = if (builtin.os.tag == .macos or builtin.os.tag == .ios) st
     /// dosyaları arası ÇAPRAZ bağımlılığı `Scheduler`in TAM tipine değil,
     /// yalnızca `markReady(*Fiber) void` imzasına indirger).
     pub fn poll(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, true);
+    }
+
+    /// v2.9.19 (FD3.3): engellemeden yoklar (hazır olay yoksa hemen 0); `nox.tasks.poll_ready_until` için.
+    pub fn pollNow(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, false);
+    }
+
+    fn pollWith(self: *@This(), scheduler: anytype, block: bool) !usize {
         var events: [64]posix.Kevent = undefined;
-        const n = try sysKevent(self.kq, &.{}, &events, null);
+        const zero: posix.timespec = .{ .sec = 0, .nsec = 0 };
+        const n = try sysKevent(self.kq, &.{}, &events, if (block) null else &zero);
         for (events[0..n]) |ev| {
             const ctx: *WaitCtx = @ptrFromInt(ev.udata);
             if (ctx.resolved) continue;
@@ -486,8 +496,17 @@ const EpollReactor = if (builtin.os.tag == .linux) struct {
     /// notu). HER olayın `data.u64`sündeki `WaitCtx`i (bkz. `unpackCtx`)
     /// çözüp `scheduler.markReady(...)` ile hazır kuyruğa ekler.
     pub fn poll(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, true);
+    }
+
+    /// v2.9.19 (FD3.3): engellemeden yoklar; bkz. kqueue sürümü.
+    pub fn pollNow(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, false);
+    }
+
+    fn pollWith(self: *@This(), scheduler: anytype, block: bool) !usize {
         var events: [64]linux.epoll_event = undefined;
-        const n = try sysEpollWait(self.epfd, &events, -1);
+        const n = try sysEpollWait(self.epfd, &events, if (block) -1 else 0);
         for (events[0..n]) |ev| {
             const unpacked = unpackCtx(ev.data.u64);
             const ctx = unpacked.ctx;
@@ -610,6 +629,15 @@ const WindowsReactor = if (builtin.os.tag == .windows) struct {
     /// EN YAKIN `deadline_ms`i TEK ortak zaman aşımı olarak geçirir (HİÇBİRİ
     /// zaman-aşımlı DEĞİLSE sonsuz bekler, `timeout_ms = -1`).
     pub fn poll(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, true);
+    }
+
+    /// v2.9.19 (FD3.3): engellemeden yoklar; bkz. kqueue sürümü.
+    pub fn pollNow(self: *@This(), scheduler: anytype) !usize {
+        return self.pollWith(scheduler, false);
+    }
+
+    fn pollWith(self: *@This(), scheduler: anytype, block: bool) !usize {
         if (self.pending.items.len == 0) return 0;
 
         var pollfds = try self.gpa.alloc(WSAPOLLFD, self.pending.items.len);
@@ -631,6 +659,7 @@ const WindowsReactor = if (builtin.os.tag == .windows) struct {
             if (timeout_ms == -1 or remaining_i32 < timeout_ms) timeout_ms = remaining_i32;
         }
 
+        if (!block) timeout_ms = 0;
         const rc = WSAPoll(pollfds.ptr, @intCast(pollfds.len), timeout_ms);
         if (rc < 0) return error.Unexpected;
 
@@ -755,6 +784,11 @@ const NullReactor = if (builtin.os.tag == .freestanding or builtin.os.tag == .ot
         _ = self;
         _ = scheduler;
         return error.Unsupported;
+    }
+    pub fn pollNow(self: *@This(), scheduler: anytype) !usize {
+        _ = self;
+        _ = scheduler;
+        return 0;
     }
 } else struct {};
 

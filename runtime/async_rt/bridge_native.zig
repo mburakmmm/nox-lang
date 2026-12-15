@@ -439,6 +439,28 @@ pub export fn nox_async_run_to_completion(rt: ?*anyopaque) i32 {
     return 0;
 }
 
+/// v2.9.19 (FD3.3): `nox.tasks.poll_ready_until(max_tasks, budget_us)`: hazır görevlerden en çok `max_tasks` tanesini ya da `budget_us`
+/// mikrosaniye dolana kadar çalıştırır (`budget_us <= 0`: süre sınırı yok), çalıştırılan sayıyı döner, hiç beklemez. Zamanlayıcı yoksa
+/// (programda async/spawn yok) 0. Görev içinden (async programda `main` dahil) çağrılınca çağıran görev sırayı bırakır.
+pub export fn nox_sched_poll_ready(rt: ?*anyopaque, max_tasks: i64, budget_us: i64) i64 {
+    _ = rt;
+    const s = if (GSchedulerSlot.value) |*v| v else return 0;
+    if (max_tasks <= 0) return 0;
+    const budget_ns: u64 = if (budget_us > 0) @as(u64, @intCast(budget_us)) *% std.time.ns_per_us else 0;
+    // Async programda `main` gövdesi de bir görevdir: çağıran fiber sırayı bırakır (yoklama penceresi); fiber dışı çağrı doğrudan çalıştırır.
+    if (s.current != null) return @intCast(s.pollReadyFromFiber(@intCast(max_tasks), budget_ns));
+    return @intCast(s.pollReady(@intCast(max_tasks), budget_ns));
+}
+
+/// v2.9.19 (FD3.3): `nox.tasks.set_waker(fn, ctx)`: başka bir iş parçacığı bu zamanlayıcıya bir görev hazır ettiğinde C imzalı
+/// `void fn(void* ctx)` çağrılır (herhangi bir iş parçacığından). `fn == null` kaydı kaldırır. Zamanlayıcı yoksa 0, kaydedildiyse 1.
+pub export fn nox_sched_set_waker(rt: ?*anyopaque, wake: ?*anyopaque, ctx: ?*anyopaque) i32 {
+    _ = rt;
+    const s = if (GSchedulerSlot.value) |*v| v else return 0;
+    s.setWaker(@ptrCast(@alignCast(wake)), ctx);
+    return 1;
+}
+
 /// `nox_async_run_to_completion` `.deadlock` döndürdüğünde çağrılır —
 /// `nox_unhandled_exception` (bkz. `runtime/errors/handle.zig`) ile AYNI
 /// desen: net bir mesaj basıp sıfırdan farklı bir kodla sonlandırır (Nox'un

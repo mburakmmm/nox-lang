@@ -116,6 +116,31 @@ async def crunch(n: int) -> int:
 
 Nothing is stopped forcibly, so no resource is leaked and no ARC state is corrupted. A thread started with `nox.thread.start` is cancelled with `h.cancel()`.
 
+## Driving tasks from your own event loop (2.9.19)
+
+A program embedded in a host that owns the main loop (a game engine, a GUI toolkit, a C event loop) can run Nox tasks in bounded slices
+instead of handing control to the scheduler.
+
+| Function | Description |
+|---|---|
+| `poll_ready_until(max_tasks, budget_us)` | runs ready tasks on this thread until `max_tasks` have run or `budget_us` microseconds have passed (`0` = no time limit) and returns how many ran. It never waits: when nothing is ready it polls pending I/O once without blocking and returns. When called from inside a task (in a program that uses `spawn`, top-level code runs as a task too), the calling task steps aside for that slice and then continues. Pool workers keep running their own tasks in parallel; the count covers this thread only. `max_tasks` below 0 raises `ValueError`; without any tasks it returns 0 |
+| `set_waker(fn, ctx)` | registers a C function `void fn(void *ctx)` that the runtime calls, from any thread, whenever another thread makes a task on this scheduler ready, so the host loop can wake up and call `poll_ready_until`. Returns `False` when the program has no scheduler |
+| `clear_waker()` | removes the waker |
+
+```nox
+import nox.tasks
+
+async def work(i: int) -> int:
+    return i * 2
+
+def frame() -> None:
+    t: Task[int] = spawn work(21)
+    while nox.tasks.poll_ready_until(8, 2000) > 0:
+        pass
+```
+
+The waker runs on the thread that made the task ready; keep it short (post a message, write to a pipe) and do not call back into Nox from it.
+
 ## Notes
 
 - Tasks are started with `spawn`; the group does not start them. Cancelling does not interrupt a task that never awaits (see [Concurrency](../language/concurrency.md#cancellation)).

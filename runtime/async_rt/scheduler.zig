@@ -339,6 +339,21 @@ pub const Scheduler = struct {
     /// Host, 1'de bağlam kilidini bırakır, 2'de geri alır (böylece görevler beklerken host çağrıları ilerler). `null` (varsayılan) = davranış DEĞİŞMEZ.
     host_hook: ?*const fn (?*anyopaque, u8) callconv(.c) void = null,
     host_hook_ctx: ?*anyopaque = null,
+    /// v2.9.19 (FD3.3): dış uyandırıcı (`nox.tasks.set_waker`). Başka bir iş parçacığı bu zamanlayıcıya bir fiber hazır ettiğinde
+    /// (`markReady`nin yabancı yolu) çağrılır; host olay döngüsü uyanıp `poll_ready_until` çağırır. C imzası `void fn(void* ctx)`;
+    /// herhangi bir iş parçacığından çağrılabilir, Nox kodu çalıştırmaz. `null` = davranış değişmez.
+    /// Atomik okunur/yazılır (yabancı iş parçacıkları `markReady`de okur): önce bağlam, sonra işlev yayımlanır.
+    ext_waker: ?*const fn (?*anyopaque) callconv(.c) void = null,
+    ext_waker_ctx: ?*anyopaque = null,
+    /// v2.9.19 (FD3.3): fiber içinden `poll_ready_until` — açık "yoklama penceresi". `poll_waiter` sırasını bırakmış çağıran fiber'dır;
+    /// `run()` pencere boyunca çalıştırdığı her başka fiber'ı sayar (`poll_ran`), `poll_left` biter, süre (`poll_deadline`, ns; 0 = yok)
+    /// dolar ya da hazır iş kalmazsa (G/Ç bir kez engellemeden yoklandıktan sonra) çağıranı hemen sürdürür. Yalnız bu zamanlayıcının kendi
+    /// iş parçacığı dokunur (çağıran fiber ve `run()` aynı iş parçacığında).
+    poll_waiter: ?*Fiber = null,
+    poll_left: usize = 0,
+    poll_ran: usize = 0,
+    poll_deadline: u64 = 0,
+    poll_io_done: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !Scheduler {
         // Faz F.0.7 (bkz. plan dosyası "Kritik düzeltme #3"in çözümü):
@@ -561,7 +576,7 @@ pub const Scheduler = struct {
         // (F.2'nin capability sistemi GERÇEK bir WorkerPool'u freestanding'de
         // İMKANSIZ kıldığından) `is_foreign` HER ZAMAN `false` olurdu, bu
         // YÜZDEN çağrıyı TAMAMEN atlamak DAVRANIŞI DEĞİŞTİRMEZ.
-        const is_foreign = if (comptime is_freestanding) false else (self.pool_live_count != null or self.host_hook != null) and thread_spawn.currentId() != self.owner_tid;
+        const is_foreign = if (comptime is_freestanding) false else (self.pool_live_count != null or self.host_hook != null or @atomicLoad(?*const fn (?*anyopaque) callconv(.c) void, &self.ext_waker, .acquire) != null) and thread_spawn.currentId() != self.owner_tid;
         // Sayaç, listeden ÖNCE artar (gözlemci hiçbir zaman gerçek sayıdan az görmez); bkz. `asap.RuntimeState.pool_ready_total`.
         if (self.pool_ready_total) |rt_total| _ = rt_total.fetchAdd(1, .acq_rel);
         self.ready_lock.lock();
@@ -579,7 +594,80 @@ pub const Scheduler = struct {
             if (self.wake_write_fd) |fd| {
                 if (self.parked.load(.seq_cst) or self_pipe.hasWakeProvider()) self_pipe.signalWakeFd(fd);
             }
+            if (@atomicLoad(?*const fn (?*anyopaque) callconv(.c) void, &self.ext_waker, .acquire)) |wk| wk(@atomicLoad(?*anyopaque, &self.ext_waker_ctx, .acquire));
         }
+    }
+
+    /// v2.9.19 (FD3.3): `nox.tasks.poll_ready_until` — hazır fiber'lardan en çok `max_tasks` tanesini, ya da `budget_ns` dolana kadar
+    /// çalıştırır ve çalıştırılan sayıyı döner; hiç beklemez. Hazır liste boşsa (havuzluysa kendi deque'i de) G/Ç reaktörü bir kez
+    /// engellemeden yoklanır. `run()`ın aksine deadlock denetimi, çalma ve park yoktur: host olay döngüsü bunu tekrar tekrar çağırır,
+    /// kalan iş programın sonundaki `run()` ile tamamlanır. Fiber içinden çağrılamaz (çağıran `self.current == null` denetler).
+    /// `nox.tasks.set_waker`: `wake == null` kaydı kaldırır.
+    pub fn setWaker(self: *Scheduler, wake: ?*const fn (?*anyopaque) callconv(.c) void, ctx: ?*anyopaque) void {
+        @atomicStore(?*anyopaque, &self.ext_waker_ctx, ctx, .release);
+        @atomicStore(?*const fn (?*anyopaque) callconv(.c) void, &self.ext_waker, wake, .release);
+    }
+
+    /// Fiber içinden (`self.current != null`): çağıran fiber sırayı bırakır; `run()` en çok `max_tasks` başka görevi ya da `budget_ns`
+    /// dolana kadar çalıştırıp onu sürdürür. Dönen değer pencerede çalıştırılan görev sayısıdır.
+    pub fn pollReadyFromFiber(self: *Scheduler, max_tasks: usize, budget_ns: u64) usize {
+        if (max_tasks == 0) return 0;
+        self.poll_waiter = self.current.?;
+        self.poll_left = max_tasks;
+        self.poll_ran = 0;
+        self.poll_io_done = false;
+        self.poll_deadline = if (budget_ns > 0) monotonicNs() +% budget_ns else 0;
+        self.suspendCurrent();
+        return self.poll_ran;
+    }
+
+    /// Pencere doldu mu (sayı ya da süre): doluysa bekleyen fiber'ı pencereden çıkarıp döner.
+    fn takeDuePollWaiter(self: *Scheduler) ?*Fiber {
+        const pw = self.poll_waiter orelse return null;
+        const due = self.poll_left == 0 or (self.poll_deadline != 0 and monotonicNs() >= self.poll_deadline);
+        if (!due) return null;
+        self.poll_waiter = null;
+        return pw;
+    }
+
+    pub fn pollReady(self: *Scheduler, max_tasks: usize, budget_ns: u64) usize {
+        var n: usize = 0;
+        var polled_io = false;
+        const start = monotonicNs();
+        while (n < max_tasks) {
+            self.stwParticipate();
+            if (self.host_hook) |hk| hk(self.host_hook_ctx, 0);
+            self.ready_lock.lock();
+            var maybe_fiber: ?*Fiber = if (self.ready.items.len > 0) self.ready.swapRemove(0) else null;
+            self.ready_lock.unlock();
+            if (maybe_fiber != null) if (self.pool_ready_total) |rt_total| {
+                var cur = rt_total.load(.acquire);
+                while (cur > 0) cur = rt_total.cmpxchgWeak(cur, cur - 1, .acq_rel, .acquire) orelse break;
+            };
+            if (maybe_fiber == null and self.pool_live_count != null) maybe_fiber = self.ownDeque().?.popBottom();
+            const fiber = maybe_fiber orelse {
+                if (polled_io) break;
+                polled_io = true;
+                const waiting = if (self.pool_waiting_on_io) |w| w.load(.monotonic) > 0 else self.waiting_on_io > 0;
+                if (!waiting) break;
+                _ = self.reactor.pollNow(self) catch 0;
+                continue;
+            };
+            self.current = fiber;
+            fiber.resume_(&self.root_ctx);
+            self.current = null;
+            if (fiber.finished) {
+                if (self.pool_live_count) |plc| {
+                    _ = plc.fetchSub(1, .release);
+                } else {
+                    self.live_count -= 1;
+                }
+                self.releaseStack(fiber.destroyKeepStack());
+            }
+            n += 1;
+            if (budget_ns > 0 and monotonicNs() -% start >= budget_ns) break;
+        }
+        return n;
     }
 
     /// ŞU AN çalışan fiber tarafından çağrılır (yalnızca fiber bağlamında
@@ -957,14 +1045,30 @@ pub const Scheduler = struct {
             // `swapRemove(0)`, `orderedRemove(0)` İLE AYNI sonucu verir,
             // bu yüzden O test DEĞİŞMEDEN geçer); `swapRemove`, kaldırılan
             // elemanın YERİNE kuyruğun SON elemanını taşıyarak O(1) yapar.
-            const maybe_fiber: ?*Fiber = if (self.ready.items.len > 0) self.ready.swapRemove(0) else null;
+            const due_waiter: ?*Fiber = self.takeDuePollWaiter();
+            const maybe_fiber: ?*Fiber = if (due_waiter != null) null else if (self.ready.items.len > 0) self.ready.swapRemove(0) else null;
             self.ready_lock.unlock();
             // Listeden ÇIKTIKTAN sonra azalır. Havuza bağlanmadan ÖNCE eklenmiş bir fiber sayaçta yoktur: taşmayı önlemek için sıfırın altına inilmez.
             if (maybe_fiber != null) if (self.pool_ready_total) |rt_total| {
                 var cur = rt_total.load(.acquire);
                 while (cur > 0) cur = rt_total.cmpxchgWeak(cur, cur - 1, .acq_rel, .acquire) orelse break;
             };
-            const fiber = maybe_fiber orelse blk: {
+            const fiber = due_waiter orelse maybe_fiber orelse blk: {
+                // v2.9.19 (FD3.3): açık yoklama penceresinde hazır iş yok — G/Ç'yi bir kez engellemeden yokla, hâlâ yoksa çağıranı sürdür
+                // (park, çalma, deadlock denetimi yok: çağıran kendi olay döngüsüne döner).
+                if (self.poll_waiter) |pw| {
+                    if (self.pool_live_count != null) if (self.ownDeque().?.popBottom()) |f| break :blk f;
+                    if (!self.poll_io_done) {
+                        self.poll_io_done = true;
+                        const waiting_io = if (self.pool_waiting_on_io) |wio| wio.load(.monotonic) > 0 else self.waiting_on_io > 0;
+                        if (waiting_io) {
+                            _ = self.reactor.pollNow(self) catch 0;
+                            continue;
+                        }
+                    }
+                    self.poll_waiter = null;
+                    break :blk pw;
+                }
                 // Faz MN.4: KENDİ hazır kuyruğu BOŞ — havuzluysa (bkz.
                 // `pool_live_count`) ÖNCE KENDİ deque'inden pop, SONRA
                 // kardeşlerden çal DENE (bkz. tasarım #1 — "spawn-anında
@@ -1061,6 +1165,10 @@ pub const Scheduler = struct {
             fiber.resume_(&self.root_ctx);
             if (self.my_stat) |st| st.busy.store(false, .monotonic);
             self.current = null;
+            if (self.poll_waiter) |pw| if (pw != fiber) {
+                self.poll_ran += 1;
+                self.poll_left -|= 1;
+            };
             if (fiber.finished) {
                 // Faz MN.4/5: havuzluysa `pool_live_count` (PAYLAŞILAN,
                 // HANGİ worker'ın azalttığından BAĞIMSIZ doğru) azaltılır —
@@ -1092,6 +1200,29 @@ pub const Scheduler = struct {
 const WinSleep = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn Sleep(ms: u32) callconv(.c) void;
 } else struct {};
+/// v2.9.19: `pollReady` bütçesi için monoton saat (ns); saat olmayan hedeflerde 0 (bütçe yalnız `max_tasks` ile sınırlanır).
+const WinClock = if (builtin.os.tag == .windows) struct {
+    extern "kernel32" fn QueryPerformanceCounter(count: *i64) callconv(.c) i32;
+    extern "kernel32" fn QueryPerformanceFrequency(freq: *i64) callconv(.c) i32;
+} else struct {};
+
+fn monotonicNs() u64 {
+    if (comptime is_freestanding or builtin.cpu.arch.isWasm()) return 0;
+    if (comptime builtin.os.tag == .windows) {
+        var freq: i64 = 0;
+        var counter: i64 = 0;
+        _ = WinClock.QueryPerformanceFrequency(&freq);
+        _ = WinClock.QueryPerformanceCounter(&counter);
+        if (freq <= 0) return 0;
+        const c: u64 = @intCast(counter);
+        const f: u64 = @intCast(freq);
+        return (c / f) *% std.time.ns_per_s +% (c % f) *% std.time.ns_per_s / f;
+    }
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) *% std.time.ns_per_s +% @as(u64, @intCast(ts.nsec));
+}
+
 /// `sleepMs`in mikro-saniye ikizi (posix'te `nanosleep`; diğer hedeflerde `sleepMs(1)`'e düşer).
 fn sleepMicros(us: i64) void {
     if (comptime builtin.os.tag == .windows or builtin.cpu.arch.isWasm() or is_freestanding) return sleepMs(1);
@@ -1570,6 +1701,58 @@ test "tek görev, await olmadan sonucu doğru hesaplar" {
 
     try std.testing.expect(task.state.load(.acquire) == Task(i64).COMPLETED);
     try std.testing.expectEqual(@as(i64, 42), task.result);
+}
+
+test "v2.9.19: pollReady en çok max_tasks görev çalıştırır, beklemez; kalan iş sonraki çağrıda ya da run() ile biter" {
+    const Fn = struct {
+        fn inc(arg: *anyopaque) callconv(.c) i64 {
+            const x: *i64 = @ptrCast(@alignCast(arg));
+            x.* += 1;
+            return x.*;
+        }
+    };
+    var scheduler = try Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    var counter: i64 = 0;
+    const t1 = try spawn(&scheduler, i64, Fn.inc, &counter);
+    defer scheduler.allocator.destroy(t1);
+    const t2 = try spawn(&scheduler, i64, Fn.inc, &counter);
+    defer scheduler.allocator.destroy(t2);
+    const t3 = try spawn(&scheduler, i64, Fn.inc, &counter);
+    defer scheduler.allocator.destroy(t3);
+    try std.testing.expectEqual(@as(usize, 2), scheduler.pollReady(2, 0));
+    try std.testing.expectEqual(@as(i64, 2), counter);
+    try std.testing.expectEqual(@as(usize, 1), scheduler.pollReady(10, 1_000_000));
+    try std.testing.expectEqual(@as(i64, 3), counter);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.pollReady(10, 0));
+    try scheduler.run();
+}
+
+test "v2.9.19: dış uyandırıcı yabancı iş parçacığının markReady'sinde çağrılır, sahibin kendi markReady'sinde çağrılmaz" {
+    const W = struct {
+        fn wake(ctx: ?*anyopaque) callconv(.c) void {
+            const c: *std.atomic.Value(i64) = @ptrCast(@alignCast(ctx.?));
+            _ = c.fetchAdd(1, .acq_rel);
+        }
+        fn foreign(s: *Scheduler, f: *Fiber) void {
+            s.markReady(f);
+        }
+    };
+    var scheduler = try Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    var wakes: std.atomic.Value(i64) = .init(0);
+    scheduler.setWaker(&W.wake, &wakes);
+    var dummy: Fiber = undefined;
+    scheduler.markReady(&dummy);
+    try std.testing.expectEqual(@as(i64, 0), wakes.load(.acquire));
+    const th = try std.Thread.spawn(.{}, W.foreign, .{ &scheduler, &dummy });
+    th.join();
+    try std.testing.expectEqual(@as(i64, 1), wakes.load(.acquire));
+    scheduler.setWaker(null, null);
+    // Kuyruğa yalnız kayıt için konan sahte fiber'lar çalıştırılmadan çıkarılır.
+    scheduler.ready_lock.lock();
+    scheduler.ready.clearRetainingCapacity();
+    scheduler.ready_lock.unlock();
 }
 
 test "perf P0.4: yığın toplu tahsis + işçiler arası aktarım havuzu yeniden kullanır, sızdırmaz" {

@@ -569,6 +569,11 @@ def sc_lookup(ck: Ck, scope: int, sym: int) -> int:
         if t >= 0:
             cs: int = ck.sc[scope]
             if cs >= 0 and m2_get(ck.caps, cs, sym) < 0:
+                if ty_has_bv(ck, t, 0):
+                    mp(ck, "variable '")
+                    mp_sym(ck, sym)
+                    mp(ck, "': ")
+                    bv_fail(ck, "captured by a nested function or lambda")
                 m2_put(ck.caps, cs, sym, t)
             return t
     return -1
@@ -908,6 +913,8 @@ def simple_type(ck: Ck, a: Ast, v: int) -> int:
         return vnt
     if sref_eq(a, v, "ptr"):
         return 5
+    if sref_eq(a, v, "BytesView"):
+        return ty_mk(tt, 21, 0, 0)
     if sref_eq(a, v, "u8"):
         return 6
     if sref_eq(a, v, "u16"):
@@ -2219,6 +2226,11 @@ def check_index(ck: Ck, a: Ast, fx: Fx, ip: int) -> int:
             mp(ck, "a str index must be an int")
             raise mk_fail(ck, "TypeMismatch")
         return 3
+    if tt.tag[obj_t] == 21:
+        if check_expr(ck, a, fx, ie) != 0:
+            fail2(ck, "TypeMismatch", "a BytesView index must be an int")
+        m2_put(ck.rw_expr, 0, ip, mk_ident_call(a, "__nox_bv_index", [a.n[ip + {{O:Index.obj}}], ie]))
+        return 0
     if tt.tag[obj_t] == 18:
         bit: int = check_expr(ck, a, fx, ie)
         if bit != 0:
@@ -3542,6 +3554,9 @@ def check_len(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
             fail2(ck, "TypeMismatch", "'__len__' must return an int")
         m2_put(ck.rw_expr, 0, c, lc_u)
         return 0
+    if g == 21:
+        m2_put(ck.rw_expr, 0, c, mk_ident_call(a, "__nox_bv_len", [stmt_at(a, args, 0)]))
+        return 0
     if g == 18:
         bc_l: int = mk_ident_call(a, "__nox_bytes_len", [stmt_at(a, args, 0)])
         m2_put(ck.rw_expr, 0, c, bc_l)
@@ -3944,6 +3959,10 @@ def check_builtin_call(ck: Ck, a: Ast, fx: Fx, c: int, cv: int) -> int:
             if tt.tag[at_b] == 18:
                 m2_put(ck.rw_expr, 0, c, a0_b)
                 return at_b
+            if tt.tag[at_b] == 21:
+                # v2.9.19 (FD3.2): görünümün kalıcı kopyası.
+                m2_put(ck.rw_expr, 0, c, mk_ident_call(a, "__nox_bv_bytes", [a0_b]))
+                return ty_mk(tt, 18, 0, 0)
             if tt.tag[at_b] == 5 and tt.xa[at_b] == 0:
                 bn_i: int = mk_ident_call(a, "__nox_bytes_new_ints", [a0_b])
                 m2_put(ck.rw_expr, 0, c, bn_i)
@@ -5063,6 +5082,11 @@ def check_call_inner(ck: Ck, a: Ast, fx: Fx, c: int) -> int:
 
 # ---- deyimler ----
 def declare_var_checked(ck: Ck, fx: Fx, sym: int, ty: int) -> None:
+    if ty_has_bv(ck, ty, 0):
+        if fx.scope == ck.top_scope:
+            bv_fail(ck, "a module-level variable")
+        if ck.tt.tag[ty] != 21:
+            bv_fail(ck, "stored in a container, Optional, Task or function-return type")
     if declare_var(ck, fx.scope, sym, ty) != 0:
         mp(ck, "'")
         mp_sym(ck, sym)
@@ -6221,6 +6245,10 @@ def check_for_iterable(ck: Ck, a: Ast, fx: Fx, it: int) -> int:
         ck.last_for_it = mk_ident_call(a, "__nox_str_chars", [base_it])
         ck.last_for_it_type = ty_list(ck.tt, 3)
         return 3
+    if g == 21:
+        ck.last_for_it = mk_ident_call(a, "__nox_bv_ints", [base_it])
+        ck.last_for_it_type = ty_list(ck.tt, 0)
+        return 0
     if g == 18:
         bit: int = mk_ident_call(a, "__nox_bytes_ints", [base_it])
         check_expr(ck, a, fx, bit)
@@ -7147,6 +7175,8 @@ def instantiate_tuple_class(ck: Ck, a: Ast, elems: list[int]) -> int:
     for i in range(len(elems)):
         et: int = elems[i]
         fsym: int = sym_lit(ck, "f" + str(i))
+        if ty_has_bv(ck, et, 0):
+            bv_fail(ck, "a tuple element")
         m2_put(ck.cls_fields, ci, fsym, et)
         ptys.append(et)
         pnms.append(fsym)
@@ -7663,6 +7693,9 @@ def lookup_generic_class(ck: Ck, a: Ast, gn: int) -> int:
 
 # Zig `instantiateGenericClass` (L11819): tip parametrelerini + sınıf adını somut mangled sınıfa bağlayarak alan/metod/gövdeleri klonlar.
 def instantiate_generic_class(ck: Ck, a: Ast, gcd: int, bound: list[int]) -> int:
+    for bi_bv in range(len(bound)):
+        if ty_has_bv(ck, bound[bi_bv], 0):
+            bv_fail(ck, "a generic class type argument")
     gnm: int = pk(a.n[gcd + {{O:ClassDef.name}}], a.n[gcd + {{O:ClassDef.name}} + 1])
     gsym: int = sym_of(ck, a, gnm)
     tps: int = sl_at(a, gcd, {{O:ClassDef.type_params}})
@@ -8293,6 +8326,7 @@ def try_resolve_generic_method_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int)
             stys.append(type_expr_to_type(ck, a, a.n[sp_n + {{O:Param.type_expr}}]))
             snms.append(sym_of(ck, a, pk(a.n[sp_n + {{O:Param.name}}], a.n[sp_n + {{O:Param.name}} + 1])))
         sret: int = type_expr_to_type(ck, a, cret)
+        bv_check_sig(ck, stys, sret, False)
         sid = new_sig(ck, stys, snms, sret)
         ck.fdecl[sid] = pk(pkx(psl) + 1, pky(psl) - 1)
         for sci in range(len(ck.cls_sym)):
@@ -8900,6 +8934,8 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
         ft: int = type_expr_to_type(ck, a, a.n[f + {{O:FieldDecl.type_expr}}])
         if ck.tt.tag[ft] == 20:
             reject_f32_elem(ck, ft, "a class field")
+        if ty_has_bv(ck, ft, 0):
+            bv_fail(ck, "a class field")
         m2_put(ck.cls_fields, idx, fsym, ft)
         m2_put(ck.cls_unas, idx, fsym, 1)
         # classHasNonArcFields: bildirilen alan tipi Task/Channel/ThreadHandle/ThreadChannel/TaskLocal
@@ -8951,6 +8987,7 @@ def register_class_sigs(ck: Ck, a: Ast, idx: int) -> None:
                 mp_sym(ck, csym)
                 mp(ck, ".__del__' must be `def __del__(self) -> None:` (no other parameters, no return value, not async)")
                 raise mk_fail(ck, "TypeMismatch")
+        bv_check_sig(ck, tys, ret, False)
         sid: int = new_sig(ck, tys, pnames, ret)
         ck.fdecl[sid] = pk(pkx(ps) + 1, pky(ps) - 1)
         if sref_eq(a, mname, "__init__"):
@@ -9846,6 +9883,14 @@ def check_args_slice(ck: Ck, a: Ast, fx: Fx, args: int, sid: int, nm: int, use_s
         ae: int = stmt_at(a, check_args_e, i2)
         pt: int = ck.fpar[st + i2]
         at_: int = check_expr_expected(ck, a, fx, ae, pt)
+        if ck.tt.tag[pt] == 21 and m2_get(ck.ext_fns, 0, nm) >= 0 and bv_source_ok(ck, at_):
+            # v2.9.19 (FD3.2): `extern def f(data: BytesView)`e `bytes`/`str`/`list[u8]`/`array[u8, N]` (C'ye işaretçi + uzunluk, kopyasız).
+            continue
+        if ck.tt.tag[pt] == 17 and ck.tt.xa[pt] == at_ and ck.tt.tag[at_] == 6 and m2_get(ck.ext_fns, 0, nm) >= 0:
+            # v2.9.19 (FD3.1): `extern def f(p: ptr[C])`e bir `C` nesnesi: C düzenli geçici kopyanın adresi geçer, çağrıdan sonra alanlar
+            # geri kopyalanır (`ptr[C]` opak tutamaç olarak da kullanıldığından denetim yalnız nesne verilince yapılır).
+            ffi_cstruct_check(ck, a, at_, False, True, 0, nm)
+            continue
         if not assignable_or_coerce_slot(ck, a, pt, at_, ae):
             if span_ok:
                 sp: int = span_of(a, ae)
@@ -10794,10 +10839,126 @@ def sref_eq_ref(a: Ast, u: int, v: int) -> bool:
 
 # ---- `extern def` (Zig `registerExternFunc`; dekoratörlü biçimler kapsam dışı) ----
 # `isFfiSafeType`
+# v2.9.19 (FD3.2): `BytesView` (etiket 21) — C'nin sahip olduğu belleğe kopyasız, salt okunur görünüm. Yalnız yerel değişken ve parametre
+# olabilir; kapsamdan kaçamaz (alan, kap, modül değişkeni, dönüş, kapanış yakalaması, async/üreteç parametresi, jenerik sınıf argümanı).
+def ty_has_bv(ck: Ck, t: int, depth: int) -> bool:
+    if t < 0 or depth > 8:
+        return False
+    tt: TT = ck.tt
+    g: int = tt.tag[t]
+    if g == 21:
+        return True
+    if g == 5 or g == 15 or g == 17 or (g >= 7 and g <= 11):
+        return ty_has_bv(ck, tt.xa[t], depth + 1)
+    if g == 13:
+        return ty_has_bv(ck, tt.xa[t], depth + 1) or ty_has_bv(ck, tt.xb[t], depth + 1)
+    if g == 14:
+        return ty_has_bv(ck, tt.xb[t], depth + 1)
+    return False
+
+def bv_fail(ck: Ck, what: str) -> None:
+    mp(ck, "a BytesView cannot be ")
+    if what[0:1] == "a" and what[0:2] != "as":
+        mp(ck, "used as ")
+    mp(ck, what)
+    mp(ck, " (it borrows memory owned by C and must not outlive the call; copy it with bytes(v))")
+    raise mk_fail(ck, "TypeMismatch")
+
+def bv_check_sig(ck: Ck, tys: list[int], ret: int, gen: bool) -> None:
+    if ty_has_bv(ck, ret, 0):
+        bv_fail(ck, "returned from a function")
+    for i in range(len(tys)):
+        if ty_has_bv(ck, tys[i], 0):
+            if gen:
+                bv_fail(ck, "a parameter of a generator function")
+            if ck.tt.tag[tys[i]] != 21:
+                bv_fail(ck, "stored in a container, Optional, Task or function-return type")
+
+# `BytesView` parametreli `extern def`e verilebilen kaynaklar.
+def bv_source_ok(ck: Ck, t: int) -> bool:
+    g: int = ck.tt.tag[t]
+    return t == 3 or g == 18 or g == 21 or (g == 5 and ck.tt.xa[t] == 6)
+
+# v2.9.19 (FD3.1): sınıfın düzen kipi (0 varsayılan, 1 `@repr("C")`, 2 `@packed`).
+def cls_layout_mode(ck: Ck, t: int) -> int:
+    ci: int = class_idx(ck, ck.tt.xa[t])
+    if ci < 0:
+        return 0
+    e: int = m2_get(ck.cls_layout, 0, ci)
+    if e < 0:
+        return 0
+    return ck.cls_layout.vv[e]
+
+# C struct alanı olabilen ilkel tip: int, float, f32, bool, sabit genişlikli tamsayı, ptr, ptr[T].
+def ffi_cfield_prim(ck: Ck, t: int) -> bool:
+    if t == 0 or t == 1 or t == 2 or t == 5:
+        return True
+    g: int = ck.tt.tag[t]
+    return g == 16 or g == 17 or g == 19
+
+def ffi_cstruct_fail(ck: Ck, a: Ast, fnm: int, t: int, msg: str) -> None:
+    mp(ck, "extern function '")
+    mp_sym(ck, fnm)
+    mp(ck, "': class '")
+    mp_type(ck, t)
+    mp(ck, "' ")
+    mp(ck, msg)
+    raise mk_fail(ck, "TypeMismatch")
+
+# v2.9.19 (FD3.1): `@repr("C")` sınıfın C görünümü `extern def` sınırını geçebilir mi. Alanlar: ilkel tipler, iç içe `@repr("C")` sınıf
+# (C'de gömülü struct), `array[T, N]` (T ilkel ya da `@repr("C")` sınıf; C'de sabit dizi). Değerle geçişte (`byval`) `@packed` yok (C ABI
+# sınıflandırması hizalı düzen ister); geri kopyalı `ptr[C]`de `@packed` serbest, ama `@value` sınıf yok (değişmez nesne yerinde değişmez).
+def ffi_cstruct_check(ck: Ck, a: Ast, t: int, byval: bool, copyback: bool, depth: int, fnm: int) -> None:
+    tt: TT = ck.tt
+    ci: int = class_idx(ck, tt.xa[t])
+    lm: int = cls_layout_mode(ck, t)
+    if lm == 0:
+        ffi_cstruct_fail(ck, a, fnm, t, "needs @repr(\"C\") to cross the C ABI boundary (its fields then get a C struct layout)")
+    if byval and lm == 2:
+        ffi_cstruct_fail(ck, a, fnm, t, "is @packed: a packed struct crosses the boundary only by pointer ('ptr[" + "T" + "]' parameter)")
+    if ck.cls_base[ci] >= 0 or pky(sl_at(a, ck.cls_node[ci], {{O:ClassDef.mixins}})) != 0:
+        ffi_cstruct_fail(ck, a, fnm, t, "has a base class or mixins: a C struct must be a single plain class")
+    if copyback and is_value_class(ck, ci):
+        ffi_cstruct_fail(ck, a, fnm, t, "is a @value class: it cannot be passed as 'ptr[...]' (C could write to it); pass it by value")
+    if depth > 16:
+        ffi_cstruct_fail(ck, a, fnm, t, "nests too deeply (more than 16 levels)")
+    nf: int = 0
+    for e in range(len(ck.cls_fields.k1)):
+        if ck.cls_fields.k1[e] != ci or ck.cls_fields.dead[e] != 0:
+            continue
+        nf += 1
+        ft: int = ck.cls_fields.vv[e]
+        if ffi_cfield_prim(ck, ft):
+            continue
+        if ft == t:
+            ffi_cstruct_fail(ck, a, fnm, t, "contains itself")
+        if tt.tag[ft] == 6:
+            ffi_cstruct_check(ck, a, ft, byval, copyback, depth + 1, fnm)
+            continue
+        if tt.tag[ft] == 5 and tt.xb[ft] > 0:
+            el: int = tt.xa[ft]
+            if ffi_cfield_prim(ck, el):
+                continue
+            if tt.tag[el] == 6:
+                ffi_cstruct_check(ck, a, el, byval, copyback, depth + 1, fnm)
+                continue
+        mp(ck, "extern function '")
+        mp_sym(ck, fnm)
+        mp(ck, "': field '")
+        mp_sym(ck, ck.cls_fields.k2[e])
+        mp(ck, "' of class '")
+        mp_type(ck, t)
+        mp(ck, "' has type '")
+        mp_type(ck, ft)
+        mp(ck, "', which has no C struct form (allowed: int, float, f32, bool, fixed-width integers, ptr, nested @repr(\"C\") classes, array[T, N] of those)")
+        raise mk_fail(ck, "TypeMismatch")
+    if nf == 0:
+        ffi_cstruct_fail(ck, a, fnm, t, "has no fields (an empty C struct is not portable)")
+
 def ffi_safe_type(ck: Ck, t: int) -> bool:
     tt: TT = ck.tt
     g: int = tt.tag[t]
-    if t <= 5 or g == 16 or g == 17 or g == 18:
+    if t <= 5 or g == 16 or g == 17 or g == 18 or g == 19 or g == 21:
         return True
     if g == 13:
         return tt.xa[t] == 3 and tt.xb[t] == 3
@@ -10805,7 +10966,7 @@ def ffi_safe_type(ck: Ck, t: int) -> bool:
         base: int = tt.xa[t]
         for i in range(tt.xc[t]):
             pg: int = tt.fp[base + i]
-            if not (pg == 0 or pg == 1 or pg == 2 or pg == 5 or tt.tag[pg] == 16):
+            if not (pg == 0 or pg == 1 or pg == 2 or pg == 5 or tt.tag[pg] == 16 or tt.tag[pg] == 21):
                 return False
         rg: int = tt.xb[t]
         return rg == 0 or rg == 1 or rg == 2 or rg == 5 or rg == 4 or tt.tag[rg] == 16
@@ -10819,7 +10980,8 @@ def is_ffi_safe_cb_type(ck: Ck, ft: int) -> bool:
     for i in range(tt.xc[ft]):
         p: int = tt.fp[base + i]
         pg: int = tt.tag[p]
-        if p != 0 and p != 1 and p != 2 and p != 5 and pg != 16:
+        # v2.9.19 (FD3.2): `BytesView` parametresi C'de `(const uint8_t *p, size_t n)` çiftidir.
+        if p != 0 and p != 1 and p != 2 and p != 5 and pg != 16 and pg != 21:
             return False
     r: int = tt.xb[ft]
     rg: int = tt.tag[r]
@@ -11340,7 +11502,7 @@ def register_extern_callback(ck: Ck, a: Ast, sym: int, nm: int, ed: int, tys: li
             mp_sref(ck, a, nm)
             mp(ck, "': the SIGNATURE of the '@ffi.callback' target '")
             mp_sref(ck, a, cb_sr)
-            mp(ck, "' is not FFI-safe (only int/float/bool/ptr parameters AND an int/float/bool/ptr/None return)")
+            mp(ck, "' is not FFI-safe (only int/float/bool/ptr/BytesView parameters AND an int/float/bool/ptr/None return)")
             raise mk_fail(ck, "TypeMismatch")
         if n_pos != 2 or a.n[stmt_at(a, dargs, 1)] != {{T:Expr.string_lit}}:
             mp(ck, "extern function '")
@@ -11434,7 +11596,10 @@ def register_extern(ck: Ck, a: Ast, ed: int) -> None:
         pg: int = ck.tt.tag[pt]
         lst_ok: bool = pg == 5 and (ck.tt.xa[pt] == 3 or ck.tt.xa[pt] == 0)
         rt_fixed: bool = needs_rt and pg == 5 and ck.tt.tag[ck.tt.xa[pt]] == 16
-        if not ffi_safe_type(ck, pt) and not lst_ok and not rt_fixed and not (needs_rt and pg == 6):
+        if not needs_rt and pg == 6:
+            # v2.9.19 (FD3.1): `@repr("C")` sınıf değerle geçer (C düzenli kopya).
+            ffi_cstruct_check(ck, a, pt, True, False, 0, sym)
+        elif not ffi_safe_type(ck, pt) and not lst_ok and not rt_fixed and not (needs_rt and pg == 6):
             mp(ck, "extern function '")
             mp_sref(ck, a, nm)
             mp(ck, "': parameter '")
@@ -11446,6 +11611,8 @@ def register_extern(ck: Ck, a: Ast, ed: int) -> None:
     ret: int = type_expr_to_type(ck, a, a.n[ed + {{O:ExternDef.return_type}}])
     rg2: int = ck.tt.tag[ret]
     rlst: bool = rg2 == 5 and (ck.tt.xa[ret] == 3 or ck.tt.xa[ret] == 0)
+    if not needs_rt and rg2 == 6 and cls_layout_mode(ck, ret) != 0:
+        ffi_cstruct_check(ck, a, ret, True, False, 0, sym)
     if not ffi_safe_type(ck, ret) and not rlst and rg2 != 6:
         mp(ck, "extern function '")
         mp_sref(ck, a, nm)
@@ -11953,6 +12120,7 @@ def register_func(ck: Ck, a: Ast, fd: int) -> None:
                 mp(ck, "' has an unsupported type (only int/float/bool/str/None/Task[T]/Channel[T]/ThreadChannel[T] parameters can be packed, and additionally list/class/dict on hosted targets)")
                 raise mk_fail(ck, "TypeMismatch")
         m2_put(ck.afn, 0, sym, 1)
+    bv_check_sig(ck, tys, ret, stmts_have_yield(a, sl_at(a, fd, {{O:FuncDef.body}})))
     sid_f: int = new_sig(ck, tys, pnames, ret)
     ck.fdecl[sid_f] = ps
     m2_put(ck.fmap, 0, sym, sid_f)

@@ -194,6 +194,21 @@ pub fn nox_task_set_cancel_flag(task: ?*anyopaque, flag: *bool) void {
     _ = flag;
 }
 
+/// v2.9.19 (FD3.3): WASM'da host tek zamanlayıcıyı kendisi sürer (asyncify); `poll_ready_until` 0, `set_waker` 0 (kayıt yok) döner.
+pub export fn nox_sched_poll_ready(rt: ?*anyopaque, max_tasks: i64, budget_us: i64) i64 {
+    _ = rt;
+    _ = max_tasks;
+    _ = budget_us;
+    return 0;
+}
+
+pub export fn nox_sched_set_waker(rt: ?*anyopaque, wake: ?*anyopaque, ctx: ?*anyopaque) i32 {
+    _ = rt;
+    _ = wake;
+    _ = ctx;
+    return 0;
+}
+
 pub export fn nox_task_check_cancelled(rt: ?*anyopaque) i32 {
     _ = rt;
     const s = &(g_sched orelse return 0);

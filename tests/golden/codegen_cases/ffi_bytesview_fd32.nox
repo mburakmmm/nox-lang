@@ -1,0 +1,17 @@
+# v2.9.19 (FD3.2): `BytesView` — extern argümanı (işaretçi + uzunluk), struct dönüşü (`:nv_bv`), `@ffi.callback` parametresi
+# (trampolin iki C parametresinden görünüm kurar), `len`/indeks/`for`/`bytes`. Davranış testi: tests/compat/clients/extern_ffi.py `bytesview`.
+extern def c_sum(data: BytesView) -> int from "fake_bv.o"
+extern def c_get() -> BytesView from "fake_bv.o"
+@ffi.callback("cb", "ud")
+extern def c_feed(cb: (BytesView, ptr) -> int, ud: ptr) -> int from "fake_bv.o"
+
+def on_data(v: BytesView) -> int:
+    n: int = 0
+    for b in v:
+        n += b
+    return n + len(v) + v[-1]
+
+def use(xs: list[u8]) -> int:
+    v: BytesView = c_get()
+    keep: bytes = bytes(v)
+    return c_sum(b"ab") + c_sum(xs) + c_sum(v) + c_feed(on_data) + len(keep)

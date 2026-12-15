@@ -1,0 +1,32 @@
+# v2.9.19 (FD3.1): `@repr("C")` sınıf `extern def` sınırında — QBE `:c_<Sınıf>` toplu tipi (iç içe + dizi), değerle argüman,
+# struct dönüşü (taze nesne ağacı), `ptr[C]` geri kopyası. Davranış testi: tests/compat/clients/extern_ffi.py `cstruct_byval_ptr`.
+@repr("C")
+class Pt:
+    x: i32
+    y: i32
+
+    def __init__(self, x: i32, y: i32) -> None:
+        self.x = x
+        self.y = y
+
+@repr("C")
+class Box:
+    lo: Pt
+    hi: Pt
+    w: array[i16, 2]
+    on: bool
+
+    def __init__(self) -> None:
+        self.lo = Pt(i32(0), i32(0))
+        self.hi = Pt(i32(1), i32(1))
+        self.w = [i16(5), i16(-6)]
+        self.on = True
+
+extern def box_area(b: Box) -> int from "fake_cstruct.o"
+extern def box_grow(b: ptr[Box], k: i32) -> None from "fake_cstruct.o"
+extern def pt_mid(a: Pt, b: Pt) -> Pt from "fake_cstruct.o"
+
+def use(b: Box) -> int:
+    box_grow(b, i32(2))
+    m: Pt = pt_mid(b.lo, b.hi)
+    return box_area(b) + int(m.x)

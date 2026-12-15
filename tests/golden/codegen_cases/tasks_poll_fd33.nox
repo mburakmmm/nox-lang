@@ -1,0 +1,33 @@
+# v2.9.19 (FD3.3): nox.tasks.poll_ready_until — kendi döngüsünü süren program görevleri sınırlı parçalarla ilerletir; set_waker kaydı.
+import nox.tasks
+
+done: list[int] = []
+
+async def work(i: int) -> int:
+    done.append(i)
+    return i * 10
+
+def demo() -> None:
+    t1: Task[int] = spawn work(1)
+    t2: Task[int] = spawn work(2)
+    t3: Task[int] = spawn work(3)
+    # Havuz işçileri görevleri paralel de çalıştırabilir; sayı yalnız bu iş parçacığında çalışanlardır (en çok max_tasks).
+    n1: int = nox.tasks.poll_ready_until(2, 0)
+    print("first window <= 2:", n1 <= 2)
+    rounds: int = 0
+    while len(done) < 3 and rounds < 100000:
+        n: int = nox.tasks.poll_ready_until(1, 50)
+        if n > 1:
+            print("window exceeded", n)
+        rounds += 1
+    print("all done:", sorted(done))
+    print("ran", nox.tasks.poll_ready_until(0, 0))
+    lowlevel:
+        print(nox.tasks.set_waker(ptr_from_int(0), ptr_from_int(0)))
+    nox.tasks.clear_waker()
+    try:
+        nox.tasks.poll_ready_until(-1, 0)
+    except ValueError as e:
+        print("ValueError:", e)
+
+demo()

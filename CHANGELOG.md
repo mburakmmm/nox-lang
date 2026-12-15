@@ -11,6 +11,23 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.19] - 2026-12-15
+
+FD3: FFI ve zamanlayıcı. Spesifikasyon §3.678.
+
+### Eklenen
+- `@repr("C")` sınıflar `extern def`te değerle geçer ve döner (AArch64 / x86-64 SysV C ABI; QBE toplu tipleri); `ptr[C]`e verilen nesne geçici C kopyasıyla geçer, alanlar geri kopyalanır. Alanlarda iç içe `@repr("C")` sınıf ve `array[T, N]`; `@packed` işaretçiyle.
+- `BytesView`: `bytes`/`str`/`list[u8]` C'ye kopyasız (`const uint8_t*`, `size_t`); C'nin döndürdüğü ya da geri çağrıya verdiği baytlar salt okunur görünüm (`len`, `v[i]`, `for`, `bytes(v)`); görünüm kaçamaz (derleme hatası).
+- `nox.tasks.poll_ready_until(max_tasks, budget_us)`, `set_waker(fn, ctx)`, `clear_waker()`: görevleri dış olay döngüsünden sınırlı dilimlerle sürmek.
+- Çalışma zamanı: `nox_sched_poll_ready`, `nox_sched_set_waker`, `nox_array_new`.
+
+### Düzeltilen
+- SIMD `load`/`simd.store` aralık denetimi çok büyük indekste taşıp geçebiliyordu.
+- `extern def`te `ptr[T]` parametresi kod üretecinde desteklenmiyordu.
+
+### Değişen
+- Üretilmiş `selfhost/codegen.nox` girintisi sıkıştırılır (1 MiB kaynak sınırı; satır numaraları aynı).
+
 ## [2.9.18] - 2026-12-15
 
 FD2.3 ikinci kısım: tamsayı SIMD vektör tipleri. Spesifikasyon §3.677.

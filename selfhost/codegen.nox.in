@@ -11,6 +11,7 @@
 from ast_schema import loaded_ast
 from parser import pk, pkx, pky, sref_len, sref_byte, sref_eq, sref_eq2, utf8_bytes
 from types import sym_intern_list, VEC_NAMES
+from qbe_target import host_arch, host_os
 from typecheck import Ck, Map2, ck_current, ty_str, reflect_src_name, m2_get, m2_put, m2_remove, sl_at, stmt_at, sym_of, class_idx, seg_syms, subst_alias, ast_stmt_list, top_level_guards
 # Çalışma zamanı ilkeli (`extern def` birleşik modülde bir kez bildirilir: formatter'da).
 from formatter import nox_u8list_extend_from_str, nox_u8list_extend_from_bytes, nox_u8list_to_str, float_from_bits
@@ -314,6 +315,8 @@ class Cg:
     cmp_ix: dict[str, int]
     # v2.9.17: kullanılan SIMD türleri (bit = tür); QBE'de toplu tip tanımları yalnız bunlar için.
     vec_used: int
+    cs_qnames: list[str]
+    cs_qtypes: str
     sym_txt: list[str]
     sym_txt_ok: list[bool]
     defined: list[str]
@@ -737,6 +740,8 @@ class Cg:
         self.sym_of = {}
         self.cmp_ix = {}
         self.vec_used = 0
+        self.cs_qnames = []
+        self.cs_qtypes = ""
         for ci0 in range(len(CMP_MN)):
             self.cmp_ix[CMP_MN[ci0]] = ci0
         self.sym_txt = []
@@ -1118,7 +1123,7 @@ def qname(t: int) -> str:
     if t == QT_S:
         return "s"
     if t >= QT_V0:
-        return ":nv_" + VEC_NAMES[t - QT_V0]
+        return ":nv_" + VEC_CG_NAMES[t - QT_V0]
     return ""
 
 def lname(t: int) -> str:
@@ -3757,7 +3762,7 @@ CALL_BUILTINS: list[str] = ["adopt", "alignof", "compiler_fence", "detach", "ffi
 RESERVED_SYMBOLS: list[str] = {{RESERVED_SYMBOLS}}
 
 # Zig'in `genCall`inde yakalanan `__nox_` adları: diğer `__nox_*` adlar (ör. `__nox_str_rfind__str` generic örneklemesi) kullanıcı işlevidir.
-NOX_BUILTINS: list[str] = ["__nox_bind_method", "__nox_flat", "__nox_hash", "__nox_str_chars", "__nox_bits_popcount", "__nox_bits_ctz", "__nox_bits_clz", "__nox_bits_rotl", "__nox_bits_rotr", "__nox_bits_wrapping_add", "__nox_bits_wrapping_sub", "__nox_bits_wrapping_mul"]
+NOX_BUILTINS: list[str] = ["__nox_bv_len", "__nox_bv_index", "__nox_bv_ints", "__nox_bv_bytes", "__nox_bind_method", "__nox_flat", "__nox_hash", "__nox_str_chars", "__nox_bits_popcount", "__nox_bits_ctz", "__nox_bits_clz", "__nox_bits_rotl", "__nox_bits_rotr", "__nox_bits_wrapping_add", "__nox_bits_wrapping_sub", "__nox_bits_wrapping_mul"]
 
 # ---- Tur F: `calls.genNoxHash` / `emitInlineIntHash` / `genBindMethod` ----
 RT_HOT_HASH_SEED_BACK: int = 40
@@ -4307,6 +4312,8 @@ def gen_call(cg: Cg, c: int) -> Val:
         sl.eh = eh_of(cg, TI(QT_L, HK_STR))
         sl.elem_is_str = True
         return sl
+    if str_starts(name, "__nox_bv_"):
+        return gen_bv_call(cg, c, name)
     if name == "__nox_list_fix":
         # v2.9.14 (FD2.2): taze liste değeri yerinde `array[T, N]` yapılır (`nox_list_fix`; değer aynen döner).
         lfa: int = call_args_plain(cg, c)
@@ -6956,22 +6963,8 @@ def gen_construct_args(cg: Cg, name: str, args: int, sti: int, ari: int) -> Val:
         ar_h = cg.ar_h[ari]
     return construct_from_values(cg, name, info, args, vals, st_slot, ar_h)
 
-# `st_slot`: `pending_stack_slot` (GG.15/17 yığın yuvası), `ar_h`: `pending_arena_handle` (GG.19).
-def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val], st_slot: str, ar_h: str) -> Val:
-    a: Ast = cg.a
-    t: str = ""
-    if st_slot != "":
-        t = st_slot
-    elif ar_h != "":
-        t = new_temp(cg)
-        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [ar_h, str(info.total_size)])
-    elif cur_arena(cg) != "":
-        t = new_temp(cg)
-        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [cur_arena(cg), str(info.total_size)])
-    else:
-        # Zig: arena dalı için ayrılan geçici, ARC dalında kullanılmadan harcanır (numaralandırma paritesi).
-        new_temp(cg)
-        t = emit_class_alloc(cg, info.total_size)
+# Yeni nesnenin başlığı (sınıf kimliği, vtable) ve alanların sıfırlanması (`construct_from_values` ve FFI C struct dönüşü ortak).
+def class_header_init(cg: Cg, name: str, info: CI, t: str) -> None:
     store_imm_l(cg, info.class_id, t)
     if info.has_vtable:
         va: str = new_temp(cg)
@@ -6996,6 +6989,24 @@ def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val
                 store(cg, QT_W, "0", addr)
             else:
                 store_imm_l(cg, 0, addr)
+
+# `st_slot`: `pending_stack_slot` (GG.15/17 yığın yuvası), `ar_h`: `pending_arena_handle` (GG.19).
+def construct_from_values(cg: Cg, name: str, info: CI, args: int, vals: list[Val], st_slot: str, ar_h: str) -> Val:
+    a: Ast = cg.a
+    t: str = ""
+    if st_slot != "":
+        t = st_slot
+    elif ar_h != "":
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [ar_h, str(info.total_size)])
+    elif cur_arena(cg) != "":
+        t = new_temp(cg)
+        call(cg, t, QT_L, "$nox_arena_alloc", [QT_L, QT_L], [cur_arena(cg), str(info.total_size)])
+    else:
+        # Zig: arena dalı için ayrılan geçici, ARC dalında kullanılmadan harcanır (numaralandırma paritesi).
+        new_temp(cg)
+        t = emit_class_alloc(cg, info.total_size)
+    class_header_init(cg, name, info, t)
     if info.has_init and info.si_ok and info.init_owner == name and args >= 0:
         # v1.142.15 basit `__init__` satır içi: alan depoları doğrudan; parametre argümanı `retainIfAliasing` ile alana devredilir.
         consumed: list[bool] = []
@@ -9503,7 +9514,8 @@ def call_val_heap(cg: Cg, t: TI) -> int:
 # Extern çağrısı argüman/dönüş tipi: skaler ve `str` (yığın değerli extern argümanı FFI kaçış/retain kuralları ister).
 def extern_ty(cg: Cg, heap: int) -> None:
     # Tur A: `genExternCallEmit` türden bağımsızdır (değer olduğu gibi geçer, geçici argüman çağrı sonrası bırakılır); kapanış/kutulu/tutamaç kapsam dışı.
-    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_DICT and heap != HK_CLASS:
+    # v2.9.19: `ptr[T]` (ARC dışı adres; `ptr[C]`e verilen `@repr("C")` nesnesi `gen_extern_call`da C kopyasına çevrilir).
+    if heap != HK_NONE and heap != HK_STR and heap != HK_LIST and heap != HK_DICT and heap != HK_CLASS and heap != HK_TYPED_PTR:
         raise unsup(cg, "extern:heap-kind:" + str(heap))
 
 def inline_ty(cg: Cg, heap: int) -> None:
@@ -9650,12 +9662,741 @@ def gen_user_call_args_eo(cg: Cg, name: str, args: int, eo: list[int]) -> Val:
     return call_ret_val(res, rt)
 
 # `genCall` extern dalı + `genExternCallEmit` (`@ffi.callback`'siz; dar sabit genişlikli dönüş kapsam dışı). Extern çağrısı istisna denetimi üretmez.
+# ---- v2.9.19 (FD3.2): `BytesView` — [işaretçi, uzunluk] çifti (`QT_BV`). Denetleyici `len(v)`/`v[i]`/`for`/`bytes(v)`yi bu yerleşiklere
+# yeniden yazar; görünüm hiçbir zaman ARC'ye girmez (C belleği), kaçış kuralları denetleyicidedir. ----
+def bv_lane(cg: Cg, v: Val, i: int) -> str:
+    return vec_lane(cg, v, i).text
+
+def bv_byte_at(cg: Cg, p: str, j: str) -> str:
+    ad: str = new_temp(cg)
+    op2(cg, ad, QT_L, "add", p, j)
+    b: str = new_temp(cg)
+    load_narrow(cg, b, ad, "ub", False)
+    r: str = new_temp(cg)
+    op1(cg, r, QT_L, "extuw", b)
+    return r
+
+def gen_bv_call(cg: Cg, c: int, name: str) -> Val:
+    a: Ast = cg.a
+    args: int = call_args_plain(cg, c)
+    v: Val = gen_expr(cg, stmt_at(a, args, 0))
+    if v.qt != QT_BV:
+        raise unsup(cg, "bytesview:value")
+    n: str = bv_lane(cg, v, 1)
+    if name == "__nox_bv_len":
+        return val_s(n, QT_L)
+    p: str = bv_lane(cg, v, 0)
+    if name == "__nox_bv_index":
+        iv: Val = convert(cg, gen_expr(cg, stmt_at(a, args, 1)), QT_L)
+        neg: str = new_temp(cg)
+        op2imm(cg, neg, QT_W, "csltl", iv.text, 0)
+        negl: str = new_temp(cg)
+        op1(cg, negl, QT_L, "extuw", neg)
+        adj: str = new_temp(cg)
+        op2(cg, adj, QT_L, "mul", negl, n)
+        j: str = new_temp(cg)
+        op2(cg, j, QT_L, "add", iv.text, adj)
+        bad: str = new_temp(cg)
+        op2(cg, bad, QT_W, "cugel", j, n)
+        emit_cold_error(cg, bad, "IndexError", "BytesView index out of range", [], [])
+        return val_s(bv_byte_at(cg, p, j), QT_L)
+    if name == "__nox_bv_bytes":
+        r: str = new_temp(cg)
+        call(cg, r, QT_L, "$nox_str_from_bytes_c", [QT_L, QT_L, QT_L], ["%rt", p, n])
+        return call_ret_val(r, TI(QT_L, HK_STR))
+    if name == "__nox_bv_ints":
+        lst: str = new_temp(cg)
+        call(cg, lst, QT_L, "$nox_list_new", [QT_L, QT_L, QT_L], ["%rt", n, "8"])
+        data: str = emit_list_data(cg, lst)
+        slot: str = new_temp(cg)
+        alloc(cg, slot, 8, 8)
+        store_imm_l(cg, 0, slot)
+        hd: str = new_label(cg, "bv_hd")
+        bd: str = new_label(cg, "bv_bd")
+        en: str = new_label(cg, "bv_en")
+        jmp(cg, hd)
+        label(cg, hd)
+        i: str = new_temp(cg)
+        load_l(cg, i, slot)
+        cnd: str = new_temp(cg)
+        op2(cg, cnd, QT_W, "csltl", i, n)
+        jnz(cg, cnd, bd, en)
+        label(cg, bd)
+        bx: str = bv_byte_at(cg, p, i)
+        off: str = new_temp(cg)
+        op2imm(cg, off, QT_L, "mul", i, 8)
+        ea: str = new_temp(cg)
+        op2(cg, ea, QT_L, "add", data, off)
+        store_l(cg, bx, ea)
+        i2: str = new_temp(cg)
+        op2imm(cg, i2, QT_L, "add", i, 1)
+        store_l(cg, i2, slot)
+        jmp(cg, hd)
+        label(cg, en)
+        lt: TI = TI(QT_L, HK_LIST)
+        lt.elem_qt = QT_L
+        return call_ret_val(lst, lt)
+    raise unsup(cg, "bytesview:" + name)
+
+# `extern def f(data: BytesView)` argümanı -> C'ye [işaretçi, uzunluk] (kopyasız; `bytes`/`str` yükü, `list[u8]` veri tamponu).
+def bv_expand(cg: Cg, v: Val) -> list[str]:
+    if v.qt == QT_BV:
+        return [bv_lane(cg, v, 0), bv_lane(cg, v, 1)]
+    if v.heap == HK_STR:
+        n: str = new_temp(cg)
+        call(cg, n, QT_L, "$nox_str_byte_len", [QT_L], [v.text])
+        return [v.text, n]
+    if v.heap == HK_LIST:
+        ln: str = new_temp(cg)
+        load_list_len(cg, ln, v.text)
+        return [emit_list_data(cg, v.text), ln]
+    raise unsup(cg, "bytesview:source")
+
+# ---- v2.9.19 (FD3.1): `@repr("C")` sınıfların C görünümü (`extern def` sınırı) ----
+# C'ye hiçbir zaman Nox nesnesi geçmez (İlke #4): alanlar C struct düzenindeki geçici bir tampona kopyalanır (iç içe sınıf = gömülü
+# struct, `array[T, N]` = sabit C dizisi, `bool` = 1 baytlık `_Bool`), dönüşte/geri kopyada tampondan okunur. Nox tarafındaki
+# `sizeof`/`offsetof` 8 baytlık nesne başlığını içerir; C görünümü ayrı hesaplanır (aşağıdaki `cs_layout`).
+class CSL:
+    size: int
+    align: int
+
+    def __init__(self, size: int, align: int) -> None:
+        self.size = size
+        self.align = align
+
+def cs_info(cg: Cg, cname: str) -> CI:
+    ci: int = ci_find(cg, cname)
+    if ci < 0:
+        raise unsup(cg, "ffi-struct:class")
+    return cg.cis[ci]
+
+# `array[T, N]` alanının N'i (denetleyicinin alan tipinden).
+def cs_arr_n(cg: Cg, cname: str, fname: str) -> int:
+    ck: Ck = cg.ck
+    tci: int = class_idx(ck, str_sym(cg, cname))
+    if tci < 0:
+        raise unsup(cg, "ffi-struct:class")
+    e: int = m2_get(ck.cls_fields, tci, str_sym(cg, fname))
+    if e < 0:
+        raise unsup(cg, "ffi-struct:field")
+    ft: int = ck.cls_fields.vv[e]
+    if ck.tt.tag[ft] != 5 or ck.tt.xb[ft] < 1:
+        raise unsup(cg, "ffi-struct:array")
+    return ck.tt.xb[ft]
+
+# İlkel alanın C genişliği (`bool` -> 1).
+def cs_prim_size(t: TI) -> int:
+    if t.fixed >= 0:
+        return FIK_BYTES[t.fixed]
+    if t.qt == QT_W:
+        return 1
+    return qt_size(t.qt)
+
+def cs_prim_signed(t: TI) -> bool:
+    if t.fixed < 0:
+        return False
+    nm: str = FIK_NAMES[t.fixed]
+    return nm == "i8" or nm == "i16"
+
+# Dizi elemanı sınıf mı (sınıf adı ya da "").
+def cs_elem_cls(cg: Cg, t: TI) -> str:
+    if t.eh >= 0 and cg.ehs[t.eh].heap == HK_CLASS:
+        return cg.ehs[t.eh].cls
+    return ""
+
+# Dizi elemanının değer tipi (liste depolama tipi `b/sb/h/sh` -> `w`).
+def cs_elem_vq(eq: int) -> int:
+    if eq == QT_B or eq == QT_SB or eq == QT_H or eq == QT_SH:
+        return QT_W
+    return eq
+
+# C düzeni: alan ofsetleri `offs`a eklenir. `@packed` sınıfta hizalama 1.
+def cs_layout(cg: Cg, cname: str, offs: list[int]) -> CSL:
+    info: CI = cs_info(cg, cname)
+    packed: bool = info.layout == LM_PACKED
+    off: int = 0
+    al: int = 1
+    for k in range(len(info.f_name)):
+        t: TI = info.f_ti[k]
+        fs: int = 0
+        fa: int = 1
+        if t.heap == HK_CLASS:
+            sub: CSL = cs_layout(cg, t.cls, [])
+            fs = sub.size
+            fa = sub.align
+        elif t.heap == HK_LIST:
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            ec: str = cs_elem_cls(cg, t)
+            es: int = 0
+            ea: int = 1
+            if ec != "":
+                se: CSL = cs_layout(cg, ec, [])
+                es = se.size
+                ea = se.align
+            else:
+                es = qt_size(t.elem_qt)
+                ea = es
+            fs = es * n
+            fa = ea
+        else:
+            fs = cs_prim_size(t)
+            fa = fs
+        if packed:
+            fa = 1
+        off = align_up(off, fa)
+        offs.append(off)
+        off = off + fs
+        if fa > al:
+            al = fa
+    if off == 0:
+        raise unsup(cg, "ffi-struct:empty")
+    return CSL(align_up(off, al), al)
+
+# Yapraklar (C ofseti, genişlik, kayan nokta mı): ABI sınıflandırması için (yalnız küçük struct'larda çağrılır).
+def cs_leaves(cg: Cg, cname: str, base: int, lo: list[int], ls: list[int], lf: list[bool]) -> None:
+    info: CI = cs_info(cg, cname)
+    offs: list[int] = []
+    cs_layout(cg, cname, offs)
+    for k in range(len(info.f_name)):
+        t: TI = info.f_ti[k]
+        o: int = base + offs[k]
+        if t.heap == HK_CLASS:
+            cs_leaves(cg, t.cls, o, lo, ls, lf)
+        elif t.heap == HK_LIST:
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            ec: str = cs_elem_cls(cg, t)
+            if ec != "":
+                esz: int = cs_layout(cg, ec, []).size
+                for i in range(n):
+                    cs_leaves(cg, ec, o + i * esz, lo, ls, lf)
+            else:
+                es: int = qt_size(t.elem_qt)
+                for i2 in range(n):
+                    lo.append(o + i2 * es)
+                    ls.append(es)
+                    lf.append(t.elem_qt == QT_D or t.elem_qt == QT_S)
+        else:
+            lo.append(o)
+            ls.append(cs_prim_size(t))
+            lf.append(t.qt == QT_D or t.qt == QT_S)
+
+def cs_has_ref(cg: Cg, cname: str) -> bool:
+    info: CI = cs_info(cg, cname)
+    for k in range(len(info.f_name)):
+        if info.f_ti[k].heap == HK_CLASS or info.f_ti[k].heap == HK_LIST:
+            return True
+    return False
+
+# C tarafı skaler okuma/yazma (`unal`: paketli düzende hizasız erişim).
+def cs_cload(cg: Cg, dst: str, vq: int, sz: int, sgn: bool, addr: str, unal: bool) -> None:
+    if sz == 1:
+        if sgn:
+            load_narrow(cg, dst, addr, "sb", False)
+        else:
+            load_narrow(cg, dst, addr, "ub", False)
+    elif sz == 2:
+        if sgn:
+            load_narrow(cg, dst, addr, "sh", False)
+        else:
+            load_narrow(cg, dst, addr, "uh", False)
+    elif unal:
+        load_special(cg, dst, vq, vq, addr, 1)
+    else:
+        load(cg, dst, vq, vq, addr)
+
+def cs_cstore(cg: Cg, v: str, vq: int, sz: int, addr: str, unal: bool) -> None:
+    if sz == 1:
+        store_narrow(cg, v, addr, False, False)
+    elif sz == 2:
+        store_narrow(cg, v, addr, True, False)
+    elif unal:
+        store_special(cg, vq, v, addr, 1)
+    else:
+        store(cg, vq, v, addr)
+
+def cs_addr(cg: Cg, base: str, off: int) -> str:
+    r: str = new_temp(cg)
+    op2imm(cg, r, QT_L, "add", base, off)
+    return r
+
+# `for i in range(n)` döngüsü: [sayaç yuvası, i, döngü başı, son] (gövde `cs_loop_end`e kadar).
+def cs_loop_begin(cg: Cg, n: int) -> list[str]:
+    slot: str = new_temp(cg)
+    alloc(cg, slot, 8, 8)
+    store_imm_l(cg, 0, slot)
+    hd: str = new_label(cg, "cs_hd")
+    bd: str = new_label(cg, "cs_bd")
+    en: str = new_label(cg, "cs_en")
+    jmp(cg, hd)
+    label(cg, hd)
+    i: str = new_temp(cg)
+    load_l(cg, i, slot)
+    c: str = new_temp(cg)
+    op2imm(cg, c, QT_W, "csltl", i, n)
+    jnz(cg, c, bd, en)
+    label(cg, bd)
+    return [slot, i, hd, en]
+
+def cs_loop_end(cg: Cg, lp: list[str]) -> None:
+    i2: str = new_temp(cg)
+    op2imm(cg, i2, QT_L, "add", lp[1], 1)
+    store_l(cg, i2, lp[0])
+    jmp(cg, lp[2])
+    label(cg, lp[3])
+
+def cs_scaled(cg: Cg, base: str, i: str, sz: int) -> str:
+    m: str = new_temp(cg)
+    op2imm(cg, m, QT_L, "mul", i, sz)
+    r: str = new_temp(cg)
+    op2(cg, r, QT_L, "add", base, m)
+    return r
+
+# Boş değilse dallanır: [devam etiketi] döner, gövde `label(cg, r[0])` ile kapanır.
+def cs_if_nonnull(cg: Cg, p: str) -> str:
+    nz: str = new_temp(cg)
+    op2imm(cg, nz, QT_W, "cnel", p, 0)
+    yl: str = new_label(cg, "cs_nn")
+    nl: str = new_label(cg, "cs_nn_end")
+    jnz(cg, nz, yl, nl)
+    label(cg, yl)
+    return nl
+
+def cs_end_if(cg: Cg, nl: str) -> None:
+    jmp(cg, nl)
+    label(cg, nl)
+
+# Nox nesnesi -> C tamponu.
+def cs_to_c(cg: Cg, cname: str, obj: str, buf: str, unal0: bool) -> None:
+    info: CI = cs_info(cg, cname)
+    offs: list[int] = []
+    cs_layout(cg, cname, offs)
+    unal: bool = unal0 or info.layout == LM_PACKED
+    for k in range(len(info.f_name)):
+        t: TI = info.f_ti[k]
+        na: str = cs_addr(cg, obj, info.f_off[k])
+        ca: str = cs_addr(cg, buf, offs[k])
+        if t.heap == HK_CLASS:
+            p: str = new_temp(cg)
+            load_l(cg, p, na)
+            nl: str = cs_if_nonnull(cg, p)
+            cs_to_c(cg, t.cls, p, ca, unal)
+            cs_end_if(cg, nl)
+        elif t.heap == HK_LIST:
+            lp0: str = new_temp(cg)
+            load_l(cg, lp0, na)
+            nl2: str = cs_if_nonnull(cg, lp0)
+            data: str = new_temp(cg)
+            load_l(cg, data, cs_addr(cg, lp0, LIST_DATA_OFF))
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            ec: str = cs_elem_cls(cg, t)
+            es: int = qt_size(t.elem_qt)
+            lp: list[str] = cs_loop_begin(cg, n)
+            if ec != "":
+                csz: int = cs_layout(cg, ec, []).size
+                ep: str = new_temp(cg)
+                load_l(cg, ep, cs_scaled(cg, data, lp[1], es))
+                nl3: str = cs_if_nonnull(cg, ep)
+                cs_to_c(cg, ec, ep, cs_scaled(cg, ca, lp[1], csz), unal)
+                cs_end_if(cg, nl3)
+            else:
+                ev: str = new_temp(cg)
+                load_list_elem(cg, ev, t.elem_qt, cs_scaled(cg, data, lp[1], es))
+                cs_cstore(cg, ev, cs_elem_vq(t.elem_qt), es, cs_scaled(cg, ca, lp[1], es), unal)
+            cs_loop_end(cg, lp)
+            cs_end_if(cg, nl2)
+        else:
+            v: str = new_temp(cg)
+            narrow_load(cg, v, t, info.layout, na)
+            cs_cstore(cg, v, t.qt, cs_prim_size(t), ca, unal)
+
+# C tamponu -> var olan Nox nesnesi (`ptr[C]` geri kopyası ve dönüş değeri).
+def cs_from_c(cg: Cg, cname: str, obj: str, buf: str, unal0: bool) -> None:
+    info: CI = cs_info(cg, cname)
+    offs: list[int] = []
+    cs_layout(cg, cname, offs)
+    unal: bool = unal0 or info.layout == LM_PACKED
+    for k in range(len(info.f_name)):
+        t: TI = info.f_ti[k]
+        na: str = cs_addr(cg, obj, info.f_off[k])
+        ca: str = cs_addr(cg, buf, offs[k])
+        if t.heap == HK_CLASS:
+            p: str = new_temp(cg)
+            load_l(cg, p, na)
+            nl: str = cs_if_nonnull(cg, p)
+            cs_from_c(cg, t.cls, p, ca, unal)
+            cs_end_if(cg, nl)
+        elif t.heap == HK_LIST:
+            lp0: str = new_temp(cg)
+            load_l(cg, lp0, na)
+            nl2: str = cs_if_nonnull(cg, lp0)
+            data: str = new_temp(cg)
+            load_l(cg, data, cs_addr(cg, lp0, LIST_DATA_OFF))
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            ec: str = cs_elem_cls(cg, t)
+            es: int = qt_size(t.elem_qt)
+            lp: list[str] = cs_loop_begin(cg, n)
+            if ec != "":
+                csz: int = cs_layout(cg, ec, []).size
+                ep: str = new_temp(cg)
+                load_l(cg, ep, cs_scaled(cg, data, lp[1], es))
+                nl3: str = cs_if_nonnull(cg, ep)
+                cs_from_c(cg, ec, ep, cs_scaled(cg, ca, lp[1], csz), unal)
+                cs_end_if(cg, nl3)
+            else:
+                vq: int = cs_elem_vq(t.elem_qt)
+                ev: str = new_temp(cg)
+                cs_cload(cg, ev, vq, es, t.elem_qt == QT_SB or t.elem_qt == QT_SH, cs_scaled(cg, ca, lp[1], es), unal)
+                if t.elem_qt == QT_B and t.elem_fixed < 0:
+                    ev2: str = new_temp(cg)
+                    op2imm(cg, ev2, QT_W, "cnew", ev, 0)
+                    ev = ev2
+                cg.mem_tag = 2
+                store(cg, t.elem_qt, ev, cs_scaled(cg, data, lp[1], es))
+                cg.mem_tag = 0
+            cs_loop_end(cg, lp)
+            cs_end_if(cg, nl2)
+        else:
+            v: str = new_temp(cg)
+            cs_cload(cg, v, t.qt, cs_prim_size(t), cs_prim_signed(t), ca, unal)
+            if t.qt == QT_W and t.fixed < 0:
+                v2: str = new_temp(cg)
+                op2imm(cg, v2, QT_W, "cnew", v, 0)
+                v = v2
+            narrow_store(cg, v, t, info.layout, na)
+
+# Dönüş değeri için taze nesne ağacı (iç içe sınıflar ve diziler dahil, alanlar sıfır).
+def cs_new_obj(cg: Cg, cname: str) -> str:
+    info: CI = cs_info(cg, cname)
+    new_temp(cg)
+    t: str = emit_class_alloc(cg, info.total_size)
+    class_header_init(cg, cname, info, t)
+    for k in range(len(info.f_name)):
+        ft: TI = info.f_ti[k]
+        if ft.heap == HK_CLASS:
+            sub: str = cs_new_obj(cg, ft.cls)
+            store_l(cg, sub, cs_addr(cg, t, info.f_off[k]))
+        elif ft.heap == HK_LIST:
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            es: int = qt_size(ft.elem_qt)
+            arr: str = new_temp(cg)
+            call(cg, arr, QT_L, "$nox_array_new", [QT_L, QT_L, QT_L], ["%rt", str(n), str(es)])
+            store_l(cg, arr, cs_addr(cg, t, info.f_off[k]))
+            ec: str = cs_elem_cls(cg, ft)
+            if ec != "":
+                data: str = new_temp(cg)
+                load_l(cg, data, cs_addr(cg, arr, LIST_DATA_OFF))
+                lp: list[str] = cs_loop_begin(cg, n)
+                eo: str = cs_new_obj(cg, ec)
+                store_l(cg, eo, cs_scaled(cg, data, lp[1], es))
+                cs_loop_end(cg, lp)
+    return t
+
+# Yeni C tamponu (8'e yuvarlanmış; iç içe başvuru varsa sıfırlanır: boş alt nesne C'ye sıfır olarak gider).
+def cs_buf(cg: Cg, cname: str, zero: bool) -> str:
+    sz: int = align_up(cs_layout(cg, cname, []).size, 8)
+    if sz > 65536:
+        raise unsup(cg, "ffi-struct:too-large")
+    b: str = new_temp(cg)
+    alloc(cg, b, 8, sz)
+    if zero:
+        if sz <= 64:
+            for i in range(sz // 8):
+                store_imm_l(cg, 0, cs_addr(cg, b, i * 8))
+        else:
+            lp: list[str] = cs_loop_begin(cg, sz // 8)
+            store_imm_l(cg, 0, cs_scaled(cg, b, lp[1], 8))
+            cs_loop_end(cg, lp)
+    return b
+
+# QBE toplu tip tanımı `:c_<Sınıf>` (iç içe tipler önce).
+def cs_qbe_scalar(sz: int, isf: bool) -> str:
+    if sz == 1:
+        return "b"
+    if sz == 2:
+        return "h"
+    if sz == 4:
+        if isf:
+            return "s"
+        return "w"
+    if isf:
+        return "d"
+    return "l"
+
+def cs_qbe_def(cg: Cg, cname: str) -> None:
+    if str_in(cg.cs_qnames, cname):
+        return
+    info: CI = cs_info(cg, cname)
+    parts: str = ""
+    for k in range(len(info.f_name)):
+        t: TI = info.f_ti[k]
+        f: str = ""
+        if t.heap == HK_CLASS:
+            cs_qbe_def(cg, t.cls)
+            f = ":c_" + t.cls
+        elif t.heap == HK_LIST:
+            n: int = cs_arr_n(cg, cname, info.f_name[k])
+            ec: str = cs_elem_cls(cg, t)
+            if ec != "":
+                cs_qbe_def(cg, ec)
+                f = ":c_" + ec + " " + str(n)
+            else:
+                f = cs_qbe_scalar(qt_size(t.elem_qt), t.elem_qt == QT_D or t.elem_qt == QT_S) + " " + str(n)
+        else:
+            f = cs_qbe_scalar(cs_prim_size(t), t.qt == QT_D or t.qt == QT_S)
+        if k > 0:
+            parts = parts + ", "
+        parts = parts + f
+    cg.cs_qnames.append(cname)
+    cg.cs_qtypes = cg.cs_qtypes + "type :c_" + cname + " = { " + parts + " }\n"
+
+# LLVM: hedef mimari (`aarch64`/`x86_64`; desteklenmeyen hedefte derleme durur).
+def cs_arch(cg: Cg) -> str:
+    t: str = cg.triple
+    if t == "":
+        if host_os() == "windows":
+            raise unsup(cg, "ffi-struct:target")
+        return host_arch()
+    if str_starts(t, "aarch64") or str_starts(t, "arm64"):
+        if t.find("windows") >= 0:
+            raise unsup(cg, "ffi-struct:target")
+        return "aarch64"
+    if str_starts(t, "x86_64"):
+        if t.find("windows") >= 0:
+            raise unsup(cg, "ffi-struct:target")
+        return "x86_64"
+    raise unsup(cg, "ffi-struct:target")
+
+# AArch64 HFA: tüm yapraklar aynı kayan nokta genişliğinde, 1-4 üye -> "[N x float|double]" ya da "".
+def cs_hfa(cg: Cg, cname: str, size: int) -> str:
+    if size > 32:
+        return ""
+    lo: list[int] = []
+    ls: list[int] = []
+    lf: list[bool] = []
+    cs_leaves(cg, cname, 0, lo, ls, lf)
+    if len(lo) < 1 or len(lo) > 4:
+        return ""
+    for i in range(len(lo)):
+        if not lf[i] or ls[i] != ls[0]:
+            return ""
+    if ls[0] == 4:
+        return "[" + str(len(lo)) + " x float]"
+    return "[" + str(len(lo)) + " x double]"
+
+# x86-64 SysV: struct <= 16 bayt için sekiz baytlık parça tipleri (INTEGER -> i64, SSE -> double/float/<2 x float>).
+def cs_x86_ebs(cg: Cg, cname: str, size: int) -> list[str]:
+    lo: list[int] = []
+    ls: list[int] = []
+    lf: list[bool] = []
+    cs_leaves(cg, cname, 0, lo, ls, lf)
+    r: list[str] = []
+    neb: int = (size + 7) // 8
+    for j in range(neb):
+        anyint: bool = False
+        anyd: bool = False
+        for i in range(len(lo)):
+            if lo[i] >= j * 8 and lo[i] < j * 8 + 8:
+                if not lf[i]:
+                    anyint = True
+                elif ls[i] == 8:
+                    anyd = True
+        if anyint:
+            r.append("i64")
+        elif anyd:
+            r.append("double")
+        elif size - j * 8 <= 4:
+            r.append("float")
+        else:
+            r.append("<2 x float>")
+    return r
+
+def cs_ll_gep(cg: Cg, p: str, off: int) -> str:
+    if off == 0:
+        return p
+    g: str = new_temp(cg)
+    w(cg, "    " + g + " = getelementptr i8, ptr " + p + ", i64 " + str(off) + "\n")
+    return g
+
+# `extern def` çağrısı (C struct değer/işaretçi argümanı ya da struct dönüşü). `kinds`: 0 skaler, 1 struct değerle (`bufs` tamponu),
+# 2 `ptr[C]` (tampon adresi skaler `l`). Dönüş struct ise (`rcls`) taze nesne döner, değilse skaler sonuç geçicisi ("" = değersiz).
+def cs_emit_call(cg: Cg, fname: str, vals: list[Val], kinds: list[int], cls: list[str], bufs: list[str], rqt: int, rcls: str) -> str:
+    res: str = ""
+    rbuf: str = ""
+    if cg.backend == BK_QBE:
+        for i in range(len(vals)):
+            if kinds[i] == 1:
+                cs_qbe_def(cg, cls[i])
+        if rcls != "":
+            cs_qbe_def(cg, rcls)
+            rbuf = new_temp(cg)
+            w(cg, "    " + rbuf + " =:c_" + rcls + " call $" + fname + "(")
+        elif rqt != QT_NONE:
+            res = new_temp(cg)
+            w(cg, "    " + res + " =" + qname(rqt) + " call $" + fname + "(")
+        else:
+            w(cg, "    call $" + fname + "(")
+        for i2 in range(len(vals)):
+            if i2 != 0:
+                w(cg, ", ")
+            if kinds[i2] == 1:
+                w(cg, ":c_" + cls[i2] + " " + bufs[i2])
+            elif kinds[i2] == 2:
+                w(cg, "l " + bufs[i2])
+            else:
+                w(cg, qname(vals[i2].qt) + " " + vals[i2].text)
+        w(cg, ")\n")
+    else:
+        arch: str = cs_arch(cg)
+        ps: str = ""
+        args: str = ""
+        gp: int = 0
+        sse: int = 0
+        rty: str = "void"
+        sret: bool = False
+        rsz: int = 0
+        ral: int = 8
+        if rcls != "":
+            rl: CSL = cs_layout(cg, rcls, [])
+            rsz = rl.size
+            ral = rl.align
+            rbuf = cs_buf(cg, rcls, False)
+            if arch == "aarch64":
+                hf: str = cs_hfa(cg, rcls, rsz)
+                if hf != "":
+                    rty = hf
+                elif rsz <= 8:
+                    rty = "i64"
+                elif rsz <= 16:
+                    rty = "[2 x i64]"
+                else:
+                    sret = True
+            else:
+                if rsz > 16:
+                    sret = True
+                    gp = 1
+                else:
+                    ebs: list[str] = cs_x86_ebs(cg, rcls, rsz)
+                    if len(ebs) == 1:
+                        rty = ebs[0]
+                    else:
+                        rty = "{ " + ebs[0] + ", " + ebs[1] + " }"
+            if sret:
+                rty = "void"
+                st: str = "ptr sret([" + str(rsz) + " x i8]) align " + str(ral)
+                ps = st
+                args = st + " " + ll_addr(cg, rbuf)
+        elif rqt == QT_BV:
+            # C `struct { const uint8_t *p; size_t n; }` dönüşü (16 bayt, iki tamsayı yazmacı).
+            if arch == "aarch64":
+                rty = "[2 x i64]"
+            else:
+                rty = "{ i64, i64 }"
+        elif rqt != QT_NONE:
+            rty = lname(rqt)
+        for i3 in range(len(vals)):
+            pt: str = ""
+            at: str = ""
+            if kinds[i3] == 1:
+                cl: CSL = cs_layout(cg, cls[i3], [])
+                bp: str = ll_addr(cg, bufs[i3])
+                if arch == "aarch64":
+                    hf2: str = cs_hfa(cg, cls[i3], cl.size)
+                    lt: str = ""
+                    if hf2 != "":
+                        lt = hf2
+                    elif cl.size <= 8:
+                        lt = "i64"
+                    elif cl.size <= 16:
+                        lt = "[2 x i64]"
+                    if lt == "":
+                        pt = "ptr"
+                        at = "ptr " + bp
+                    else:
+                        lv: str = new_temp(cg)
+                        w(cg, "    " + lv + " = load " + lt + ", ptr " + bp + "\n")
+                        pt = lt
+                        at = lt + " " + lv
+                else:
+                    byval: bool = cl.size > 16
+                    ebs2: list[str] = []
+                    if not byval:
+                        ebs2 = cs_x86_ebs(cg, cls[i3], cl.size)
+                        ng: int = 0
+                        ns: int = 0
+                        for e in ebs2:
+                            if e == "i64":
+                                ng = ng + 1
+                            else:
+                                ns = ns + 1
+                        if gp + ng > 6 or sse + ns > 8:
+                            byval = True
+                        else:
+                            gp = gp + ng
+                            sse = sse + ns
+                    if byval:
+                        pt = "ptr byval([" + str(cl.size) + " x i8]) align " + str(cl.align)
+                        at = pt + " " + bp
+                    else:
+                        for j in range(len(ebs2)):
+                            ev: str = new_temp(cg)
+                            w(cg, "    " + ev + " = load " + ebs2[j] + ", ptr " + cs_ll_gep(cg, bp, j * 8) + "\n")
+                            if j > 0:
+                                pt = pt + ", "
+                                at = at + ", "
+                            pt = pt + ebs2[j]
+                            at = at + ebs2[j] + " " + ev
+            elif kinds[i3] == 2:
+                gp = gp + 1
+                pt = "i64"
+                at = "i64 " + ll_operand(cg, bufs[i3])
+            else:
+                q: int = vals[i3].qt
+                if q == QT_D or q == QT_S:
+                    sse = sse + 1
+                else:
+                    gp = gp + 1
+                pt = lname(q)
+                at = lname(q) + " " + ll_operand(cg, vals[i3].text)
+            if ps != "":
+                ps = ps + ", "
+                args = args + ", "
+            ps = ps + pt
+            args = args + at
+        di: int = decl_index(cg, fname)
+        if di >= 0:
+            decl_touch(cg, di)
+        else:
+            decl_add(cg, fname, "declare " + rty + " @" + fname + "(" + ps + ") nounwind\n")
+        if rty == "void":
+            w(cg, "    call void @" + fname + "(" + args + ")\n")
+        else:
+            r0: str = new_temp(cg)
+            w(cg, "    " + r0 + " = call " + rty + " @" + fname + "(" + args + ")\n")
+            if rcls != "":
+                w(cg, "    store " + rty + " " + r0 + ", ptr " + ll_addr(cg, rbuf) + "\n")
+            elif rqt == QT_BV:
+                bl: list[Val] = []
+                for bk in range(2):
+                    xe: str = new_temp(cg)
+                    w(cg, "    " + xe + " = extractvalue " + rty + " " + r0 + ", " + str(bk) + "\n")
+                    bl.append(val_s(xe, QT_L))
+                res = vec_build(cg, QT_BV, bl).text
+            else:
+                res = r0
+    if rcls != "":
+        obj: str = cs_new_obj(cg, rcls)
+        cs_from_c(cg, rcls, obj, rbuf, False)
+        return obj
+    return res
+
 def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     a: Ast = cg.a
     cb: list[int] = ext_cb_info(cg, ed)
     args: int = call_args_plain(cg, c)
     ps: int = sl_at(a, ed, {{O:ExternDef.params}})
     vals: list[Val] = []
+    bv_rel_e: list[int] = []
+    bv_rel_v: list[Val] = []
     # Tur I: `@ffi.callback` — bağlam yuvası `%rt` (ya da `None` hedefte 0), geri çağrı yuvası `$<hedef>__cbtramp[_u<k>]`; argümanda yazılmaz.
     rel_e: list[int] = []
     if len(cb) > 0:
@@ -9700,6 +10441,8 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
                 rel_e.append(-1)
                 continue
             pt0: TI = resolve_type(cg, a.n[stmt_at(a, ps, pi) + {{O:Param.type_expr}}])
+            if pt0.qt == QT_BV:
+                raise unsup(cg, "ffi-callback-extern:bytesview")
             extern_ty(cg, call_val_heap(cg, pt0))
             ae: int = stmt_at(a, args, ai)
             ev0: Val = gen_expr(cg, ae)
@@ -9710,13 +10453,92 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
     else:
         if pky(ps) != pky(args):
             raise unsup(cg, "call:arity")
+        # v2.9.19 (FD3.1): `@repr("C")` sınıf değerle / `ptr[C]`e nesne / struct dönüşü (yalnız `with_rt`siz extern) — C kopyası.
+        no_rt: bool = a.n[ed + {{O:ExternDef.needs_rt}}] == 0
+        kinds: list[int] = []
+        ccls: list[str] = []
+        bufs: list[str] = []
+        any_cs: bool = False
         for i in range(pky(args)):
             pt: TI = resolve_type(cg, a.n[stmt_at(a, ps, i) + {{O:Param.type_expr}}])
             extern_ty(cg, call_val_heap(cg, pt))
             xv0: Val = gen_expr(cg, stmt_at(a, args, i))
-            ll_esc(cg, xv0)
-            vals.append(convert(cg, xv0, pt.qt))
+            if pt.qt == QT_BV:
+                # v2.9.19 (FD3.2): iki C argümanı; kaynak geçicisi çağrıdan sonra bırakılır.
+                ll_esc(cg, xv0)
+                pn: list[str] = bv_expand(cg, xv0)
+                for bj in range(2):
+                    vals.append(val_s(pn[bj], QT_L))
+                    kinds.append(0)
+                    ccls.append("")
+                    bufs.append("")
+                    rel_e.append(-1)
+                bv_rel_e.append(stmt_at(a, args, i))
+                bv_rel_v.append(xv0)
+                continue
+            kd: int = 0
+            if no_rt and xv0.heap == HK_CLASS and (pt.heap == HK_CLASS or pt.heap == HK_TYPED_PTR):
+                kd = 1
+                if pt.heap == HK_TYPED_PTR:
+                    kd = 2
+            kinds.append(kd)
             rel_e.append(stmt_at(a, args, i))
+            if kd == 0:
+                ll_esc(cg, xv0)
+                vals.append(convert(cg, xv0, pt.qt))
+                ccls.append("")
+                bufs.append("")
+            else:
+                any_cs = True
+                vals.append(xv0)
+                ccls.append(xv0.cls)
+                cb0: str = cs_buf(cg, xv0.cls, cs_has_ref(cg, xv0.cls))
+                cs_to_c(cg, xv0.cls, xv0.text, cb0, False)
+                bufs.append(cb0)
+        rt0: TI = resolve_type(cg, a.n[ed + {{O:ExternDef.return_type}}])
+        rcls: str = ""
+        if no_rt and rt0.heap == HK_CLASS and rt0.cls != "" and cs_info(cg, rt0.cls).layout != LM_DEFAULT:
+            rcls = rt0.cls
+        if any_cs or rcls != "" or rt0.qt == QT_BV:
+            rqt: int = rt0.qt
+            if rcls != "":
+                rqt = QT_NONE
+            elif rt0.qt != QT_NONE and rt0.qt != QT_BV:
+                extern_ty(cg, call_val_heap(cg, rt0))
+            cres: str = cs_emit_call(cg, ast_name(cg, ed, {{O:ExternDef.name}}), vals, kinds, ccls, bufs, rqt, rcls)
+            # `ptr[C]` geri kopyası: C'nin yazdığı alanlar Nox nesnesine döner.
+            for i4 in range(len(vals)):
+                if kinds[i4] == 2:
+                    cs_from_c(cg, ccls[i4], vals[i4].text, bufs[i4], False)
+            for i5 in range(len(vals)):
+                if rel_e[i5] >= 0:
+                    release_temp_arg(cg, rel_e[i5], vals[i5])
+            for i6 in range(len(bv_rel_e)):
+                release_temp_arg(cg, bv_rel_e[i6], bv_rel_v[i6])
+            if rt0.qt == QT_BV:
+                return val_s(cres, QT_BV)
+            if rcls != "":
+                return call_ret_val(cres, rt0)
+            if rt0.qt == QT_NONE:
+                return val_s("0", QT_W)
+            if rt0.fixed >= 0:
+                fxc: str = FIK_NAMES[rt0.fixed]
+                mxc: str = ""
+                if fxc == "u8":
+                    mxc = "extub"
+                elif fxc == "i8":
+                    mxc = "extsb"
+                elif fxc == "u16":
+                    mxc = "extuh"
+                elif fxc == "i16":
+                    mxc = "extsh"
+                if mxc != "":
+                    nrc: str = new_temp(cg)
+                    op1(cg, nrc, QT_W, mxc, cres)
+                    ncv: Val = call_ret_val(nrc, rt0)
+                    ncv.fixed = rt0.fixed
+                    return ncv
+            return call_ret_val(cres, rt0)
     rt: TI = resolve_type(cg, a.n[ed + {{O:ExternDef.return_type}}])
     rh: int = HEAP_NONE
     res: str = ""
@@ -9751,12 +10573,16 @@ def gen_extern_call(cg: Cg, c: int, ed: int) -> Val:
             for i in range(len(vals)):
                 if rel_e[i] >= 0:
                     release_temp_arg(cg, rel_e[i], vals[i])
+            for i8 in range(len(bv_rel_e)):
+                release_temp_arg(cg, bv_rel_e[i8], bv_rel_v[i8])
             nv: Val = call_ret_val(nrm, rt)
             nv.fixed = rt.fixed
             return nv
     for i in range(len(vals)):
         if rel_e[i] >= 0:
             release_temp_arg(cg, rel_e[i], vals[i])
+    for i7 in range(len(bv_rel_e)):
+        release_temp_arg(cg, bv_rel_e[i7], bv_rel_v[i7])
     if rt.qt == QT_NONE:
         return val_s("0", QT_W)
     # Dönen liste/sınıf/sözlük değerinin eleman/sınıf/sözlük betimleyicisi (ARC izlemesi) korunur.
@@ -11224,10 +12050,13 @@ def gen_unary(cg: Cg, u: int) -> Val:
 # şeritleri tutan taşınmış yığın belleğinin adresi; her işlem yeni bir belleğe yazar, atama/parametre şeritleri yuvaya kopyalar (`store`),
 # imzalarda toplu tip `:nv_<ad>`. Tamsayı şeritleri sarmalıdır (u8 bellekte `storeb` ile kesilir). Şerit sırası ve indirgemelerin işlem
 # sırası iki backend'de aynı (ör. `sum` soldan sağa), sonuçlar birebir eşleşir. ----
-VEC_N: list[int] = [2, 4, 4, 8, 2, 4, 4, 8, 16, 32]
-VEC_LQ: list[int] = [QT_D, QT_D, QT_S, QT_S, QT_L, QT_L, QT_W, QT_W, QT_W, QT_W]
-VEC_LB: list[int] = [8, 8, 4, 4, 8, 8, 4, 4, 1, 1]
-VEC_LL: list[str] = ["double", "double", "float", "float", "i64", "i64", "i32", "i32", "i8", "i8"]
+VEC_N: list[int] = [2, 4, 4, 8, 2, 4, 4, 8, 16, 32, 2]
+VEC_LQ: list[int] = [QT_D, QT_D, QT_S, QT_S, QT_L, QT_L, QT_W, QT_W, QT_W, QT_W, QT_L]
+VEC_LB: list[int] = [8, 8, 4, 4, 8, 8, 4, 4, 1, 1, 8]
+VEC_LL: list[str] = ["double", "double", "float", "float", "i64", "i64", "i32", "i32", "i8", "i8", "i64"]
+# v2.9.19 (FD3.2): codegen'e özel tür 10 = `BytesView` değeri (şeritler [işaretçi, uzunluk]; SIMD tipi değil, `VEC_NAMES`ta yok).
+QT_BV: int = 26
+VEC_CG_NAMES: list[str] = ["f64x2", "f64x4", "f32x4", "f32x8", "i64x2", "i64x4", "i32x4", "i32x8", "u8x16", "u8x32", "bv"]
 SIMD_CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge"]
 SIMD_CMP_SPRED: list[str] = ["eq", "ne", "slt", "sle", "sgt", "sge"]
 SIMD_CMP_UPRED: list[str] = ["eq", "ne", "ult", "ule", "ugt", "uge"]
@@ -11693,17 +12522,18 @@ def vec_elem_bytes(k: int) -> int:
         return 8
     return VEC_LB[k]
 
-# `[i, i + N)` aralık denetimi (tek sefer) ve öğe i'nin adresi.
+# `[i, i + N)` aralık denetimi (tek sefer) ve öğe i'nin adresi. `i > len - N` biçiminde: `i + N` çok büyük `i`de taşıp negatife
+# sarabilirdi (v2.9.19 düzeltmesi); `len - N` taşmaz (`len >= 0`, `N <= 32`) ve `len < N` iken negatiftir, her `i >= 0` reddedilir.
 def vec_list_addr(cg: Cg, lst: Val, idx: Val, k: int) -> str:
     n: int = VEC_N[k]
     ln: str = new_temp(cg)
     load_list_len(cg, ln, lst.text)
     neg: str = new_temp(cg)
     op2imm(cg, neg, QT_W, "csltl", idx.text, 0)
-    hi: str = new_temp(cg)
-    op2imm(cg, hi, QT_L, "add", idx.text, n)
+    lim: str = new_temp(cg)
+    op2imm(cg, lim, QT_L, "sub", ln, n)
     over: str = new_temp(cg)
-    op2(cg, over, QT_W, "csgtl", hi, ln)
+    op2(cg, over, QT_W, "csgtl", idx.text, lim)
     bad: str = new_temp(cg)
     op2(cg, bad, QT_W, "or", neg, over)
     emit_cold_error(cg, bad, "IndexError", "SIMD load/store range is out of the list bounds", [], [])
@@ -11907,12 +12737,13 @@ def gen_simd_call(cg: Cg, c: int, name: str) -> Val:
 # QBE: kullanılan türlerin toplu tip tanımları modülün başına (`type` kullanılmadan önce tanımlanmalı).
 def qbe_prepend_vec_types(cg: Cg) -> None:
     hdr: str = ""
-    for k in range(len(VEC_NAMES)):
+    for k in range(len(VEC_CG_NAMES)):
         if (cg.vec_used & (1 << k)) != 0:
             ft: str = qname(VEC_LQ[k])
             if VEC_LB[k] == 1:
                 ft = "b"
-            hdr = hdr + "type :nv_" + VEC_NAMES[k] + " = { " + ft + " " + str(VEC_N[k]) + " }\n"
+            hdr = hdr + "type :nv_" + VEC_CG_NAMES[k] + " = { " + ft + " " + str(VEC_N[k]) + " }\n"
+    hdr = hdr + cg.cs_qtypes
     nb: list[u8] = []
     nox_u8list_extend_from_str(nb, hdr)
     u8_extend(nb, cg.out)
@@ -17583,6 +18414,9 @@ def resolve_simple_name(cg: Cg, nm: str) -> TI:
         return TI(QT_D, HK_NONE)
     if nm == "f32":
         return TI(QT_S, HK_NONE)
+    if nm == "BytesView":
+        cg.vec_used = cg.vec_used | (1 << (QT_BV - QT_V0))
+        return TI(QT_BV, HK_NONE)
     vnk: int = vec_kind_str(nm)
     if vnk >= 0:
         cg.vec_used = cg.vec_used | (1 << vnk)
@@ -26722,7 +27556,7 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
         gen_builtin_raise_helpers(cg)
     reorder_items(cg)
     emit_data_section(cg)
-    if cg.backend == BK_QBE and cg.vec_used != 0:
+    if cg.backend == BK_QBE and (cg.vec_used != 0 or cg.cs_qtypes != ""):
         qbe_prepend_vec_types(cg)
     if cg.backend == BK_LLVM:
         emit_llvm_tail(cg)
@@ -27077,6 +27911,11 @@ def gen_cb_trampolines(cg: Cg) -> None:
             for pos in range(len(pts) + 1):
                 if pos == ud_k:
                     func_param(cg, QT_L, "%rt", pos == 0)
+                elif pts[jj].qt == QT_BV:
+                    # v2.9.19 (FD3.2): C `(const uint8_t *p, size_t n)` -> `BytesView`.
+                    func_param(cg, QT_L, "%p" + str(jj) + "a", pos == 0)
+                    func_param(cg, QT_L, "%p" + str(jj) + "b", False)
+                    jj = jj + 1
                 else:
                     func_param(cg, pts[jj].qt, "%p" + str(jj), pos == 0)
                     jj = jj + 1
@@ -27088,7 +27927,10 @@ def gen_cb_trampolines(cg: Cg) -> None:
             ts: list[str] = ["%rt"]
             for j in range(len(pts)):
                 qs.append(pts[j].qt)
-                ts.append("%p" + str(j))
+                if pts[j].qt == QT_BV:
+                    ts.append(vec_build(cg, QT_BV, [val_s("%p" + str(j) + "a", QT_L), val_s("%p" + str(j) + "b", QT_L)]).text)
+                else:
+                    ts.append("%p" + str(j))
             ufn: str = user_fn_name(cg, nm)
             call(cg, res, rt.qt, "$" + ufn, qs, ts)
             # v2.9.10 (F5.4): hata veremeyen hedefte (`must_not_raise`) denetim yok; aksi halde satır içi sıcak blok okuması (`emit_pending_query`).
@@ -27175,6 +28017,8 @@ def gen_clo_trampolines(cg: Cg) -> None:
                 if pos == ud_k:
                     func_param(cg, QT_L, "%ud", pos == 0)
                 else:
+                    if fs.params[pos].qt == QT_BV:
+                        raise unsup(cg, "ffi-closure-callback:bytesview")
                     func_param(cg, fs.params[pos].qt, "%p" + str(jj), pos == 0)
                     jj = jj + 1
             func_header_end(cg)

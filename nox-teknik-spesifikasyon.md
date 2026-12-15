@@ -30907,6 +30907,44 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.678 v2.9.19 — FD3: C struct'ları, `BytesView`, zamanlayıcı kancaları (2026-12-15)
+
+Kullanıcı kararları (2026-12-15): FD3.1-3 tek sürümde; `@repr("C")` değerle + `ptr[C]` geri kopyalı; alanlarda iç içe `@repr("C")`
+sınıf ve `array[T, N]`; `BytesView` iki yönlü; dış uyandırıcı C işlev işaretçisi.
+
+- **FD3.1 C struct'ları.** `with_rt`siz `extern def`te `@repr("C")` sınıf parametresi/dönüşü C struct'ı olarak değerle geçer;
+  `ptr[C]` parametresine `C` nesnesi verilince geçici C kopyasının adresi geçer ve çağrıdan sonra alanlar nesneye geri kopyalanır
+  (iç içe nesneler ve diziler yerinde). C hiçbir zaman Nox nesnesini görmez (İlke #4). C görünümü: doğal hizalama, bildirim sırası,
+  `bool` = 1 baytlık `_Bool`, iç içe sınıf gömülü struct, `array[T, N]` = `T[N]`; `@packed` hizalama 1. Nox `sizeof/offsetof`
+  (8 baytlık başlık dahil) değişmedi. Denetim (`ffi_cstruct_check`): `@repr("C")`/`@packed` zorunlu, değerle geçişte `@packed` yok,
+  taban sınıf/mixin yok, `@value` sınıf `ptr[...]`e verilemez, alan tipi izinli kümede. `ptr[C]` opak tutamaç olarak kullanılmaya
+  devam eder: denetim yalnız nesne verilen çağrıda. Codegen (`cs_*`): QBE `type :c_<Sınıf>` toplu tipi (QBE kendi ABI'siyle geçer);
+  LLVM elle sınıflandırma — AArch64: HFA (1-4 aynı float) `[N x float|double]`, ≤ 8 `i64`, ≤ 16 `[2 x i64]`, > 16 kopyanın işaretçisi,
+  dönüş > 16 `sret`; x86-64 SysV: > 16 `byval`/`sret`, aksi halde sekiz baytlık parçalar INTEGER (`i64`) / SSE (`double`, `float`,
+  `<2 x float>`), yazmaç tükenince (6 GP / 8 SSE) `byval`. Diğer LLVM hedefleri (wasm, Windows) desteklenmiyor hatası.
+  Dönüşte taze nesne ağacı: çalışma zamanı `nox_array_new` (sıfırlı sabit `array` tek tahsiste).
+- **FD3.2 `BytesView`** (denetleyici etiket 21; codegen `QT_BV` = iki `l` şeritli codegen'e özel vektör türü, QBE `:nv_bv`).
+  Nox → C: parametre iki C argümanı (`const uint8_t*`, `size_t`); kaynak `bytes`/`str` (yük + bayt uzunluğu) ya da `list[u8]`/
+  `array[u8, N]` (veri tamponu), kopyasız; geçici kaynak çağrıdan sonra bırakılır. C → Nox: extern dönüşü (`struct {p, n}`; LLVM
+  AArch64 `[2 x i64]`, x86-64 `{ i64, i64 }`) ve `@ffi.callback` hedef parametresi (trampolin iki C parametresinden görünüm kurar).
+  İşlemler `__nox_bv_*` yerleşiklerine yeniden yazılır: `len`, `v[i]` (`int`, negatif indeks, `IndexError`), `for` (int listesi),
+  `bytes(v)` (`nox_str_from_bytes_c` kopyası). Kaçış kuralları (`ty_has_bv`): yalnız yerel ve parametre; alan, modül değişkeni, kap/
+  `Optional`/`Task`/işlev dönüş tipi öğesi, dönüş, kapanış yakalaması (`sc_lookup`), üreteç/async parametresi, jenerik sınıf argümanı
+  derleme hatası. Kapanış (`nox.ffi.Callback`) geri çağrısında `BytesView` henüz desteklenmez.
+- **FD3.3 zamanlayıcı kancaları** (`nox.tasks`): `poll_ready_until(max_tasks, budget_us)` — fiber dışından `Scheduler.pollReady`
+  (hazır listesi, sonra kendi deque'si; hazır yoksa G/Ç bir kez `pollNow` ile engellemeden). Fiber içinden (`spawn` kullanan programda
+  üst düzey kod da görevdir) `pollReadyFromFiber`: çağıran fiber sırayı bırakır, `run()` "yoklama penceresi" boyunca çalıştırdığı
+  başka görevleri sayar, sayı/süre dolunca ya da hazır iş kalmayınca (G/Ç bir kez yoklandıktan sonra) çağıranı sürdürür.
+  `set_waker(fn, ctx)`/`clear_waker()`: `markReady` yabancı iş parçacığından çağrıldığında (uyandırma fd'sinden sonra) `fn(ctx)`
+  çağrılır; alanlar atomik. Çalışma zamanı: `nox_sched_poll_ready`, `nox_sched_set_waker` (wasm köprüsünde 0 döndüren saplamalar).
+- **Ek (codegen kaynak sınırı):** `codegen.nox` 1 MiB kaynak sınırını aştığından `gen_selfhost_parser.py` yorum satırlarını
+  boşalttığı şablonlarda girintiyi de 4 → 1 boşluğa sıkıştırır (satır numaraları değişmez; tohum dahil derleyici tutarlı her girintiyi
+  kabul eder).
+- **Düzeltme:** SIMD `load`/`store` aralık denetimi `i > len - N` (önce `i + N > len`, çok büyük `i`de taşabiliyordu).
+- Testler: `tests/compat/clients/extern_ffi.py` `cstruct_byval_ptr` ve `bytesview` (gerçek C, iki backend; x86-64 Rosetta ile de
+  doğrulandı), IR `ffi_cstruct_fd31`, `ffi_bytesview_fd32`, golden `tasks_poll_fd33`, typecheck `err_ffi_struct_*` (5), `ok_ffi_struct`,
+  `err_bytesview_*` (7), `ok_bytesview`, `ok_bytesview_infer`; Zig birim testleri `pollReady`, dış uyandırıcı, `nox_array_new`.
+
 ### 3.677 v2.9.18 — FD2.3: tamsayı SIMD vektör tipleri (2026-12-15)
 
 Kullanıcı kararı (2026-12-15): tamsayı şeritleri sarmalı (taşma denetimi yok).
