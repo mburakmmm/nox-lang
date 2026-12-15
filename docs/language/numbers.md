@@ -206,27 +206,32 @@ demo()
 
 ## SIMD vectors
 
-`f64x2`, `f64x4`, `f32x4` and `f32x8` are built-in vectors of 2–8 float lanes. Each operation works on all lanes at once; on
+`f64x2`, `f64x4`, `f32x4` and `f32x8` are built-in vectors of 2–8 float lanes; `i64x2`, `i64x4` (lanes of `int`),
+`i32x4`, `i32x8` (lanes of `i32`) and `u8x16`, `u8x32` (lanes of `u8`) hold integers. Each operation works on all lanes at once; on
 the LLVM backend this compiles to the CPU's vector instructions, on QBE to the same result lane by lane. No import is
 needed — the types and the `simd.` functions are always available.
 
 - Build with `f64x4(1, 2, 3, 4)` (one value per lane), `f64x4.splat(x)` (every lane `x`) or `f64x4.load(xs, i)`, which
-  reads `xs[i]` … `xs[i + 3]` from a `list[float]` (or `array[float, N]`) with a single bounds check.
-  `simd.store(v, xs, i)` writes the lanes back. `f32` vectors convert to and from the list's `float` values.
+  reads `xs[i]` … `xs[i + 3]` with a single bounds check. Float vectors load from a `list[float]` (`f32` vectors convert
+  the values); integer vectors from a list of their lane type: `list[int]`, `list[i32]`, `list[u8]` (or `array[...]`).
+  `simd.store(v, xs, i)` writes the lanes back.
 - `+ - * /` and unary `-` are lane-wise. One side may be a scalar of the lane type (or a number literal), which is used in
   every lane: `v * 2`, `1 - v`.
+- Integer vectors have `+ - *`, which **wrap** around in every lane (`u8x16.splat(250) + 10` has lanes `4`), unary `-`
+  (signed types), `& | ^ ~`, and shifts by one `int` for all lanes: `v << n`, `v >> n` (arithmetic for signed lanes),
+  `v >>> n` (logical). The amount is taken modulo the lane width, so `i32x4 << 33` is `<< 1`. There is no `/`.
 - `v[i]` reads one lane; `i` must be a constant.
 - `a == b` is `True` when every lane is equal; `!=` is its negation. There is no `<` on vectors.
 - Lane-wise comparisons return a **mask**: `simd.eq ne lt le gt ge(a, b)`. A mask has the integer vector type of the
-  same shape (`f64x4` → `i64x4`, `f32x4` → `i32x4`), each lane all ones (`-1`) or `0`. Masks combine with `& | ^`, and
+  same shape (`f64x4` → `i64x4`, `f32x4` → `i32x4`; an integer vector's mask has its own type, `u8` lanes compare
+  unsigned), each lane all ones (`-1`, or `255` for `u8`) or `0`. Masks combine with `& | ^`, and
   are tested with `simd.any(m)` / `simd.all(m)` or used to choose lanes with `simd.select(m, a, b)`.
-- `simd.sum(v)`, `simd.min(v)`, `simd.max(v)` reduce left to right. `simd.min(a, b)` and `simd.max(a, b)` are lane-wise.
-  `simd.sqrt(v)` and `simd.abs(v)` apply to each lane.
+- `simd.sum(v)`, `simd.min(v)`, `simd.max(v)` reduce left to right (an integer sum wraps in the lane type). `simd.min(a, b)` and `simd.max(a, b)` are lane-wise.
+  `simd.sqrt(v)` (float) and `simd.abs(v)` (float and signed integer) apply to each lane.
 - `print` and `str()` show `f64x2(1.0, 2.0)`.
 - Vectors are values: assignment copies, and nothing can change a vector in place. They can be locals, parameters and
   return values. They cannot yet be stored in a list, dict, class field, `Optional` or module-level variable; keep the data
-  in a `list[float]` and load it. Integer vector arithmetic (`i32x4`, `u8x16`…) is not available yet; the integer types
-  appear only as masks.
+  in a list and load it.
 
 ```nox
 def dot(xs: list[float], ys: list[float]) -> float:
@@ -253,6 +258,33 @@ demo()
 ```output
 f64x4(1.0, 2.0, 3.0, 4.0) True
 20.0
+```
+
+```nox
+def count_byte(bs: list[u8], b: u8) -> int:
+    key: u8x16 = u8x16.splat(b)
+    n: int = 0
+    i: int = 0
+    while i + 16 <= len(bs):
+        n += int(simd.sum(simd.eq(u8x16.load(bs, i), key) & 1))
+        i += 16
+    while i < len(bs):
+        if bs[i] == b:
+            n += 1
+        i += 1
+    return n
+
+def demo() -> None:
+    bs: list[u8] = []
+    for i in range(40):
+        bs.append(u8(i % 7))
+    print(count_byte(bs, u8(3)), u8x16.splat(250) + 10 == u8x16.splat(4), i32x4(1, -8, 3, 4) >> 1)
+
+demo()
+```
+
+```output
+6 True i32x4(0, -4, 1, 2)
 ```
 
 `sizeof(T)`, `alignof(T)` and `offsetof(T, "field")` query sizes; `@repr("C")` and `@packed` choose class layouts (see

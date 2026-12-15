@@ -11199,6 +11199,8 @@ def gen_unary(cg: Cg, u: int) -> Val:
     op: int = a.n[u + {{O:Unary.op}}]
     v: Val = gen_expr(cg, a.n[u + {{O:Unary.operand}}])
     if v.qt >= QT_V0:
+        if op == {{E:UnaryOp.invert}}:
+            return vec_map1(cg, v, "inv")
         return vec_map1(cg, v, "neg")
     if v.heap != HEAP_NONE:
         raise unsup(cg, "expr:unary-heap")
@@ -11217,16 +11219,21 @@ def gen_unary(cg: Cg, u: int) -> Val:
         return fixed_val(nr, QT_W, v.fixed)
     return fixed_val(t, v.qt, v.fixed)
 
-# ---- v2.9.17 (FD2.3): SIMD vektörleri. Tür k: `VEC_NAMES[k]`, `VEC_N[k]` şerit, şerit qtipi `VEC_LQ[k]` (bayt `VEC_LB[k]`).
-# LLVM: değer `<N x T>` SSA (yerel yuvası hizalı alloca → SROA ile yazmaçta). QBE: değer, şeritleri tutan taşınmış yığın belleğinin adresi;
-# her işlem yeni bir belleğe yazar, atama/parametre şeritleri yuvaya kopyalar (`store`), imzalarda toplu tip `:nv_<ad>`.
-# Şerit sırası ve indirgemelerin işlem sırası iki backend'de aynı (ör. `sum` soldan sağa), sonuçlar birebir eşleşir. ----
+# ---- v2.9.17-18 (FD2.3): SIMD vektörleri. Tür k: `VEC_NAMES[k]`, `VEC_N[k]` şerit, şerit qtipi `VEC_LQ[k]` (bellekte `VEC_LB[k]` bayt;
+# u8 şeritleri değer olarak `w`, bellekte 1 bayt). LLVM: değer `<N x T>` SSA (yerel yuvası hizalı alloca → SROA ile yazmaçta). QBE: değer,
+# şeritleri tutan taşınmış yığın belleğinin adresi; her işlem yeni bir belleğe yazar, atama/parametre şeritleri yuvaya kopyalar (`store`),
+# imzalarda toplu tip `:nv_<ad>`. Tamsayı şeritleri sarmalıdır (u8 bellekte `storeb` ile kesilir). Şerit sırası ve indirgemelerin işlem
+# sırası iki backend'de aynı (ör. `sum` soldan sağa), sonuçlar birebir eşleşir. ----
 VEC_N: list[int] = [2, 4, 4, 8, 2, 4, 4, 8, 16, 32]
 VEC_LQ: list[int] = [QT_D, QT_D, QT_S, QT_S, QT_L, QT_L, QT_W, QT_W, QT_W, QT_W]
 VEC_LB: list[int] = [8, 8, 4, 4, 8, 8, 4, 4, 1, 1]
 VEC_LL: list[str] = ["double", "double", "float", "float", "i64", "i64", "i32", "i32", "i8", "i8"]
 SIMD_CMP_PRED: list[str] = ["oeq", "une", "olt", "ole", "ogt", "oge"]
+SIMD_CMP_SPRED: list[str] = ["eq", "ne", "slt", "sle", "sgt", "sge"]
+SIMD_CMP_UPRED: list[str] = ["eq", "ne", "ult", "ule", "ugt", "uge"]
 SIMD_CMP_QBE: list[str] = ["ceq", "cne", "clt", "cle", "cgt", "cge"]
+SIMD_CMP_SQBE: list[str] = ["ceq", "cne", "cslt", "csle", "csgt", "csge"]
+SIMD_CMP_UQBE: list[str] = ["ceq", "cne", "cult", "cule", "cugt", "cuge"]
 SIMD_CMP_NAMES: list[str] = ["eq", "ne", "lt", "le", "gt", "ge"]
 
 def vec_kind_str(nm: str) -> int:
@@ -11250,6 +11257,22 @@ def vec_mask_q(q: int) -> int:
     if k < 4:
         return q + 4
     return q
+
+# Şerit karşılaştırmasının QBE komutu ve LLVM yüklemi (float / imzalı / imzasız u8).
+def vec_cmp_qbe(k: int, ci: int) -> str:
+    lq: int = VEC_LQ[k]
+    if k < 4:
+        return SIMD_CMP_QBE[ci] + qname(lq)
+    if k >= 8:
+        return SIMD_CMP_UQBE[ci] + qname(lq)
+    return SIMD_CMP_SQBE[ci] + qname(lq)
+
+def vec_cmp_ll(k: int, ci: int) -> str:
+    if k < 4:
+        return "fcmp " + SIMD_CMP_PRED[ci]
+    if k >= 8:
+        return "icmp " + SIMD_CMP_UPRED[ci]
+    return "icmp " + SIMD_CMP_SPRED[ci]
 
 def vec_alloc(cg: Cg, dst: str, q: int) -> None:
     cg.vec_used = cg.vec_used | (1 << (q - QT_V0))
@@ -11276,6 +11299,23 @@ def vec_lane_addr(cg: Cg, base: str, off: int) -> str:
     op2imm(cg, t, QT_L, "add", base, off)
     return t
 
+# QBE: bellekteki şerit i (u8 `loadub`) / şerit i'ye yazma (u8 `storeb`, değer kesilir).
+def vec_mem_get(cg: Cg, k: int, base: str, i: int) -> str:
+    addr: str = vec_lane_addr(cg, base, i * VEC_LB[k])
+    t: str = new_temp(cg)
+    if VEC_LB[k] == 1:
+        load_narrow(cg, t, addr, "ub", False)
+    else:
+        load(cg, t, VEC_LQ[k], VEC_LQ[k], addr)
+    return t
+
+def vec_mem_put(cg: Cg, k: int, value: str, base: str, i: int) -> None:
+    addr: str = vec_lane_addr(cg, base, i * VEC_LB[k])
+    if VEC_LB[k] == 1:
+        store_narrow(cg, value, addr, False, False)
+    else:
+        store(cg, VEC_LQ[k], value, addr)
+
 # QBE: `n` baytı 8'lik parçalarla kopyalar (tüm türlerin boyu 8'in katı).
 def vec_copy_mem(cg: Cg, q: int, src: str, dst: str) -> None:
     n: int = vec_bytes(q)
@@ -11299,39 +11339,63 @@ def vec_zero(cg: Cg, q: int) -> str:
 def vec_val(text: str, q: int) -> Val:
     return val_s(text, q)
 
+# LLVM: şerit qtipindeki değeri vektör öğe tipine (u8: i32 → i8).
+def ll_lane_in(cg: Cg, k: int, text: str) -> str:
+    if VEC_LB[k] != 1:
+        return ll_operand(cg, text)
+    t: str = new_temp(cg)
+    w(cg, "    " + t + " = trunc i32 " + ll_operand(cg, text) + " to i8\n")
+    return t
+
+# Şerit tipinin sabit genişlik türü (`FIK_NAMES` sırası): i32 → 5, u8 → 0; float/i64 (= `int`) şeritlerinde -1.
+def vec_lane_fixed(k: int) -> int:
+    if k == 6 or k == 7:
+        return 5
+    if k >= 8:
+        return 0
+    return -1
+
+def vec_lane_val(k: int, text: str) -> Val:
+    r: Val = val_s(text, VEC_LQ[k])
+    r.fixed = vec_lane_fixed(k)
+    return r
+
 # Şerit i (değer şerit qtipinde).
 def vec_lane(cg: Cg, v: Val, i: int) -> Val:
     k: int = v.qt - QT_V0
-    lq: int = VEC_LQ[k]
-    t: str = new_temp(cg)
     if cg.backend == BK_LLVM:
+        t: str = new_temp(cg)
         w(cg, "    " + t + " = extractelement " + lname(v.qt) + " " + ll_operand(cg, v.text) + ", i32 " + str(i) + "\n")
-    else:
-        load(cg, t, lq, lq, vec_lane_addr(cg, v.text, i * VEC_LB[k]))
-    return val_s(t, lq)
+        if VEC_LB[k] == 1:
+            t2: str = new_temp(cg)
+            w(cg, "    " + t2 + " = zext i8 " + t + " to i32\n")
+            return vec_lane_val(k, t2)
+        return vec_lane_val(k, t)
+    return vec_lane_val(k, vec_mem_get(cg, k, v.text, i))
 
 # Şerit değerlerinden vektör (değerler şerit qtipinde).
 def vec_build(cg: Cg, q: int, lanes: list[Val]) -> Val:
     k: int = q - QT_V0
-    lq: int = VEC_LQ[k]
     if cg.backend == BK_LLVM:
         cur: str = "poison"
         for i in range(len(lanes)):
+            x: str = ll_lane_in(cg, k, lanes[i].text)
             t: str = new_temp(cg)
-            w(cg, "    " + t + " = insertelement " + lname(q) + " " + cur + ", " + lname(lq) + " " + ll_operand(cg, lanes[i].text) + ", i32 " + str(i) + "\n")
+            w(cg, "    " + t + " = insertelement " + lname(q) + " " + cur + ", " + VEC_LL[k] + " " + x + ", i32 " + str(i) + "\n")
             cur = t
         return vec_val(cur, q)
     sl: str = vec_slot(cg, q)
     for i in range(len(lanes)):
-        store(cg, lq, lanes[i].text, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+        vec_mem_put(cg, k, lanes[i].text, sl, i)
     return vec_val(sl, q)
 
 def vec_splat(cg: Cg, q: int, x: Val) -> Val:
     k: int = q - QT_V0
     xv: Val = convert(cg, x, VEC_LQ[k])
     if cg.backend == BK_LLVM:
+        xi: str = ll_lane_in(cg, k, xv.text)
         t0: str = new_temp(cg)
-        w(cg, "    " + t0 + " = insertelement " + lname(q) + " poison, " + lname(VEC_LQ[k]) + " " + ll_operand(cg, xv.text) + ", i32 0\n")
+        w(cg, "    " + t0 + " = insertelement " + lname(q) + " poison, " + VEC_LL[k] + " " + xi + ", i32 0\n")
         t1: str = new_temp(cg)
         w(cg, "    " + t1 + " = shufflevector " + lname(q) + " " + t0 + ", " + lname(q) + " poison, <" + str(VEC_N[k]) + " x i32> zeroinitializer\n")
         return vec_val(t1, q)
@@ -11340,7 +11404,7 @@ def vec_splat(cg: Cg, q: int, x: Val) -> Val:
         lanes.append(xv)
     return vec_build(cg, q, lanes)
 
-# Şerit başına ikili işlem (`mn`: add/sub/mul/div/and/or/xor), sonuç aynı tür.
+# Şerit başına ikili işlem (`mn`: add/sub/mul/div/and/or/xor/shl/sar/shr), sonuç aynı tür; tamsayıda sarmalı.
 def vec_map2(cg: Cg, q: int, mn: str, a: Val, b: Val) -> Val:
     k: int = q - QT_V0
     lq: int = VEC_LQ[k]
@@ -11354,28 +11418,46 @@ def vec_map2(cg: Cg, q: int, mn: str, a: Val, b: Val) -> Val:
         lb: Val = vec_lane(cg, b, i)
         r: str = new_temp(cg)
         op2(cg, r, lq, mn, la.text, lb.text)
-        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+        vec_mem_put(cg, k, r, sl, i)
     return vec_val(sl, q)
 
-# Şerit başına tekli işlem: `neg`, `abs`, `sqrt`.
+def ll_vec_intrinsic(cg: Cg, q: int, iname: str, extra: str) -> str:
+    k: int = q - QT_V0
+    sfx: str = "v" + str(VEC_N[k]) + "f" + str(VEC_LB[k] * 8)
+    if k >= 4:
+        sfx = "v" + str(VEC_N[k]) + "i" + str(VEC_LB[k] * 8)
+    sym: str = "llvm." + iname + "." + sfx
+    xt: str = ""
+    if extra != "":
+        xt = ", i1"
+    if decl_index(cg, sym) < 0:
+        decl_add(cg, sym, "declare " + lname(q) + " @" + sym + "(" + lname(q) + xt + ")\n")
+    else:
+        decl_touch(cg, decl_index(cg, sym))
+    return sym
+
+# Şerit başına tekli işlem: `neg`, `inv` (~), `abs`, `sqrt`.
 def vec_map1(cg: Cg, v: Val, mn: str) -> Val:
     q: int = v.qt
     k: int = q - QT_V0
     lq: int = VEC_LQ[k]
+    if mn == "inv":
+        return vec_map2(cg, q, "xor", v, vec_splat(cg, q, val_s("-1", QT_L)))
     if cg.backend == BK_LLVM:
         t: str = new_temp(cg)
         if mn == "neg":
-            w(cg, "    " + t + " = fneg " + lname(q) + " " + ll_operand(cg, v.text) + "\n")
+            if k < 4:
+                w(cg, "    " + t + " = fneg " + lname(q) + " " + ll_operand(cg, v.text) + "\n")
+            else:
+                w(cg, "    " + t + " = sub " + lname(q) + " zeroinitializer, " + ll_operand(cg, v.text) + "\n")
+        elif k >= 4:
+            sym0: str = ll_vec_intrinsic(cg, q, "abs", "i1")
+            w(cg, "    " + t + " = call " + lname(q) + " @" + sym0 + "(" + lname(q) + " " + ll_operand(cg, v.text) + ", i1 false)\n")
         else:
             iname: str = "fabs"
             if mn == "sqrt":
                 iname = "sqrt"
-            sfx: str = "v" + str(VEC_N[k]) + "f" + str(VEC_LB[k] * 8)
-            sym: str = "llvm." + iname + "." + sfx
-            if decl_index(cg, sym) < 0:
-                decl_add(cg, sym, "declare " + lname(q) + " @" + sym + "(" + lname(q) + ")\n")
-            else:
-                decl_touch(cg, decl_index(cg, sym))
+            sym: str = ll_vec_intrinsic(cg, q, iname, "")
             w(cg, "    " + t + " = call " + lname(q) + " @" + sym + "(" + lname(q) + " " + ll_operand(cg, v.text) + ")\n")
         return vec_val(t, q)
     sl: str = vec_slot(cg, q)
@@ -11384,13 +11466,20 @@ def vec_map1(cg: Cg, v: Val, mn: str) -> Val:
         r: str = new_temp(cg)
         if mn == "neg":
             op1(cg, r, lq, "neg", lv.text)
+        elif k >= 4:
+            # tamsayı abs (sarmalı: en küçük değer kendisi kalır)
+            nv: str = new_temp(cg)
+            op1(cg, nv, lq, "neg", lv.text)
+            cn: str = new_temp(cg)
+            op2imm(cg, cn, QT_W, "cslt" + qname(lq), lv.text, 0)
+            r = qbe_sel(cg, cn, nv, lv.text, lq)
         elif mn == "sqrt":
             fnm: str = "$sqrt"
             if lq == QT_S:
                 fnm = "$sqrtf"
             call(cg, r, lq, fnm, [lq], [lv.text])
         else:
-            # abs: işaret bitini temizle (`-0.0` → `0.0`, NaN korunur).
+            # float abs: işaret bitini temizle (`-0.0` → `0.0`, NaN korunur).
             iq: int = QT_L
             msk: int = 9223372036854775807
             if lq == QT_S:
@@ -11401,7 +11490,7 @@ def vec_map1(cg: Cg, v: Val, mn: str) -> Val:
             bm: str = new_temp(cg)
             op2imm(cg, bm, iq, "and", bi, msk)
             op1(cg, r, lq, "cast", bm)
-        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+        vec_mem_put(cg, k, r, sl, i)
     return vec_val(sl, q)
 
 # Skaler seçim (QBE): `cond` (w, 0/1) ise x, değilse y — dallanmasız bit karışımı.
@@ -11443,19 +11532,16 @@ def vec_cmp(cg: Cg, a: Val, b: Val, ci: int) -> Val:
     mk: int = mq - QT_V0
     if cg.backend == BK_LLVM:
         c: str = new_temp(cg)
-        w(cg, "    " + c + " = fcmp " + SIMD_CMP_PRED[ci] + " " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        w(cg, "    " + c + " = " + vec_cmp_ll(k, ci) + " " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
         t: str = new_temp(cg)
         w(cg, "    " + t + " = sext <" + str(VEC_N[k]) + " x i1> " + c + " to " + lname(mq) + "\n")
         return vec_val(t, mq)
-    sfx: str = "d"
-    if VEC_LQ[k] == QT_S:
-        sfx = "s"
     sl: str = vec_slot(cg, mq)
     for i in range(VEC_N[k]):
         la: Val = vec_lane(cg, a, i)
         lb: Val = vec_lane(cg, b, i)
         cw: str = new_temp(cg)
-        op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + sfx, la.text, lb.text)
+        op2(cg, cw, QT_W, vec_cmp_qbe(k, ci), la.text, lb.text)
         r: str = new_temp(cg)
         if VEC_LQ[mk] == QT_L:
             ce: str = new_temp(cg)
@@ -11463,7 +11549,7 @@ def vec_cmp(cg: Cg, a: Val, b: Val, ci: int) -> Val:
             op1(cg, r, QT_L, "neg", ce)
         else:
             op1(cg, r, QT_W, "neg", cw)
-        store(cg, VEC_LQ[mk], r, vec_lane_addr(cg, sl, i * VEC_LB[mk]))
+        vec_mem_put(cg, mk, r, sl, i)
     return vec_val(sl, mq)
 
 # Tüm şeritler eşit mi (`==`; float'ta NaN eşit değildir) → w 0/1.
@@ -11472,17 +11558,14 @@ def vec_eq_all(cg: Cg, a: Val, b: Val) -> str:
     k: int = q - QT_V0
     if cg.backend == BK_LLVM:
         c: str = new_temp(cg)
-        if k < 4:
-            w(cg, "    " + c + " = fcmp oeq " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
-        else:
-            w(cg, "    " + c + " = icmp eq " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
+        w(cg, "    " + c + " = " + vec_cmp_ll(k, 0) + " " + lname(q) + " " + ll_operand(cg, a.text) + ", " + ll_operand(cg, b.text) + "\n")
         return ll_i1v_reduce(cg, c, VEC_N[k], True)
     acc: str = "1"
     for i in range(VEC_N[k]):
         la: Val = vec_lane(cg, a, i)
         lb: Val = vec_lane(cg, b, i)
         cw: str = new_temp(cg)
-        op2(cg, cw, QT_W, cmp_mnemonic({{E:BinaryOp.eq}}, VEC_LQ[k]), la.text, lb.text)
+        op2(cg, cw, QT_W, vec_cmp_qbe(k, 0), la.text, lb.text)
         na: str = new_temp(cg)
         op2(cg, na, QT_W, "and", acc, cw)
         acc = na
@@ -11540,7 +11623,7 @@ def vec_select(cg: Cg, m: Val, a: Val, b: Val) -> Val:
         la: Val = vec_lane(cg, a, i)
         lb: Val = vec_lane(cg, b, i)
         r: str = qbe_sel(cg, nz, la.text, lb.text, lq)
-        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+        vec_mem_put(cg, k, r, sl, i)
     return vec_val(sl, q)
 
 # Şerit başına min/max: `min` = (b < a) ? b : a, `max` = (b > a) ? b : a (eşitlik/NaN'da a).
@@ -11552,20 +11635,19 @@ def vec_minmax(cg: Cg, a: Val, b: Val, is_max: bool) -> Val:
         ci = 4
     if cg.backend == BK_LLVM:
         c: str = new_temp(cg)
-        w(cg, "    " + c + " = fcmp " + SIMD_CMP_PRED[ci] + " " + lname(q) + " " + ll_operand(cg, b.text) + ", " + ll_operand(cg, a.text) + "\n")
+        w(cg, "    " + c + " = " + vec_cmp_ll(k, ci) + " " + lname(q) + " " + ll_operand(cg, b.text) + ", " + ll_operand(cg, a.text) + "\n")
         t: str = new_temp(cg)
         w(cg, "    " + t + " = select <" + str(VEC_N[k]) + " x i1> " + c + ", " + lname(q) + " " + ll_operand(cg, b.text) + ", " + lname(q) + " " + ll_operand(cg, a.text) + "\n")
         return vec_val(t, q)
     lq: int = VEC_LQ[k]
-    sfx: str = qname(lq)
     sl: str = vec_slot(cg, q)
     for i in range(VEC_N[k]):
         la: Val = vec_lane(cg, a, i)
         lb: Val = vec_lane(cg, b, i)
         cw: str = new_temp(cg)
-        op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + sfx, lb.text, la.text)
+        op2(cg, cw, QT_W, vec_cmp_qbe(k, ci), lb.text, la.text)
         r: str = qbe_sel(cg, cw, lb.text, la.text, lq)
-        store(cg, lq, r, vec_lane_addr(cg, sl, i * VEC_LB[k]))
+        vec_mem_put(cg, k, r, sl, i)
     return vec_val(sl, q)
 
 # Skaler seçim (iki backend): `cond` (w) ise x.
@@ -11578,7 +11660,7 @@ def scalar_sel(cg: Cg, cond: str, x: str, y: str, lq: int) -> str:
     w(cg, "    " + r + " = select i1 " + c1 + ", " + lname(lq) + " " + ll_operand(cg, x) + ", " + lname(lq) + " " + ll_operand(cg, y) + "\n")
     return r
 
-# İndirgemeler soldan sağa (iki backend aynı sıra): `sum`, `rmin`, `rmax`.
+# İndirgemeler soldan sağa (iki backend aynı sıra): `sum` (tamsayıda sarmalı, u8 mod 256), `rmin`, `rmax`.
 def vec_reduce(cg: Cg, v: Val, op: str) -> Val:
     k: int = v.qt - QT_V0
     lq: int = VEC_LQ[k]
@@ -11586,18 +11668,34 @@ def vec_reduce(cg: Cg, v: Val, op: str) -> Val:
     for i in range(1, VEC_N[k]):
         li: Val = vec_lane(cg, v, i)
         if op == "sum":
-            acc = emit_bin(cg, "add", acc, li, lq)
+            if k < 4:
+                acc = emit_bin(cg, "add", acc, li, lq)
+            else:
+                sm: str = new_temp(cg)
+                op2(cg, sm, lq, "add", acc.text, li.text)
+                acc = val_s(sm, lq)
         else:
             ci: int = 2
             if op == "rmax":
                 ci = 4
             cw: str = new_temp(cg)
-            op2(cg, cw, QT_W, SIMD_CMP_QBE[ci] + qname(lq), li.text, acc.text)
+            op2(cg, cw, QT_W, vec_cmp_qbe(k, ci), li.text, acc.text)
             acc = val_s(scalar_sel(cg, cw, li.text, acc.text, lq), lq)
-    return acc
+    if op == "sum" and VEC_LB[k] == 1:
+        mk: str = new_temp(cg)
+        op2imm(cg, mk, QT_W, "and", acc.text, 255)
+        acc = val_s(mk, lq)
+    return vec_lane_val(k, acc.text)
 
-# `list[float]` üzerinde `[i, i + N)` aralık denetimi (tek sefer) ve öğe i'nin adresi.
-def vec_list_addr(cg: Cg, lst: Val, idx: Val, n: int) -> str:
+# Liste öğesi baytı: float türlerinde `list[float]` (8), tamsayıda şerit tipindeki liste (`list[int]` 8, `list[i32]` 4, `list[u8]` 1).
+def vec_elem_bytes(k: int) -> int:
+    if k < 4:
+        return 8
+    return VEC_LB[k]
+
+# `[i, i + N)` aralık denetimi (tek sefer) ve öğe i'nin adresi.
+def vec_list_addr(cg: Cg, lst: Val, idx: Val, k: int) -> str:
+    n: int = VEC_N[k]
     ln: str = new_temp(cg)
     load_list_len(cg, ln, lst.text)
     neg: str = new_temp(cg)
@@ -11611,7 +11709,7 @@ def vec_list_addr(cg: Cg, lst: Val, idx: Val, n: int) -> str:
     emit_cold_error(cg, bad, "IndexError", "SIMD load/store range is out of the list bounds", [], [])
     data: str = emit_list_data(cg, lst.text)
     off: str = new_temp(cg)
-    op2imm(cg, off, QT_L, "mul", idx.text, 8)
+    op2imm(cg, off, QT_L, "mul", idx.text, vec_elem_bytes(k))
     p: str = new_temp(cg)
     addr_add(cg, p, data, off)
     return p
@@ -11619,8 +11717,12 @@ def vec_list_addr(cg: Cg, lst: Val, idx: Val, n: int) -> str:
 def vec_load_list(cg: Cg, q: int, lst: Val, idx: Val) -> Val:
     k: int = q - QT_V0
     n: int = VEC_N[k]
-    p: str = vec_list_addr(cg, lst, idx, n)
+    p: str = vec_list_addr(cg, lst, idx, k)
     if cg.backend == BK_LLVM:
+        if k >= 4:
+            ti: str = new_temp(cg)
+            w(cg, "    " + ti + " = load " + lname(q) + ", ptr " + ll_addr(cg, p) + ", align " + str(VEC_LB[k]) + tbaa(cg) + "\n")
+            return vec_val(ti, q)
         dty: str = "<" + str(n) + " x double>"
         t: str = new_temp(cg)
         w(cg, "    " + t + " = load " + dty + ", ptr " + ll_addr(cg, p) + ", align 8" + tbaa(cg) + "\n")
@@ -11631,16 +11733,22 @@ def vec_load_list(cg: Cg, q: int, lst: Val, idx: Val) -> Val:
         return vec_val(t, q)
     lanes: list[Val] = []
     for i in range(n):
-        x: str = new_temp(cg)
-        load(cg, x, QT_D, QT_D, vec_lane_addr(cg, p, i * 8))
-        lanes.append(convert(cg, val_s(x, QT_D), VEC_LQ[k]))
+        if k >= 4:
+            lanes.append(val_s(vec_mem_get(cg, k, p, i), VEC_LQ[k]))
+        else:
+            x: str = new_temp(cg)
+            load(cg, x, QT_D, QT_D, vec_lane_addr(cg, p, i * 8))
+            lanes.append(convert(cg, val_s(x, QT_D), VEC_LQ[k]))
     return vec_build(cg, q, lanes)
 
 def vec_store_list(cg: Cg, v: Val, lst: Val, idx: Val) -> None:
     k: int = v.qt - QT_V0
     n: int = VEC_N[k]
-    p: str = vec_list_addr(cg, lst, idx, n)
+    p: str = vec_list_addr(cg, lst, idx, k)
     if cg.backend == BK_LLVM:
+        if k >= 4:
+            w(cg, "    store " + lname(v.qt) + " " + ll_operand(cg, v.text) + ", ptr " + ll_addr(cg, p) + ", align " + str(VEC_LB[k]) + tbaa(cg) + "\n")
+            return
         dty: str = "<" + str(n) + " x double>"
         src: str = ll_operand(cg, v.text)
         if VEC_LQ[k] == QT_S:
@@ -11651,8 +11759,11 @@ def vec_store_list(cg: Cg, v: Val, lst: Val, idx: Val) -> None:
         return
     for i in range(n):
         li: Val = vec_lane(cg, v, i)
-        dv: Val = convert(cg, li, QT_D)
-        store(cg, QT_D, dv.text, vec_lane_addr(cg, p, i * 8))
+        if k >= 4:
+            vec_mem_put(cg, k, li.text, p, i)
+        else:
+            dv: Val = convert(cg, li, QT_D)
+            store(cg, QT_D, dv.text, vec_lane_addr(cg, p, i * 8))
 
 # `print`/`str`: `f64x4(1.0, 2.0, 3.0, 4.0)` (çalışma zamanı `nox_vec_to_str`, şeritleri bellekten okur).
 def vec_to_str(cg: Cg, v: Val) -> str:
@@ -11666,7 +11777,25 @@ def vec_to_str(cg: Cg, v: Val) -> str:
     call(cg, r, QT_L, "$nox_vec_to_str", [QT_L, QT_L, QT_L], ["%rt", addr, str(k)])
     return r
 
+# Kaydırma: miktar her şeride aynı, şerit genişliğine göre mod alınır (iki backend'de tanımlı ve aynı sonuç).
+def vec_shift(cg: Cg, op: int, v: Val, amt: Val) -> Val:
+    q: int = v.qt
+    k: int = q - QT_V0
+    am: str = new_temp(cg)
+    op2imm(cg, am, QT_L, "and", amt.text, VEC_LB[k] * 8 - 1)
+    sv: Val = vec_splat(cg, q, val_s(am, QT_L))
+    mn: str = "shl"
+    if op == {{E:BinaryOp.shr}}:
+        mn = "sar"
+        if k >= 8:
+            mn = "shr"
+    elif op == {{E:BinaryOp.ushr}}:
+        mn = "shr"
+    return vec_map2(cg, q, mn, v, sv)
+
 def gen_vec_binary(cg: Cg, op: int, l0: Val, r0: Val) -> Val:
+    if op == {{E:BinaryOp.shl}} or op == {{E:BinaryOp.shr}} or op == {{E:BinaryOp.ushr}}:
+        return vec_shift(cg, op, l0, r0)
     q: int = l0.qt
     if q < QT_V0:
         q = r0.qt
@@ -11780,7 +11909,10 @@ def qbe_prepend_vec_types(cg: Cg) -> None:
     hdr: str = ""
     for k in range(len(VEC_NAMES)):
         if (cg.vec_used & (1 << k)) != 0:
-            hdr = hdr + "type :nv_" + VEC_NAMES[k] + " = { " + qname(VEC_LQ[k]) + " " + str(VEC_N[k]) + " }\n"
+            ft: str = qname(VEC_LQ[k])
+            if VEC_LB[k] == 1:
+                ft = "b"
+            hdr = hdr + "type :nv_" + VEC_NAMES[k] + " = { " + ft + " " + str(VEC_N[k]) + " }\n"
     nb: list[u8] = []
     nox_u8list_extend_from_str(nb, hdr)
     u8_extend(nb, cg.out)

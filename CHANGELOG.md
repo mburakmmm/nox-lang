@@ -11,6 +11,13 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.18] - 2026-12-15
+
+FD2.3 ikinci kısım: tamsayı SIMD vektör tipleri. Spesifikasyon §3.677.
+
+### Eklenen
+- `i64x2 i64x4 i32x4 i32x8 u8x16 u8x32`: kurucu, `splat`, `load`/`simd.store` (`list[int]`/`list[i32]`/`list[u8]`), sarmalı `+ - *`, `& | ^ ~`, `<< >> >>>` (miktar şerit genişliğine göre mod), maskeler (u8 imzasız), `sum/min/max/abs`, yayın (tamsayı literali şeride sığmalı). LLVM'de bayt sayma 8x.
+
 ## [2.9.17] - 2026-12-15
 
 FD2.3 birinci kısım: float SIMD vektör tipleri. Spesifikasyon §3.676.

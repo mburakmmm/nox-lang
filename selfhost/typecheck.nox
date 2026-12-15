@@ -1140,7 +1140,7 @@ def vec_lane_type(ck: Ck, k: int) -> int:
     if k < 4:
         return ty_f32(ck.tt)
     if k < 6:
-        return 14
+        return 0
     if k < 8:
         return 13
     return 6
@@ -1154,11 +1154,6 @@ def vec_name_type(ck: Ck, a: Ast, v: int) -> int:
     k: int = vec_kind_of_name(a, v)
     if k < 0:
         return -1
-    if k >= 8:
-        mp(ck, "'")
-        mp_sref(ck, a, v)
-        mp(ck, "' is not available yet (integer SIMD arithmetic comes in the next release)")
-        raise mk_fail(ck, "UnknownType")
     return vec_type(ck, k)
 
 def vec_need(ck: Ck, t: int, what: str) -> int:
@@ -1205,11 +1200,19 @@ def vec_argc(ck: Ck, n: int, want: int, what: str) -> None:
         mp(ck, " argument(s)")
         raise mk_fail(ck, "ArgumentCountMismatch")
 
-def vec_list_float_arg(ck: Ck, a: Ast, fx: Fx, e: int, what: str) -> None:
+# Yükleme/saklama listesi: float türlerinde `list[float]`, tamsayı türlerinde öğesi şerit tipinde liste (`list[int]`/`list[i32]`/`list[u8]`).
+def vec_list_arg(ck: Ck, a: Ast, fx: Fx, e: int, k: int, what: str) -> None:
+    want: int = 1
+    if not vec_is_float(k):
+        want = vec_lane_type(ck, k)
     t: int = check_expr(ck, a, fx, e)
-    if ck.tt.tag[t] != 5 or ck.tt.xa[t] != 1:
+    if ck.tt.tag[t] != 5 or ck.tt.xa[t] != want:
         mp(ck, what)
-        mp(ck, " reads/writes a 'list[float]' (or 'array[float, N]'), got '")
+        mp(ck, " reads/writes a 'list[")
+        mp_type(ck, want)
+        mp(ck, "]' (or 'array[")
+        mp_type(ck, want)
+        mp(ck, ", N]'), got '")
         mp_type(ck, t)
         mp(ck, "'")
         raise mk_fail(ck, "TypeMismatch")
@@ -1243,11 +1246,6 @@ def try_simd_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
         if k < 0 or not vec_name_free(ck, fx, a, cv):
             return -1
         vt: int = vec_name_type(ck, a, cv)
-        if not vec_is_float(k):
-            mp(ck, "'")
-            mp(ck, VEC_NAMES[k])
-            mp(ck, "' values come from lane comparisons in this release (simd.eq/lt/...); building them directly comes with integer SIMD")
-            raise mk_fail(ck, "TypeMismatch")
         args: list[int] = call_arg_list(a, c)
         vec_argc(ck, len(args), VEC_LANES[k], "'" + VEC_NAMES[k] + "(...)'")
         for e in args:
@@ -1268,9 +1266,6 @@ def try_simd_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
     k2: int = vec_kind_of_name(a, ov)
     if k2 >= 0:
         vt2: int = vec_name_type(ck, a, ov)
-        if not vec_is_float(k2):
-            mp(ck, "integer SIMD constructors come in the next release")
-            raise mk_fail(ck, "TypeMismatch")
         if sref_eq(a, attr, "splat"):
             vec_argc(ck, n, 1, "'" + VEC_NAMES[k2] + ".splat'")
             vec_lane_arg(ck, a, fx, args2[0], k2)
@@ -1278,7 +1273,7 @@ def try_simd_call(ck: Ck, a: Ast, fx: Fx, c: int, callee: int) -> int:
             return vt2
         if sref_eq(a, attr, "load"):
             vec_argc(ck, n, 2, "'" + VEC_NAMES[k2] + ".load'")
-            vec_list_float_arg(ck, a, fx, args2[0], "'" + VEC_NAMES[k2] + ".load'")
+            vec_list_arg(ck, a, fx, args2[0], k2, "'" + VEC_NAMES[k2] + ".load'")
             vec_int_arg(ck, a, fx, args2[1], "'" + VEC_NAMES[k2] + ".load'")
             vec_rewrite(ck, a, c, "__nox_simd_load_" + VEC_NAMES[k2], args2)
             return vt2
@@ -1300,7 +1295,7 @@ def check_simd_fn(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, args: list[int]) ->
         if sref_eq(a, attr, cn):
             vec_argc(ck, n, 2, "'simd." + cn + "'")
             ta: int = check_expr(ck, a, fx, args[0])
-            ka: int = vec_need_float(ck, ta, "'simd." + cn + "'")
+            ka: int = vec_need(ck, ta, "'simd." + cn + "'")
             if check_expr(ck, a, fx, args[1]) != ta:
                 fail2(ck, "TypeMismatch", "both arguments of a SIMD lane comparison must have the same type")
             vec_rewrite(ck, a, c, "__nox_simd_cmp_" + cn, args)
@@ -1329,19 +1324,19 @@ def check_simd_fn(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, args: list[int]) ->
         vec_argc(ck, n, 1, "'simd." + nm + "'")
         kk: int = vec_need(ck, check_expr(ck, a, fx, args[0]), "'simd." + nm + "'")
         if vec_is_float(kk):
-            fail2(ck, "TypeMismatch", "'simd.any'/'simd.all' take a lane mask (the result of simd.eq/lt/...)")
+            fail2(ck, "TypeMismatch", "'simd.any'/'simd.all' take a lane mask or an integer vector (a lane counts when it is nonzero)")
         vec_rewrite(ck, a, c, "__nox_simd_" + nm, args)
         return 2
     if sref_eq(a, attr, "store"):
         vec_argc(ck, n, 3, "'simd.store'")
-        vec_need_float(ck, check_expr(ck, a, fx, args[0]), "'simd.store'")
-        vec_list_float_arg(ck, a, fx, args[1], "'simd.store'")
+        kst: int = vec_need(ck, check_expr(ck, a, fx, args[0]), "'simd.store'")
+        vec_list_arg(ck, a, fx, args[1], kst, "'simd.store'")
         vec_int_arg(ck, a, fx, args[2], "'simd.store'")
         vec_rewrite(ck, a, c, "__nox_simd_store", args)
         return 4
     if sref_eq(a, attr, "sum"):
         vec_argc(ck, n, 1, "'simd.sum'")
-        ks: int = vec_need_float(ck, check_expr(ck, a, fx, args[0]), "'simd.sum'")
+        ks: int = vec_need(ck, check_expr(ck, a, fx, args[0]), "'simd.sum'")
         vec_rewrite(ck, a, c, "__nox_simd_sum", args)
         return vec_lane_type(ck, ks)
     if sref_eq(a, attr, "min") or sref_eq(a, attr, "max"):
@@ -1352,11 +1347,11 @@ def check_simd_fn(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, args: list[int]) ->
             vec_argc(ck, n, 1, "'simd." + mn + "'")
         t0: int = check_expr(ck, a, fx, args[0])
         if n == 1:
-            k1: int = vec_need_float(ck, t0, "'simd." + mn + "'")
+            k1: int = vec_need(ck, t0, "'simd." + mn + "'")
             vec_rewrite(ck, a, c, "__nox_simd_r" + mn, args)
             return vec_lane_type(ck, k1)
         vec_argc(ck, n, 2, "'simd." + mn + "'")
-        vec_need_float(ck, t0, "'simd." + mn + "'")
+        vec_need(ck, t0, "'simd." + mn + "'")
         if check_expr(ck, a, fx, args[1]) != t0:
             fail2(ck, "TypeMismatch", "both arguments of a lane-wise 'simd.min'/'simd.max' must have the same type")
         vec_rewrite(ck, a, c, "__nox_simd_" + mn, args)
@@ -1367,7 +1362,11 @@ def check_simd_fn(ck: Ck, a: Ast, fx: Fx, c: int, attr: int, args: list[int]) ->
             un = "abs"
         vec_argc(ck, n, 1, "'simd." + un + "'")
         tu: int = check_expr(ck, a, fx, args[0])
-        vec_need_float(ck, tu, "'simd." + un + "'")
+        ku: int = vec_need(ck, tu, "'simd." + un + "'")
+        if un == "sqrt" and not vec_is_float(ku):
+            fail2(ck, "TypeMismatch", "'simd.sqrt' takes a float SIMD vector")
+        if un == "abs" and ku >= 8:
+            fail2(ck, "TypeMismatch", "'simd.abs' of an unsigned vector is the vector itself")
         vec_rewrite(ck, a, c, "__nox_simd_" + un, args)
         return tu
     mp(ck, "'simd' has no function '")
@@ -1404,10 +1403,50 @@ def check_vec_binary(ck: Ck, a: Ast, op: int, left: int, right: int, l: int, r: 
             mp(ck, "'")
             raise mk_fail(ck, "TypeMismatch")
         fail2(ck, "TypeMismatch", "float SIMD types support + - * / (lane-wise) and ==/!= (all lanes); lane comparisons are simd.eq/ne/lt/le/gt/ge")
-    if (op == 15 or op == 16 or op == 17) and l == r:
+    if op == 18 or op == 19 or op == 22:
+        if tt.tag[l] != 20 or r != 0:
+            fail2(ck, "TypeMismatch", "a SIMD shift is 'vector << int' (the same amount for every lane, taken modulo the lane width)")
         return l
-    fail2(ck, "TypeMismatch", "lane masks support & | ^ and ==/!= in this release (integer SIMD arithmetic comes next)")
+    if op == 0 or op == 1 or op == 2 or op == 15 or op == 16 or op == 17:
+        if l == r:
+            return l
+        lane: int = vec_lane_type(ck, k)
+        if st == lane:
+            return vt
+        if st == 0 and is_int_lit_expr(a, se):
+            v: int = int_lit_expr_value(a, se)
+            if tt.tag[lane] == 16 and not fx_fits(tt.xa[lane], v):
+                mp(ck, "the value ")
+                mp_int(ck, v)
+                mp(ck, " does not fit in a lane of '")
+                mp_type(ck, vt)
+                mp(ck, "'")
+                raise mk_fail(ck, "TypeMismatch")
+            return vt
+        mp(ck, "a '")
+        mp_type(ck, vt)
+        mp(ck, "' combines lane-wise with the same type, or with one '")
+        mp_type(ck, vec_lane_type(ck, k))
+        mp(ck, "' (or an int literal) broadcast to every lane, got '")
+        mp_type(ck, st)
+        mp(ck, "'")
+        raise mk_fail(ck, "TypeMismatch")
+    fail2(ck, "TypeMismatch", "integer SIMD types support + - * (wrapping), & | ^ ~, << >> >>> and ==/!=; lane comparisons are simd.eq/ne/lt/le/gt/ge")
     return -1
+
+# Tamsayı literali ya da `-literal` (SIMD yayınında şeride sığma denetimi için).
+def is_int_lit_expr(a: Ast, e: int) -> bool:
+    if a.n[e] == 0:
+        return True
+    if a.n[e] == 6:
+        p: int = a.n[e + 1]
+        return a.n[p + 0] == 0 and a.n[a.n[p + 1]] == 0
+    return False
+
+def int_lit_expr_value(a: Ast, e: int) -> int:
+    if a.n[e] == 0:
+        return a.n[e + 1]
+    return 0 - a.n[a.n[a.n[e + 1] + 1] + 1]
 
 def is_num_lit(a: Ast, e: int) -> bool:
     tag: int = a.n[e]
@@ -2269,7 +2308,8 @@ def check_unary(ck: Ck, a: Ast, fx: Fx, u: int) -> int:
         return check_expr(ck, a, fx, ire)
     if op == 0:
         if tt.tag[t] == 20:
-            vec_need_float(ck, t, "unary '-'")
+            if tt.xa[t] >= 8:
+                fail2(ck, "TypeMismatch", "unary '-' cannot be applied to an unsigned SIMD type ('u8x16'/'u8x32')")
             return t
         if not is_numeric_t(ck, t):
             mp(ck, "unary '-' can only be applied to numeric types")
@@ -2285,6 +2325,10 @@ def check_unary(ck: Ck, a: Ast, fx: Fx, u: int) -> int:
             mp(ck, "'not' can only be used with bool")
             raise mk_fail(ck, "TypeMismatch")
         return 2
+    if tt.tag[t] == 20:
+        if vec_is_float(tt.xa[t]):
+            fail2(ck, "TypeMismatch", "unary '~' works on integer SIMD types only")
+        return t
     if not is_bitwise_t(ck, t):
         mp(ck, "unary '~' can only be applied to int/fixed-width integer types (float/bool are not supported — for bool, convert with 'int(...)' first)")
         raise mk_fail(ck, "TypeMismatch")

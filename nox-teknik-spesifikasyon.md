@@ -30907,6 +30907,23 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.677 v2.9.18 — FD2.3: tamsayı SIMD vektör tipleri (2026-12-15)
+
+Kullanıcı kararı (2026-12-15): tamsayı şeritleri sarmalı (taşma denetimi yok).
+
+- Tipler: `i64x2 i64x4` (şerit `int`), `i32x4 i32x8` (şerit `i32`), `u8x16 u8x32` (şerit `u8`). Kurucu, `splat`, `load`/`simd.store`
+  öğesi şerit tipinde listeden (`list[int]`/`list[i32]`/`list[u8]`, bitişik 8/4/1 bayt; LLVM tek `load <N x T>, align <öğe>`).
+- İşleçler: `+ - *` sarmalı, tekli `-` (imzalılar), `& | ^ ~`, kaydırma `v << n`/`>>` (imzalıda aritmetik, u8'de mantıksal)/`>>>`
+  (mantıksal); `n` tek `int`, şerit genişliğine göre mod alınır (LLVM'de taşan kaydırma tanımsız olduğundan; iki backend aynı sonuç).
+  `/` yok. Yayın: şerit tipinde skaler ya da şeride sığan tamsayı literali (`-1` dahil; sığmazsa hata). Skaler sabit genişlikli
+  işlemlerin literal kuralı değişmedi.
+- `simd.`: karşılaştırmalar u8'de imzasız, maske türün kendisi (şerit -1/255 ya da 0); `any/all` sıfırdan farklı şerit;
+  `sum` (şerit tipinde sarmalı, u8 mod 256), `min/max`, `abs` (imzalı; en küçük değer kendisi), `sqrt` yalnız float.
+- Codegen: QBE'de u8 şeritleri `loadub`/`storeb` (değer `w`, saklarken kesilir), toplu tip `{ b N }`; LLVM'de i8 ⇄ i32 `trunc`/`zext`,
+  `@llvm.abs.v*`. Şerit değerleri sabit genişlik türünü taşır (yazdırma bool sanmaz).
+- Ölçüm (LLVM): 4M baytta bir baytı sayma ×50: skaler 25 ms → `u8x32` 3 ms.
+- Testler: `simd_int_fd23b` (iki backend), typecheck `err_simd_{lane_fit,int_div,shift_vec,uneg,load_elem,float_inv}`.
+
 ### 3.676 v2.9.17 — FD2.3: float SIMD vektör tipleri (2026-12-15)
 
 Kullanıcı kararları (2026-12-15): derleyici-içi tip (sınıf kütüphanesi değil — ölçümde 4 alanlı `@value` sınıfı vektörleşmedi);
