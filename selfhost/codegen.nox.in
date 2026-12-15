@@ -1603,6 +1603,11 @@ def op2imm(cg: Cg, dst: str, qt: int, mnemonic: str, a: str, imm: int) -> None:
         w(cg, str(imm))
         w(cg, "\n")
         return
+    if mnemonic == "add" and qt == QT_L and alloca_ptr(cg, a) != "":
+        # v2.9.21: kayıtlı alloca (ya da ondan türemiş adres) + sabit ofset → `getelementptr` (alan adresi `ptrtoint`/`inttoptr`
+        # turuna girmez; SROA yığın yuvasını yazmaçlara bölebilir).
+        addr_add(cg, dst, a, str(imm))
+        return
     ra: str = ll_operand(cg, a)
     ci: int = ll_cmp_index(cg, mnemonic)
     if ci >= 0:
@@ -1990,6 +1995,21 @@ def addr_add(cg: Cg, dst: str, base: str, off: str) -> None:
     cg.alloca_k.append(dst)
     cg.alloca_v.append(gp)
     tn: int = tmp_num(dst)
+    if tn >= 0:
+        m2_put(cg.alloca_m, 0, tn, len(cg.alloca_v) - 1)
+    else:
+        cg.alloca_nt = cg.alloca_nt + 1
+
+# v2.9.21: LLVM'de işaretçi olduğu bilinen bir `i64` değeri (`@value` yükü, `%sret`) bir kez `ptr`ye çevrilip adres kaydına girer: alan
+# adresleri `getelementptr` olur (`op2imm`), satır içi açılınca `inttoptr(ptrtoint(alloca))` katlanır ve SROA yuvayı yazmaçlara böler.
+def ll_ptr_alias(cg: Cg, v: str) -> None:
+    if cg.backend == BK_QBE or alloca_ptr(cg, v) != "":
+        return
+    p: str = new_temp(cg)
+    w(cg, "    " + p + " = inttoptr i64 " + v + " to ptr\n")
+    cg.alloca_k.append(v)
+    cg.alloca_v.append(p)
+    tn: int = tmp_num(v)
     if tn >= 0:
         m2_put(cg.alloca_m, 0, tn, len(cg.alloca_v) - 1)
     else:
@@ -3370,8 +3390,19 @@ def gen_expr(cg: Cg, e: int) -> Val:
             if gi >= 0:
                 return gen_global_read(cg, gi)
             return gen_fn_value(cg, ast_name(cg, e, 1))
-        t: str = new_temp(cg)
-        load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
+        t: str = ""
+        vsi: int = -1
+        if cg.backend != BK_QBE and cg.lv_stk[li]:
+            vsi = vs_find(cg, cg.lv_name[li])
+        if vsi >= 0 and alloca_ptr(cg, cg.vs_slot[vsi]) != "":
+            # v2.9.21: değer yuvalı `@value` yereli yeniden atanmaz (atama yuvaya kopya) → değeri her zaman yuvanın kendisi. LLVM'de
+            # yuva adresi değişken yuvasından `i64` olarak okunmaz; alan erişimleri doğrudan `getelementptr` (SROA terfisi).
+            t = cg.vs_slot[vsi]
+        else:
+            t = new_temp(cg)
+            load(cg, t, cg.lv_qt[li], cg.lv_qt[li], cg.lv_slot[li])
+            if cg.backend != BK_QBE and cg.lv_heap[li] == HK_CLASS and value_plain_ci(cg, cg.lv_ti[li].cls) >= 0:
+                ll_ptr_alias(cg, t)
         if cg.lv_heap[li] == HK_BOXED and str_in(cg.nu, cg.lv_name[li]):
             pq: int = cg.lv_ti[li].elem_qt
             pl: str = new_temp(cg)
@@ -23225,6 +23256,8 @@ def gen_fn_body(cg: Cg, fd: int, cls: str, clone: bool) -> None:
     register_local_stack_slots_ps(cg, stmts, ps)
     cg.pe.cur_ps = sv_ps
     alloc_local_slots(cg)
+    if sret_v:
+        ll_ptr_alias(cg, "%sret")
     prepare_inline_sites(cg, stmts)
     # Parametre yerel bildirimle gölgelenirse Zig `vars` SON kaydı tutar: parametre değeri o yuvaya yazılır.
     for k in range(pky(ps)):

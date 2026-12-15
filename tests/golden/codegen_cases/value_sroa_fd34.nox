@@ -1,0 +1,58 @@
+# v2.9.21: LLVM'de `@value` yuvaları işaretçi adreslemesiyle (`getelementptr`, `%sret`/`@value` yükü `ptr` takma adı) — SROA
+# yuvayı yazmaçlara böler. Davranış iki backend'de aynı: yerel, parametre, `_sr` dönüşü, metod zinciri, yeniden atama, takas.
+
+@value
+class V:
+    x: float
+    y: float
+
+    def __add__(self, o: V) -> V:
+        return V(self.x + o.x, self.y + o.y)
+
+    def scale(self, k: float) -> V:
+        return V(self.x * k, self.y * k)
+
+    def dot(self, o: V) -> float:
+        return self.x * o.x + self.y * o.y
+
+@value
+class Box:
+    lo: int
+    hi: int
+
+def grow(b: Box, d: int) -> Box:
+    return Box(b.lo - d, b.hi + d)
+
+def walk(n: int) -> V:
+    pos := V(0.0, 0.0)
+    vel := V(1.0, 0.5)
+    for i in range(n):
+        pos = pos + vel
+        if i % 3 == 0:
+            vel = vel.scale(0.5)
+    return pos
+
+def swap_sum(n: int) -> float:
+    a := V(1.0, 2.0)
+    b := V(3.0, 4.0)
+    for i in range(n):
+        t := a
+        a = b
+        b = t
+    return a.dot(b) + a.x
+
+def boxes(n: int) -> int:
+    b := Box(0, 1)
+    for i in range(n):
+        b = grow(b, i)
+    return b.hi - b.lo
+
+def demo() -> None:
+    p := walk(10)
+    print(p.x, p.y)
+    print(swap_sum(3), swap_sum(4))
+    print(boxes(5))
+    q := V(2.0, 3.0)
+    print((q + q).scale(2.0).dot(V(1.0, 1.0)))
+
+demo()

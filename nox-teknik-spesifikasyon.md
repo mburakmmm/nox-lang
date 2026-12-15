@@ -30907,6 +30907,23 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.680 v2.9.21 — LLVM: `@value` yuvalarında işaretçi adreslemesi (SROA) (2026-12-16)
+
+FD2 sonrası açık iş (F7 öncesi; plan §FD2 "2.9.15 durumu"): LLVM emitöründe yığın yuvası adresleri `ptrtoint`/`add`/`inttoptr` turuyla
+kullanılıyordu; LLVM bunu kaçış sayar, SROA yuvayı yazmaçlara bölemez.
+
+- `op2imm` (`add`, `l`): taban kayıtlı bir alloca ya da ondan türemiş adresse `addr_add` (`getelementptr i8` + kayıt) kullanılır; alan
+  adresleri tamsayı turuna girmez.
+- Değer yuvalı `@value` yerelinin okunması (LLVM): değişken yuvasından `i64` adres yüklenmez, değer yuvanın kendisidir (yerel yeniden
+  atanmaz; atama yuvaya kopya, §3.674).
+- `ll_ptr_alias`: işaretçi olduğu bilinen `i64` değerler bir kez `inttoptr` ile `ptr`ye çevrilip adres kaydına girer — `_sr` işlevinin
+  `%sret` parametresi ve `@value` tipli yerel/parametre okumaları. LLVM satır içi açınca `inttoptr(ptrtoint(alloca))` katlanır, alan
+  erişimleri alloca üzerinde `getelementptr` olur ve SROA yuvayı böler.
+- QBE çıktısı değişmez (IR anlık görüntüleri aynı).
+- Ölçüm (M-serisi, LLVM): `acc = acc + P(1.0, 0.5)` 200M tur 0,87 → 0,12 sn (düz `float` yerelleriyle aynı). Perf paketi (233 ölçüm,
+  7 tekrar medyan) geometrik ortalama LLVM 0,988, QBE 0,983 (QBE IR'ı değişmediğinden tek tek ±%20 sapmalar ölçüm gürültüsü).
+- Test: `tests/golden/codegen_cases/value_sroa_fd34.nox` (iki backend; yerel, parametre, `_sr`, metod zinciri, takas, iç içe `@value`).
+
 ### 3.679 v2.9.20 — `array` literali doğrudan, `BytesView` kapanış geri çağrısı, iki bellek düzeltmesi (2026-12-15)
 
 FD3 sonrası açık işler (kullanıcı, 2026-12-15: "kalan işleri tamamlayalım").
