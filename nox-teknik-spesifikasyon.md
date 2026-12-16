@@ -30907,6 +30907,33 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.684 v2.9.25 — F7.1 3b: birim kapsamlı kod üretimi, `NOX_SPLIT_BUILD` doğrulama kipi (2026-12-16)
+
+Kullanıcı kararı (2026-12-16, tasarım notu §6): ayrı arayüz özeti formatı yerine sadeleştirme — ön yüz tüm programın kaynağını görmeye
+devam eder (ölçülen payı %2-3), ayrı derleme kod üretiminde: bir birimin yalnız kendi tanımları üretilir, diğer birimlere dış simgeyle
+başvurulur. `.noxsum` yalnız arayüz özeti (önbellek geçersizleme) olacak (3c).
+
+- Kod üretimine birim tablosu: derleme komutu `M\t<modül>\t<birleşik gövdedeki başlangıç>` satırları (yükleyicinin
+  `Resolved.mod_names/mod_starts`ı; `core`, içe aktarılan modüller, `main`), `E\t<birim>` satırları yalnız üretilecek birimleri seçer
+  (yoksa tüm program — bugünkü çıktı değişmez). Denetleyici örnekleri ve birimsiz sentetikler ana birimdedir.
+- Birim filtresi: üst düzey işlevler, sınıf metotları ve sınıf öğeleri (release/eq/trace/gc_free/vtable, tanımlayıcı) yalnız sahibi
+  olan birimde; `$main`, modül globalleri, dağıtım işlevleri, yayınlama işlevleri, yansıma tabloları ana (program) birimde. Ön kayıtlı
+  "tanımlı" adlar (`prepare_calls`, `__eq__`/`__del__`, `nox_publish_*`) da birime göre.
+- Birimler arası başvurular (LLVM): başka birimdeki işlev çağrısı `declare` (mevcut `ll_ensure_declared`), adresi alınan işlev
+  `declare void @f()` (opak işaretçilerle çağrı yerindeki imza esastır), sınıf verisi (tanımlayıcı, vtable, ad) `external global`
+  (`split_extern_ref`; tanımlayıcıdaki ebeveynler ve vtable yuvaları dahil). Bölünmüş kipte vtable ve tanımlayıcılar dışa açık.
+- Birime yerel yardımcılar (bölünmüş kipte, her birim kendi kopyası): `List_*`/`Dict_*` release/eq, işlev değeri / kapanış / C geri
+  çağrı trampolinleri (`__fnval`, `__fnval_release`, `__clotramp`, `__cbtramp*`), tüketen (`_c`) ve değer dönüşlü (`_sr`) klonlar
+  (taban adı Nox işlevi/metodu olan).
+- Kuyruk düzeltmesi: `gen_functions_tail`den (klonlar, kapanışlar) sonra liste/sözlük yardımcı kuyruğunda iş kalırsa yeniden boşaltılır
+  (tüm-program kipinde orada boştur).
+- `NOX_SPLIT_BUILD=1` (deneysel doğrulama kipi; yerel LLVM yürütülebilir, `--target`/`--host-abi`/reaktör değil): kütüphane birimi
+  (`core` + `nox.*`) ve ana birim iki IR olarak üretilip aynı clang komutuyla bağlanır. Korpus (fixtures, llvm, conformance, compat,
+  cli; 1903 vaka) bu kipte geçer; normal kipte IR anlık görüntüleri değişmedi. Basit bir `nox.json` programında ana birim IR'ı 20 KB,
+  kütüphane birimi 703 KB.
+- Test: `tests/cli/cases/subcommand.clitest` `build: NOX_SPLIT_BUILD ...` (stdlib jenerik sınıfı kullanıcı biriminde, kullanıcının
+  `ValueError` alt sınıfı birimler arası `except` zinciriyle).
+
 ### 3.683 v2.9.24 — F7.1 3a: sınıf kimliği = tanımlayıcı adresi, `except` zinciri, modül sınırları (2026-12-16)
 
 Ayrı derlemenin ilk aşaması (tasarım notu `project/f71-ayri-derleme-tasarim-notu-2026-12.md` §6; kullanıcı kararı 2026-12-16). Davranış

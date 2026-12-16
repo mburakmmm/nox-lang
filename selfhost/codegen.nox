@@ -402,6 +402,11 @@ class Cg:
  fn_attr: str
 
  hx_mod: str
+
+ unit_names: list[str]
+ unit_starts: list[int]
+ emit_units: list[str]
+ unit_of_node: Map2
  hx_cls: list[str]
  hx: list[HX]
 
@@ -820,6 +825,10 @@ class Cg:
   self.wx = []
   self.fn_attr = ""
   self.hx_mod = ""
+  self.unit_names = []
+  self.unit_starts = []
+  self.emit_units = []
+  self.unit_of_node = Map2()
   self.hx_cls = []
   self.hx = []
   self.dbg = False
@@ -1327,6 +1336,29 @@ def alloca_ptr(cg: Cg, name: str) -> str:
  return ""
 
 
+
+def split_extern_ref(cg: Cg, sym: str) -> None:
+ if decl_index(cg, sym) >= 0:
+  return
+ for k in range(len(cg.cis)):
+  info: CI = cg.cis[k]
+  if not info.registered:
+   continue
+  if sym == "__noxcls_" + info.name or sym == info.name + "_vtable" or sym == "__nox_classname_" + info.name:
+   if not node_emitted(cg, info.node):
+    decl_add(cg, sym, "@" + sym + " = external global i8\n")
+   return
+ fe: int = rc_get(cg.fn_fd, str_sym(cg, sym))
+ if fe >= 0 and not node_emitted(cg, fe):
+  decl_add(cg, sym, "declare void @" + sym + "() nounwind\n")
+  return
+ for k2 in range(len(cg.cis)):
+  info2: CI = cg.cis[k2]
+  if info2.registered and info2.node >= 0 and str_starts(sym, info2.name + "_") and not node_emitted(cg, info2.node):
+   decl_add(cg, sym, "declare void @" + sym + "() nounwind\n")
+   return
+
+
 def ll_operand(cg: Cg, t: str) -> str:
  p: str = alloca_ptr(cg, t)
  if p != "":
@@ -1354,6 +1386,8 @@ def ll_operand(cg: Cg, t: str) -> str:
      ops = ops + ", "
     ops = ops + wasm_class_type(opp[i])
    decl_add(cg, sym, "declare " + wasm_class_type(wasm_ret(osig)) + " @" + sym + "(" + ops + ") nounwind\n")
+  if len(cg.emit_units) > 0:
+   split_extern_ref(cg, sym)
   return "ptrtoint (ptr @" + sym + " to i64)"
 
  if nox_str_byte_len(t) > 2 and (nox_str_byte_at(t, 0) == 100 or nox_str_byte_at(t, 0) == 115) and nox_str_byte_at(t, 1) == 95:
@@ -1365,8 +1399,36 @@ def ll_operand(cg: Cg, t: str) -> str:
  return t
 
 
+
+
+
+def split_local_helper(cg: Cg, name_text: str) -> bool:
+ if len(cg.emit_units) == 0:
+  return False
+ if str_starts(name_text, "$List_") or str_starts(name_text, "$Dict_"):
+  return True
+ if name_text.endswith("__fnval") or name_text.endswith("__fnval_release") or name_text.endswith("__clotramp"):
+  return True
+ if name_text.find("__cbtramp") >= 0:
+  return True
+ base: str = ""
+ if name_text.endswith("_c"):
+  base = name_text[1:len(name_text) - 2]
+ elif name_text.endswith("_sr"):
+  base = name_text[1:len(name_text) - 3]
+ if base != "":
+  if rc_get(cg.fn_fd, str_sym(cg, base)) >= 0:
+   return True
+  for k in range(len(cg.cis)):
+   if cg.cis[k].registered and str_starts(base, cg.cis[k].name + "_"):
+    return True
+ return False
+
 def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
  cg.ret_qt = ret_qt
+ sv_local: bool = cg.fn_local
+ if split_local_helper(cg, name_text):
+  cg.fn_local = True
  cg.ch_off.append(len(cg.out))
  cg.ch_key.append(cg.sec)
  cg.ch_sn.append(cg.str_n)
@@ -1381,6 +1443,7 @@ def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
    w(cg, " ")
   w(cg, name_text)
   w(cg, "(")
+  cg.fn_local = sv_local
   return
  alk: list[str] = []
  alv: list[str] = []
@@ -1403,6 +1466,7 @@ def func_header_start(cg: Cg, ret_qt: int, name_text: str) -> None:
   w(cg, " @")
   w(cg, name)
   w(cg, "(")
+ cg.fn_local = sv_local
 
 def func_param(cg: Cg, qt: int, text: str, first: bool) -> None:
  if not first:
@@ -3953,16 +4017,20 @@ def prepare_calls(cg: Cg, body: int) -> None:
    m2_put(cg.ext_ed, 0, str_sym(cg, ast_name(cg, p, 0)), p)
   elif a.n[kn] == 7 and not is_generic_fn(cg, p):
    m2_put(cg.fn_fd, 0, str_sym(cg, fd_name(cg, p)), p)
-   cg.defined.append(user_fn_name(cg, fd_name(cg, p)))
+   if node_emitted(cg, p):
+    cg.defined.append(user_fn_name(cg, fd_name(cg, p)))
  for j in range(len(ck.inst_fds)):
   fd: int = ck.inst_fds[j]
   m2_put(cg.fn_fd, 0, str_sym(cg, fd_name(cg, fd)), fd)
-  cg.defined.append(user_fn_name(cg, fd_name(cg, fd)))
+  if node_emitted(cg, fd):
+   cg.defined.append(user_fn_name(cg, fd_name(cg, fd)))
  for k in range(len(cg.cis)):
   if not cg.cis[k].registered:
    return
 
  for k in range(len(cg.cis)):
+  if not node_emitted(cg, cg.cis[k].node):
+   continue
   ms: int = sl_at(a, cg.cis[k].node, 16)
   for m in range(pky(ms)):
    cg.defined.append(cg.cis[k].name + "_" + fd_name(cg, stmt_at(a, ms, m)))
@@ -19877,7 +19945,13 @@ def gen_class_vtable(cg: Cg, ci: int) -> None:
    items = items + "i64 0"
   else:
    items = items + "i64 ptrtoint (ptr @" + syms[i] + " to i64)"
- w(cg, "@" + info.name + "_vtable = private unnamed_addr constant [" + str(len(syms)) + " x i64] [" + items + "]\n")
+   if len(cg.emit_units) > 0:
+    split_extern_ref(cg, syms[i])
+ if len(cg.emit_units) > 0:
+
+  w(cg, "@" + info.name + "_vtable = constant [" + str(len(syms)) + " x i64] [" + items + "]\n")
+ else:
+  w(cg, "@" + info.name + "_vtable = private unnamed_addr constant [" + str(len(syms)) + " x i64] [" + items + "]\n")
 
 
 
@@ -20690,10 +20764,11 @@ def cls_desc_sym(name: str) -> str:
 
 
 def gen_class_descriptors(cg: Cg, order: list[int]) -> None:
- emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")
+ if is_program_unit(cg):
+  emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")
  for k in range(len(cg.cis)):
   info: CI = cg.cis[k]
-  if not info.registered:
+  if not info.registered or not node_emitted(cg, info.node):
    continue
   emit_cstr_data(cg, "__nox_classname_" + info.name, info.name)
   ws: list[str] = []
@@ -20718,6 +20793,8 @@ def gen_class_descriptors(cg: Cg, order: list[int]) -> None:
   ws.append(str(len(ps)))
   for pk2 in range(len(ps)):
    ws.append(ps[pk2])
+   if len(cg.emit_units) > 0 and cg.backend != BK_QBE:
+    split_extern_ref(cg, ps[pk2][1:])
   emit_data_words_k(cg, cls_desc_sym(info.name)[1:], ws, True)
 
 
@@ -21016,6 +21093,8 @@ def gen_classes(cg: Cg, body: int) -> None:
    reset_module_globals(cg)
  for k in range(len(order)):
   info: CI = cg.cis[order[k]]
+  if not node_emitted(cg, info.node):
+   continue
   if info.del_owner != "":
    cg.defined.append(info.del_owner + "___del__")
   if info.user_eq and not info.has_vtable:
@@ -21035,6 +21114,8 @@ def gen_class_items(cg: Cg, body: int) -> None:
   if meth_ok:
    gen_class_methods(cg, order[k])
   done.append(order[k])
+  if not node_emitted(cg, cg.cis[order[k]].node):
+   continue
   set_sec(cg, SEC_CLASS + class_pos(cg, cg.cis[order[k]].name) * 2 + 1)
   run_item(cg, 1, order[k], order, "", -1)
   run_item(cg, 10, order[k], order, "", -1)
@@ -21047,11 +21128,11 @@ def gen_class_items(cg: Cg, body: int) -> None:
    if not int_in(done, ci):
     gen_class_methods(cg, ci)
  set_sec(cg, SEC_DISPATCH)
- if cg.sg_ok and len(cg.sg_dyncls) > 0:
+ if cg.sg_ok and len(cg.sg_dyncls) > 0 and is_program_unit(cg):
   run_item(cg, 13, -1, order, "", -1)
  if len(cg.cis) > 0:
   run_item(cg, 14, -1, order, "", -1)
- if len(order) > 0:
+ if len(order) > 0 and is_program_unit(cg):
   run_item(cg, 8, -1, order, "", -1)
   run_item(cg, 9, -1, order, "", -1)
   run_item(cg, 3, -1, order, "", -1)
@@ -24480,6 +24561,8 @@ def gen_class_methods(cg: Cg, ci: int) -> None:
  info: CI = cg.cis[ci]
  if not info.registered or info.node < 0:
   return
+ if not node_emitted(cg, info.node):
+  return
  is_flat: bool = set_has(cg, cg.flat, info.name)
  set_sec(cg, SEC_CLASS + class_pos(cg, info.name) * 2)
  ms: int = sl_at(a, info.node, 16)
@@ -24512,6 +24595,8 @@ def gen_functions(cg: Cg, body: int) -> None:
   fds.append(cg.ck.inst_fds[j])
  set_sec(cg, SEC_FUNC)
  for k in range(len(fds)):
+  if not node_emitted(cg, fds[k]):
+   continue
   s: Snap = snap(cg)
   try:
    gen_function(cg, fds[k])
@@ -25951,6 +26036,8 @@ def release_snap(cg: Cg, v: Val, cs: str) -> None:
 
 
 def note_publish_defined(cg: Cg) -> None:
+ if not is_program_unit(cg):
+  return
  for di in range(len(cg.sg_dyncls)):
   if not def_has(cg, "nox_publish_" + cg.sg_dyncls[di]):
    cg.defined.append("nox_publish_" + cg.sg_dyncls[di])
@@ -26756,6 +26843,40 @@ def in_fields(line: str, sep: str) -> list[str]:
  return out
 
 
+def unit_index_of(cg: Cg, idx: int) -> int:
+ u: int = -1
+ for i in range(len(cg.unit_starts)):
+  if cg.unit_starts[i] <= idx:
+   u = i
+ return u
+
+
+
+def unit_emitted(cg: Cg, u: int) -> bool:
+ if len(cg.emit_units) == 0:
+  return True
+ nm: str = "main"
+ if u >= 0 and u < len(cg.unit_names):
+  nm = cg.unit_names[u]
+ for e in cg.emit_units:
+  if e == nm:
+   return True
+ return False
+
+
+def is_program_unit(cg: Cg) -> bool:
+ return unit_emitted(cg, -1)
+
+
+def node_emitted(cg: Cg, node: int) -> bool:
+ if len(cg.emit_units) == 0:
+  return True
+ e: int = m2_get(cg.unit_of_node, 0, node)
+ if e < 0:
+  return unit_emitted(cg, -1)
+ return unit_emitted(cg, cg.unit_of_node.vv[e])
+
+
 def parse_cg_input(cg: Cg, body: int) -> None:
  txt: str = ""
  for i in range(len(G_IN)):
@@ -26778,8 +26899,19 @@ def parse_cg_input(cg: Cg, body: int) -> None:
    cg.triple = f[1]
   elif f[0] == "W" and len(f) == 2:
    collect_wasm_exports(cg, body, int(f[1]))
+  elif f[0] == "M" and len(f) == 3:
+   cg.unit_names.append(f[1])
+   cg.unit_starts.append(int(f[2]))
+  elif f[0] == "E" and len(f) == 2:
+   cg.emit_units.append(f[1])
   else:
    raise unsup(cg, "cg:input")
+ if len(cg.unit_names) > 0:
+  a0: Ast = cg.a
+  for bi in range(pky(body)):
+   kn0: int = a0.n[stmt_at(a0, body, bi) + 0]
+   if a0.n[kn0] == 7 or a0.n[kn0] == 8:
+    m2_put(cg.unit_of_node, 0, a0.n[kn0 + 1], unit_index_of(cg, bi))
  if cg.habi and not got_h:
   raise unsup(cg, "host:opts")
  if cg.dbg and not got_g:
@@ -27678,13 +27810,13 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
  gen_clo_trampolines(cg)
  gen_class_items(cg, body)
 
- if cg.mg_done and len(cg.mg_name) > 0:
+ if cg.mg_done and len(cg.mg_name) > 0 and is_program_unit(cg):
   set_sec(cg, SEC_GLOBALS)
   gen_globals_items(cg, body)
  gen_functions(cg, body)
  s: Snap = snap(cg)
  set_sec(cg, SEC_MAIN)
- if plan_ok:
+ if plan_ok and is_program_unit(cg):
   try:
 
    if module_uses(cg, body, 0) and not (cg.lib_split and cg.habi):
@@ -27704,8 +27836,14 @@ def cg_module(cg: Cg, body: int, flags: int) -> int:
  set_sec(cg, SEC_LISTS)
  drain_list_releases(cg)
  gen_functions_tail(cg, body)
+ if len(cg.lrq_name) > 0 or len(cg.leq_name) > 0 or len(cg.deq_name) > 0:
+
+
+  set_sec(cg, SEC_LISTS)
+  drain_list_releases(cg)
  set_sec(cg, SEC_REFLECT)
- gen_reflect_templates(cg, body)
+ if is_program_unit(cg):
+  gen_reflect_templates(cg, body)
  if len(cg.bre_cls) > 0:
   set_sec(cg, SEC_REFLECT + 500000)
   gen_builtin_raise_helpers(cg)
@@ -27804,6 +27942,9 @@ def emit_data_words_k(cg: Cg, sym: str, words: list[str], keep_addr: bool) -> No
   return
  if cg.backend == BK_QBE:
   line: str = "data $" + sym + " = { "
+  if keep_addr and len(cg.emit_units) > 0:
+
+   line = "export " + line
   if len(words) == 0:
    line = line + "l 0"
   for i in range(len(words)):
@@ -27843,7 +27984,9 @@ def emit_data_words_k(cg: Cg, sym: str, words: list[str], keep_addr: bool) -> No
   n = 1
  w(cg, "@")
  w(cg, sym)
- if keep_addr:
+ if keep_addr and len(cg.emit_units) > 0:
+  w(cg, " = constant [")
+ elif keep_addr:
   w(cg, " = private constant [")
  else:
   w(cg, " = private unnamed_addr constant [")

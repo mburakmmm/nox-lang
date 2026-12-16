@@ -7,6 +7,7 @@
 | `NOX_HOME` | `noxc` | data directory for the package cache, global installs and `installed.json` (default `~/.nox`) |
 | `NOX_RESOURCE_DIR` | `noxc` | use this directory instead of the one next to the executable to find the runtime object and standard library |
 | `NOX_PHASE_TIMES` | `build`, `run`, `test` | `1` prints how long reading and parsing the main file, loading imports, type checking and code generation took (milliseconds, stderr), and the size of the generated IR |
+| `NOX_SPLIT_BUILD` | `build`, `run`, `test` (native LLVM executables) | experimental: `1` compiles the standard library and your code as two separate objects and links them; the program must behave exactly as in a normal build (a check for separate compilation) |
 | `NOX_ALLOW_UNPATCHED_QBE` | `build`, `run`, `test` (QBE backend) | `1` skips the check that the `qbe` on `PATH` has Nox's fixes for upstream QBE 1.3 bugs (stock 1.3 can silently miscompile conditions on x86-64); see [noxc](../tools/noxc.md#tool-locations) |
 | `NOX_INDEX_URL` | `search`, `add` | the package index to query: an `https://…/index.json` URL or a local file (default `https://noxpkg.noxlang.com/index.json`) |
 | `NOX_PUBLISH_API_BASE` | `publish`, `login`, `logout`, `whoami` | base URL of the registry's API (default `https://noxpkg.noxlang.com`); credentials are saved per server |

@@ -475,3 +475,41 @@ run noxc test $T/dot
 exit 0
 stderr-has 1 passed, 0 failed (1 total)
 stderr-not ._hidden_test.nox
+
+=== build: NOX_SPLIT_BUILD — kütüphane birimi ayrı nesne, davranış tüm-programla aynı (v2.9.25, F7.1)
+require cmd:clang
+file split_demo.nox
+<<<
+import nox.json
+from nox.collections import OrderedDict
+
+class BadInput(ValueError):
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+def check(n: int) -> int:
+    if n < 0:
+        raise BadInput("negatif: " + str(n))
+    return n * 2
+
+def demo() -> None:
+    d: OrderedDict[str, int] = OrderedDict[str, int]()
+    d.set("b", 2)
+    d.set("a", 1)
+    print(d.keys_list(), nox.json.dump_string("x\"y"))
+    for v in [3, -1]:
+        try:
+            print("ok", check(v))
+        except ValueError as e:
+            print("yakalandi", e)
+
+demo()
+>>>
+env NOX_SPLIT_BUILD=1
+run noxc build --backend llvm -o $T/split_demo $T/split_demo.nox
+exit 0
+run $T/split_demo
+exit 0
+stdout-has ['b', 'a']
+stdout-has ok 6
+stdout-has yakalandi negatif: -1

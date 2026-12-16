@@ -891,6 +891,26 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         # v2.9.0 (E4.4): kitaplık kipi (`nox_lib_init`, globaller korunur) + `@export` sarmalayıcıları.
         fl = fl | 38
         inp = inp + "W\t" + str(um.body_len) + "\n"
+    # v2.9.25 (F7.1 3b/3c): modül sınırları kod üretimine (`M\t<ad>\t<birleşik gövdedeki başlangıç>`).
+    for mi in range(len(rs.mod_names)):
+        inp = inp + "M\t" + rs.mod_names[mi] + "\t" + str(rs.mod_starts[mi]) + "\n"
+    # v2.9.25: `NOX_SPLIT_BUILD=1` (deneysel doğrulama kipi; yerel LLVM yürütülebilir): kütüphane birimi (`core` + `nox.*`) ve ana birim
+    # (kullanıcı + proje modülleri) iki ayrı IR olarak üretilip birlikte bağlanır. Tüm-program çıktısıyla aynı davranmalıdır.
+    split_ir: str = ""
+    split: bool = compile.env_has("NOX_SPLIT_BUILD") and release and o.emit == EMIT_EXE and not o.has_target and not o.host_abi and not o.reactor
+    if split:
+        lib_sel: str = ""
+        main_sel: str = ""
+        for mj in range(len(rs.mod_names)):
+            if rs.mod_names[mj] == "core" or rs.mod_names[mj].startswith("nox."):
+                lib_sel = lib_sel + "E\t" + rs.mod_names[mj] + "\n"
+            else:
+                main_sel = main_sel + "E\t" + rs.mod_names[mj] + "\n"
+        sst: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, fl, inp + lib_sel)
+        if sst != 0:
+            clio.fail("NOX_SPLIT_BUILD: library unit code generation failed (" + codegen.cg_why() + ")\n")
+        split_ir = u8_text(codegen.cg_ir())
+        inp = inp + main_sel
     st: int = codegen.cg_emit_ast(um.ast, rs.body_start, rs.body_len, fl, inp)
     if st == 2 and codegen.cg_why().startswith("!"):
         w: str = codegen.cg_why()
@@ -996,6 +1016,10 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         verify_runtime_stamp(rt_path)
         for x2 in ["-o", bin_path, ll_path, rt_path]:
             argv.append(x2)
+        if split_ir != "":
+            lib_ll: str = stem + ".lib.ll"
+            write_text(lib_ll, split_ir)
+            argv.append(lib_ll)
         if target_win:
             sp: str = env.swap_asm_path
             if cross:

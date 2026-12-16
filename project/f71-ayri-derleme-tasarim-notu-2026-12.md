@@ -101,6 +101,10 @@ Her aşamada: iki backend, fixture korpusu ayrı derleme ve tek-modül kiplerind
   yayınlama dağıtımı (bilinen alt tiplerle eşitlik), `except`te "alt sınıf yok" hızlı yolu. Çalışma zamanının tuzak nesneleri negatif
   etiket taşır (`TRAP_TAG_*`); etiket <= 0 sınıf sayılmaz.
 
+- **Sadeleştirme (kullanıcı kararı, 2026-12-16):** ön yüz tüm programı görmeye devam eder (payı %2-3); 3b = birim kapsamlı kod üretimi
+  (`E` birim seçimi), `.noxsum` yalnız arayüz özeti hash'i (3c'de önbellek geçersizleme). **3b yapıldı (2.9.25, §3.684):**
+  `NOX_SPLIT_BUILD=1` ile korpus iki birimli derlemede geçer.
+
 ## 7. Kullanıcıya sorulanlar (yanıtlandı, §6)
 
 1. Varsayılan kip: `run`/`test`/`bench`/`build` için ayrı derleme, `build --release` için tek-modül (öneri) mi; yoksa ayrı derleme
