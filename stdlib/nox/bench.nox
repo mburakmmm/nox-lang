@@ -1,0 +1,134 @@
+# nox.bench — mikro ölçüm (v2.9.22, Faz F7.2): ısınma, yineleme sayısının hedef süreye göre ayarlanması, çoklu örnek
+# medyanı, ns/işlem ve işlem başına tahsis. `noxc bench` `*_bench.nox` dosyalarını derleyip koşar; ayarları ortam
+# değişkenleriyle verir (aşağıda). Saf Nox: `nox.time.monotonic_ns` + `nox.mem.stats` (çalışma zamanı tahsis sayacı).
+#
+#     import nox.bench
+#
+#     def sum_list(b: nox.bench.B) -> None:
+#         xs: list[int] = [1, 2, 3, 4]
+#         for i in range(b.n):
+#             nox.bench.keep(xs[i % 4])
+#
+#     nox.bench.run("sum_list", sum_list)
+#
+# Ortam: NOX_BENCH_TIME_MS (örnek başına hedef süre, varsayılan 200), NOX_BENCH_COUNT (örnek sayısı, varsayılan 5),
+# NOX_BENCH_FILTER (adında bu alt dize geçmeyen ölçümler atlanır), NOX_BENCH_JSON=1 (satır başına bir JSON nesnesi).
+import nox.os
+import nox.time
+import nox.mem
+from nox.os import OsError
+
+class B:
+    n: int
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+class Result:
+    name: str
+    n: int
+    ns_per_op: float
+    min_ns_per_op: float
+    allocs_per_op: float
+    bytes_per_op: float
+
+    def __init__(self, name: str, n: int, ns_per_op: float, min_ns_per_op: float, allocs_per_op: float, bytes_per_op: float) -> None:
+        self.name = name
+        self.n = n
+        self.ns_per_op = ns_per_op
+        self.min_ns_per_op = min_ns_per_op
+        self.allocs_per_op = allocs_per_op
+        self.bytes_per_op = bytes_per_op
+
+_sink: int = 0
+_sink_f: float = 0.0
+_header_done: bool = False
+
+# Ölçülen sonucun derleyici tarafından atılmasını önler (modül değişkenine yazılır).
+def keep(x: int) -> None:
+    global _sink
+    _sink = _sink ^ x
+
+def keep_float(x: float) -> None:
+    global _sink_f
+    _sink_f = x
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        v: str = nox.os.getenv(name)
+        if v == "":
+            return default
+        return int(v)
+    except OsError:
+        return default
+    except ValueError:
+        return default
+
+def _env_str(name: str) -> str:
+    try:
+        return nox.os.getenv(name)
+    except OsError:
+        return ""
+
+def _time_once(fn: (B) -> None, n: int) -> int:
+    b: B = B(n)
+    t0: int = nox.time.monotonic_ns()
+    fn(b)
+    return nox.time.monotonic_ns() - t0
+
+# Hedef süreye ulaşan yineleme sayısı (Go `testing.B` gibi: tahmin × 1,2, büyüme en çok 100 kat, en az +1).
+def _calibrate(fn: (B) -> None, target_ns: int) -> int:
+    n: int = 1
+    el: int = _time_once(fn, n)
+    while el < target_ns and n < 1000000000:
+        per: int = el // n
+        if per < 1:
+            per = 1
+        nxt: int = target_ns * 12 // (per * 10)
+        if nxt > n * 100:
+            nxt = n * 100
+        if nxt <= n:
+            nxt = n + 1
+        n = nxt
+        el = _time_once(fn, n)
+    return n
+
+def _median(xs: list[float]) -> float:
+    s: list[float] = sorted(xs)
+    m: int = len(s) // 2
+    if len(s) % 2 == 1:
+        return s[m]
+    return (s[m - 1] + s[m]) / 2.0
+
+# Ölçümü koşar ve sonucu yazdırır (ayrıca döndürür). Süzgeçle atlanırsa `n == 0` olan bir sonuç döner, bir şey yazılmaz.
+def run(name: str, fn: (B) -> None) -> Result:
+    global _header_done
+    flt: str = _env_str("NOX_BENCH_FILTER")
+    if flt != "" and name.find(flt) < 0:
+        return Result(name, 0, 0.0, 0.0, 0.0, 0.0)
+    target_ns: int = _env_int("NOX_BENCH_TIME_MS", 200) * 1000000
+    count: int = _env_int("NOX_BENCH_COUNT", 5)
+    if count < 1:
+        count = 1
+    as_json: bool = _env_str("NOX_BENCH_JSON") == "1"
+    _time_once(fn, 1)
+    n: int = _calibrate(fn, target_ns)
+    nox.mem.stats()
+    a0: nox.mem.MemStats = nox.mem.stats()
+    samples: list[float] = []
+    for i in range(count):
+        el: int = _time_once(fn, n)
+        samples.append(float(el) / float(n))
+    a1: nox.mem.MemStats = nox.mem.stats()
+    ops: float = float(n * count)
+    allocs: float = float(a1.allocations - a0.allocations) / ops
+    nbytes: float = float(a1.bytes_allocated - a0.bytes_allocated) / ops
+    r: Result = Result(name, n, _median(samples), sorted(samples)[0], allocs, nbytes)
+    if as_json:
+        print(f'{{"name": "{name}", "n": {n}, "ns_per_op": {r.ns_per_op:.3f}, "min_ns_per_op": {r.min_ns_per_op:.3f}, "allocs_per_op": {allocs:.3f}, "bytes_per_op": {nbytes:.1f}}}')
+    else:
+        if not _header_done:
+            print(f"{'benchmark':<32} {'n':>12} {'ns/op':>12} {'min ns/op':>12} {'allocs/op':>10} {'B/op':>10}")
+            _header_done = True
+        print(f"{name:<32} {n:>12} {r.ns_per_op:>12.1f} {r.min_ns_per_op:>12.1f} {allocs:>10.2f} {nbytes:>10.1f}")
+    return r

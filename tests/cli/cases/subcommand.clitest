@@ -133,6 +133,79 @@ stderr-has smtp_case_test.nox
 stderr-not other_test.nox
 stderr-has 1 passed, 0 failed (1 total)
 
+=== bench: *_bench.nox keşfi, tablo çıktısı, tahsis sütunu (v2.9.22, F7.2)
+file lists_bench.nox
+<<<
+import nox.bench
+
+def make_pair(b: nox.bench.B) -> None:
+    for i in range(b.n):
+        xs: list[int] = [i, i + 1]
+        nox.bench.keep(len(xs))
+
+def add_ints(b: nox.bench.B) -> None:
+    t: int = 0
+    for i in range(b.n):
+        t = t + i * 3
+    nox.bench.keep(t)
+
+nox.bench.run("make_pair", make_pair)
+nox.bench.run("add_ints", add_ints)
+>>>
+file helper.nox
+<<<
+print("yardimci")
+>>>
+run noxc bench --time 5 --count 2 $T
+exit 0
+stderr-has lists_bench.nox
+stdout-has allocs/op
+stdout-has make_pair
+stdout-has add_ints
+stdout-not yardimci
+
+=== bench: --json ve --filter
+file j_bench.nox
+<<<
+import nox.bench
+
+def one(b: nox.bench.B) -> None:
+    for i in range(b.n):
+        nox.bench.keep(i)
+
+def two(b: nox.bench.B) -> None:
+    for i in range(b.n):
+        nox.bench.keep(i + 1)
+
+nox.bench.run("first_case", one)
+nox.bench.run("second_case", two)
+>>>
+run noxc bench --json --time 5 --count 1 --filter second $T
+exit 0
+stdout-has "name": "second_case"
+stdout-has "ns_per_op":
+stdout-has "allocs_per_op":
+stdout-not first_case
+
+=== bench: boş dizin -> 0 ölçüm dosyası, çıkış kodu 0
+run noxc bench $T
+exit 0
+stderr-has found 0 benchmark files
+
+=== bench: hata veren ölçüm dosyası -> FAILED, çıkış kodu 1
+file bad_bench.nox
+<<<
+import nox.bench
+
+def boom(b: nox.bench.B) -> None:
+    raise ValueError("boom")
+
+nox.bench.run("boom", boom)
+>>>
+run noxc bench --time 5 $T
+exit 1
+stderr-has FAILED
+
 === test: derleme hatası kalan dosyaları çalıştırmaya devam eder
 file good_test.nox
 <<<

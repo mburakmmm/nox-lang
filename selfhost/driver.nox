@@ -105,6 +105,7 @@ def help_text(is_tr: bool) -> str:
             "  build <dosya.nox>     derler, çalıştırılabilir bir ikili üretir",
             "  run <dosya.nox>       derler + hemen çalıştırır (-- ile argv iletilir)",
             "  test [isim|yol ...]   *_test.nox dosyalarını çalıştırır; isim dosya adında aranır",
+            "  bench [isim|yol ...]  *_bench.nox ölçümlerini koşar (--time MS, --count N, --filter AD, --json)",
             "  check <dosya.nox>     yalnızca tip denetimi yapar (codegen/qbe/cc yok, hızlı)",
             "  expand <dosya.nox>    decorator metadata'sını (isim/argümanlar) yazdırır",
             "  bindgen <baslik.h>    bir C basligindan Nox binding'i uretir (--lib zorunlu; noxc bindgen --help)",
@@ -159,6 +160,7 @@ def help_text(is_tr: bool) -> str:
         "  build <file.nox>      compile, producing an executable binary",
         "  run <file.nox>        compile + run immediately (argv after --)",
         "  test [name|path ...]  run *_test.nox files; a name matches the file name",
+        "  bench [name|path ...] run *_bench.nox benchmarks (--time MS, --count N, --filter NAME, --json)",
         "  check <file.nox>      type-check only (no codegen/qbe/cc, fast feedback)",
         "  expand <file.nox>     print decorator metadata (name/args) extracted from the file",
         "  bindgen <header.h>    generate Nox bindings from a C header (--lib required; see noxc bindgen --help)",
@@ -314,7 +316,7 @@ def strip_global_flags(cli: Cli, args: list[str]) -> list[str]:
 
 # `realMain`in alt komut tablosu. Kapsam dışı (K3: bindgen; K5: selfhost geliştirme komutları normal `noxc`de de olmayan nightly komutlarıdır ve burada
 # `legacy`ye düşer; `tokens`/`ast` normal `noxc`de açıktır, burada açık hatayla reddedilir).
-COMMANDS: list[str] = ["sbom", "sign", "build", "run", "test", "fmt", "fetch", "update", "search", "add", "delete", "publish", "login", "logout", "whoami", "init", "check", "tokens", "ast", "expand", "explain", "bindgen", "upgrade", "install", "uninstall", "list", "refresh", "cache"]
+COMMANDS: list[str] = ["sbom", "sign", "build", "run", "test", "bench", "fmt", "fetch", "update", "search", "add", "delete", "publish", "login", "logout", "whoami", "init", "check", "tokens", "ast", "expand", "explain", "bindgen", "upgrade", "install", "uninstall", "list", "refresh", "cache"]
 
 
 # v2.8.0 (D1): `noxc buidl` gibi bir yazım hatası dosya sanılıp "unknown command or file" veriyordu; komut adına yakınsa öneri verilir.
@@ -446,12 +448,14 @@ def run_cli() -> None:
         else:
             buildcmd.cmd_run(benv, rest, cli.vfs_dir)
         return
-    if sub == "explain" or sub == "test":
+    if sub == "explain" or sub == "test" or sub == "bench":
         tenv: Env = Env()
         tenv.deny_capabilities = cli.deny_capabilities
         tenv.progress_live = detect_live_progress()
         if sub == "explain":
             tools.cmd_explain(tenv, rest)
+        elif sub == "bench":
+            tools.cmd_bench(tenv, rest)
         else:
             tools.cmd_test(tenv, rest)
         return

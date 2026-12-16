@@ -24,6 +24,7 @@ from buildopts import BuildOpts
 from buildcmd import RunSlot, Parts
 from clio import BuildAbort
 from nox.fs import FsError
+from nox.process import Command, ProcessError
 
 PROFILE_HOSTED: int = 0
 
@@ -384,6 +385,137 @@ def discover_tests(root: str, rel: str, out: list[str]) -> None:
 
 def is_dir(p: str) -> bool:
     return nox.fs.exists(p) and nox.fs.is_dir(p)
+
+
+# v2.9.22 (F7.2): `*_bench.nox` dosyaları (`discover_tests` ile aynı atlama kuralları).
+def discover_benches(root: str, rel: str, out: list[str]) -> None:
+    d: str = root
+    if rel != "":
+        d = project.join(root, rel)
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        return
+    for n in names:
+        sub: str = n
+        if rel != "":
+            sub = rel + project.native_sep() + n
+        full: str = project.join(root, sub)
+        if nox.fs.is_dir(full):
+            if not buildcmd.should_skip_dir(n):
+                discover_benches(root, sub, out)
+        elif n.endswith("_bench.nox") and not buildcmd.should_skip_dir(n):
+            out.append(full)
+
+
+# v2.9.22 (F7.2): `noxc bench [--time MS] [--count N] [--filter AD] [--json] [dizin|dosya|dosya-adı-süzgeci ...]` — `*_bench.nox`
+# programlarını derleyip sırayla koşar; ölçüm `nox.bench` modülündedir, ayarlar ona `NOX_BENCH_*` ortam değişkenleriyle geçer.
+def cmd_bench(env: Env, args: list[str]) -> None:
+    rest: list[str] = []
+    btime: str = ""
+    bcount: str = ""
+    bfilter: str = ""
+    bjson: bool = False
+    i: int = 0
+    while i < len(args):
+        a: str = args[i]
+        if (a == "--time" or a == "--count" or a == "--filter") and i + 1 < len(args):
+            if a == "--time":
+                btime = args[i + 1]
+            elif a == "--count":
+                bcount = args[i + 1]
+            else:
+                bfilter = args[i + 1]
+            i = i + 2
+            continue
+        if a == "--json":
+            bjson = True
+            i = i + 1
+            continue
+        rest.append(a)
+        i = i + 1
+    o: BuildOpts = buildopts.parse_build_opts(rest)
+    sels: list[str] = test_selectors(rest)
+    cwd: str = nox.os.current_dir()
+    files: list[str] = []
+    filters: list[str] = []
+    walked: bool = False
+    for sel in sels:
+        absp: str = sel
+        if not project.is_absolute(sel):
+            absp = project.resolve_path(cwd, sel)
+        if is_dir(absp):
+            discover_benches(absp, "", files)
+            walked = True
+        elif sel.endswith(".nox"):
+            files.append(absp)
+        else:
+            filters.append(sel)
+    if len(sels) == 0 or (len(filters) > 0 and not walked and len(files) == 0):
+        discover_benches(cwd, "", files)
+    if len(filters) > 0:
+        matched: list[str] = []
+        for f in files:
+            for q in filters:
+                if matches_test_name(f, q):
+                    matched.append(f)
+                    break
+        files = matched
+    if len(files) == 0:
+        if len(filters) == 0:
+            clio.eprint("found 0 benchmark files (looking for *_bench.nox under " + cwd + ")\n")
+            return
+        clio.fail("no benchmark files matched\n")
+    files = sorted(files)
+    stamps: dict[str, str] = {}
+    ts2: str = "-"
+    try:
+        clio.set_catch(True)
+        ts2 = buildcmd.toolchain_stamp(env)
+    except BuildAbort as e0:
+        ts2 = "-"
+    failed: int = 0
+    built_any: bool = False
+    for f in files:
+        ok: bool = False
+        try:
+            stamp: str = source_stamp(stamps, f)
+            slot2: RunSlot = buildcmd.prepare_run_cache(env, f, o, stamp, ts2)
+            bp: str = slot2.bin_path
+            if slot2.hit:
+                buildcmd.touch(slot2.obj_dir)
+            else:
+                bp = buildcmd.build_one(env, o, f, slot2.bin_path, True)
+                buildcmd.commit_run_cache(slot2)
+                built_any = True
+            if not bjson:
+                clio.eprint("== " + f + "\n")
+            cmd: Command = Command(bp)
+            if btime != "":
+                cmd = cmd.env("NOX_BENCH_TIME_MS", btime)
+            if bcount != "":
+                cmd = cmd.env("NOX_BENCH_COUNT", bcount)
+            if bfilter != "":
+                cmd = cmd.env("NOX_BENCH_FILTER", bfilter)
+            if bjson:
+                cmd = cmd.env("NOX_BENCH_JSON", "1")
+            code: int = 1
+            try:
+                code = cmd.status()
+            except ProcessError as e1:
+                code = 1
+            ok = code == 0
+        except BuildAbort as e2:
+            ok = False
+        if not ok:
+            clio.print_err("FAILED: " + f + "\n")
+            failed = failed + 1
+    clio.set_catch(False)
+    if built_any:
+        buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
+    if failed > 0:
+        nox.os.exit(1)
 
 
 # Zig `sourceStamp`: dosyanın proje kökü varsa kök kaynaklarının özeti (kök başına bir kez), yoksa "".

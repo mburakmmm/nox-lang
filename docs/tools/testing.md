@@ -47,6 +47,20 @@ if not suite.all_passed():
     nox.os.exit(1)
 ```
 
+## Benchmarks
+
+`noxc bench` finds every `*_bench.nox` file the same way `noxc test` finds tests, builds it (optimised) and runs it. The measuring is done
+by [`nox.bench`](../stdlib/bench.md) inside the program: one line per benchmark with the median ns/op, the fastest sample and the
+allocations per operation.
+
+```sh
+noxc bench
+noxc bench --time 500 --count 9 parser
+noxc bench --json --filter join > results.jsonl
+```
+
+A benchmark file that fails to build or raises is reported as `FAILED` and `noxc bench` exits with status `1`.
+
 ## Importing the code under test
 
 Tests import your modules like any other code (`import mathutil`); run `noxc test` from the project root so the project's `nox.json` is found.

@@ -158,7 +158,7 @@ Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, 
 ## F7 — araç zinciri (2.10.0, faz kapanışı)
 
 - [ ] F7.1 Modül başına artımlı önbellek (tip özeti + nesne dosyası); `noxc test` ortak modülleri bir kez derler ve testleri paralel koşar.
-- [ ] F7.2 `noxc bench` + `nox.bench`: ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı.
+- [x] F7.2 `noxc bench` + `nox.bench`: ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı. **2.9.22** (§3.681; Go `testing.B` modeli, ayarlar `NOX_BENCH_*` ortam değişkenleriyle).
 - [ ] F7.3 `--release`: çalışma zamanının sıcak yollarının (liste/dict/dize erişimi) IR'a satır içi verilmesi ya da LTO; derleme süresi (QBE 2.4× LLVM) ve soğuk başlatma.
 - [ ] F7.4 Faz kapanışı: tam perf paketi, çerçevelere bildirim listesi, `benchmarks/RESULTS.md`.
 

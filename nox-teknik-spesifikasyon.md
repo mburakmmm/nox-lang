@@ -30907,6 +30907,21 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.681 v2.9.22 — F7.2: `noxc bench` ve `nox.bench` (2026-12-16)
+
+Faz F7.2 (plan: "ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı"). Kullanıcı 2026-12-16'da F7 ile devam dedi; Go `testing.B` modeli.
+
+- `nox.bench` (saf Nox): `run(name, fn)` — `fn(b: B)` işi `b.n` kez yapar. Bir ısınma koşusu; `b.n` tahmin × 1,2 ile (büyüme en çok
+  100 kat, en az +1, üst sınır 10^9) örnek süresi hedefe ulaşana dek artırılır; ardından `NOX_BENCH_COUNT` örnek, medyan ve en hızlı
+  ns/işlem. Tahsis: çalışma zamanı sayacı (`nox.mem.stats`, `nox_mem_stat`) örnekler boyunca fark / toplam işlem (`allocs/op`, `B/op`).
+  `keep(int)`/`keep_float` sonucu modül değişkenine yazar (iyileştirici atamaz). Çıktı: başlıklı tablo ya da `NOX_BENCH_JSON=1` ile
+  satır başına JSON. Ortam: `NOX_BENCH_TIME_MS` (200), `NOX_BENCH_COUNT` (5), `NOX_BENCH_FILTER` (ad alt dizesi).
+- `noxc bench [--time MS] [--count N] [--filter AD] [--json] [ad|yol ...]`: `*_bench.nox` keşfi `noxc test` ile aynı (atlanan dizinler,
+  dosya adı süzgeci, dizin, tek dosya), derleme `noxc run` önbelleği üzerinden; seçenekler programa `NOX_BENCH_*` ortam değişkenleriyle
+  geçer (`Command.env`). Derlenemeyen ya da hata veren dosya `FAILED`, çıkış kodu 1.
+- Testler: `tests/cli/cases/subcommand.clitest` `bench: ...` (4 senaryo: tablo + tahsis sütunu, `--json` + `--filter`, boş dizin,
+  hata). Belgeler: `docs/stdlib/bench.md`, `docs/tools/testing.md#benchmarks`, `docs/tools/noxc.md`.
+
 ### 3.680 v2.9.21 — LLVM: `@value` yuvalarında işaretçi adreslemesi (SROA) (2026-12-16)
 
 FD2 sonrası açık iş (F7 öncesi; plan §FD2 "2.9.15 durumu"): LLVM emitöründe yığın yuvası adresleri `ptrtoint`/`add`/`inttoptr` turuyla
