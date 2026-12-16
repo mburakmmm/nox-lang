@@ -30907,6 +30907,35 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.683 v2.9.24 — F7.1 3a: sınıf kimliği = tanımlayıcı adresi, `except` zinciri, modül sınırları (2026-12-16)
+
+Ayrı derlemenin ilk aşaması (tasarım notu `project/f71-ayri-derleme-tasarim-notu-2026-12.md` §6; kullanıcı kararı 2026-12-16). Davranış
+değişmez; IR ve nesne başlığı etiketinin anlamı değişir (iç ABI).
+
+- **Sınıf kimliği:** nesne başlığındaki etiket artık kayıt sırasıyla verilen küçük sayı değil, sınıfın tanımlayıcı kaydının adresidir:
+  `$__noxcls_<Ad>` = `[iz sürme, gc_free, release işlevi (makinesi üretilmeyen sınıfta 0), ad (C dizesi), ebeveyn sayısı, ebeveynler
+  (taban, sonra mixin'ler)...]`, 8 baytlık kelimeler (wasm32'de adres düşük 32 bitte); düzen `shared/abi_layout.zig` `CLS_DESC_*`.
+  LLVM/wasm'da `unnamed_addr`sız yazılır (adres kimliktir; içeriği aynı iki sabit birleştirilmemeli). Ayrı derlenen birimlerde aynı
+  sınıf aynı kimliği taşır.
+- **Dağıtım işlevleri** (`nox_trace_dispatch`, `nox_gc_free_dispatch`, `nox_class_release_dispatch`, `nox_class_name_dispatch`): sınıf
+  sayısıyla büyüyen karşılaştırma zinciri yerine tanımlayıcıdan tek okuma + dolaylı çağrı. Etiket <= 0 (0 = sınıf değil, negatif =
+  çalışma zamanı tuzak nesnesi `TRAP_TAG_*`, ör. `--host-abi` taşması) varsayılan sonuç. IR anlık görüntüleri ~176 bin satır kısaldı.
+- **`except Sınıf:`:** tam sınıf tek karşılaştırma (`etiket == $__noxcls_Sınıf`); alt sınıfı olan sınıfta tutmazsa çalışma zamanı
+  `nox_class_is_a(etiket, hedef)` taban/mixin listesini yürür (derinlik `CLS_DESC_MAX_DEPTH` = 64; AGENTS §9 "isinstance-zinciri").
+  Bugün tüm program görüldüğünden alt sınıfsız sınıfta yavaş yol üretilmez; ayrı derlemede (3c) her zaman açılacak.
+- **Modül sınırları:** yükleyici (`loader.resolve`) birleşik gövdede her modülün başlangıcını kaydeder (`Resolved.mod_names/mod_starts`:
+  `core`, içe aktarılan modüller, `main`); 3b/3c birimleri buna göre ayırır.
+- Tüm programı gören ve 3c/3d'de özetle kısıtlanacak kararlar (değişmedi): `method_is_final` (sanallıktan çıkarma), yayınlama dağıtımı
+  (bilinen alt tiplerle tam eşitlik), `except`te alt sınıf bilgisi.
+- Numaralı yardımcılar (`$strN`, `$fmt_litN`, `__nox_braise_N`) iki backend'de birime yerel (QBE `export`siz, LLVM
+  `private`/`internal`): ayrı derlemede çakışmaz, önek gerekmez.
+- Çalışma zamanı: `nox_class_is_a` (Zig birim testi: kendisi, taban zinciri, mixin, ilgisiz sınıf, etiket 0, tuzak etiketi).
+- Ölçüm (perf paketi, 233 ölçüm, 7 tekrar medyan; "önce" ayrı worktree'de kendi çalışma zamanıyla): geomean LLVM 1,007,
+  QBE 0,992; çok iş parçacıklı `07_concurrency_mn` (gürültüsü ±%35) hariç 1,002 / 0,993; döngü toplayıcı `22_cycle_gc` 0,964 / 0,972,
+  hata yolları `04_errors` 1,004 / 0,994. Sağlama toplamları aynı.
+- Testler: tüm paketler; WASM (67 hedef vakası) ve mobil hedeflerde tanımlayıcı adresli kimlik doğrulandı; IR anlık görüntüleri
+  (703) güncellendi.
+
 ### 3.682 v2.9.23 — F7.1 birinci adım: paralel `noxc test`, aşama süresi ölçümü (2026-12-16)
 
 Kullanıcı kararı (2026-12-16): F7.1 = 1 (ön yüz önbelleği) + 2 (paralel/paylaşımlı `noxc test`) + 3 (modül başına ayrı derleme);

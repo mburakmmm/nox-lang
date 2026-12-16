@@ -4064,431 +4064,100 @@ export function $Hold_gc_free(l %rt, l %p) {
     call $nox_rc_free_payload(l %rt, l %p, l 24)
     ret
 }
+data $__nox_classname_unknown = { b "unknown class", b 0 }
+data $__nox_classname_Exception = { b "Exception", b 0 }
+data $__noxcls_Exception = { l $Exception_trace, l $Exception_gc_free, l $Exception_release, l $__nox_classname_Exception, l 0 }
+data $__nox_classname_ValueError = { b "ValueError", b 0 }
+data $__noxcls_ValueError = { l $ValueError_trace, l $ValueError_gc_free, l $ValueError_release, l $__nox_classname_ValueError, l 1, l $__noxcls_Exception }
+data $__nox_classname_IndexError = { b "IndexError", b 0 }
+data $__noxcls_IndexError = { l $IndexError_trace, l $IndexError_gc_free, l $IndexError_release, l $__nox_classname_IndexError, l 1, l $__noxcls_Exception }
+data $__nox_classname_RuntimeError = { b "RuntimeError", b 0 }
+data $__noxcls_RuntimeError = { l $RuntimeError_trace, l $RuntimeError_gc_free, l $RuntimeError_release, l $__nox_classname_RuntimeError, l 1, l $__noxcls_Exception }
+data $__nox_classname_AssertionError = { b "AssertionError", b 0 }
+data $__noxcls_AssertionError = { l $AssertionError_trace, l $AssertionError_gc_free, l $AssertionError_release, l $__nox_classname_AssertionError, l 1, l $__noxcls_Exception }
+data $__nox_classname_ZeroDivisionError = { b "ZeroDivisionError", b 0 }
+data $__noxcls_ZeroDivisionError = { l $ZeroDivisionError_trace, l $ZeroDivisionError_gc_free, l $ZeroDivisionError_release, l $__nox_classname_ZeroDivisionError, l 1, l $__noxcls_Exception }
+data $__nox_classname_KeyError = { b "KeyError", b 0 }
+data $__noxcls_KeyError = { l $KeyError_trace, l $KeyError_gc_free, l $KeyError_release, l $__nox_classname_KeyError, l 1, l $__noxcls_Exception }
+data $__nox_classname_StopIteration = { b "StopIteration", b 0 }
+data $__noxcls_StopIteration = { l $StopIteration_trace, l $StopIteration_gc_free, l $StopIteration_release, l $__nox_classname_StopIteration, l 1, l $__noxcls_Exception }
+data $__nox_classname_GeneratorExit = { b "GeneratorExit", b 0 }
+data $__noxcls_GeneratorExit = { l $GeneratorExit_trace, l $GeneratorExit_gc_free, l $GeneratorExit_release, l $__nox_classname_GeneratorExit, l 1, l $__noxcls_Exception }
+data $__nox_classname_CancelledError = { b "CancelledError", b 0 }
+data $__noxcls_CancelledError = { l $CancelledError_trace, l $CancelledError_gc_free, l $CancelledError_release, l $__nox_classname_CancelledError, l 1, l $__noxcls_Exception }
+data $__nox_classname_JsonValue = { b "JsonValue", b 0 }
+data $__noxcls_JsonValue = { l $JsonValue_trace, l $JsonValue_gc_free, l $JsonValue_release, l $__nox_classname_JsonValue, l 0 }
+data $__nox_classname_nox_mem_MemStats = { b "nox_mem_MemStats", b 0 }
+data $__noxcls_nox_mem_MemStats = { l $nox_mem_MemStats_trace, l $nox_mem_MemStats_gc_free, l $nox_mem_MemStats_release, l $__nox_classname_nox_mem_MemStats, l 0 }
+data $__nox_classname_A = { b "A", b 0 }
+data $__noxcls_A = { l $A_trace, l $A_gc_free, l $A_release, l $__nox_classname_A, l 0 }
+data $__nox_classname_Q = { b "Q", b 0 }
+data $__noxcls_Q = { l $Q_trace, l $Q_gc_free, l $Q_release, l $__nox_classname_Q, l 0 }
+data $__nox_classname_M = { b "M", b 0 }
+data $__noxcls_M = { l $M_trace, l $M_gc_free, l $M_release, l $__nox_classname_M, l 0 }
+data $__nox_classname_W = { b "W", b 0 }
+data $__noxcls_W = { l $W_trace, l $W_gc_free, l $W_release, l $__nox_classname_W, l 0 }
+data $__nox_classname_Hold = { b "Hold", b 0 }
+data $__noxcls_Hold = { l $Hold_trace, l $Hold_gc_free, l $Hold_release, l $__nox_classname_Hold, l 0 }
 export function l $nox_trace_dispatch(l %rt, l %tag, l %p) {
 @start
-    %t0 =w ceql %tag, 1
-    jnz %t0, @trace_case0, @trace_next1
+    %t1 =w csgtl %tag, 0
+    jnz %t1, @desc_has2, @trace_none1
+@desc_has2
+    %t2 =l add %tag, 0
+    %t0 =l loadl %t2
+    %t3 =w cnel %t0, 0
+    jnz %t3, @trace_case0, @trace_none1
 @trace_case0
-    %t1 =l call $Exception_trace(l %rt, l %p)
-    ret %t1
-@trace_next1
-    %t2 =w ceql %tag, 17
-    jnz %t2, @trace_case2, @trace_next3
-@trace_case2
-    %t3 =l call $ValueError_trace(l %rt, l %p)
-    ret %t3
-@trace_next3
-    %t4 =w ceql %tag, 16
-    jnz %t4, @trace_case4, @trace_next5
-@trace_case4
-    %t5 =l call $IndexError_trace(l %rt, l %p)
+    %t4 =l call %t0(l %rt, l %p)
+    ret %t4
+@trace_none1
+    %t5 =l call $nox_trace_buf_alloc(l %rt, l 8)
+    storel 0, %t5
     ret %t5
-@trace_next5
-    %t6 =w ceql %tag, 15
-    jnz %t6, @trace_case6, @trace_next7
-@trace_case6
-    %t7 =l call $RuntimeError_trace(l %rt, l %p)
-    ret %t7
-@trace_next7
-    %t8 =w ceql %tag, 14
-    jnz %t8, @trace_case8, @trace_next9
-@trace_case8
-    %t9 =l call $AssertionError_trace(l %rt, l %p)
-    ret %t9
-@trace_next9
-    %t10 =w ceql %tag, 13
-    jnz %t10, @trace_case10, @trace_next11
-@trace_case10
-    %t11 =l call $ZeroDivisionError_trace(l %rt, l %p)
-    ret %t11
-@trace_next11
-    %t12 =w ceql %tag, 12
-    jnz %t12, @trace_case12, @trace_next13
-@trace_case12
-    %t13 =l call $KeyError_trace(l %rt, l %p)
-    ret %t13
-@trace_next13
-    %t14 =w ceql %tag, 11
-    jnz %t14, @trace_case14, @trace_next15
-@trace_case14
-    %t15 =l call $StopIteration_trace(l %rt, l %p)
-    ret %t15
-@trace_next15
-    %t16 =w ceql %tag, 10
-    jnz %t16, @trace_case16, @trace_next17
-@trace_case16
-    %t17 =l call $GeneratorExit_trace(l %rt, l %p)
-    ret %t17
-@trace_next17
-    %t18 =w ceql %tag, 9
-    jnz %t18, @trace_case18, @trace_next19
-@trace_case18
-    %t19 =l call $CancelledError_trace(l %rt, l %p)
-    ret %t19
-@trace_next19
-    %t20 =w ceql %tag, 8
-    jnz %t20, @trace_case20, @trace_next21
-@trace_case20
-    %t21 =l call $JsonValue_trace(l %rt, l %p)
-    ret %t21
-@trace_next21
-    %t22 =w ceql %tag, 7
-    jnz %t22, @trace_case22, @trace_next23
-@trace_case22
-    %t23 =l call $nox_mem_MemStats_trace(l %rt, l %p)
-    ret %t23
-@trace_next23
-    %t24 =w ceql %tag, 6
-    jnz %t24, @trace_case24, @trace_next25
-@trace_case24
-    %t25 =l call $A_trace(l %rt, l %p)
-    ret %t25
-@trace_next25
-    %t26 =w ceql %tag, 5
-    jnz %t26, @trace_case26, @trace_next27
-@trace_case26
-    %t27 =l call $Q_trace(l %rt, l %p)
-    ret %t27
-@trace_next27
-    %t28 =w ceql %tag, 4
-    jnz %t28, @trace_case28, @trace_next29
-@trace_case28
-    %t29 =l call $M_trace(l %rt, l %p)
-    ret %t29
-@trace_next29
-    %t30 =w ceql %tag, 3
-    jnz %t30, @trace_case30, @trace_next31
-@trace_case30
-    %t31 =l call $W_trace(l %rt, l %p)
-    ret %t31
-@trace_next31
-    %t32 =w ceql %tag, 2
-    jnz %t32, @trace_case32, @trace_next33
-@trace_case32
-    %t33 =l call $Hold_trace(l %rt, l %p)
-    ret %t33
-@trace_next33
-    %t34 =l call $nox_trace_buf_alloc(l %rt, l 8)
-    storel 0, %t34
-    ret %t34
 }
 export function $nox_gc_free_dispatch(l %rt, l %tag, l %p) {
 @start
-    %t0 =w ceql %tag, 1
-    jnz %t0, @gc_free_case0, @gc_free_next1
+    %t1 =w csgtl %tag, 0
+    jnz %t1, @desc_has2, @gc_free_none1
+@desc_has2
+    %t2 =l add %tag, 8
+    %t0 =l loadl %t2
+    %t3 =w cnel %t0, 0
+    jnz %t3, @gc_free_case0, @gc_free_none1
 @gc_free_case0
-    call $Exception_gc_free(l %rt, l %p)
+    call %t0(l %rt, l %p)
     ret
-@gc_free_next1
-    %t1 =w ceql %tag, 17
-    jnz %t1, @gc_free_case2, @gc_free_next3
-@gc_free_case2
-    call $ValueError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next3
-    %t2 =w ceql %tag, 16
-    jnz %t2, @gc_free_case4, @gc_free_next5
-@gc_free_case4
-    call $IndexError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next5
-    %t3 =w ceql %tag, 15
-    jnz %t3, @gc_free_case6, @gc_free_next7
-@gc_free_case6
-    call $RuntimeError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next7
-    %t4 =w ceql %tag, 14
-    jnz %t4, @gc_free_case8, @gc_free_next9
-@gc_free_case8
-    call $AssertionError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next9
-    %t5 =w ceql %tag, 13
-    jnz %t5, @gc_free_case10, @gc_free_next11
-@gc_free_case10
-    call $ZeroDivisionError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next11
-    %t6 =w ceql %tag, 12
-    jnz %t6, @gc_free_case12, @gc_free_next13
-@gc_free_case12
-    call $KeyError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next13
-    %t7 =w ceql %tag, 11
-    jnz %t7, @gc_free_case14, @gc_free_next15
-@gc_free_case14
-    call $StopIteration_gc_free(l %rt, l %p)
-    ret
-@gc_free_next15
-    %t8 =w ceql %tag, 10
-    jnz %t8, @gc_free_case16, @gc_free_next17
-@gc_free_case16
-    call $GeneratorExit_gc_free(l %rt, l %p)
-    ret
-@gc_free_next17
-    %t9 =w ceql %tag, 9
-    jnz %t9, @gc_free_case18, @gc_free_next19
-@gc_free_case18
-    call $CancelledError_gc_free(l %rt, l %p)
-    ret
-@gc_free_next19
-    %t10 =w ceql %tag, 8
-    jnz %t10, @gc_free_case20, @gc_free_next21
-@gc_free_case20
-    call $JsonValue_gc_free(l %rt, l %p)
-    ret
-@gc_free_next21
-    %t11 =w ceql %tag, 7
-    jnz %t11, @gc_free_case22, @gc_free_next23
-@gc_free_case22
-    call $nox_mem_MemStats_gc_free(l %rt, l %p)
-    ret
-@gc_free_next23
-    %t12 =w ceql %tag, 6
-    jnz %t12, @gc_free_case24, @gc_free_next25
-@gc_free_case24
-    call $A_gc_free(l %rt, l %p)
-    ret
-@gc_free_next25
-    %t13 =w ceql %tag, 5
-    jnz %t13, @gc_free_case26, @gc_free_next27
-@gc_free_case26
-    call $Q_gc_free(l %rt, l %p)
-    ret
-@gc_free_next27
-    %t14 =w ceql %tag, 4
-    jnz %t14, @gc_free_case28, @gc_free_next29
-@gc_free_case28
-    call $M_gc_free(l %rt, l %p)
-    ret
-@gc_free_next29
-    %t15 =w ceql %tag, 3
-    jnz %t15, @gc_free_case30, @gc_free_next31
-@gc_free_case30
-    call $W_gc_free(l %rt, l %p)
-    ret
-@gc_free_next31
-    %t16 =w ceql %tag, 2
-    jnz %t16, @gc_free_case32, @gc_free_next33
-@gc_free_case32
-    call $Hold_gc_free(l %rt, l %p)
-    ret
-@gc_free_next33
+@gc_free_none1
     ret
 }
 export function $nox_class_release_dispatch(l %rt, l %tag, l %p) {
 @start
-    %t0 =w ceql %tag, 1
-    jnz %t0, @class_release_case0, @class_release_next1
+    %t1 =w csgtl %tag, 0
+    jnz %t1, @desc_has2, @class_release_none1
+@desc_has2
+    %t2 =l add %tag, 16
+    %t0 =l loadl %t2
+    %t3 =w cnel %t0, 0
+    jnz %t3, @class_release_case0, @class_release_none1
 @class_release_case0
-    call $Exception_release(l %rt, l %p)
+    call %t0(l %rt, l %p)
     ret
-@class_release_next1
-    %t1 =w ceql %tag, 17
-    jnz %t1, @class_release_case2, @class_release_next3
-@class_release_case2
-    call $ValueError_release(l %rt, l %p)
-    ret
-@class_release_next3
-    %t2 =w ceql %tag, 16
-    jnz %t2, @class_release_case4, @class_release_next5
-@class_release_case4
-    call $IndexError_release(l %rt, l %p)
-    ret
-@class_release_next5
-    %t3 =w ceql %tag, 15
-    jnz %t3, @class_release_case6, @class_release_next7
-@class_release_case6
-    call $RuntimeError_release(l %rt, l %p)
-    ret
-@class_release_next7
-    %t4 =w ceql %tag, 14
-    jnz %t4, @class_release_case8, @class_release_next9
-@class_release_case8
-    call $AssertionError_release(l %rt, l %p)
-    ret
-@class_release_next9
-    %t5 =w ceql %tag, 13
-    jnz %t5, @class_release_case10, @class_release_next11
-@class_release_case10
-    call $ZeroDivisionError_release(l %rt, l %p)
-    ret
-@class_release_next11
-    %t6 =w ceql %tag, 12
-    jnz %t6, @class_release_case12, @class_release_next13
-@class_release_case12
-    call $KeyError_release(l %rt, l %p)
-    ret
-@class_release_next13
-    %t7 =w ceql %tag, 11
-    jnz %t7, @class_release_case14, @class_release_next15
-@class_release_case14
-    call $StopIteration_release(l %rt, l %p)
-    ret
-@class_release_next15
-    %t8 =w ceql %tag, 10
-    jnz %t8, @class_release_case16, @class_release_next17
-@class_release_case16
-    call $GeneratorExit_release(l %rt, l %p)
-    ret
-@class_release_next17
-    %t9 =w ceql %tag, 9
-    jnz %t9, @class_release_case18, @class_release_next19
-@class_release_case18
-    call $CancelledError_release(l %rt, l %p)
-    ret
-@class_release_next19
-    %t10 =w ceql %tag, 8
-    jnz %t10, @class_release_case20, @class_release_next21
-@class_release_case20
-    call $JsonValue_release(l %rt, l %p)
-    ret
-@class_release_next21
-    %t11 =w ceql %tag, 7
-    jnz %t11, @class_release_case22, @class_release_next23
-@class_release_case22
-    call $nox_mem_MemStats_release(l %rt, l %p)
-    ret
-@class_release_next23
-    %t12 =w ceql %tag, 6
-    jnz %t12, @class_release_case24, @class_release_next25
-@class_release_case24
-    call $A_release(l %rt, l %p)
-    ret
-@class_release_next25
-    %t13 =w ceql %tag, 5
-    jnz %t13, @class_release_case26, @class_release_next27
-@class_release_case26
-    call $Q_release(l %rt, l %p)
-    ret
-@class_release_next27
-    %t14 =w ceql %tag, 4
-    jnz %t14, @class_release_case28, @class_release_next29
-@class_release_case28
-    call $M_release(l %rt, l %p)
-    ret
-@class_release_next29
-    %t15 =w ceql %tag, 3
-    jnz %t15, @class_release_case30, @class_release_next31
-@class_release_case30
-    call $W_release(l %rt, l %p)
-    ret
-@class_release_next31
-    %t16 =w ceql %tag, 2
-    jnz %t16, @class_release_case32, @class_release_next33
-@class_release_case32
-    call $Hold_release(l %rt, l %p)
-    ret
-@class_release_next33
+@class_release_none1
     ret
 }
-data $__nox_classname_unknown = { b "unknown class", b 0 }
-data $__nox_classname_Exception = { b "Exception", b 0 }
-data $__nox_classname_ValueError = { b "ValueError", b 0 }
-data $__nox_classname_IndexError = { b "IndexError", b 0 }
-data $__nox_classname_RuntimeError = { b "RuntimeError", b 0 }
-data $__nox_classname_AssertionError = { b "AssertionError", b 0 }
-data $__nox_classname_ZeroDivisionError = { b "ZeroDivisionError", b 0 }
-data $__nox_classname_KeyError = { b "KeyError", b 0 }
-data $__nox_classname_StopIteration = { b "StopIteration", b 0 }
-data $__nox_classname_GeneratorExit = { b "GeneratorExit", b 0 }
-data $__nox_classname_CancelledError = { b "CancelledError", b 0 }
-data $__nox_classname_JsonValue = { b "JsonValue", b 0 }
-data $__nox_classname_nox_mem_MemStats = { b "nox_mem_MemStats", b 0 }
-data $__nox_classname_A = { b "A", b 0 }
-data $__nox_classname_Q = { b "Q", b 0 }
-data $__nox_classname_M = { b "M", b 0 }
-data $__nox_classname_W = { b "W", b 0 }
-data $__nox_classname_Hold = { b "Hold", b 0 }
 export function l $nox_class_name_dispatch(l %rt, l %tag, l %p) {
 @start
-    %t0 =w ceql %tag, 1
-    jnz %t0, @class_name_case0, @class_name_next1
+    %t1 =w csgtl %tag, 0
+    jnz %t1, @desc_has2, @class_name_none1
+@desc_has2
+    %t2 =l add %tag, 24
+    %t0 =l loadl %t2
+    %t3 =w cnel %t0, 0
+    jnz %t3, @class_name_case0, @class_name_none1
 @class_name_case0
-    ret $__nox_classname_Exception
-@class_name_next1
-    %t1 =w ceql %tag, 17
-    jnz %t1, @class_name_case2, @class_name_next3
-@class_name_case2
-    ret $__nox_classname_ValueError
-@class_name_next3
-    %t2 =w ceql %tag, 16
-    jnz %t2, @class_name_case4, @class_name_next5
-@class_name_case4
-    ret $__nox_classname_IndexError
-@class_name_next5
-    %t3 =w ceql %tag, 15
-    jnz %t3, @class_name_case6, @class_name_next7
-@class_name_case6
-    ret $__nox_classname_RuntimeError
-@class_name_next7
-    %t4 =w ceql %tag, 14
-    jnz %t4, @class_name_case8, @class_name_next9
-@class_name_case8
-    ret $__nox_classname_AssertionError
-@class_name_next9
-    %t5 =w ceql %tag, 13
-    jnz %t5, @class_name_case10, @class_name_next11
-@class_name_case10
-    ret $__nox_classname_ZeroDivisionError
-@class_name_next11
-    %t6 =w ceql %tag, 12
-    jnz %t6, @class_name_case12, @class_name_next13
-@class_name_case12
-    ret $__nox_classname_KeyError
-@class_name_next13
-    %t7 =w ceql %tag, 11
-    jnz %t7, @class_name_case14, @class_name_next15
-@class_name_case14
-    ret $__nox_classname_StopIteration
-@class_name_next15
-    %t8 =w ceql %tag, 10
-    jnz %t8, @class_name_case16, @class_name_next17
-@class_name_case16
-    ret $__nox_classname_GeneratorExit
-@class_name_next17
-    %t9 =w ceql %tag, 9
-    jnz %t9, @class_name_case18, @class_name_next19
-@class_name_case18
-    ret $__nox_classname_CancelledError
-@class_name_next19
-    %t10 =w ceql %tag, 8
-    jnz %t10, @class_name_case20, @class_name_next21
-@class_name_case20
-    ret $__nox_classname_JsonValue
-@class_name_next21
-    %t11 =w ceql %tag, 7
-    jnz %t11, @class_name_case22, @class_name_next23
-@class_name_case22
-    ret $__nox_classname_nox_mem_MemStats
-@class_name_next23
-    %t12 =w ceql %tag, 6
-    jnz %t12, @class_name_case24, @class_name_next25
-@class_name_case24
-    ret $__nox_classname_A
-@class_name_next25
-    %t13 =w ceql %tag, 5
-    jnz %t13, @class_name_case26, @class_name_next27
-@class_name_case26
-    ret $__nox_classname_Q
-@class_name_next27
-    %t14 =w ceql %tag, 4
-    jnz %t14, @class_name_case28, @class_name_next29
-@class_name_case28
-    ret $__nox_classname_M
-@class_name_next29
-    %t15 =w ceql %tag, 3
-    jnz %t15, @class_name_case30, @class_name_next31
-@class_name_case30
-    ret $__nox_classname_W
-@class_name_next31
-    %t16 =w ceql %tag, 2
-    jnz %t16, @class_name_case32, @class_name_next33
-@class_name_case32
-    ret $__nox_classname_Hold
-@class_name_next33
+    ret %t0
+@class_name_none1
     ret $__nox_classname_unknown
 }
 export function l $nox_json_make_json_value(l %rt, l %p_kind, w %p_b, d %p_n, l %p_s, l %p_arr, l %p_keys, l %p_vals) {
@@ -4539,7 +4208,7 @@ export function l $nox_json_make_json_value(l %rt, l %p_kind, w %p_b, d %p_n, l 
     jmp @calloc_done3
 @calloc_done3
     %t27 =l loadl %t15
-    storel 8, %t27
+    storel $__noxcls_JsonValue, %t27
     %t28 =l add %t27, 8
     storel 0, %t28
     %t29 =l add %t27, 16
@@ -4637,7 +4306,7 @@ export function l $__nox_format_int(l %rt, l %p_v, l %p_spec) {
     jmp @calloc_done5
 @calloc_done5
     %t21 =l loadl %t9
-    storel 17, %t21
+    storel $__noxcls_ValueError, %t21
     %t22 =l add %t21, 8
     storel $ValueError_vtable, %t22
     %t23 =l add %t21, 16
@@ -4728,7 +4397,7 @@ export function l $__nox_format_float(l %rt, d %p_v, l %p_spec) {
     jmp @calloc_done5
 @calloc_done5
     %t21 =l loadl %t9
-    storel 17, %t21
+    storel $__noxcls_ValueError, %t21
     %t22 =l add %t21, 8
     storel $ValueError_vtable, %t22
     %t23 =l add %t21, 16
@@ -4819,7 +4488,7 @@ export function l $__nox_format_str(l %rt, l %p_v, l %p_spec) {
     jmp @calloc_done5
 @calloc_done5
     %t21 =l loadl %t9
-    storel 17, %t21
+    storel $__noxcls_ValueError, %t21
     %t22 =l add %t21, 8
     storel $ValueError_vtable, %t22
     %t23 =l add %t21, 16
@@ -5117,7 +4786,7 @@ export function l $nox_mem_stats(l %rt) {
     jmp @calloc_done3
 @calloc_done3
     %t16 =l loadl %t4
-    storel 7, %t16
+    storel $__noxcls_nox_mem_MemStats, %t16
     %t17 =l add %t16, 8
     storel 0, %t17
     %t18 =l add %t16, 16
@@ -5186,7 +4855,7 @@ export function l $mk(l %rt, l %p_i, l %p_s, l %p_q, l %p_d) {
     jmp @calloc_done3
 @calloc_done3
     %t29 =l loadl %t17
-    storel 4, %t29
+    storel $__noxcls_M, %t29
     %t30 =l add %t29, 8
     storel 0, %t30
     %t31 =l add %t29, 16
@@ -5383,7 +5052,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done13
 @calloc_done13
     %t48 =l loadl %t36
-    storel 5, %t48
+    storel $__noxcls_Q, %t48
     %t49 =l add %t48, 8
     storel 0, %t49
     %t50 =l add %t48, 16
@@ -5441,7 +5110,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done18
 @calloc_done18
     %t81 =l loadl %t69
-    storel 4, %t81
+    storel $__noxcls_M, %t81
     %t82 =l add %t81, 8
     storel 0, %t82
     %t83 =l add %t81, 16
@@ -5666,7 +5335,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done74
 @calloc_done74
     %t159 =l loadl %t147
-    storel 5, %t159
+    storel $__noxcls_Q, %t159
     %t160 =l add %t159, 8
     storel 0, %t160
     %t161 =l add %t159, 16
@@ -5724,7 +5393,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done79
 @calloc_done79
     %t192 =l loadl %t180
-    storel 4, %t192
+    storel $__noxcls_M, %t192
     %t193 =l add %t192, 8
     storel 0, %t193
     %t194 =l add %t192, 16
@@ -5943,7 +5612,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done135
 @calloc_done135
     %t267 =l loadl %t255
-    storel 2, %t267
+    storel $__noxcls_Hold, %t267
     %t268 =l add %t267, 8
     storel 0, %t268
     %t269 =l add %t267, 16
@@ -5978,7 +5647,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done139
 @calloc_done139
     %t287 =l loadl %t275
-    storel 2, %t287
+    storel $__noxcls_Hold, %t287
     %t288 =l add %t287, 8
     storel 0, %t288
     %t289 =l add %t287, 16
@@ -6061,7 +5730,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done153
 @calloc_done153
     %t325 =l loadl %t313
-    storel 2, %t325
+    storel $__noxcls_Hold, %t325
     %t326 =l add %t325, 8
     storel 0, %t326
     %t327 =l add %t325, 16
@@ -6096,7 +5765,7 @@ export function l $churn(l %rt, l %p_n) {
     jmp @calloc_done157
 @calloc_done157
     %t345 =l loadl %t333
-    storel 2, %t345
+    storel $__noxcls_Hold, %t345
     %t346 =l add %t345, 8
     storel 0, %t346
     %t347 =l add %t345, 16
@@ -6922,7 +6591,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done3
 @calloc_done3
     %t136 =l loadl %t124
-    storel 6, %t136
+    storel $__noxcls_A, %t136
     %t137 =l add %t136, 8
     storel 0, %t137
     %t138 =l add %t136, 8
@@ -6951,7 +6620,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done7
 @calloc_done7
     %t152 =l loadl %t140
-    storel 6, %t152
+    storel $__noxcls_A, %t152
     %t153 =l add %t152, 8
     storel 0, %t153
     %t154 =l add %t152, 8
@@ -7045,7 +6714,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done31
 @calloc_done31
     %t188 =l loadl %t176
-    storel 6, %t188
+    storel $__noxcls_A, %t188
     %t189 =l add %t188, 8
     storel 0, %t189
     %t190 =l add %t188, 8
@@ -7075,7 +6744,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done35
 @calloc_done35
     %t205 =l loadl %t193
-    storel 6, %t205
+    storel $__noxcls_A, %t205
     %t206 =l add %t205, 8
     storel 0, %t206
     %t207 =l add %t205, 8
@@ -7169,7 +6838,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done59
 @calloc_done59
     %t241 =l loadl %t229
-    storel 6, %t241
+    storel $__noxcls_A, %t241
     %t242 =l add %t241, 8
     storel 0, %t242
     %t243 =l add %t241, 8
@@ -7198,7 +6867,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done63
 @calloc_done63
     %t257 =l loadl %t245
-    storel 6, %t257
+    storel $__noxcls_A, %t257
     %t258 =l add %t257, 8
     storel 0, %t258
     %t259 =l add %t257, 8
@@ -7283,7 +6952,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done84
 @calloc_done84
     %t292 =l loadl %t280
-    storel 6, %t292
+    storel $__noxcls_A, %t292
     %t293 =l add %t292, 8
     storel 0, %t293
     %t294 =l add %t292, 8
@@ -7313,7 +6982,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done88
 @calloc_done88
     %t309 =l loadl %t297
-    storel 6, %t309
+    storel $__noxcls_A, %t309
     %t310 =l add %t309, 8
     storel 0, %t310
     %t311 =l add %t309, 8
@@ -7399,7 +7068,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done109
 @calloc_done109
     %t345 =l loadl %t333
-    storel 6, %t345
+    storel $__noxcls_A, %t345
     %t346 =l add %t345, 8
     storel 0, %t346
     %t347 =l add %t345, 8
@@ -7429,7 +7098,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done113
 @calloc_done113
     %t362 =l loadl %t350
-    storel 6, %t362
+    storel $__noxcls_A, %t362
     %t363 =l add %t362, 8
     storel 0, %t363
     %t364 =l add %t362, 8
@@ -7541,7 +7210,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done143
 @calloc_done143
     %t397 =l loadl %t385
-    storel 6, %t397
+    storel $__noxcls_A, %t397
     %t398 =l add %t397, 8
     storel 0, %t398
     %t399 =l add %t397, 8
@@ -7570,7 +7239,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done147
 @calloc_done147
     %t413 =l loadl %t401
-    storel 6, %t413
+    storel $__noxcls_A, %t413
     %t414 =l add %t413, 8
     storel 0, %t414
     %t415 =l add %t413, 8
@@ -7657,7 +7326,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done168
 @calloc_done168
     %t450 =l loadl %t438
-    storel 6, %t450
+    storel $__noxcls_A, %t450
     %t451 =l add %t450, 8
     storel 0, %t451
     %t452 =l add %t450, 8
@@ -7687,7 +7356,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done172
 @calloc_done172
     %t467 =l loadl %t455
-    storel 6, %t467
+    storel $__noxcls_A, %t467
     %t468 =l add %t467, 8
     storel 0, %t468
     %t469 =l add %t467, 8
@@ -7774,7 +7443,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done193
 @calloc_done193
     %t504 =l loadl %t492
-    storel 6, %t504
+    storel $__noxcls_A, %t504
     %t505 =l add %t504, 8
     storel 0, %t505
     %t506 =l add %t504, 8
@@ -7803,7 +7472,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done197
 @calloc_done197
     %t520 =l loadl %t508
-    storel 6, %t520
+    storel $__noxcls_A, %t520
     %t521 =l add %t520, 8
     storel 0, %t521
     %t522 =l add %t520, 8
@@ -7890,7 +7559,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done218
 @calloc_done218
     %t557 =l loadl %t545
-    storel 6, %t557
+    storel $__noxcls_A, %t557
     %t558 =l add %t557, 8
     storel 0, %t558
     %t559 =l add %t557, 8
@@ -7920,7 +7589,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done222
 @calloc_done222
     %t574 =l loadl %t562
-    storel 6, %t574
+    storel $__noxcls_A, %t574
     %t575 =l add %t574, 8
     storel 0, %t575
     %t576 =l add %t574, 8
@@ -8042,7 +7711,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done255
 @calloc_done255
     %t610 =l loadl %t598
-    storel 4, %t610
+    storel $__noxcls_M, %t610
     %t611 =l add %t610, 8
     storel 0, %t611
     %t612 =l add %t610, 16
@@ -8093,7 +7762,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done262
 @calloc_done262
     %t633 =l loadl %t621
-    storel 4, %t633
+    storel $__noxcls_M, %t633
     %t634 =l add %t633, 8
     storel 0, %t634
     %t635 =l add %t633, 16
@@ -8444,7 +8113,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done333
 @calloc_done333
     %t817 =l loadl %t805
-    storel 5, %t817
+    storel $__noxcls_Q, %t817
     %t818 =l add %t817, 8
     storel 0, %t818
     %t819 =l add %t817, 16
@@ -8501,7 +8170,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done338
 @calloc_done338
     %t849 =l loadl %t837
-    storel 4, %t849
+    storel $__noxcls_M, %t849
     %t850 =l add %t849, 8
     storel 0, %t850
     %t851 =l add %t849, 16
@@ -8647,7 +8316,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done373
 @calloc_done373
     %t898 =l loadl %t886
-    storel 5, %t898
+    storel $__noxcls_Q, %t898
     %t899 =l add %t898, 8
     storel 0, %t899
     %t900 =l add %t898, 16
@@ -8704,7 +8373,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done378
 @calloc_done378
     %t930 =l loadl %t918
-    storel 4, %t930
+    storel $__noxcls_M, %t930
     %t931 =l add %t930, 8
     storel 0, %t931
     %t932 =l add %t930, 16
@@ -9010,7 +8679,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done451
 @calloc_done451
     %t1058 =l loadl %t1046
-    storel 5, %t1058
+    storel $__noxcls_Q, %t1058
     %t1059 =l add %t1058, 8
     storel 0, %t1059
     %t1060 =l add %t1058, 16
@@ -9067,7 +8736,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done456
 @calloc_done456
     %t1090 =l loadl %t1078
-    storel 4, %t1090
+    storel $__noxcls_M, %t1090
     %t1091 =l add %t1090, 8
     storel 0, %t1091
     %t1092 =l add %t1090, 16
@@ -9213,7 +8882,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done491
 @calloc_done491
     %t1139 =l loadl %t1127
-    storel 5, %t1139
+    storel $__noxcls_Q, %t1139
     %t1140 =l add %t1139, 8
     storel 0, %t1140
     %t1141 =l add %t1139, 16
@@ -9270,7 +8939,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done496
 @calloc_done496
     %t1171 =l loadl %t1159
-    storel 4, %t1171
+    storel $__noxcls_M, %t1171
     %t1172 =l add %t1171, 8
     storel 0, %t1172
     %t1173 =l add %t1171, 16
@@ -9576,7 +9245,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done569
 @calloc_done569
     %t1299 =l loadl %t1287
-    storel 5, %t1299
+    storel $__noxcls_Q, %t1299
     %t1300 =l add %t1299, 8
     storel 0, %t1300
     %t1301 =l add %t1299, 16
@@ -9633,7 +9302,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done574
 @calloc_done574
     %t1331 =l loadl %t1319
-    storel 4, %t1331
+    storel $__noxcls_M, %t1331
     %t1332 =l add %t1331, 8
     storel 0, %t1332
     %t1333 =l add %t1331, 16
@@ -9779,7 +9448,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done609
 @calloc_done609
     %t1380 =l loadl %t1368
-    storel 5, %t1380
+    storel $__noxcls_Q, %t1380
     %t1381 =l add %t1380, 8
     storel 0, %t1381
     %t1382 =l add %t1380, 16
@@ -9836,7 +9505,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done614
 @calloc_done614
     %t1412 =l loadl %t1400
-    storel 4, %t1412
+    storel $__noxcls_M, %t1412
     %t1413 =l add %t1412, 8
     storel 0, %t1413
     %t1414 =l add %t1412, 16
@@ -10142,7 +9811,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done687
 @calloc_done687
     %t1540 =l loadl %t1528
-    storel 5, %t1540
+    storel $__noxcls_Q, %t1540
     %t1541 =l add %t1540, 8
     storel 0, %t1541
     %t1542 =l add %t1540, 16
@@ -10199,7 +9868,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done692
 @calloc_done692
     %t1572 =l loadl %t1560
-    storel 4, %t1572
+    storel $__noxcls_M, %t1572
     %t1573 =l add %t1572, 8
     storel 0, %t1573
     %t1574 =l add %t1572, 16
@@ -10345,7 +10014,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done727
 @calloc_done727
     %t1621 =l loadl %t1609
-    storel 5, %t1621
+    storel $__noxcls_Q, %t1621
     %t1622 =l add %t1621, 8
     storel 0, %t1622
     %t1623 =l add %t1621, 16
@@ -10402,7 +10071,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done732
 @calloc_done732
     %t1653 =l loadl %t1641
-    storel 4, %t1653
+    storel $__noxcls_M, %t1653
     %t1654 =l add %t1653, 8
     storel 0, %t1654
     %t1655 =l add %t1653, 16
@@ -10708,7 +10377,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done805
 @calloc_done805
     %t1781 =l loadl %t1769
-    storel 5, %t1781
+    storel $__noxcls_Q, %t1781
     %t1782 =l add %t1781, 8
     storel 0, %t1782
     %t1783 =l add %t1781, 16
@@ -10765,7 +10434,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done810
 @calloc_done810
     %t1813 =l loadl %t1801
-    storel 4, %t1813
+    storel $__noxcls_M, %t1813
     %t1814 =l add %t1813, 8
     storel 0, %t1814
     %t1815 =l add %t1813, 16
@@ -10911,7 +10580,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done845
 @calloc_done845
     %t1862 =l loadl %t1850
-    storel 5, %t1862
+    storel $__noxcls_Q, %t1862
     %t1863 =l add %t1862, 8
     storel 0, %t1863
     %t1864 =l add %t1862, 16
@@ -10968,7 +10637,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done850
 @calloc_done850
     %t1894 =l loadl %t1882
-    storel 4, %t1894
+    storel $__noxcls_M, %t1894
     %t1895 =l add %t1894, 8
     storel 0, %t1895
     %t1896 =l add %t1894, 16
@@ -11274,7 +10943,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done923
 @calloc_done923
     %t2022 =l loadl %t2010
-    storel 5, %t2022
+    storel $__noxcls_Q, %t2022
     %t2023 =l add %t2022, 8
     storel 0, %t2023
     %t2024 =l add %t2022, 16
@@ -11331,7 +11000,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done928
 @calloc_done928
     %t2054 =l loadl %t2042
-    storel 4, %t2054
+    storel $__noxcls_M, %t2054
     %t2055 =l add %t2054, 8
     storel 0, %t2055
     %t2056 =l add %t2054, 16
@@ -11477,7 +11146,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done963
 @calloc_done963
     %t2103 =l loadl %t2091
-    storel 5, %t2103
+    storel $__noxcls_Q, %t2103
     %t2104 =l add %t2103, 8
     storel 0, %t2104
     %t2105 =l add %t2103, 16
@@ -11534,7 +11203,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done968
 @calloc_done968
     %t2135 =l loadl %t2123
-    storel 4, %t2135
+    storel $__noxcls_M, %t2135
     %t2136 =l add %t2135, 8
     storel 0, %t2136
     %t2137 =l add %t2135, 16
@@ -11840,7 +11509,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1041
 @calloc_done1041
     %t2263 =l loadl %t2251
-    storel 5, %t2263
+    storel $__noxcls_Q, %t2263
     %t2264 =l add %t2263, 8
     storel 0, %t2264
     %t2265 =l add %t2263, 16
@@ -11899,7 +11568,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1046
 @calloc_done1046
     %t2296 =l loadl %t2284
-    storel 4, %t2296
+    storel $__noxcls_M, %t2296
     %t2297 =l add %t2296, 8
     storel 0, %t2297
     %t2298 =l add %t2296, 16
@@ -12045,7 +11714,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1081
 @calloc_done1081
     %t2345 =l loadl %t2333
-    storel 5, %t2345
+    storel $__noxcls_Q, %t2345
     %t2346 =l add %t2345, 8
     storel 0, %t2346
     %t2347 =l add %t2345, 16
@@ -12104,7 +11773,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1086
 @calloc_done1086
     %t2378 =l loadl %t2366
-    storel 4, %t2378
+    storel $__noxcls_M, %t2378
     %t2379 =l add %t2378, 8
     storel 0, %t2379
     %t2380 =l add %t2378, 16
@@ -12431,7 +12100,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1160
 @calloc_done1160
     %t2518 =l loadl %t2506
-    storel 4, %t2518
+    storel $__noxcls_M, %t2518
     %t2519 =l add %t2518, 8
     storel 0, %t2519
     %t2520 =l add %t2518, 16
@@ -12582,7 +12251,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1190
 @calloc_done1190
     %t2577 =l loadl %t2565
-    storel 4, %t2577
+    storel $__noxcls_M, %t2577
     %t2578 =l add %t2577, 8
     storel 0, %t2578
     %t2579 =l add %t2577, 16
@@ -12893,7 +12562,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1258
 @calloc_done1258
     %t2715 =l loadl %t2703
-    storel 4, %t2715
+    storel $__noxcls_M, %t2715
     %t2716 =l add %t2715, 8
     storel 0, %t2716
     %t2717 =l add %t2715, 16
@@ -13023,7 +12692,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1287
 @calloc_done1287
     %t2762 =l loadl %t2750
-    storel 5, %t2762
+    storel $__noxcls_Q, %t2762
     %t2763 =l add %t2762, 8
     storel 0, %t2763
     %t2764 =l add %t2762, 16
@@ -13077,7 +12746,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1292
 @calloc_done1292
     %t2792 =l loadl %t2780
-    storel 4, %t2792
+    storel $__noxcls_M, %t2792
     %t2793 =l add %t2792, 8
     storel 0, %t2793
     %t2794 =l add %t2792, 16
@@ -13399,7 +13068,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1363
 @calloc_done1363
     %t2933 =l loadl %t2921
-    storel 4, %t2933
+    storel $__noxcls_M, %t2933
     %t2934 =l add %t2933, 8
     storel 0, %t2934
     %t2935 =l add %t2933, 16
@@ -13558,7 +13227,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1396
 @calloc_done1396
     %t2993 =l loadl %t2981
-    storel 4, %t2993
+    storel $__noxcls_M, %t2993
     %t2994 =l add %t2993, 8
     storel 0, %t2994
     %t2995 =l add %t2993, 16
@@ -13868,7 +13537,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1464
 @calloc_done1464
     %t3130 =l loadl %t3118
-    storel 4, %t3130
+    storel $__noxcls_M, %t3130
     %t3131 =l add %t3130, 8
     storel 0, %t3131
     %t3132 =l add %t3130, 16
@@ -14031,7 +13700,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1498
 @calloc_done1498
     %t3193 =l loadl %t3181
-    storel 4, %t3193
+    storel $__noxcls_M, %t3193
     %t3194 =l add %t3193, 8
     storel 0, %t3194
     %t3195 =l add %t3193, 16
@@ -14312,7 +13981,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1563
 @calloc_done1563
     %t3318 =l loadl %t3306
-    storel 5, %t3318
+    storel $__noxcls_Q, %t3318
     %t3319 =l add %t3318, 8
     storel 0, %t3319
     %t3320 =l add %t3318, 16
@@ -14345,7 +14014,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1567
 @calloc_done1567
     %t3336 =l loadl %t3324
-    storel 3, %t3336
+    storel $__noxcls_W, %t3336
     %t3337 =l add %t3336, 8
     storel 0, %t3337
     %t3338 =l add %t3336, 8
@@ -14374,7 +14043,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1571
 @calloc_done1571
     %t3352 =l loadl %t3340
-    storel 5, %t3352
+    storel $__noxcls_Q, %t3352
     %t3353 =l add %t3352, 8
     storel 0, %t3353
     %t3354 =l add %t3352, 16
@@ -14407,7 +14076,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1575
 @calloc_done1575
     %t3370 =l loadl %t3358
-    storel 3, %t3370
+    storel $__noxcls_W, %t3370
     %t3371 =l add %t3370, 8
     storel 0, %t3371
     %t3372 =l add %t3370, 8
@@ -14492,7 +14161,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1596
 @calloc_done1596
     %t3405 =l loadl %t3393
-    storel 5, %t3405
+    storel $__noxcls_Q, %t3405
     %t3406 =l add %t3405, 8
     storel 0, %t3406
     %t3407 =l add %t3405, 16
@@ -14525,7 +14194,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1600
 @calloc_done1600
     %t3423 =l loadl %t3411
-    storel 3, %t3423
+    storel $__noxcls_W, %t3423
     %t3424 =l add %t3423, 8
     storel 0, %t3424
     %t3425 =l add %t3423, 8
@@ -14554,7 +14223,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1604
 @calloc_done1604
     %t3439 =l loadl %t3427
-    storel 5, %t3439
+    storel $__noxcls_Q, %t3439
     %t3440 =l add %t3439, 8
     storel 0, %t3440
     %t3441 =l add %t3439, 16
@@ -14587,7 +14256,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1608
 @calloc_done1608
     %t3457 =l loadl %t3445
-    storel 3, %t3457
+    storel $__noxcls_W, %t3457
     %t3458 =l add %t3457, 8
     storel 0, %t3458
     %t3459 =l add %t3457, 8
@@ -14690,7 +14359,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1635
 @calloc_done1635
     %t3492 =l loadl %t3480
-    storel 5, %t3492
+    storel $__noxcls_Q, %t3492
     %t3493 =l add %t3492, 8
     storel 0, %t3493
     %t3494 =l add %t3492, 16
@@ -14723,7 +14392,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1639
 @calloc_done1639
     %t3510 =l loadl %t3498
-    storel 5, %t3510
+    storel $__noxcls_Q, %t3510
     %t3511 =l add %t3510, 8
     storel 0, %t3511
     %t3512 =l add %t3510, 16
@@ -14778,7 +14447,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1646
 @calloc_done1646
     %t3536 =l loadl %t3524
-    storel 5, %t3536
+    storel $__noxcls_Q, %t3536
     %t3537 =l add %t3536, 8
     storel 0, %t3537
     %t3538 =l add %t3536, 16
@@ -14811,7 +14480,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1650
 @calloc_done1650
     %t3554 =l loadl %t3542
-    storel 5, %t3554
+    storel $__noxcls_Q, %t3554
     %t3555 =l add %t3554, 8
     storel 0, %t3555
     %t3556 =l add %t3554, 16
@@ -14866,7 +14535,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1657
 @calloc_done1657
     %t3580 =l loadl %t3568
-    storel 5, %t3580
+    storel $__noxcls_Q, %t3580
     %t3581 =l add %t3580, 8
     storel 0, %t3581
     %t3582 =l add %t3580, 16
@@ -14899,7 +14568,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1661
 @calloc_done1661
     %t3598 =l loadl %t3586
-    storel 5, %t3598
+    storel $__noxcls_Q, %t3598
     %t3599 =l add %t3598, 8
     storel 0, %t3599
     %t3600 =l add %t3598, 16
@@ -15046,7 +14715,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1692
 @calloc_done1692
     %t3656 =l loadl %t3644
-    storel 2, %t3656
+    storel $__noxcls_Hold, %t3656
     %t3657 =l add %t3656, 8
     storel 0, %t3657
     %t3658 =l add %t3656, 16
@@ -15081,7 +14750,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1696
 @calloc_done1696
     %t3676 =l loadl %t3664
-    storel 2, %t3676
+    storel $__noxcls_Hold, %t3676
     %t3677 =l add %t3676, 8
     storel 0, %t3677
     %t3678 =l add %t3676, 16
@@ -15137,7 +14806,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1703
 @calloc_done1703
     %t3703 =l loadl %t3691
-    storel 2, %t3703
+    storel $__noxcls_Hold, %t3703
     %t3704 =l add %t3703, 8
     storel 0, %t3704
     %t3705 =l add %t3703, 16
@@ -15172,7 +14841,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1707
 @calloc_done1707
     %t3723 =l loadl %t3711
-    storel 2, %t3723
+    storel $__noxcls_Hold, %t3723
     %t3724 =l add %t3723, 8
     storel 0, %t3724
     %t3725 =l add %t3723, 16
@@ -15228,7 +14897,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1714
 @calloc_done1714
     %t3750 =l loadl %t3738
-    storel 2, %t3750
+    storel $__noxcls_Hold, %t3750
     %t3751 =l add %t3750, 8
     storel 0, %t3751
     %t3752 =l add %t3750, 16
@@ -15262,7 +14931,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1718
 @calloc_done1718
     %t3769 =l loadl %t3757
-    storel 2, %t3769
+    storel $__noxcls_Hold, %t3769
     %t3770 =l add %t3769, 8
     storel 0, %t3770
     %t3771 =l add %t3769, 16
@@ -15411,7 +15080,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1750
 @calloc_done1750
     %t3829 =l loadl %t3817
-    storel 7, %t3829
+    storel $__noxcls_nox_mem_MemStats, %t3829
     %t3830 =l add %t3829, 8
     storel 0, %t3830
     %t3831 =l add %t3829, 16
@@ -15464,7 +15133,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1759
 @calloc_done1759
     %t3853 =l loadl %t3841
-    storel 7, %t3853
+    storel $__noxcls_nox_mem_MemStats, %t3853
     %t3854 =l add %t3853, 8
     storel 0, %t3854
     %t3855 =l add %t3853, 16
@@ -15520,7 +15189,7 @@ export function w $main(w %argc, l %argv) {
     jmp @calloc_done1768
 @calloc_done1768
     %t3878 =l loadl %t3866
-    storel 7, %t3878
+    storel $__noxcls_nox_mem_MemStats, %t3878
     %t3879 =l add %t3878, 8
     storel 0, %t3879
     %t3880 =l add %t3878, 16
@@ -16537,7 +16206,7 @@ function $__nox_braise_0(l %rt, l %line) {
     jmp @calloc_done3
 @calloc_done3
     %t14 =l loadl %t2
-    storel 17, %t14
+    storel $__noxcls_ValueError, %t14
     %t15 =l add %t14, 8
     storel $ValueError_vtable, %t15
     %t16 =l add %t14, 16

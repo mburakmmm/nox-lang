@@ -4813,25 +4813,27 @@ def gen_try_core(cg: Cg, tbody: int, xcs: int, fb: int) -> None:
         ids: list[int] = []
         if a.n[ec + {{O:ExceptClause.class_name}}] != {{NONE}}:
             cn = except_class(cg, ec)
-            ci: int = rc_cls(cg, cn)
-            # `descendant_class_ids`: kendisi, sonra (geçişli) alt sınıflar `class_id`ye göre artan (Zig v2.2.151'den beri sıralı).
-            ds: list[int] = []
+            # v2.9.24 (F7.1 3a): etiket sınıf tanımlayıcısının adresi. Tam sınıf tek karşılaştırma; alt sınıfı olan sınıfta tutmazsa
+            # çalışma zamanında taban/mixin zinciri (`nox_class_is_a`, AGENTS §9 "isinstance-zinciri").
+            has_sub: bool = False
             for k in range(len(cg.cis)):
                 if cg.cis[k].name != cn and is_ancestor(cg, cn, cg.cis[k].name, 0):
-                    ds.append(cg.cis[k].class_id)
-            ds = sort_ints(ds)
-            ids = [cg.cis[ci].class_id]
-            for k in range(len(ds)):
-                ids.append(ds[k])
-            for k in range(len(ids)):
-                mt: str = new_temp(cg)
-                op2imm(cg, mt, QT_W, "ceql", tg, ids[k])
-                nxl: str = fol
-                if k + 1 < len(ids):
-                    nxl = new_label(cg, "except_hier_check")
+                    has_sub = True
+            # `ids` aşağıda yalnız sayısıyla kullanılır (1 = alt sınıf yok, nesnenin sınıfı kesin).
+            ids = [0]
+            if has_sub:
+                ids.append(0)
+            mt: str = new_temp(cg)
+            op2(cg, mt, QT_W, "ceql", tg, cls_desc_sym(cn))
+            if has_sub:
+                nxl: str = new_label(cg, "except_hier_check")
                 jnz(cg, mt, hl, nxl)
-                if k + 1 < len(ids):
-                    label(cg, nxl)
+                label(cg, nxl)
+                ia: str = new_temp(cg)
+                call(cg, ia, QT_W, "$nox_class_is_a", [QT_L, QT_L], [tg, cls_desc_sym(cn)])
+                jnz(cg, ia, hl, fol)
+            else:
+                jnz(cg, mt, hl, fol)
         else:
             jmp(cg, hl)
         label(cg, hl)
@@ -6999,7 +7001,7 @@ def gen_construct_args(cg: Cg, name: str, args: int, sti: int, ari: int) -> Val:
 
 # Yeni nesnenin başlığı (sınıf kimliği, vtable) ve alanların sıfırlanması (`construct_from_values` ve FFI C struct dönüşü ortak).
 def class_header_init(cg: Cg, name: str, info: CI, t: str) -> None:
-    store_imm_l(cg, info.class_id, t)
+    store(cg, QT_L, cls_desc_sym(info.name), t)
     if info.has_vtable:
         va: str = new_temp(cg)
         op2imm(cg, va, QT_L, "add", t, TAG_SIZE)
@@ -14178,7 +14180,7 @@ def is_ctor_call_of(cg: Cg, e: int, cls: str) -> bool:
 # sınıf etiketi yalnız `tag` ise (hedef yuvanın etiketi henüz yazılmadıysa) sabit olarak yazılır.
 def copy_value_payload(cg: Cg, dst: str, src: str, info: CI, tag: bool) -> None:
     if tag:
-        store_imm_l(cg, info.class_id, dst)
+        store(cg, QT_L, cls_desc_sym(info.name), dst)
     for k in range(len(info.f_name)):
         qt: int = info.f_ti[k].qt
         sa_: str = new_temp(cg)
@@ -20673,21 +20675,76 @@ def gen_class_gc_free(cg: Cg, ci: int) -> None:
     ret(cg, False, "")
     func_end(cg)
 
-# `genTraceDispatch`: etikete göre `$X_trace`; eşleşme yoksa boş (uzunluk 0) arabellek.
+# v2.9.24 (F7.1 3a): sınıf kimliği = sınıf tanımlayıcısının adresi (`shared/abi_layout.zig` `CLS_DESC_*`). Nesne başlığındaki etiket bu
+# adrestir; dağıtım işlevleri tanımlayıcıdaki işlev işaretçisini okur (sınıf sayısıyla büyüyen karşılaştırma zinciri yok).
+CLS_DESC_TRACE_OFF: int = 0
+CLS_DESC_GC_FREE_OFF: int = 8
+CLS_DESC_RELEASE_OFF: int = 16
+CLS_DESC_NAME_OFF: int = 24
+
+def cls_desc_sym(name: str) -> str:
+    return "$__noxcls_" + name
+
+# Tanımlayıcı verisi: her kayıtlı sınıf için `[trace, gc_free, release, ad, ebeveyn sayısı, ebeveynler...]`; işlevler yalnız sınıf
+# makinesi üretilen (`order`) sınıflarda dolu. Ad verisi (`$__nox_classname_<Ad>`) de burada.
+def gen_class_descriptors(cg: Cg, order: list[int]) -> None:
+    emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")
+    for k in range(len(cg.cis)):
+        info: CI = cg.cis[k]
+        if not info.registered:
+            continue
+        emit_cstr_data(cg, "__nox_classname_" + info.name, info.name)
+        ws: list[str] = []
+        if int_in(order, k):
+            ws.append("$" + info.name + "_trace")
+            ws.append("$" + info.name + "_gc_free")
+            ws.append("$" + info.name + "_release")
+        else:
+            ws.append("0")
+            ws.append("0")
+            ws.append("0")
+        ws.append("$__nox_classname_" + info.name)
+        ps: list[str] = []
+        if info.base != "":
+            bi: int = ci_find(cg, info.base)
+            if bi >= 0 and cg.cis[bi].registered:
+                ps.append(cls_desc_sym(info.base))
+        for mk in range(len(info.mixins)):
+            mi: int = ci_find(cg, info.mixins[mk])
+            if mi >= 0 and cg.cis[mi].registered:
+                ps.append(cls_desc_sym(info.mixins[mk]))
+        ws.append(str(len(ps)))
+        for pk2 in range(len(ps)):
+            ws.append(ps[pk2])
+        emit_data_words_k(cg, cls_desc_sym(info.name)[1:], ws, True)
+
+# Etiketten tanımlayıcı kelimesi: etiket <= 0 (0 = sınıf değil, negatif = çalışma zamanı tuzak nesnesi `TRAP_TAG_*`) ya da kelime 0 ise
+# `none_l`e, değilse kelime `dst`de `ok_l`ye.
+def desc_word_or(cg: Cg, dst: str, off: int, none_l: str, ok_l: str) -> None:
+    z: str = new_temp(cg)
+    op2imm(cg, z, QT_W, "csgtl", "%tag", 0)
+    hl: str = new_label(cg, "desc_has")
+    jnz(cg, z, hl, none_l)
+    label(cg, hl)
+    a2: str = new_temp(cg)
+    op2imm(cg, a2, QT_L, "add", "%tag", off)
+    load_l(cg, dst, a2)
+    z2: str = new_temp(cg)
+    op2imm(cg, z2, QT_W, "cnel", dst, 0)
+    jnz(cg, z2, ok_l, none_l)
+
+# `genTraceDispatch`: tanımlayıcıdaki `$X_trace`; yoksa boş (uzunluk 0) arabellek.
 def gen_trace_dispatch(cg: Cg, order: list[int]) -> None:
     dispatch_header(cg, QT_L, "$nox_trace_dispatch")
-    for k in range(len(order)):
-        info: CI = cg.cis[order[k]]
-        eq: str = new_temp(cg)
-        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
-        case_l: str = new_label(cg, "trace_case")
-        next_l: str = new_label(cg, "trace_next")
-        jnz(cg, eq, case_l, next_l)
-        label(cg, case_l)
-        r: str = new_temp(cg)
-        call(cg, r, QT_L, "$" + info.name + "_trace", [QT_L, QT_L], ["%rt", "%p"])
-        ret(cg, True, r)
-        label(cg, next_l)
+    fp: str = new_temp(cg)
+    ok: str = new_label(cg, "trace_case")
+    no: str = new_label(cg, "trace_none")
+    desc_word_or(cg, fp, CLS_DESC_TRACE_OFF, no, ok)
+    label(cg, ok)
+    r: str = new_temp(cg)
+    call(cg, r, QT_L, fp, [QT_L, QT_L], ["%rt", "%p"])
+    ret(cg, True, r)
+    label(cg, no)
     empty: str = new_temp(cg)
     call(cg, empty, QT_L, "$nox_trace_buf_alloc", [QT_L, QT_L], ["%rt", "8"])
     store_imm_l(cg, 0, empty)
@@ -20697,17 +20754,14 @@ def gen_trace_dispatch(cg: Cg, order: list[int]) -> None:
 # `genGcFreeDispatch`
 def gen_gc_free_dispatch(cg: Cg, order: list[int]) -> None:
     dispatch_header(cg, QT_NONE, "$nox_gc_free_dispatch")
-    for k in range(len(order)):
-        info: CI = cg.cis[order[k]]
-        eq: str = new_temp(cg)
-        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
-        case_l: str = new_label(cg, "gc_free_case")
-        next_l: str = new_label(cg, "gc_free_next")
-        jnz(cg, eq, case_l, next_l)
-        label(cg, case_l)
-        call(cg, "", QT_NONE, "$" + info.name + "_gc_free", [QT_L, QT_L], ["%rt", "%p"])
-        ret(cg, False, "")
-        label(cg, next_l)
+    fp: str = new_temp(cg)
+    ok: str = new_label(cg, "gc_free_case")
+    no: str = new_label(cg, "gc_free_none")
+    desc_word_or(cg, fp, CLS_DESC_GC_FREE_OFF, no, ok)
+    label(cg, ok)
+    call(cg, "", QT_NONE, fp, [QT_L, QT_L], ["%rt", "%p"])
+    ret(cg, False, "")
+    label(cg, no)
     ret(cg, False, "")
     func_end(cg)
 
@@ -20744,37 +20798,27 @@ def dispatch_header(cg: Cg, ret_qt: int, name: str) -> None:
 # `genClassReleaseDispatch`
 def gen_class_release_dispatch(cg: Cg, order: list[int]) -> None:
     dispatch_header(cg, QT_NONE, "$nox_class_release_dispatch")
-    for k in range(len(order)):
-        info: CI = cg.cis[order[k]]
-        eq: str = new_temp(cg)
-        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
-        case_l: str = new_label(cg, "class_release_case")
-        next_l: str = new_label(cg, "class_release_next")
-        jnz(cg, eq, case_l, next_l)
-        label(cg, case_l)
-        call(cg, "", QT_NONE, "$" + info.name + "_release", [QT_L, QT_L], ["%rt", "%p"])
-        ret(cg, False, "")
-        label(cg, next_l)
+    fp: str = new_temp(cg)
+    ok: str = new_label(cg, "class_release_case")
+    no: str = new_label(cg, "class_release_none")
+    desc_word_or(cg, fp, CLS_DESC_RELEASE_OFF, no, ok)
+    label(cg, ok)
+    call(cg, "", QT_NONE, fp, [QT_L, QT_L], ["%rt", "%p"])
+    ret(cg, False, "")
+    label(cg, no)
     ret(cg, False, "")
     func_end(cg)
 
-# `genClassNameDispatch` (+ `$__nox_classname_*` verisi, işlevden önce).
+# `genClassNameDispatch`: tanımlayıcıdaki ad (veri `gen_class_descriptors`te).
 def gen_class_name_dispatch(cg: Cg, order: list[int]) -> None:
-    emit_cstr_data(cg, "__nox_classname_unknown", "unknown class")
-    for k in range(len(order)):
-        nm: str = cg.cis[order[k]].name
-        emit_cstr_data(cg, "__nox_classname_" + nm, nm)
     dispatch_header(cg, QT_L, "$nox_class_name_dispatch")
-    for k in range(len(order)):
-        info: CI = cg.cis[order[k]]
-        eq: str = new_temp(cg)
-        op2imm(cg, eq, QT_W, "ceql", "%tag", info.class_id)
-        case_l: str = new_label(cg, "class_name_case")
-        next_l: str = new_label(cg, "class_name_next")
-        jnz(cg, eq, case_l, next_l)
-        label(cg, case_l)
-        ret(cg, True, "$__nox_classname_" + info.name)
-        label(cg, next_l)
+    nm: str = new_temp(cg)
+    ok: str = new_label(cg, "class_name_case")
+    no: str = new_label(cg, "class_name_none")
+    desc_word_or(cg, nm, CLS_DESC_NAME_OFF, no, ok)
+    label(cg, ok)
+    ret(cg, True, nm)
+    label(cg, no)
     ret(cg, True, "$__nox_classname_unknown")
     func_end(cg)
 
@@ -20906,6 +20950,8 @@ def run_item(cg: Cg, kind: int, ci: int, order: list[int], nm: str, ehi: int) ->
             gen_dict_eq(cg, nm, ehi)
         elif kind == 13:
             gen_publish_functions(cg)
+        elif kind == 14:
+            gen_class_descriptors(cg, order)
         else:
             gen_list_elem_release(cg, nm, ehi)
     except CgUnsupported:
@@ -21001,6 +21047,8 @@ def gen_class_items(cg: Cg, body: int) -> None:
     set_sec(cg, SEC_DISPATCH)
     if cg.sg_ok and len(cg.sg_dyncls) > 0:
         run_item(cg, 13, -1, order, "", -1)
+    if len(cg.cis) > 0:
+        run_item(cg, 14, -1, order, "", -1)
     if len(order) > 0:
         run_item(cg, 8, -1, order, "", -1)
         run_item(cg, 9, -1, order, "", -1)
@@ -26013,7 +26061,7 @@ def gen_publish_functions(cg: Cg) -> None:
                 if not dyn_is_subtype(cg, dn, cn, 0):
                     continue
                 eq: str = new_temp(cg)
-                op2imm(cg, eq, QT_W, "ceql", tg, cg.cis[ci_find(cg, dn)].class_id)
+                op2(cg, eq, QT_W, "ceql", tg, cls_desc_sym(dn))
                 cl: str = new_label(cg, "pub_case")
                 nl: str = new_label(cg, "pub_next")
                 jnz(cg, eq, cl, nl)
@@ -27741,8 +27789,16 @@ def wasm_word_line(name: str, words: list[str]) -> str:
     return wasm_word_struct(name, n * 2, items)
 
 def emit_data_words(cg: Cg, sym: str, words: list[str]) -> None:
+    emit_data_words_k(cg, sym, words, False)
+
+# v2.9.24 (F7.1 3a): `keep_addr` iken LLVM/wasm sabiti `unnamed_addr` OLMADAN yazılır — adresi kimlik olan veri (sınıf tanımlayıcısı)
+# içeriği aynı başka bir sabitle birleştirilmemelidir.
+def emit_data_words_k(cg: Cg, sym: str, words: list[str], keep_addr: bool) -> None:
     if is_wasm(cg):
-        w(cg, wasm_word_line(sym, words))
+        wl: str = wasm_word_line(sym, words)
+        if keep_addr:
+            wl = wl.replace(" = private unnamed_addr constant ", " = private constant ")
+        w(cg, wl)
         return
     if cg.backend == BK_QBE:
         line: str = "data $" + sym + " = { "
@@ -27785,7 +27841,10 @@ def emit_data_words(cg: Cg, sym: str, words: list[str]) -> None:
         n = 1
     w(cg, "@")
     w(cg, sym)
-    w(cg, " = private unnamed_addr constant [")
+    if keep_addr:
+        w(cg, " = private constant [")
+    else:
+        w(cg, " = private unnamed_addr constant [")
     w(cg, str(n))
     w(cg, " x i64] [")
     w(cg, items)

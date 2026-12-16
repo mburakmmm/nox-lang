@@ -617,6 +617,55 @@ pub export fn nox_array_new(rt: ?*anyopaque, n: usize, esz: usize) ?*anyopaque {
     return b;
 }
 
+/// v2.9.24 (F7.1 3a): `except Sınıf:` eşleşmesinin yavaş yolu (hızlı yol, derleyicinin ürettiği tam eşitlik karşılaştırmasıdır):
+/// `tag` (nesnenin sınıf tanımlayıcısının adresi) `target`in kendisi ya da taban/mixin zinciri boyunca bir alt sınıfı mı. Tanımlayıcı
+/// düzeni `abi_layout.CLS_DESC_*`; yürüyüş `CLS_DESC_MAX_DEPTH` ile sınırlıdır. 1 = evet, 0 = hayır (etiket 0 = sınıf değil).
+pub export fn nox_class_is_a(tag: i64, target: i64) i32 {
+    return if (classIsA(@bitCast(tag), @bitCast(target), 0)) 1 else 0;
+}
+
+fn classDescWord(desc: u64, off: usize) u64 {
+    const base: usize = @truncate(desc);
+    return @as(*align(1) const u64, @ptrFromInt(base + off)).*;
+}
+
+fn classIsA(tag: u64, target: u64, depth: usize) bool {
+    if (tag == target) return true;
+    // 0 = sınıf değil; negatif = çalışma zamanının tuzak nesnesi (`errors/handle.zig` `TRAP_TAG_*`, ör. `--host-abi` taşması) — adres değil.
+    if (@as(i64, @bitCast(tag)) <= 0 or depth >= abi_layout.CLS_DESC_MAX_DEPTH) return false;
+    const n: usize = @truncate(classDescWord(tag, abi_layout.CLS_DESC_NPARENTS_OFF));
+    var i: usize = 0;
+    while (i < n) : (i += 1) {
+        const parent = classDescWord(tag, abi_layout.CLS_DESC_PARENTS_OFF + i * 8);
+        if (classIsA(parent, target, depth + 1)) return true;
+    }
+    return false;
+}
+
+test "nox_class_is_a: kendisi, taban zinciri, mixin; ilgisiz sınıf ve etiket 0 hayır" {
+    // Tanımlayıcılar: [trace, gc_free, release, ad, ebeveyn sayısı, ebeveynler...]. Ad kelimeleri farklı: içeriği aynı `const` diziler
+    // derleyicide tek adrese birleşebilir (sınıf kimliği adres olduğundan derleyici tanımlayıcıları `unnamed_addr`sız yazar).
+    const a = [_]u64{ 0, 0, 0, 1, 0 };
+    const m = [_]u64{ 0, 0, 0, 2, 0 };
+    const b = [_]u64{ 0, 0, 0, 3, 1, @intFromPtr(&a) };
+    const c = [_]u64{ 0, 0, 0, 4, 2, @intFromPtr(&b), @intFromPtr(&m) };
+    const z = [_]u64{ 0, 0, 0, 5, 0 };
+    const ia: i64 = @intCast(@intFromPtr(&a));
+    const ib: i64 = @intCast(@intFromPtr(&b));
+    const ic: i64 = @intCast(@intFromPtr(&c));
+    const im: i64 = @intCast(@intFromPtr(&m));
+    const iz: i64 = @intCast(@intFromPtr(&z));
+    try std.testing.expectEqual(@as(i32, 1), nox_class_is_a(ic, ic));
+    try std.testing.expectEqual(@as(i32, 1), nox_class_is_a(ic, ib));
+    try std.testing.expectEqual(@as(i32, 1), nox_class_is_a(ic, ia));
+    try std.testing.expectEqual(@as(i32, 1), nox_class_is_a(ic, im));
+    try std.testing.expectEqual(@as(i32, 0), nox_class_is_a(ib, ic));
+    try std.testing.expectEqual(@as(i32, 0), nox_class_is_a(ia, im));
+    try std.testing.expectEqual(@as(i32, 0), nox_class_is_a(iz, ia));
+    try std.testing.expectEqual(@as(i32, 0), nox_class_is_a(0, ia));
+    try std.testing.expectEqual(@as(i32, 0), nox_class_is_a(-0x4f56_4552, ia));
+}
+
 test "nox_array_new: sabit, sıfırlı, nox_list_free_payload ile sızıntısız serbest kalır" {
     const rt = asap.nox_runtime_init() orelse return error.InitFailed;
     defer asap.nox_runtime_deinit(rt);

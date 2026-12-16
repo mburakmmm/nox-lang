@@ -157,7 +157,7 @@ Python'dan yavaş: `fs_stream_32mb` 2.66×Py, `crypto_sha512_4mb_x10` 2.55×Py, 
 
 ## F7 — araç zinciri (2.10.0, faz kapanışı)
 
-- [~] F7.1 Modül başına artımlı önbellek (tip özeti + nesne dosyası); `noxc test` ortak modülleri bir kez derler ve testleri paralel koşar. Kullanıcı kararı (2026-12-16): 1 + 2 + 3, ölçüme göre sıra 2 → 3 + 1 (süre %96-98 backend'de; §3.682). **2.9.23:** paralel `noxc test` (`-j`), `NOX_PHASE_TIMES`. **Sıradaki:** ayrı derleme tasarım notu (modül tip özeti, modül başına `.o`, modüller arası jenerik/satır içi/sahiplik kuralları; ilk adım stdlib modüllerinin önceden derlenmesi) — kullanıcıya sunulacak.
+- [~] F7.1 Modül başına artımlı önbellek (tip özeti + nesne dosyası); `noxc test` ortak modülleri bir kez derler ve testleri paralel koşar. Kullanıcı kararı (2026-12-16): 1 + 2 + 3, ölçüme göre sıra 2 → 3 + 1 (süre %96-98 backend'de; §3.682). **2.9.23:** paralel `noxc test` (`-j`), `NOX_PHASE_TIMES`. Ayrı derleme tasarım notu `project/f71-ayri-derleme-tasarim-notu-2026-12.md` (kullanıcı onayı 2026-12-16). **2.9.24:** 3a — sınıf kimliği = tanımlayıcı adresi, `except` zinciri, modül sınırları (§3.683). **Sıradaki:** 3b modül arayüz özeti (`.noxsum`).
 - [x] F7.2 `noxc bench` + `nox.bench`: ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı. **2.9.22** (§3.681; Go `testing.B` modeli, ayarlar `NOX_BENCH_*` ortam değişkenleriyle).
 - [ ] F7.3 `--release`: çalışma zamanının sıcak yollarının (liste/dict/dize erişimi) IR'a satır içi verilmesi ya da LTO; derleme süresi (QBE 2.4× LLVM) ve soğuk başlatma.
 - [ ] F7.4 Faz kapanışı: tam perf paketi, çerçevelere bildirim listesi, `benchmarks/RESULTS.md`.

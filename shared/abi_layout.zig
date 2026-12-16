@@ -212,6 +212,19 @@ pub inline fn listIsInline(p: [*]const u8) bool {
 /// tarafında `exceptions.zig`nin except-dispatch'i).
 pub const TAG_SIZE: usize = 8;
 
+// ---- v2.9.24 (F7.1 3a): sınıf tanımlayıcısı ----
+// Etiket, sınıfın tanımlayıcı kaydının ADRESİDİR (derleyicinin `$__noxcls_<Ad>` verisi; ayrı derlenen birimlerde aynı sınıf aynı
+// kimliği taşır). Kayıt 8 baytlık kelimelerdir (wasm32'de adres düşük 32 bitte): iz sürme, gc_free, release işlevi (yoksa 0), sınıf adı
+// (NUL sonlu C dizesi), ebeveyn sayısı, ardından ebeveyn tanımlayıcıları (taban, sonra mixin'ler). Etiket 0 = sınıf değil.
+pub const CLS_DESC_TRACE_OFF: usize = 0;
+pub const CLS_DESC_GC_FREE_OFF: usize = 8;
+pub const CLS_DESC_RELEASE_OFF: usize = 16;
+pub const CLS_DESC_NAME_OFF: usize = 24;
+pub const CLS_DESC_NPARENTS_OFF: usize = 32;
+pub const CLS_DESC_PARENTS_OFF: usize = 40;
+/// `nox_class_is_a`nın ebeveyn yürüyüşünde en çok derinlik (döngüsel/bozuk tanımlayıcıya karşı).
+pub const CLS_DESC_MAX_DEPTH: usize = 64;
+
 /// Her sınıf alanı, GERÇEK genişliğinden (QBE `w`/4 bayt DAHİL) bağımsız
 /// olarak TAM 8 bayt yuva kaplar — `registration.zig`nin `registerClass`ı
 /// alan ofsetlerini `TAG_SIZE + index * FIELD_SLOT_SIZE` İLE hesaplar.

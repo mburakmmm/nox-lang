@@ -11,6 +11,15 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.24] - 2026-12-16
+
+F7.1 ayrı derlemenin ilk aşaması (3a). Spesifikasyon §3.683.
+
+### Değişen
+- Sınıf kimliği artık sınıfın tanımlayıcı kaydının adresi; çöp toplayıcı ve sınıf adı dağıtımı tek okuma + dolaylı çağrı (sınıf sayısından bağımsız).
+- `except Sınıf:` alt sınıfları çalışma zamanında taban/mixin zinciriyle eşleştirir (`nox_class_is_a`).
+- Yükleyici modül sınırlarını kaydeder (ayrı derleme hazırlığı).
+
 ## [2.9.23] - 2026-12-16
 
 F7.1 birinci adım. Spesifikasyon §3.682.

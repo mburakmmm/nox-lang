@@ -693,6 +693,9 @@ class Ld:
     pkg_canon: dict[str, str]
     out: list[int]
     exports: list[int]
+    # v2.9.24 (F7.1 3a): birleşik gövdede modül sınırları (`mod_names[i]` modülünün deyimleri `mod_starts[i]`den başlar).
+    mod_names: list[str]
+    mod_starts: list[int]
     srcs: list[list[u8]]
     err_path: str
     # Aşama 6.6 (yalnız `build.nox` çalıştırıcısı; Zig karşılığı yok, varsayılan "" = davranış aynı): üretilmiş modüllerin dizini
@@ -712,6 +715,8 @@ class Ld:
         self.pkg_canon = {}
         self.out = []
         self.exports = []
+        self.mod_names = []
+        self.mod_starts = []
         self.srcs = []
         self.err_path = ""
         self.gen_root = ""
@@ -723,12 +728,17 @@ class Resolved:
     body_len: int
     exp_start: int
     exp_len: int
+    # v2.9.24 (F7.1 3a): birleşik gövdede modül sınırları (`resolve` doldurur; diğer yollarda boş = tek birim).
+    mod_names: list[str]
+    mod_starts: list[int]
 
     def __init__(self, bs: int, bl: int, es: int, el: int) -> None:
         self.body_start = bs
         self.body_len = bl
         self.exp_start = es
         self.exp_len = el
+        self.mod_names = []
+        self.mod_starts = []
 
 
 # Ayrıştırılmış bir içe aktarılan modül (kendi kaynak tamponuyla).
@@ -1133,6 +1143,8 @@ def load_recursive(L: Ld, s: Ast, body_st: int, body_n: int, cur_own_name: str, 
             if not (ck in rename_map):
                 rename_map[ck] = child_aliases[ck]
         d: Ast = L.d
+        L.mod_names.append(joined)
+        L.mod_starts.append(len(L.out))
         for bj3 in range(pm.body_len):
             st4: int = sm.l[pm.body_start + bj3]
             ex: int = extract_export_list(L, sm, st4, segs)
@@ -1192,6 +1204,8 @@ def resolve(L: Ld, user_body_start: int, user_body_len: int) -> Resolved:
     extra_core: list[int] = []
     for i in range(core.body_len):
         extra_core.append(cp_Stmt(d, core.a, core.a.l[core.body_start + i]))
+    L.mod_names.append("core")
+    L.mod_starts.append(0)
     for c in extra_core:
         L.out.append(c)
     own_name: str = ""
@@ -1211,8 +1225,13 @@ def resolve(L: Ld, user_body_start: int, user_body_len: int) -> Resolved:
     body: list[int] = []
     for x in L.out:
         body.append(x)
+    L.mod_names.append("main")
+    L.mod_starts.append(len(L.out))
     for i in range(user_body_len):
         body.append(d.l[user_body_start + i])
     bs: int = sl_put(d, body)
     es: int = sl_put(d, L.exports)
-    return Resolved(bs, len(body), es, len(L.exports))
+    rr: Resolved = Resolved(bs, len(body), es, len(L.exports))
+    rr.mod_names = L.mod_names
+    rr.mod_starts = L.mod_starts
+    return rr
