@@ -11,6 +11,17 @@ hazırlığı yol haritası — bkz. `docs/uretim-hazirlik-analizi.md`) TEK bir
 `v1.0.0`dan v2.2.2'ye kadar (2026-07-24 – 2026-11-17) her küçük iş ayrı commit + sürüm oldu; 2026-11-17'den itibaren `VERSIONING.md` §4 geçerlidir:
 commit'ler TOPLU atılır (aşama/iş paketi başına bir commit), her commit yine bir sürüm + tag + GitHub Release'dir. Girişler aşağıya SIRAYLA eklenir, EN YENİ EN ÜSTTE.
 
+## [2.9.23] - 2026-12-16
+
+F7.1 birinci adım. Spesifikasyon §3.682.
+
+### Eklenen
+- `noxc test` test dosyalarını paralel derleyip koşar (`-j N`, varsayılan CPU sayısı; `-j 1` sıralı). Rapor biçimi aynı. 20 test dosyası, 10 çekirdek: 7,7 → 1,5 sn.
+- `NOX_PHASE_TIMES=1`: derleme aşamalarının süreleri.
+
+### Düzeltilen
+- Paralel yolda alt süreç proje kaynak özetini kullanır: proje modülü değişince test yeniden derlenir.
+
 ## [2.9.22] - 2026-12-16
 
 F7.2: ölçüm aracı. Spesifikasyon §3.681.

@@ -24,7 +24,7 @@ from buildopts import BuildOpts
 from buildcmd import RunSlot, Parts
 from clio import BuildAbort
 from nox.fs import FsError
-from nox.process import Command, ProcessError
+from nox.process import Command, Child, Output, ProcessError
 
 PROFILE_HOSTED: int = 0
 
@@ -538,18 +538,116 @@ def source_stamp(stamps: dict[str, str], path_arg: str) -> str:
     return h
 
 
-def cmd_test(env: Env, args: list[str]) -> None:
+# v2.9.23 (F7.1): makinenin mantıksal CPU sayısı (tohum stdlib'inde API yok: Windows `NUMBER_OF_PROCESSORS`, diğerleri
+# `getconf _NPROCESSORS_ONLN`; okunamazsa 4).
+def cpu_count() -> int:
+    try:
+        if compile.env_has("NUMBER_OF_PROCESSORS"):
+            return int(compile.env_get("NUMBER_OF_PROCESSORS"))
+        out: Output = Command("getconf").arg("_NPROCESSORS_ONLN").run()
+        if out.status == 0:
+            n: int = int(out.stdout.strip())
+            if n >= 1:
+                return n
+    except ProcessError as e:
+        return 4
+    except ValueError as e2:
+        return 4
+    return 4
+
+
+# v2.9.23 (F7.1): test dosyaları en çok `jobs` alt süreçte (`noxc test <dosya>` + aynı derleme bayrakları) aynı anda derlenip koşar.
+# Derleyicinin kod üretimi süreç içi küresel durum kullandığından paralellik süreç düzeyindedir. Çıktı yakalanır ve dosya SIRASIYLA
+# yazılır (sıralı yolla aynı biçim: önce testin kendi çıktısı, sonra `PASSED`/`FAILED` satırı); özet ve çıkış kodu aynıdır.
+def run_tests_parallel(env: Env, args: list[str], sels: list[str], files: list[str], jobs: int) -> None:
+    flags: list[str] = []
+    for a in args:
+        if not str_in_list(sels, a):
+            flags.append(a)
+    exe: str = nox.os.executable_path()
+    stamps: dict[str, str] = {}
+    procs: list[Child] = []
+    pidx: list[int] = []
+    nxt: int = 0
+    passed: int = 0
+    failed: int = 0
+    for i in range(len(files)):
+        while nxt < len(files) and nxt < i + jobs:
+            cmd: Command = Command(exe).arg("test")
+            for fl in flags:
+                cmd = cmd.arg(fl)
+            cmd = cmd.arg(files[nxt])
+            stamp: str = source_stamp(stamps, files[nxt])
+            if stamp == "":
+                stamp = "-"
+            cmd = cmd.env("NOX_TEST_STAMP", stamp)
+            try:
+                procs.append(cmd.start())
+                pidx.append(len(procs) - 1)
+            except ProcessError as e0:
+                pidx.append(-1)
+            nxt = nxt + 1
+        ok: bool = False
+        if pidx[i] >= 0:
+            try:
+                out: Output = procs[pidx[i]].wait()
+                nox.os.write_stdout(out.stdout)
+                nox.os.write_stderr(out.stderr)
+                ok = out.status == 0
+            except ProcessError as e1:
+                ok = False
+        if ok:
+            clio.print_ok("PASSED: " + files[i] + "\n")
+            passed = passed + 1
+        else:
+            clio.print_err("FAILED: " + files[i] + "\n")
+            failed = failed + 1
+    buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
+    summary: str = "\n" + str(passed) + " passed, " + str(failed) + " failed (" + str(len(files)) + " total)\n"
+    if failed > 0:
+        clio.print_err(summary)
+        nox.os.exit(1)
+    clio.print_ok(summary)
+
+
+def str_in_list(xs: list[str], s: str) -> bool:
+    for x in xs:
+        if x == s:
+            return True
+    return False
+
+
+def cmd_test(env: Env, args0: list[str]) -> None:
+    # v2.9.23 (F7.1): `-j N` / `--jobs N` (varsayılan CPU sayısı; `-j 1` eski sıralı yol).
+    args: list[str] = []
+    jobs: int = 0
+    ja: int = 0
+    while ja < len(args0):
+        if (args0[ja] == "-j" or args0[ja] == "--jobs") and ja + 1 < len(args0):
+            jobs = int(args0[ja + 1])
+            ja = ja + 2
+            continue
+        args.append(args0[ja])
+        ja = ja + 1
     o: BuildOpts = buildopts.parse_build_opts(args)
     sels: list[str] = test_selectors(args)
     cwd: str = nox.os.current_dir()
     if len(sels) == 1 and sels[0].endswith(".nox"):
+        # Paralel koşucunun alt süreci: proje kaynak özeti `NOX_TEST_STAMP`ten gelir, önbellek budaması ana süreçte bir kez yapılır.
+        child: bool = compile.env_has("NOX_TEST_STAMP")
+        st0: str = ""
+        if child:
+            st0 = compile.env_get("NOX_TEST_STAMP")
+            if st0 == "-":
+                st0 = ""
         ts: str = buildcmd.toolchain_stamp(env)
-        slot: RunSlot = buildcmd.prepare_run_cache(env, sels[0], o, "", ts)
+        slot: RunSlot = buildcmd.prepare_run_cache(env, sels[0], o, st0, ts)
         bin_path: str = slot.bin_path
         if not slot.hit:
             bin_path = buildcmd.build_one(env, o, sels[0], slot.bin_path, True)
             buildcmd.commit_run_cache(slot)
-            buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
+            if not child:
+                buildcmd.prune_run_cache(env, buildcmd.limits_from_env(), nox.time.now_ms() // 1000)
         else:
             buildcmd.touch(slot.obj_dir)
         nox.os.exit(buildcmd.wait_status([bin_path], ""))
@@ -583,6 +681,11 @@ def cmd_test(env: Env, args: list[str]) -> None:
             return
         clio.fail("no test files matched\n")
     files = sorted(files)
+    if jobs <= 0:
+        jobs = cpu_count()
+    if jobs > 1 and len(files) > 1:
+        run_tests_parallel(env, args, sels, files, jobs)
+        return
     passed: int = 0
     failed: int = 0
     stamps: dict[str, str] = {}

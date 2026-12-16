@@ -133,6 +133,84 @@ stderr-has smtp_case_test.nox
 stderr-not other_test.nox
 stderr-has 1 passed, 0 failed (1 total)
 
+=== test: paralel (-j 3) — sırayla rapor, test çıktısı korunur, karışık sonuç (v2.9.23, F7.1)
+file a_test.nox
+<<<
+print("cikti-a")
+>>>
+file b_test.nox
+<<<
+import nox.test
+nox.test.assert_eq_int(1, 2, "b")
+>>>
+file c_test.nox
+<<<
+print("cikti-c")
+>>>
+file d_test.nox
+<<<
+print("cikti-d")
+>>>
+run noxc test -j 3 $T
+exit 1
+stdout-has cikti-a
+stdout-has cikti-c
+stdout-has cikti-d
+stderr-has FAILED: $T/b_test.nox
+stderr-has 3 passed, 1 failed (4 total)
+
+=== test: -j 1 sıralı yol ve derleme bayrağı alt sürece geçer (--backend qbe)
+file x_test.nox
+<<<
+print("x")
+>>>
+file y_test.nox
+<<<
+print("y")
+>>>
+run noxc test -j 1 --backend qbe $T
+exit 0
+stderr-has 2 passed, 0 failed (2 total)
+run noxc test -j 2 --backend qbe $T
+exit 0
+stderr-has 2 passed, 0 failed (2 total)
+
+=== test: paralel yolda proje modülü değişince test yeniden derlenir (NOX_TEST_STAMP)
+file nox.json
+<<<
+{"name": "stamp_demo", "version": "0.1.0", "entry": "main.nox"}
+>>>
+file main.nox
+<<<
+print("main")
+>>>
+file lib.nox
+<<<
+def value() -> int:
+    return 1
+>>>
+file p_test.nox
+<<<
+import lib
+print("deger", lib.value())
+>>>
+file q_test.nox
+<<<
+print("q")
+>>>
+env NOX_HOME=$T/nox-home
+run noxc test -j 2 $T
+exit 0
+stdout-has deger 1
+file lib.nox
+<<<
+def value() -> int:
+    return 2
+>>>
+run noxc test -j 2 $T
+exit 0
+stdout-has deger 2
+
 === bench: *_bench.nox keşfi, tablo çıktısı, tahsis sütunu (v2.9.22, F7.2)
 file lists_bench.nox
 <<<

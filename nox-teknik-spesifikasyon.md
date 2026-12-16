@@ -30907,6 +30907,26 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.682 v2.9.23 — F7.1 birinci adım: paralel `noxc test`, aşama süresi ölçümü (2026-12-16)
+
+Kullanıcı kararı (2026-12-16): F7.1 = 1 (ön yüz önbelleği) + 2 (paralel/paylaşımlı `noxc test`) + 3 (modül başına ayrı derleme);
+ölçüme göre sıra 2 → 3 + 1. Ölçüm (M-serisi, 3 tekrar medyan, `NOX_PHASE_TIMES=1`): küçük test dosyası LLVM 0,28 sn (ön yüz 10 ms),
+derleyicinin kendisi LLVM 76 sn (ayrıştırma + içe aktarma 0,09, tip denetimi 0,46, kod üretimi 1,45 sn; IR 450 MB) — sürenin %96-98'i
+backend (clang -O2 / qbe + as) ve bağlamada. Yalnız ön yüz önbelleği bu yüzden en çok %3 kazandırır; kazanç ayrı derlemede.
+
+- `noxc test -j N` / `--jobs N` (varsayılan mantıksal CPU sayısı: `NUMBER_OF_PROCESSORS`, yoksa `getconf _NPROCESSORS_ONLN`, yoksa 4).
+  Kod üretimi süreç içi küresel durum kullandığından paralellik süreç düzeyindedir: her test dosyası için `noxc test <ek bayraklar>
+  <dosya>` alt süreci (`Command.start`, çıktı yakalanır), en çok N tanesi aynı anda; sonuçlar dosya sırasıyla beklenir, testin
+  çıktısı ve ardından `PASSED`/`FAILED` satırı yazılır (rapor sıralı yolla aynı). Alt süreç proje kaynak özetini `NOX_TEST_STAMP`ten
+  alır (tek dosya kipi önceden özetsizdi; proje modülü değişince önbellek geçersiz olur) ve önbellek budamasını yapmaz (ana süreç
+  sonda bir kez). `-j 1` ya da tek dosya: eski sıralı yol.
+  Ölçüm (M-serisi 10 çekirdek, 20 test dosyası, soğuk önbellek, 3 tekrar medyan): `-j 1` 7,70 sn, `-j 4` 2,81 sn, varsayılan
+  (`-j 10`) 1,47 sn (5,2 kat).
+- `NOX_PHASE_TIMES=1` (`build`/`run`/`test`): ana dosyanın okunup ayrıştırılması, içe aktarmaların yüklenmesi, tip denetimi, kod
+  üretimi süreleri (ms) ve IR boyutu stderr'e.
+- Testler: `tests/cli/cases/subcommand.clitest` `test: paralel ...` (karışık sonuç, `-j 1` + `--backend qbe` geçişi, proje modülü
+  değişince yeniden derleme). Belgeler: `docs/tools/testing.md`, `docs/tools/noxc.md`, `docs/reference/environment.md`.
+
 ### 3.681 v2.9.22 — F7.2: `noxc bench` ve `nox.bench` (2026-12-16)
 
 Faz F7.2 (plan: "ısınma, çoklu koşu medyanı, ns/op, tahsis sayısı"). Kullanıcı 2026-12-16'da F7 ile devam dedi; Go `testing.B` modeli.

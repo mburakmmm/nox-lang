@@ -16,6 +16,15 @@ PASSED: /path/mathutil_test.nox
 
 (`PASSED` / `FAILED`; the exit status is the contract: `0` when every file passes, `1` otherwise.)
 
+Test files are built and run in parallel, up to one per CPU; `-j N` sets the limit and `-j 1` runs them one at a time (use it when tests
+share a port, a file or another resource). Each file's own output is printed when it finishes, in file-name order, just before its
+`PASSED` / `FAILED` line, so the report looks the same either way.
+
+```sh
+noxc test -j 4
+noxc test -j 1 tests/db
+```
+
 ## Writing tests
 
 A test file is an ordinary Nox program that **fails by raising an exception** (or exiting non-zero). Use [`nox.test`](../stdlib/test.md):

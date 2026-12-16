@@ -850,17 +850,23 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         if path_arg.endswith(".nox"):
             clio.fail("file not found: " + path_arg + "\n")
         clio.fail("unknown command or file: '" + path_arg + "' — for commands, run: noxc --help\n")
+    # v2.9.23 (F7.1 ölçümü): `NOX_PHASE_TIMES=1` aşama sürelerini stderr'e yazar.
+    pt: bool = compile.env_has("NOX_PHASE_TIMES")
+    pt0: int = nox.time.monotonic_ns()
     src: list[u8] = compile.read_user_file(path_arg)
     if o.src_append != "":
         nox_u8list_extend_from_str(src, o.src_append)
     um: UserModule = compile.parse_user(src, path_arg)
+    pt1: int = nox.time.monotonic_ns()
     hostabi.host_prepare(env, o, um, path_arg)
     rs: Resolved = Resolved(0, 0, 0, 0)
     if o.stdlib_only:
         rs = compile.resolve_stdlib_only(env, um)
     else:
         rs = compile.resolve_imports_for_build(env, um, path_arg)
+    pt2: int = nox.time.monotonic_ns()
     compile.type_check_release(env, um, rs, o, release)
+    pt3: int = nox.time.monotonic_ns()
     if o.verbose:
         codegen.cg_dump_ast(um.ast, rs.body_start, rs.body_len)
         nox.os.write_stdout(u8_text(codegen.cg_ir()))
@@ -894,6 +900,9 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     if st != 0:
         clio.fail("noxc-nox: internal error in the Nox code generator\n")
     ir: str = u8_text(codegen.cg_ir())
+    if pt:
+        pt4: int = nox.time.monotonic_ns()
+        nox.os.write_stderr("phase parse_main_ms=" + str((pt1 - pt0) // 1000000) + " resolve_imports_ms=" + str((pt2 - pt1) // 1000000) + " typecheck_ms=" + str((pt3 - pt2) // 1000000) + " codegen_ms=" + str((pt4 - pt3) // 1000000) + " ir_bytes=" + str(len(ir)) + "\n")
     froms: list[str] = codegen.cg_extern_froms(rs.body_start, rs.body_len)
     stem: str = stem_of(path_arg)
     if has_out:
