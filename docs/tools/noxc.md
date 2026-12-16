@@ -132,6 +132,14 @@ chmod +x greet.nox
 
 Everything after the file path is passed to the program, like `python script.py a b`; a leading `--` is optional and accepted for older invocations. Compiler and sandbox options (`--backend`, `--sandbox`, ...) go **before** the file path, so they never reach the program. `env -S` is needed for the two-word shebang on Linux; macOS accepts it too. The plain form `#!/usr/bin/env noxc` does not run the script: a bare `noxc file.nox` only builds it.
 
+## Separate compilation
+
+For native LLVM builds (`build`, `run`, `test`, `bench`) the standard library and your own code are compiled as two separate units. The
+standard library object is cached in `$NOX_HOME/cache/units` (keyed by its generated code, at most 32 objects), so after the first build
+only your own code goes through the optimiser: a small program builds about four times faster. `noxc build --release` compiles the whole
+program in one unit instead (the optimiser then sees everything at once); `NOX_SPLIT_BUILD=0` does the same for every command. Programs
+behave the same either way.
+
 ## Environment
 
 `NOX_HOME` (the data directory, default `~/.nox`), `NOX_INDEX_URL`, `NOX_PUBLISH_API_BASE`, `NOX_UPGRADE_API_BASE` and others are listed in [Environment variables](../reference/environment.md).

@@ -79,6 +79,113 @@ def run_tool(argv: list[str]) -> None:
         clio.fail(argv[0] + " failed:\n" + r.stderr + "\n")
 
 
+# v2.9.26 (F7.1 3c): kütüphane biriminin nesnesi. Anahtar = IR metni + clang bayrakları + derleyicinin kendi damgası: IR aynıysa nesne
+# aynıdır (kullanıcı programı kütüphane kodunu etkileyen bir kararı değiştirirse IR, dolayısıyla anahtar değişir). Yoksa `clang -c` ile
+# üretilir; paralel süreçler (`noxc test -j`) için benzersiz geçici dosyadan atomik yeniden adlandırma. En çok `UNIT_CACHE_MAX` nesne.
+UNIT_CACHE_MAX: int = 32
+
+def unit_cc_flags() -> list[str]:
+    fl: list[str] = ["-O2", "-falign-loops=32", "-Wno-override-module"]
+    clang_extra(fl)
+    return fl
+
+def unit_object(env: Env, ir: str, fallback_stem: str) -> str:
+    parts: Parts = Parts()
+    parts.add(ir)
+    parts.add(" ".join(unit_cc_flags()))
+    exe: str = nox.os.executable_path()
+    if exe == "":
+        exe = "-"
+    file_stamp(parts, exe)
+    key: str = digest16(parts)
+    d: str = env.nox_home + "/cache/units"
+    obj: str = d + "/" + key + ".o"
+    if nox.fs.exists(obj):
+        return obj
+    # Önbellek yalnız hızlandırmadır: dizin oluşturulamazsa nesne çıktının yanında (`fallback_stem`) üretilir; eşzamanlı başka süreç
+    # aynı nesneyi önce yerleştirdiyse (`rename` başarısız, hedef var) onunki kullanılır.
+    cached: bool = True
+    try:
+        nox.fs.create_dir_all(d)
+    except FsError as e:
+        cached = False
+    tag: str = str(nox.time.monotonic_ns())
+    base: str = d + "/" + key + "." + tag
+    if not cached:
+        base = fallback_stem + ".lib"
+    tmp_ll: str = base + ".ll"
+    tmp_o: str = base + ".tmp.o"
+    write_text(tmp_ll, ir)
+    argv: list[str] = ["clang", "-c"]
+    for f in unit_cc_flags():
+        argv.append(f)
+    for x in ["-o", tmp_o, tmp_ll]:
+        argv.append(x)
+    run_tool(argv)
+    try:
+        nox.fs.remove_file(tmp_ll)
+    except FsError as e1:
+        pass
+    if not cached:
+        return tmp_o
+    try:
+        nox.fs.rename(tmp_o, obj)
+    except FsError as e2:
+        if nox.fs.exists(obj):
+            try:
+                nox.fs.remove_file(tmp_o)
+            except FsError as e3:
+                pass
+            return obj
+        return tmp_o
+    prune_units(d)
+    return obj
+
+def prune_units(d: str) -> None:
+    names: list[str] = []
+    try:
+        names = nox.fs.read_dir(d)
+    except FsError as e:
+        return
+    objs: list[str] = []
+    times: list[int] = []
+    old_ms: int = nox.time.now_ms() - 3600000
+    for n in names:
+        if n.endswith(".tmp.o") or n.endswith(".ll"):
+            # Yarıda kalan ya da yarışta kullanılan geçici dosyalar: bir saatten eskiyse silinir.
+            try:
+                mt: FileMetadata = nox.fs.metadata(d + "/" + n)
+                if mt.modified_ms < old_ms:
+                    nox.fs.remove_file(d + "/" + n)
+            except FsError as e0:
+                pass
+            continue
+        if n.endswith(".o"):
+            try:
+                md: FileMetadata = nox.fs.metadata(d + "/" + n)
+                objs.append(n)
+                times.append(md.modified_ms)
+            except FsError as e1:
+                pass
+    while len(objs) > UNIT_CACHE_MAX:
+        oi: int = 0
+        for i in range(len(objs)):
+            if times[i] < times[oi]:
+                oi = i
+        try:
+            nox.fs.remove_file(d + "/" + objs[oi])
+        except FsError as e2:
+            pass
+        no: list[str] = []
+        nt: list[int] = []
+        for j in range(len(objs)):
+            if j != oi:
+                no.append(objs[j])
+                nt.append(times[j])
+        objs = no
+        times = nt
+
+
 def write_text(path: str, text: str) -> None:
     try:
         nox.fs.write_string(path, text)
@@ -894,10 +1001,11 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
     # v2.9.25 (F7.1 3b/3c): modül sınırları kod üretimine (`M\t<ad>\t<birleşik gövdedeki başlangıç>`).
     for mi in range(len(rs.mod_names)):
         inp = inp + "M\t" + rs.mod_names[mi] + "\t" + str(rs.mod_starts[mi]) + "\n"
-    # v2.9.25: `NOX_SPLIT_BUILD=1` (deneysel doğrulama kipi; yerel LLVM yürütülebilir): kütüphane birimi (`core` + `nox.*`) ve ana birim
-    # (kullanıcı + proje modülleri) iki ayrı IR olarak üretilip birlikte bağlanır. Tüm-program çıktısıyla aynı davranmalıdır.
+    # v2.9.25/v2.9.26 (F7.1 3b/3c): ayrı derleme — kütüphane birimi (`core` + `nox.*`) ve ana birim (kullanıcı + proje modülleri) iki ayrı
+    # IR; kütüphane birimi nesnesi IR özetiyle `$NOX_HOME/cache/units/`te önbelleklenir (`unit_object`). Varsayılan: yerel LLVM
+    # yürütülebilir (`--target`/`--host-abi`/reaktör/`--release`/TSan dışı); `NOX_SPLIT_BUILD=0` kapatır.
     split_ir: str = ""
-    split: bool = compile.env_has("NOX_SPLIT_BUILD") and release and o.emit == EMIT_EXE and not o.has_target and not o.host_abi and not o.reactor
+    split: bool = env_or("NOX_SPLIT_BUILD") != "0" and release and o.emit == EMIT_EXE and not o.has_target and not o.host_abi and not o.reactor and not o.whole_program and not compile.env_has("NOX_SANITIZE_THREAD")
     if split:
         lib_sel: str = ""
         main_sel: str = ""
@@ -1017,9 +1125,7 @@ def build_one(env: Env, o: BuildOpts, path_arg: str, out_override: str, has_out:
         for x2 in ["-o", bin_path, ll_path, rt_path]:
             argv.append(x2)
         if split_ir != "":
-            lib_ll: str = stem + ".lib.ll"
-            write_text(lib_ll, split_ir)
-            argv.append(lib_ll)
+            argv.append(unit_object(env, split_ir, stem))
         if target_win:
             sp: str = env.swap_asm_path
             if cross:

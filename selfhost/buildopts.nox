@@ -31,6 +31,8 @@ class BuildOpts:
     debug_info: bool
     backend: int
     strict_spawn_shared: bool
+    # v2.9.26 (F7.1 3c): `--release` açıkça verildi: tüm-program derleme (ayrı derleme önbelleği kullanılmaz).
+    whole_program: bool
     profile: int
     target: str
     has_target: bool
@@ -62,6 +64,7 @@ class BuildOpts:
         self.debug_info = False
         self.backend = BACKEND_AUTO
         self.strict_spawn_shared = False
+        self.whole_program = False
         self.profile = PROFILE_HOSTED
         self.target = ""
         self.has_target = False
@@ -109,6 +112,7 @@ def parse_build_opts(args: list[str]) -> BuildOpts:
             o.strict_spawn_shared = True
         elif arg == "--release":
             o.backend = BACKEND_LLVM
+            o.whole_program = True
         elif arg == "--backend":
             i = i + 1
             if i < n:

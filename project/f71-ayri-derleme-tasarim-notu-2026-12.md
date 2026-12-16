@@ -105,6 +105,9 @@ Her aşamada: iki backend, fixture korpusu ayrı derleme ve tek-modül kiplerind
   (`E` birim seçimi), `.noxsum` yalnız arayüz özeti hash'i (3c'de önbellek geçersizleme). **3b yapıldı (2.9.25, §3.684):**
   `NOX_SPLIT_BUILD=1` ile korpus iki birimli derlemede geçer.
 
+- **3c yapıldı (2.9.26, §3.685):** önbellek anahtarı kütüphane biriminin IR metni (arayüz özeti hash'i gerekmedi); ayrı derleme
+  varsayılan, `--release` tüm-program; küçük programlar 0,30 → 0,075 sn, çalışma zamanı nötr.
+
 ## 7. Kullanıcıya sorulanlar (yanıtlandı, §6)
 
 1. Varsayılan kip: `run`/`test`/`bench`/`build` için ayrı derleme, `build --release` için tek-modül (öneri) mi; yoksa ayrı derleme

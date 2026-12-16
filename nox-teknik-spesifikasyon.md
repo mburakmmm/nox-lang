@@ -30907,6 +30907,23 @@ Perf raporu P1.10/P1.15; ABI ve dil anlamı DEĞİŞMEDİ (`nox_list_remove_at`/
 - **Açık bulgu (Aşama 4'ten):** Nox kod üreteci Zig `checkNoLowlevelEscape` (`Value.arena` takibi, ~130 çağrı noktası) karşılığını henüz içermiyor: `rejected_lowlevel_{escape,closure_capture,raise,identifier_reassign,detach_reassign}` Zig'de reddedilir, `noxc-nightly`/`noxc-nox`ta derlenir. Ayrı turda port edilecek.
 - Kapılar: `cli_diff` 228 çağrı 0 fark (explain/fmt/init/test, `-v`/`--dump` build/run/tekil dosya); `-v` toplu karşılaştırması (codegen_cases + typecheck_cases, 344 dosya) stdout/stderr bayt-aynı; `cli_mutants` 12 yeni mutant öldü (sahiplik memo'su, parametre serbest bırakma, extern `retains`, küçük f64 biçimi, test dizin atlama/yol sorgusu/yakalama kipi/süzgeç, fmt `--stdout`, init var-olan manifest, explain yol, `BuildAbort`).
 
+### 3.685 v2.9.26 — F7.1 3c: kütüphane birimi önbelleği, ayrı derleme varsayılan (2026-12-16)
+
+- Yerel LLVM yürütülebilir derlemelerinde (`build`/`run`/`test`/`bench`; `--target`, `--host-abi`, reaktör, TSan dışı) ayrı derleme
+  varsayılandır: kütüphane birimi (`core` + `nox.*`) ve ana birim ayrı IR. `noxc build --release` (`BuildOpts.whole_program`) ve
+  `NOX_SPLIT_BUILD=0` tüm-program derler; `NOX_SPLIT_BUILD=1` doğrulama kipini zorlar.
+- Kütüphane birimi nesnesi `$NOX_HOME/cache/units/<anahtar>.o`; anahtar = IR metni + clang bayrakları (`-O2 -falign-loops=32
+  -Wno-override-module` + `NOX_CLANG_EXTRA`) + derleyici ikilisinin damgası. IR aynıysa nesne aynıdır; kullanıcı programı kütüphane
+  kodunu etkileyen bir kararı değiştirirse (alt sınıfla ezme, eşzamanlılık → atomik RC) IR ve anahtar değişir — ayrı arayüz özeti
+  hash'ine bu aşamada gerek yok. Eksikse `clang -c` ile benzersiz geçici dosyaya üretilip atomik yeniden adlandırılır (paralel
+  `noxc test` süreçleri; yarışta önce yerleşen kullanılır); önbellek hatası derlemeyi durdurmaz (dizin yoksa nesne çıktının yanında).
+  En çok 32 nesne (en eski silinir); bir saatten eski geçici dosyalar budanır.
+- Ölçüm (3 tekrar medyan): küçük test dosyası 0,295 → sıcak önbellek 0,076 sn (3,9 kat), 3 stdlib modülü içe aktaran program 0,305 →
+  0,074 sn; ilk (soğuk) derleme ~%8 yavaş. Üretilen programların hızı (perf paketi, 233 ölçüm, 7 tekrar; tüm-program `--release` ile
+  `--release`siz bölünmüş): geomean 1,007, çok iş parçacıklı grup hariç 1,002, sağlama toplamları aynı; tek tek en büyük farklar
+  tahsis gürültüsü (`list_append_int_5m` 15 tekrarda en iyi süreler 4,84 / 4,79 ms).
+- Belgeler: `docs/tools/noxc.md` "Separate compilation", `docs/reference/environment.md` `NOX_SPLIT_BUILD`.
+
 ### 3.684 v2.9.25 — F7.1 3b: birim kapsamlı kod üretimi, `NOX_SPLIT_BUILD` doğrulama kipi (2026-12-16)
 
 Kullanıcı kararı (2026-12-16, tasarım notu §6): ayrı arayüz özeti formatı yerine sadeleştirme — ön yüz tüm programın kaynağını görmeye
